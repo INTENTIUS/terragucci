@@ -1,7 +1,7 @@
 /**
  * The terragucci command.
  *
- *   terragucci init [--forge f] [--binary b] [--gate never|on-destructive|always] [--approval ledger|pr-review|sealed] [--signer <principal>] [--no-bucket-check] [--force] [--dry-run]
+ *   terragucci init [--forge f] [--binary b] [--gate never|on-destructive|always] [--approval ledger|pr-review|sealed] [--signer <principal>] [--records s3://<bucket>[/<prefix>]] [--no-bucket-check] [--force] [--dry-run]
  *   terragucci import atlantis|digger|spacelift|env0 [<file>] [--forge f] [--apply-when merge|pull-request] [--force] [--dry-run]
  *   terragucci import terragrunt-scale [<dir>] [--force] [--dry-run]
  *   terragucci import hcp|otf|scalr [--hostname h] [--organization o] [--environment e] [--repo owner/name] [--forge f] [--force | --merge] [--dry-run]
@@ -46,7 +46,7 @@
  *   terragucci check-sources <dir>|--units [--config <file>] [--base <ref>]
  *   terragucci check-pins [--config <file>] [--base <ref>]
  *   terragucci check-job --forge github|gitlab|forgejo --environment <name> --branches <b>[,<b>...] [--forge-environment <name>] [--runner-tags <t>[,<t>...]] [--self-hosted]   (an environment's apply job: stop unless it runs in its forge environment, on its branch and runner; run by the generated pipeline)
- *   terragucci install tofu|terraform|terragrunt|choudoufu|infracost|cosign|atmos|terramate <version>   (Linux builds, for a CI job)
+ *   terragucci install tofu|terraform|terragrunt|choudoufu|infracost|cosign|atmos|terramate <version>   (Linux builds, for a CI job; choudoufu also for macOS)
  *   terragucci atmos write   (write each Atmos instance to <stack>/<component> from atmos describe stacks; run by the generated pipeline)
  *   terragucci terramate generate   (fail on stale Terramate generated code, then write each stack's order and inputs beside it; run by the generated pipeline)
   terragucci binary <root> [--binary <b>] [--config <file>]   (internal: the binary a root runs, run by the generated pipeline)
@@ -160,7 +160,7 @@ import { readScalr } from "./import/scalr";
 import { readTfe } from "./import/tfe";
 import { describeWorkspaceImport, importWorkspaces, PLATFORM_SOURCES, type PlatformSource } from "./import/workspaces";
 import { checkGenerated, describeGenerate, planGenerate } from "./generate";
-import { assertLinux, install, type Tool } from "./install";
+import { assertLinux, install, installEngine, pathLine, type Tool } from "./install";
 import { describeBinary, RootBinaries } from "./pins";
 import { plan } from "./plan";
 import { describeChecks, describePublish, findModules, publish, verifyPublished } from "./publish";
@@ -214,7 +214,7 @@ import { ephemeralDown, ephemeralSweep, ephemeralUp } from "./ephemeral";
 import { nodeViewDeps, publishTarget, repoRoot, view, viewProject, viewReports, viewSource } from "./view";
 
 const USAGE = `usage:
-  terragucci init [--forge github|gitlab|forgejo] [--binary tofu|terraform|choudoufu] [--gate never|on-destructive|always] [--approval ledger|pr-review|sealed] [--signer <principal>] [--no-bucket-check] [--force] [--dry-run]
+  terragucci init [--forge github|gitlab|forgejo] [--binary tofu|terraform|choudoufu] [--gate never|on-destructive|always] [--approval ledger|pr-review|sealed] [--signer <principal>] [--records s3://<bucket>[/<prefix>]] [--no-bucket-check] [--force] [--dry-run]
   terragucci import atlantis|digger|spacelift|env0 [<file>] [--forge github|gitlab|forgejo] [--apply-when merge|pull-request] [--force] [--dry-run]
   terragucci import terragrunt-scale [<dir>] [--force] [--dry-run]
   terragucci import hcp|otf|scalr [--hostname <host>] [--organization <org>] [--environment <env>] [--repo owner/name] [--forge github|gitlab|forgejo] [--force | --merge] [--dry-run]
@@ -242,7 +242,7 @@ const USAGE = `usage:
   terragucci check-sources <dir>|--units [--config <file>] [--base <ref>]   (a root's module and provider sources under sources, before its init; --units: each Terragrunt unit's)
   terragucci check-pins [--config <file>] [--base <ref>]   (Terragrunt: each unit's module pin under modules.require)
   terragucci check-job --forge github|gitlab|forgejo --environment <name> --branches <b>[,<b>...] [--forge-environment <name>] [--runner-tags <t>[,<t>...]] [--self-hosted]   (an environment's apply job: stop unless it runs in its forge environment, on its branch and runner; run by the generated pipeline)
-  terragucci install tofu|terraform|terragrunt|choudoufu|infracost|cosign <version>   (Linux builds, for a CI job)
+  terragucci install tofu|terraform|terragrunt|choudoufu|infracost|cosign <version>   (Linux builds, for a CI job; choudoufu also for macOS)
   terragucci binary <root> [--binary <b>] [--config <file>]   (internal: the binary a root runs, run by the generated pipeline)
   terragucci auth-provider   (internal: Terragrunt's auth-provider-cmd, run by the generated pipeline)
   terragucci profiles --config <file>
@@ -505,7 +505,7 @@ export async function main(argv: string[]): Promise<number> {
         const approval = approvalFlag(str(flags, "approval"));
         const gate = gateFlag(str(flags, "gate"));
         const signer = str(flags, "signer");
-        const result = await init(cwd, { forge: forge as ForgeName, binary: binary as Binary, ...(gate ? { gate } : {}), ...(approval ? { approval } : {}), ...(signer ? { signer } : {}), ...(flags["no-bucket-check"] === true ? { bucketCheck: false } : {}), force: flags.force === true, dryRun: flags["dry-run"] === true });
+        const result = await init(cwd, { forge: forge as ForgeName, binary: binary as Binary, ...(gate ? { gate } : {}), ...(approval ? { approval } : {}), ...(signer ? { signer } : {}), ...(flags["no-bucket-check"] === true ? { bucketCheck: false } : {}), ...(str(flags, "records") ? { records: str(flags, "records")! } : {}), force: flags.force === true, dryRun: flags["dry-run"] === true });
         if (json) return emit(envelope("init", 0, initJson(cwd, result, flags["dry-run"] === true)));
         console.log(describeInit(cwd, result, flags["dry-run"] === true));
         if (flags["dry-run"] === true) console.log("dry run: nothing was written");
@@ -825,6 +825,13 @@ export async function main(argv: string[]): Promise<number> {
         const [tool, version] = args;
         if (!tool || !version || !["tofu", "terraform", "terragrunt", "choudoufu", "infracost", "cosign", "atmos", "terramate"].includes(tool)) {
           throw new ConfigError("usage: terragucci install tofu|terraform|terragrunt|choudoufu|infracost|cosign|atmos|terramate <version>");
+        }
+        if (tool === "choudoufu") {
+          // choudoufu is also fetched for macOS, where init runs on a laptop; the directory is the output, the PATH line goes to stderr.
+          const dir = await installEngine(version);
+          console.error(`add it to your shell: ${pathLine(dir)}`);
+          console.log(dir);
+          return 0;
         }
         assertLinux();
         console.log(await install(tool as Tool, version));

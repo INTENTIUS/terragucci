@@ -84,6 +84,7 @@ import { declarationFile, namesCheckHooks, PRE_COMMIT_CONFIG, withoutPreCommitHo
 import { applyGroups } from "./cloud-identity";
 import { TRUST_FILE, trustPlan } from "./trust";
 import { rootPath } from "./root-config";
+import { coldLines, coldStart, type ColdStart, type ColdStartOptions } from "./cold-start";
 import { keylessSetting } from "./publish/keyless";
 
 export interface InitOptions {
@@ -110,6 +111,10 @@ export interface InitOptions {
   terramate?: string;
   /** The repo's name, for a new chant.workspace.json. Default: the origin remote's last path segment, then the directory's name. */
   name?: string;
+  /** `--records s3://<bucket>[/<prefix>]`: the bucket that keeps the records of each root whose only state block is `cloud` (./cold-start.ts). */
+  records?: string;
+  /** Test seams for the cold start: the bucket check, the engine's fetch and whether it is on the path. */
+  coldStart?: Pick<ColdStartOptions, "check" | "fetchEngine" | "onPath">;
   /** How `choudoufu live-check -json` runs for each live root's record store. Default: the binary on the path. */
   liveExec?: PolicyExec;
   /** `--no-bucket-check`: print each live root's record store, and read none of its bucket's settings. */
@@ -182,6 +187,8 @@ export interface InitResult {
   forge: { value: ForgeName; reason: string };
   /** Under choudoufu: each live root's record store and estate, and its bucket check. */
   records: LiveRecords[];
+  /** Under choudoufu with `--records`: the roots whose only state block is `cloud`, each with its estate file. */
+  cold?: ColdStart;
   files: PlannedFile[];
   /** Settings the pipeline does not act on yet, with why. */
   notes: string[];
@@ -295,7 +302,10 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
 
   // Under choudoufu each live root keeps its backend block, and choudoufu derives the record store from it (choudoufu#2293):
   // init writes no record_store, prints what choudoufu resolved, and checks the bucket with chant's shared check.
-  const records = binary.value === "choudoufu" ? await liveRecords(repo, liveRoots(repo, roots), options) : [];
+  if (options.records && binary.value !== "choudoufu") throw new ConfigError("--records is for --binary choudoufu: it names the bucket that keeps a cloud-block root's records");
+  // A root whose only state block is a cloud block gets an estate file naming the bucket (./cold-start.ts); a missing bucket or --records stops init here.
+  const cold = binary.value === "choudoufu" ? await coldStart(repo, roots, { ...(options.records ? { records: options.records } : {}), env: options.env ?? process.env, ...(options.dryRun ? { dryRun: true } : {}), ...(options.bucketCheck === false ? { bucketCheck: false } : {}), ...(options.liveExec ? { liveExec: options.liveExec } : {}), ...options.coldStart }) : undefined;
+  const records = binary.value === "choudoufu" ? await liveRecords(repo, liveRoots(repo, roots), options, cold?.binary) : [];
 
   // A choudoufu root's required_version pins the OpenTofu language it forks, not a choudoufu release.
   const pinned = tgMode || !BINARY[binary.value].releaseInRequiredVersion ? undefined : detectVersion(repo, roots);
@@ -609,6 +619,7 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
   // Under approval: sealed every tf-apply wave gate is listed, so chant approve asks for --sign. A Terragrunt repo's layers are its waves.
   const decl = declaration(repo, tgMode || atmos || terramate ? layers.length : applyWaves(layers, settings.waves?.canary).length, approval.value === "sealed" ? "seal" : approval.explicit ? "unseal" : "leave", options.name);
   if (decl) files.push(decl);
+  if (cold) files.push(...cold.files);
   // The preset's hook goes into ci.hooks.check with chant's writer; turned off, the hook an earlier init wrote goes.
   const declSoFar = decl?.content ?? declText;
   const hooked = preCommitOn
@@ -740,7 +751,7 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
   files.push(planFile(componentsPath, componentsJson(components)));
 
   if (!options.dryRun) writePlannedFiles(files);
-  return { roots, rootReasons, layers, ...(terragrunt ? { terragrunt } : {}), ...(atmos ? { atmos } : {}), ...(terramate ? { terramate } : {}), binary, image: imageName(settings.image) ?? imageReference(ref), version, pins, rangeConflicts: conflicts, forge: forgeChoice, records, files, notes, configNote };
+  return { roots, rootReasons, layers, ...(terragrunt ? { terragrunt } : {}), ...(atmos ? { atmos } : {}), ...(terramate ? { terramate } : {}), binary, image: imageName(settings.image) ?? imageReference(ref), version, pins, rangeConflicts: conflicts, forge: forgeChoice, records, ...(cold && (cold.roots.length || cold.notes.length) ? { cold } : {}), files, notes, configNote };
 }
 
 /**
@@ -750,12 +761,12 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
  * Terragrunt writes its working directory, so it is not among the live roots
  * here; choudoufu prints its store at each of the unit's runs.
  */
-async function liveRecords(repo: string, roots: string[], options: InitOptions): Promise<LiveRecords[]> {
+async function liveRecords(repo: string, roots: string[], options: InitOptions, binary?: string): Promise<LiveRecords[]> {
   const env = options.env ?? process.env;
   const out: LiveRecords[] = [];
   for (const root of roots) {
     const dir = rootPath(repo, root);
-    const setup = await readLiveSetup(dir, { ...(options.liveExec ? { exec: options.liveExec } : {}) });
+    const setup = await readLiveSetup(dir, { ...(options.liveExec ? { exec: options.liveExec } : {}), ...(binary ? { binary } : {}) });
     if (!setup) {
       const estate = estateOf(dir).estate;
       const store = estate ? writtenRecordStore(dir, estate) : undefined;
@@ -955,6 +966,7 @@ export function describeInit(repo: string, r: InitResult, dryRun = false): strin
         `${r.binary.value} ${r.version.value} (${r.binary.reason}), forge ${r.forge.value} (${r.forge.reason})`,
     ...(r.pins.length > 0 ? [`${plural(r.pins.length, "root")} ${r.pins.length === 1 ? "pins its" : "pin their"} own version: ${r.pins.map((p) => `${p.root} ${p.tool ?? r.binary.value} ${p.version} (${p.source})`).join(", ")}`] : []),
     ...r.records.flatMap((x) => [`records: ${x.line}`, ...x.bucket.map((b) => `bucket: ${b}`)]),
+    ...(r.cold ? coldLines(r.cold) : []),
     ...r.files.map((f) => `${verb(f.status)} ${relative(repo, f.path)}`),
     r.configNote,
     ...r.notes.map((n) => `note: ${n}`),
@@ -977,6 +989,7 @@ export function initJson(repo: string, r: InitResult, dryRun: boolean): Record<s
     ...(r.rangeConflicts.length > 0 ? { rangeConflicts: r.rangeConflicts } : {}),
     forge: r.forge,
     ...(r.records.length > 0 ? { records: r.records } : {}),
+    ...(r.cold ? { cold: { roots: r.cold.roots, ...(r.cold.engine ? { engine: r.cold.engine } : {}), bucket: r.cold.bucket } } : {}),
     image: r.image,
     files: r.files.map((f) => ({ path: relative(repo, f.path), status: f.status, content: f.content })),
     notes: r.notes,

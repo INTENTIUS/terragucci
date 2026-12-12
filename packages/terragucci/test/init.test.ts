@@ -414,3 +414,95 @@ describe("describeInit", async () => {
     expect(existsSync(join(dir, ".github"))).toBe(false);
   });
 });
+
+describe("init for roots whose only state block is cloud", async () => {
+  const { describeInit } = await import("../src/init");
+  const { BucketCheckError } = await import("@intentius/chant/bucket-check");
+  const cloud = (name: string) => `terraform {\n  cloud {\n    organization = "acme"\n    workspaces {\n      name = "${name}"\n    }\n  }\n}\n`;
+  const live = `terraform {\n  live {\n    estate = "kept"\n  }\n}\n`;
+  const env = { AWS_REGION: "eu-west-1" } as NodeJS.ProcessEnv;
+  const ok = async (_t: unknown, o: { namespaces: string[] }) => ({ store: "s3" as const, bucket: "b", namespaces: o.namespaces, correct: true, settings: [] });
+  const repo = (files: Record<string, string> = {}) => write(withRemote("https://github.com/acme/infra.git"), { "shop/main.tf": cloud("shop"), "billing/main.tf": cloud("billing"), "kept/main.tf": live, ...files });
+  const stub = (out: string) => async () => ({ status: 0, stdout: out, stderr: "" });
+  const base = { binary: "choudoufu" as const, env, records: "s3://b", coldStart: { check: ok as never, onPath: () => true } };
+
+  it("with --records writes an estate file beside each cloud root: distinct literal names and the bucket; a root with a live block is untouched", async () => {
+    const dir = repo();
+    await init(dir, { ...base, liveExec: stub("{}") });
+    const shop = readFileSync(join(dir, "shop/estate.chdf.hcl"), "utf-8");
+    const billing = readFileSync(join(dir, "billing/estate.chdf.hcl"), "utf-8");
+    expect(shop).toContain('estate = "shop"');
+    expect(billing).toContain('estate = "billing"');
+    for (const t of [shop, billing]) {
+      expect(t).toContain('record_store "s3" {');
+      expect(t).toContain('bucket = "b"');
+      expect(t).toContain('region = "eu-west-1"');
+    }
+    // The cloud block stays, and the root with a live block gets no file.
+    expect(readFileSync(join(dir, "shop/main.tf"), "utf-8")).toContain("cloud {");
+    expect(existsSync(join(dir, "kept/estate.chdf.hcl"))).toBe(false);
+    expect(readFileSync(join(dir, "kept/main.tf"), "utf-8")).toBe(live);
+  });
+
+  it("never edits an estate file or a live block that is there, and says so", async () => {
+    const dir = repo({ "shop/estate.chdf.hcl": 'estate = "mine"\n', "billing/live.tf": live });
+    const r = await init(dir, { ...base, liveExec: stub("{}") });
+    expect(readFileSync(join(dir, "shop/estate.chdf.hcl"), "utf-8")).toBe('estate = "mine"\n');
+    expect(r.cold?.roots.map((x) => [x.root, x.status])).toEqual([["billing", "kept"], ["shop", "kept"]]);
+    expect(describeInit(dir, r)).toContain("estate: shop: kept as it is, estate.chdf.hcl is there; init never edits one");
+  });
+
+  it("a cloud root without --records refuses, naming the flag, and writes nothing", async () => {
+    const dir = repo();
+    await expect(init(dir, { ...base, records: undefined as never, liveExec: stub("{}") })).rejects.toThrow(/add --records s3:\/\/<bucket>/);
+    expect(existsSync(join(dir, "shop/estate.chdf.hcl"))).toBe(false);
+    expect(existsSync(join(dir, ".github"))).toBe(false);
+  });
+
+  it("a named bucket that does not exist stops init before any write, and nothing creates it", async () => {
+    const dir = repo();
+    const missing = async () => {
+      throw new BucketCheckError("s3: bucket b does not exist; the check creates no bucket");
+    };
+    await expect(init(dir, { ...base, coldStart: { check: missing as never, onPath: () => true }, liveExec: stub("{}") })).rejects.toThrow(/s3:\/\/b cannot be used.*does not exist.*creates and changes no bucket/);
+    expect(existsSync(join(dir, "shop/estate.chdf.hcl"))).toBe(false);
+    expect(existsSync(join(dir, ".github"))).toBe(false);
+  });
+
+  it("a bucket that fails the check stops init with the setting and its fix", async () => {
+    const dir = repo();
+    const failing = async () => ({ store: "s3" as const, bucket: "b", namespaces: [], correct: false, settings: [{ setting: "versioning" as const, verdict: "fail" as const, found: "versioning is Suspended", unwaivable: false, fix: "aws s3api put-bucket-versioning --bucket b --versioning-configuration Status=Enabled" }] });
+    await expect(init(repo(), { ...base, coldStart: { check: failing as never, onPath: () => true }, liveExec: stub("{}") })).rejects.toThrow(/versioning is Suspended; fix: aws s3api put-bucket-versioning/);
+  });
+
+  it("--records names the region it needs, and is for choudoufu", async () => {
+    await expect(init(repo(), { ...base, env: {}, liveExec: stub("{}") })).rejects.toThrow(/set AWS_REGION/);
+    await expect(init(repo(), { binary: "tofu", records: "s3://b", dryRun: true })).rejects.toThrow(/--records is for --binary choudoufu/);
+  });
+
+  it("prints what live-check says each root still asks of the platform, with file and line, and prints a kind it does not know generically", async () => {
+    const doc = JSON.stringify({ hosted_service: { host: "app.terraform.io", findings: [
+      { kind: "module_source", file: "main.tf", line: 10, address: "module.vpc", message: "the module comes from the private registry", replacement: "vendor it or use a git source" },
+      { kind: "brand_new_kind", file: "vars.tf", line: 3, message: "something new" },
+    ] } });
+    const dir = repo();
+    const r = await init(dir, { ...base, dryRun: true, liveExec: stub(doc) });
+    const text = describeInit(dir, r, true);
+    expect(text).toContain("platform: shop/main.tf:10 module_source module.vpc: the module comes from the private registry; instead: vendor it or use a git source");
+    expect(text).toContain("platform: billing/vars.tf:3 brand_new_kind: something new");
+  });
+
+  it("says nothing about the platform when live-check prints no such section", async () => {
+    const dir = repo();
+    const r = await init(dir, { ...base, dryRun: true, liveExec: stub("{}") });
+    expect(describeInit(dir, r, true)).not.toContain("platform:");
+  });
+
+  it("fetches the engine when it is not on the path, and prints its directory and the PATH line", async () => {
+    const dir = repo();
+    const r = await init(dir, { ...base, coldStart: { check: ok as never, onPath: () => false, fetchEngine: async (v) => `/opt/choudoufu-${v}` }, dryRun: false });
+    const text = describeInit(dir, r);
+    expect(text).toContain(`fetched choudoufu ${TOOL_VERSIONS.choudoufu} into /opt/choudoufu-${TOOL_VERSIONS.choudoufu}`);
+    expect(text).toContain(`export PATH="/opt/choudoufu-${TOOL_VERSIONS.choudoufu}:$PATH"`);
+  });
+});

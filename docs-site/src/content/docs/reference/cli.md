@@ -65,7 +65,7 @@ Run `npx terragucci <command>` from a repo's root; a generated pipeline calls th
 ## init
 
 ```bash
-terragucci init [--forge github|gitlab|forgejo] [--binary tofu|terraform|choudoufu] [--gate never|on-destructive|always] [--approval ledger|pr-review|sealed] [--signer <principal>] [--force] [--dry-run]
+terragucci init [--forge github|gitlab|forgejo] [--binary tofu|terraform|choudoufu] [--gate never|on-destructive|always] [--approval ledger|pr-review|sealed] [--signer <principal>] [--records s3://<bucket>[/<prefix>]] [--force] [--dry-run]
 ```
 
 | Flag | Meaning |
@@ -75,6 +75,7 @@ terragucci init [--forge github|gitlab|forgejo] [--binary tofu|terraform|choudou
 | `--gate` | when a wave waits for an approval: `never`, `on-destructive` (the default) or `always`; `on-destroy` reads as `on-destructive`. `init` writes `gate:` into `terragucci.yml` and renders the pipeline with it |
 | `--approval` | `ledger`, `pr-review` or `sealed`, when the config names no mode; see [Approval modes](/terragucci/guides/approve-a-wave/#approval-modes) |
 | `--signer` | under `approval: sealed`, write the first line of `.chant/allowed_signers` for this principal from `git config user.signingkey`, when the file does not exist |
+| `--records` | with `--binary choudoufu`: the S3 bucket that keeps the records of each root whose only state block is a `cloud` block; see [Roots with a cloud block](#roots-with-a-cloud-block). The bucket must already exist |
 | `--dry-run` | compute everything and write nothing |
 | `--force` | overwrite a pipeline file or `terragucci.components.json` terragucci did not write; on GitLab that is `.gitlab/terragucci.yml`, never your `.gitlab-ci.yml`. With `--gate`, replace a different `gate:` in the config |
 
@@ -101,6 +102,30 @@ The approval mode decides what else `init` writes.
 | `sealed` | writes [`chant.workspace.json`](/terragucci/concepts/glossary/#chantworkspacejson) with each wave's gate (`wave-1`, `wave-2`) under `identity.gates`, so a wave counts only an approval sealed with `terragucci approve --sign`; an existing file gains missing gates |
 
 [Approve a waiting wave](/terragucci/guides/approve-a-wave/) sets up the signers file.
+
+### Roots with a cloud block
+
+A root whose only state block is a `cloud` block has no state terragucci can read, so choudoufu keeps its records in a bucket you name. With `--binary choudoufu`, `init` writes `estate.chdf.hcl` beside each such root:
+
+```hcl
+estate = "shop"
+
+record_store "s3" {
+  bucket = "acme-records"
+  region = "eu-west-1"
+}
+```
+
+The estate name is the root's path in the repository, lowercased, with each run of other characters written as one `-`. The root at the repository's top takes the repository directory's name. The region is `AWS_REGION` or `AWS_DEFAULT_REGION`. A prefix in `--records s3://acme-records/team` becomes the store's `key_prefix`, `team/tofu-records/<estate>/`. The `cloud` block stays as it is; choudoufu ignores it under an estate file.
+
+| Situation | What `init` does |
+|---|---|
+| a `cloud` root and no `--records` | exits 1 and names the flag |
+| the bucket does not exist, cannot be read, or lacks a setting choudoufu needs | exits 1 before writing anything, with each setting and its fix; `init` creates no bucket and changes none |
+| the root already has an `estate.chdf.hcl` or a `live` block | leaves it as it is and says so |
+| `--no-bucket-check` | writes the files and does not read the bucket |
+
+`init` also runs `choudoufu live-check -json` in each such root and prints what the root still asks of the hosted platform, one line per finding with its file and line: private-registry module sources, remote-state and output reads, provider resources, variables and credentials. When `choudoufu` is not on the path, `init` fetches the release for this machine (macOS or Linux), prints the directory and the `export PATH=` line for your shell; `terragucci install choudoufu <version>` does the same on its own.
 
 ### chant.config.ts and the waves' spec
 
@@ -1182,7 +1207,7 @@ The first line of each [environment's](/terragucci/reference/config/#environment
 terragucci install tofu|terraform|terragrunt|choudoufu|infracost|cosign|atmos|terramate <version>
 ```
 
-Prints the directory it unpacked the release to, after checking it against its SHA256SUMS. For the release an image carries it also checks the sha256 terragucci or chant records for it, so a changed SHA256SUMS fails the install. The releases are Linux builds. Under `modules.attest` the publish job installs cosign this way before it publishes; in an Atmos repo every job installs Atmos this way.
+Prints the directory it unpacked the release to, after checking it against its SHA256SUMS. For the release an image carries it also checks the sha256 terragucci or chant records for it, so a changed SHA256SUMS fails the install. The releases are Linux builds, except choudoufu, which is also fetched for macOS (amd64 and arm64) and prints the `export PATH=` line for your shell on stderr. Under `modules.attest` the publish job installs cosign this way before it publishes; in an Atmos repo every job installs Atmos this way.
 
 ## --json
 

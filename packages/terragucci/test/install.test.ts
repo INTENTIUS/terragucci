@@ -1,10 +1,11 @@
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ciToolSha256, type CiTool } from "@intentius/chant/ci-image";
 import { TOOL_VERSIONS, toolSha256 } from "../src/images";
-import { assertLinux, install, installDir, installRoot, type InstallFs } from "../src/install";
+import { assertLinux, engineAsset, install, installDir, installEngine, installRoot, pathLine, type InstallFs } from "../src/install";
 
 describe("install", () => {
   it("installs under the runner's cache when the stack sets one", () => {
@@ -129,5 +130,41 @@ describe("install", () => {
         if (existsSync(join(cache, "bin"))) chmodSync(join(cache, "bin"), 0o755);
       }
     });
+  });
+});
+
+describe("installing choudoufu", () => {
+  it.each([
+    ["darwin", "arm64", "choudoufu_v0.35.0_darwin_arm64.tar.gz"],
+    ["darwin", "x64", "choudoufu_v0.35.0_darwin_amd64.tar.gz"],
+    ["linux", "x64", "choudoufu_v0.35.0_linux_amd64.tar.gz"],
+    ["linux", "arm64", "choudoufu_v0.35.0_linux_arm64.tar.gz"],
+  ])("%s %s resolves the release archive %s and its SHA256SUMS", (platform, arch, asset) => {
+    const a = engineAsset("0.35.0", platform, arch);
+    expect(a.asset).toBe(asset);
+    expect(a.url).toBe(`https://github.com/INTENTIUS/choudoufu/releases/download/v0.35.0/${asset}`);
+    expect(a.checksumsUrl).toBe("https://github.com/INTENTIUS/choudoufu/releases/download/v0.35.0/SHA256SUMS");
+  });
+
+  it("refuses other platforms", () => {
+    expect(() => engineAsset("0.35.0", "win32", "x64")).toThrow(/macOS and Linux.*win32/);
+    expect(() => engineAsset("0.35.0", "freebsd", "x64")).toThrow(/macOS and Linux/);
+  });
+
+  it("on macOS fetches the archive, checks it against SHA256SUMS and refuses a mismatch before writing anything", async () => {
+    const root = mkdtempSync(join(tmpdir(), "tg-engine-"));
+    const archive = new Uint8Array([1, 2, 3]);
+    const good = createHash("sha256").update(archive).digest("hex");
+    const fetchWith = (sum: string) => async (url: string) => (url.endsWith("SHA256SUMS") ? new TextEncoder().encode(`${sum}  choudoufu_v0.35.0_darwin_arm64.tar.gz\n`) : archive);
+    await expect(installEngine("0.35.0", { TOFU_INSTALL_DIR: root }, { platform: "darwin", arch: "arm64", download: fetchWith("0".repeat(64)) })).rejects.toThrow(/not installing it/);
+    expect(existsSync(join(root, "choudoufu-0.35.0", "choudoufu"))).toBe(false);
+    // A checked archive that is no tar.gz does not unpack, so the binary is not there either.
+    await expect(installEngine("0.35.0", { TOFU_INSTALL_DIR: root }, { platform: "darwin", arch: "arm64", download: fetchWith(good) })).rejects.toThrow(/did not unpack/);
+    expect(existsSync(join(root, "choudoufu-0.35.0", "choudoufu"))).toBe(false);
+  });
+
+  it("refuses a version that is not a release, and gives the PATH line", async () => {
+    await expect(installEngine("latest", {}, { platform: "darwin" })).rejects.toThrow(/not a release version/);
+    expect(pathLine("/opt/x")).toBe('export PATH="/opt/x:$PATH"');
   });
 });

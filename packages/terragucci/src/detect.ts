@@ -15,7 +15,7 @@ import { instanceRoot, instancesOf, rootBackendConfigs, rootDir } from "./root-c
 
 const SKIP_DIRS = new Set([".git", ".terraform", ".terragrunt-cache", "node_modules", ".terragucci"]);
 
-function tfFiles(dir: string): string[] {
+export function tfFiles(dir: string): string[] {
   try {
     return readdirSync(dir)
       .filter((n) => n.endsWith(".tf") || n.endsWith(".tofu") || isJson(n))
@@ -27,7 +27,7 @@ function tfFiles(dir: string): string[] {
 }
 
 /** Terraform's JSON syntax, which CDK Terrain synthesizes (`cdk.tf.json`). */
-const isJson = (name: string): boolean => name.endsWith(".tf.json") || name.endsWith(".tofu.json");
+export const isJson = (name: string): boolean => name.endsWith(".tf.json") || name.endsWith(".tofu.json");
 
 function dirs(root: string): string[] {
   const out: string[] = [];
@@ -98,7 +98,7 @@ function jsonRootReason(text: string): string | undefined {
 }
 
 /** Whether a `terraform` block holds a `live` block directly. */
-function hasLiveBlock(text: string): boolean {
+export function hasLiveBlock(text: string): boolean {
   for (const m of text.matchAll(/^\s*terraform\s*\{/gm)) {
     let depth = 1;
     let line = "";
@@ -114,7 +114,7 @@ function hasLiveBlock(text: string): boolean {
   return false;
 }
 
-function stripComments(text: string): string {
+export function stripComments(text: string): string {
   return text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"])(#|\/\/).*$/gm, "$1");
 }
 

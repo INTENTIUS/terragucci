@@ -103,6 +103,8 @@ On [choudoufu](https://github.com/INTENTIUS/choudoufu), the stages add:
 
 `init` never picks choudoufu on its own: set `binary: choudoufu` or run `npx terragucci init --binary choudoufu`.
 
+A root whose state is behind a `cloud` block you can no longer read needs a bucket for its records. Create one first, with versioning, a lifecycle rule for noncurrent versions and a public access block; `init` creates no bucket and changes none. Then run `npx terragucci init --binary choudoufu --records s3://<bucket>[/<prefix>]`. It writes an `estate.chdf.hcl` beside each such root and lists what the root still asks of the hosted platform. [`init`](/terragucci/reference/cli/#roots-with-a-cloud-block) has the details.
+
 A `live-check` refusal fails `tf-check` and names its rule in the log. terragucci does not read a root's `required_version` as a choudoufu release.
 
 A root whose `live` block does not set `strict { secrets = "refuse" }` gets the tip [`terragucci-choudoufu-secrets`](/terragucci/reference/tips/#terragucci-choudoufu-secrets) in `tf-check` and in the plan report: by default, secret values can reach the estate's record store.

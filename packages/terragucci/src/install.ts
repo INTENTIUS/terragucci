@@ -5,16 +5,19 @@
  * which carry no curl or unzip, and it checks the archive against the
  * release's checksums file and, for the releases chant records
  * (CI_TOOL_SHA256), that sha256 too. A pipeline uses it when a repo pins a version its
- * image does not carry. It fetches Linux builds only (see assertLinux).
+ * image does not carry. It fetches Linux builds only (see assertLinux), except
+ * choudoufu, which `installEngine` also fetches for macOS, where init runs on a laptop.
  *
  * A job that runs as a user who cannot write the install directory, such as
  * the Chainguard images' 65532 under a cache a runner mounts as root, installs
  * under its own $HOME instead and says so (installRoot).
  */
-import { accessSync, constants, existsSync, mkdirSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import { accessSync, chmodSync, constants, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { ciToolBin, installCiTool } from "@intentius/chant/ci-image";
+import { checksumFor, ciToolArch, ciToolBin, installCiTool, type CiToolArch } from "@intentius/chant/ci-image";
 import { ConfigError } from "./config";
 
 export type Tool = "tofu" | "terraform" | "terragrunt" | "choudoufu" | "infracost" | "cosign" | "atmos" | "terramate";
@@ -119,4 +122,88 @@ export async function install(tool: Tool, version: string, env = process.env, op
   } catch (e) {
     throw new ConfigError((e as Error).message);
   }
+}
+
+/** Where choudoufu's releases are published; the archive and checksums names come from its release workflow (`release.artifacts` in its chant.config.ts). */
+export const ENGINE_RELEASES = "https://github.com/INTENTIUS/choudoufu/releases/download";
+
+/** One choudoufu release file for a platform: `choudoufu_v<version>_<os>_<arch>.tar.gz` beside the release's `SHA256SUMS`. */
+export interface EngineAsset {
+  os: "linux" | "darwin";
+  arch: CiToolArch;
+  asset: string;
+  url: string;
+  checksumsUrl: string;
+}
+
+/** The release file `terragucci install choudoufu` fetches on `platform`: macOS and Linux, amd64 and arm64. Any other platform refuses. */
+export function engineAsset(version: string, platform: string = process.platform, arch: string = process.arch): EngineAsset {
+  if (platform !== "linux" && platform !== "darwin") {
+    throw new ConfigError(`terragucci install fetches choudoufu for macOS and Linux, and this machine is ${platform}; install it from the release page`);
+  }
+  let a: CiToolArch;
+  try {
+    a = ciToolArch(arch);
+  } catch (e) {
+    throw new ConfigError((e as Error).message);
+  }
+  const asset = `choudoufu_v${version}_${platform}_${a}.tar.gz`;
+  const base = `${ENGINE_RELEASES}/v${version}`;
+  return { os: platform, arch: a, asset, url: `${base}/${asset}`, checksumsUrl: `${base}/SHA256SUMS` };
+}
+
+/** The line that puts an install directory on the shell's path. */
+export const pathLine = (dir: string): string => `export PATH="${dir}:$PATH"`;
+
+export interface EngineInstallOptions extends InstallRootOptions {
+  /** The platform and architecture to fetch for. Default this process's. */
+  platform?: string;
+  arch?: string;
+  /** Fetches a release file. Default Node's fetch. */
+  download?: (url: string) => Promise<Uint8Array>;
+  /** Linux goes through chant's installer; a test stands in for it. */
+  installer?: typeof installCiTool;
+}
+
+/**
+ * Install choudoufu `version` and return the directory holding the binary. On
+ * Linux that is `install`; on macOS the release's archive is fetched, checked
+ * against the release's SHA256SUMS, and unpacked with `tar` into
+ * `<root>/choudoufu-<version>/`, so the binary is there only when the whole
+ * archive checked and unpacked. An existing install is reused.
+ */
+export async function installEngine(version: string, env = process.env, options: EngineInstallOptions = {}): Promise<string> {
+  if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(version)) throw new ConfigError(`"${version}" is not a release version`);
+  const platform = options.platform ?? process.platform;
+  const a = engineAsset(version, platform, options.arch);
+  if (platform === "linux") return install("choudoufu", version, env, { ...options, installer: options.installer ?? ((tool, v, o) => installCiTool(tool, v, { ...o, arch: a.arch, ...(options.download ? { download: options.download } : {}) })) });
+  const root = installRoot("choudoufu", version, env, options);
+  const dir = join(root, `choudoufu-${version}`);
+  if (existsSync(join(dir, "choudoufu"))) return dir;
+  const download = options.download ?? (async (url: string) => {
+    const res = await fetch(url);
+    if (!res.ok) throw new ConfigError(`${url}: HTTP ${res.status}`);
+    return new Uint8Array(await res.arrayBuffer());
+  });
+  const [body, sums] = await Promise.all([download(a.url), download(a.checksumsUrl)]);
+  const want = checksumFor(Buffer.from(sums).toString("utf-8"), a.asset);
+  if (!want) throw new ConfigError(`choudoufu ${version}: ${a.asset} is not in the release's SHA256SUMS`);
+  const got = createHash("sha256").update(body).digest("hex");
+  if (got !== want) throw new ConfigError(`choudoufu ${version} from ${a.url} has sha256 ${got}, not ${want}; not installing it`);
+  mkdirSync(dir, { recursive: true });
+  const staging = join(dir, `.unpack.${randomBytes(6).toString("hex")}`);
+  mkdirSync(staging);
+  try {
+    const archive = join(staging, a.asset);
+    writeFileSync(archive, body);
+    const out = spawnSync("tar", ["-xzf", archive, "-C", staging], { encoding: "utf-8" });
+    if (out.status !== 0) throw new ConfigError(`${a.asset} did not unpack: ${out.stderr?.trim() || out.error?.message}`);
+    const unpacked = join(staging, "choudoufu");
+    if (!existsSync(unpacked)) throw new ConfigError(`${a.asset} holds no choudoufu binary`);
+    chmodSync(unpacked, 0o755);
+    renameSync(unpacked, join(dir, "choudoufu"));
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
+  }
+  return dir;
 }
