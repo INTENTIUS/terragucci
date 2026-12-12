@@ -486,6 +486,10 @@ describe("init for roots whose only state block is cloud", async () => {
     await expect(init(repo(), { binary: "tofu", records: "s3://b", dryRun: true })).rejects.toThrow(/--records is for --binary choudoufu/);
   });
 
+  it("--records under a stock binary from terragucci.yml says the file wins and to run init before import", async () => {
+    await expect(init(repo({ "terragucci.yml": "binary: terraform\n" }), { ...base, dryRun: true, liveExec: stub("{}") })).rejects.toThrow(/terragucci\.yml sets binary: terraform, which wins over --binary\. Set binary: choudoufu there.*run init --binary choudoufu --records before import/);
+  });
+
   it("prints what live-check says each root still asks of the platform, with file and line, and prints a kind it does not know generically", async () => {
     const doc = JSON.stringify({ hosted_service: { host: "app.terraform.io", findings: [
       { kind: "module_source", file: "main.tf", line: 10, address: "module.vpc", message: "the module comes from the private registry", replacement: "vendor it or use a git source" },
