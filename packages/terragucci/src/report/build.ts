@@ -133,6 +133,8 @@ export interface WaveInput {
   excluded?: { login: string; reason: string }[];
   /** The roots whose `on_failure: approve` step failed: the gate holds the wave. */
   heldBySteps?: string[];
+  /** The roots with no accepted plan whose plan creates something: the wave waits under every gate (../first-plan.ts). */
+  firstPlan?: ReportWave["first_plan"];
   /** A `tf-apply` wave covered by the pull request's plan of its roots (chant's coveredRound): that plan's digest and the inputs filled in. */
   covered?: { digest: string; filledInputs: string[] };
   /** The `approval_rules` entries its roots take, and where each stands. */
@@ -468,7 +470,7 @@ export function buildReport(input: BuildInput): Report {
         // A wave that plans again once the waves it reads apply has no digest a review can bind: that plan is not made yet.
         review_digest: failed || changing.length === 0 || replans ? null : changeSetDigest([...changing, ...extra]),
         // Nobody reviews the plan it makes then, so its gate holds it under every policy but never (#1012).
-        waits: (replans && gate !== "never") || (changing.length > 0 && (gateHolds || ruled?.outcome === "held" || w.cost?.over === true || (w.heldBySteps?.length ?? 0) > 0 || (unknownHold && gate !== "never"))),
+        waits: (replans && gate !== "never") || (changing.length > 0 && (gateHolds || ruled?.outcome === "held" || w.cost?.over === true || (w.heldBySteps?.length ?? 0) > 0 || (unknownHold && gate !== "never"))) || (w.firstPlan?.length ?? 0) > 0,
         ...(ruled && changing.length > 0 ? { policy_gate: ruled } : {}),
       };
     }
@@ -486,6 +488,7 @@ export function buildReport(input: BuildInput): Report {
       ...(w.approvalRules?.length ? { approval_rules: w.approvalRules.map((r) => ({ ...r, roots: [...r.roots], approvers: [...r.approvers] })) } : {}),
       ...(w.policyGate ? { policy_gate: w.policyGate } : {}),
       ...(w.heldBySteps?.length ? { held_by_steps: [...w.heldBySteps].sort() } : {}),
+      ...(w.firstPlan?.length ? { first_plan: w.firstPlan } : {}),
       ...(w.covered ? { covered: { digest: w.covered.digest, filled_inputs: [...w.covered.filledInputs] } } : {}),
       ...(w.cost ? { cost: w.cost } : {}),
       ...(w.risk ? { risk: w.risk } : {}),

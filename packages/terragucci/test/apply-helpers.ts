@@ -1,7 +1,7 @@
 /** What the applyWave tests share: a work tree with an origin, a fake tofu, the gate ledger's records and an approval. */
 
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { vi } from "vitest";
 import { type PendingRecord } from "../src/apply";
@@ -38,8 +38,40 @@ exit 0
 /** The fake tofu every wave test runs: waves plan and apply on chant's step (terragucci#1303). */
 export const FAKE = STEP_FAKE;
 
-/** `files` are committed on main, the base the seal rule reads. */
-export function setup(files: Record<string, string> = {}): { work: string; origin: string; bin: string; log: string } {
+/** Every directory under `dir`, relative, the way a wave names its roots. */
+function directories(dir: string, at = ""): string[] {
+  const out: string[] = [];
+  for (const name of readdirSync(join(dir, at))) {
+    if (name === ".git" || name === "node_modules") continue;
+    const rel = at ? `${at}/${name}` : name;
+    if (statSync(join(dir, rel)).isDirectory()) out.push(rel, ...directories(dir, rel));
+  }
+  return out;
+}
+
+/**
+ * Give each of `roots` an accepted plan on origin's chant/lifecycle, as the
+ * waves' first-plan hold reads it (../src/first-plan.ts), so a wave that only
+ * creates applies as it did before the hold. The branch holds that one file.
+ */
+export function acceptRoots(origin: string, roots: string[]): void {
+  const clone = join(tmp("tg-accept-"), "l");
+  execFileSync("git", ["clone", "-q", origin, clone]);
+  git(clone, "checkout", "-q", "--orphan", "chant/lifecycle");
+  git(clone, "rm", "-rfq", "--ignore-unmatch", ".");
+  mkdirSync(join(clone, "_gates/tf-apply"), { recursive: true });
+  writeFileSync(join(clone, "_gates/tf-apply/accepted.jsonl"), roots.map((root) => JSON.stringify({ version: 1, kind: "accepted-plan", op: "tf-apply", root, via: "no-change-after-adoption", migration: "seed", timestamp: T(-1) })).join("\n") + "\n");
+  git(clone, "add", "_gates/tf-apply/accepted.jsonl");
+  git(clone, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "accepted plans");
+  git(clone, "push", "-q", "origin", "chant/lifecycle");
+}
+
+/**
+ * `files` are committed on main, the base the seal rule reads. Every directory
+ * in the work tree has an accepted plan, unless `fresh`: a root that was
+ * never applied, which the first-plan hold stops at its first create.
+ */
+export function setup(files: Record<string, string> = {}, o: { fresh?: boolean } = {}): { work: string; origin: string; bin: string; log: string } {
   const dir = tmp("tg-wave-");
   const origin = join(dir, "origin.git");
   git(dir, "init", "-q", "--bare", origin);
@@ -59,6 +91,7 @@ export function setup(files: Record<string, string> = {}): { work: string; origi
   chmodSync(bin, 0o755);
   vi.stubEnv("PLANS", plans);
   vi.stubEnv("LOG", join(dir, "apply.log"));
+  if (!o.fresh) acceptRoots(origin, directories(work));
   return { work, origin, bin, log: join(dir, "apply.log") };
 }
 

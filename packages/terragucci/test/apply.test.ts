@@ -7,7 +7,8 @@ import type { PolicyExec } from "../src/report/policy";
 import { refusedDiff } from "../src/respond/refused";
 import { decideOverride, OVERRIDE_OP, overrideDigest, type OverrideRule } from "../src/override";
 import { git, tmp, write } from "./helpers";
-import { T, pending, resolution, FAKE, setup, approve } from "./apply-helpers";
+import { T, pending, resolution, FAKE, setup, approve, acceptRoots } from "./apply-helpers";
+import { FIRST_PLAN_REASON } from "../src/first-plan";
 
 describe("applyWaves", () => {
   it("is the layers, one wave each, when there is no canary", () => {
@@ -179,6 +180,49 @@ describe("a wave behind its gate", () => {
     renameSync(log, `${log}.first`);
     expect(await applyWave(work, { wave: 1, layers: [["a"]], binary: bin, gate, env: {}, now: T(2) })).toBe(3);
     expect(existsSync(log)).toBe(false);
+  });
+
+  describe("a root that has never had an accepted plan", () => {
+    const opts = (bin: string, gate: "never" | "on-destructive" | "always") => ({ wave: 1, layers: [["a"]], binary: bin, gate, env: {}, now: T(1) });
+
+    it("holds a wave that plans one create under gate never, and the log names the root and the create", async () => {
+      const { work, bin, log } = setup({}, { fresh: true });
+      const out = vi.spyOn(console, "log").mockImplementation(() => {});
+      expect(await applyWave(work, opts(bin, "never"))).toBe(3);
+      expect(existsSync(log)).toBe(false);
+      const said = out.mock.calls.flat().join("\n");
+      expect(said).toContain("a: no accepted plan yet, and its plan creates 1 resource: terraform_data.x");
+      expect(said).toContain(FIRST_PLAN_REASON);
+    });
+
+    it("applies the same create under gate never once the root has an accepted plan", async () => {
+      const { work, origin, bin, log } = setup({}, { fresh: true });
+      vi.spyOn(console, "log").mockImplementation(() => {});
+      acceptRoots(origin, ["a"]);
+      expect(await applyWave(work, opts(bin, "never"))).toBe(0);
+      expect(existsSync(log)).toBe(true);
+    });
+
+    it.each(["on-destructive", "always"] as const)("gives its own reason under gate %s", async (gate) => {
+      const { work, bin, log } = setup({}, { fresh: true });
+      const out = vi.spyOn(console, "log").mockImplementation(() => {});
+      expect(await applyWave(work, opts(bin, gate))).toBe(3);
+      expect(existsSync(log)).toBe(false);
+      expect(out.mock.calls.flat().join("\n")).toContain(FIRST_PLAN_REASON);
+    });
+
+    it("keeps the first-plan hold in the wave's stored report, with the creates and a plan's live_lookalikes", async () => {
+      const { work, origin, bin } = setup({}, { fresh: true });
+      vi.spyOn(console, "log").mockImplementation(() => {});
+      const plan = JSON.parse(readFileSync(join(process.env.PLANS!, "a.json"), "utf-8")) as Record<string, unknown>;
+      writeFileSync(join(process.env.PLANS!, "a.json"), JSON.stringify({ ...plan, live_lookalikes: [{ address: "terraform_data.x", type: "aws_s3_bucket", id: "orders", matched_on: "name", adopt: "choudoufu live-import terraform_data.x orders" }] }));
+      expect(await applyWave(work, opts(bin, "never"))).toBe(3);
+      const clone = join(tmp("tg-read-"), "l");
+      execFileSync("git", ["clone", "-q", "-b", "chant/lifecycle", origin, clone]);
+      const stored = git(clone, "grep", "-l", "first_plan", "HEAD", "--", "_gates/tf-apply/wave-1").trim().split("\n")[0]!.replace(/^HEAD:/, "");
+      const report = JSON.parse(readFileSync(join(clone, stored), "utf-8")) as { waves: { first_plan?: { root: string; creates: string[]; lookalikes?: { live_id?: string }[] }[] }[] };
+      expect(report.waves[0]!.first_plan).toEqual([{ root: "a", creates: ["terraform_data.x"], lookalikes: [{ address: "terraform_data.x", live_type: "aws_s3_bucket", live_id: "orders", matched_on: "name", adopt: "choudoufu live-import terraform_data.x orders" }] }]);
+    });
   });
 
   describe("the top-level gate at base", () => {

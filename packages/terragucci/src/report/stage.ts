@@ -30,7 +30,8 @@ import { changedRoots } from "@intentius/chant-lexicon-terraform/changed-roots";
 // A named import, so the bundle carries the version and not the whole package.json.
 import { version as VERSION } from "../../package.json";
 import { eachLimited } from "../each-limited";
-import { applyWaves, lockTimeoutArgs, readLedger } from "../apply";
+import { applyWaves, firstPlanOf, lockTimeoutArgs, readLedger } from "../apply";
+import { createsOf } from "../first-plan";
 import { approvalRule, declaredGates, ruleReport } from "../approval";
 import { quorumRuleProgress, quorumRulesFor, trustRolesAt, type GateQuorumRule } from "@intentius/chant/gate-decision";
 import { decideOverride, OVERRIDE_LEDGER, overrideRule, overridersFor } from "../override";
@@ -2082,6 +2083,18 @@ async function finish(
   let inputs = dependencies ? planned.map((i) => ({ ...i, ...(dependencies.get(i.path)?.length ? { dependencies: dependencies.get(i.path) } : {}) })) : planned;
   let policy: ReportPolicy | undefined;
   const drift = stage === "tf-drift";
+  // A root with no accepted plan whose plan creates something: its wave waits under every gate, and the note lists the creates (../first-plan.ts).
+  const creating = !drift ? planned.filter((i) => !i.error && createsOf(i.plan).length > 0) : [];
+  if (creating.length > 0) {
+    const first = await firstPlanOf(repo, creating.map((i) => ({ root: i.path, plan: i.plan })), (l) => log(`first plan: ${l}`), { failOpen: true });
+    if (first.length > 0) {
+      waves = waves.map((w) => {
+        const here = first.filter((f) => w.roots.includes(f.root));
+        return here.length > 0 ? { ...w, firstPlan: here } : w;
+      });
+      for (const f of first) log(`first plan: ${f.root} has no accepted plan yet, and its plan creates ${f.creates.join(", ")}; its wave waits for an approval under every gate`);
+    }
+  }
   // cost: the estimator over each root's stored plan, before the policy, which reads the figures; a failed estimate is named and fails nothing.
   // cost.approve_above is read at base, so the note says which waves the amount will hold as the base's config has it.
   // chant prices the plans (chant#5334): each root whose plan changes something, on its redacted copy without the forge tokens (chant#5416).

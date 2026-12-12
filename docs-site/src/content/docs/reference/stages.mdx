@@ -289,7 +289,9 @@ The plan and drift stages group identical changes and name each destroy, replace
 |---|---|
 | `always` | the wave has at least one change; a wave whose plans change nothing never waits |
 | `on-destructive` | the wave's plans destroy or replace something, or a root of it that changes something read an upstream output known only once the upstream applied ([Linked roots](/terragucci/concepts/waves-and-approvals/#linked-roots)) |
-| `never` | never; only pull request review and default-branch protection stand before the apply |
+| `never` | never, except for a root with no accepted plan yet (below); otherwise only pull request review and default-branch protection stand before the apply |
+
+Whatever the policy, a wave that would create anything in a root that has never had an accepted plan waits for an approval of its digest. A root brought under choudoufu with nothing marked plans a create for each live resource it has not adopted, and applying that plan makes duplicates. An accepted plan is one a wave of `tf-apply` applied for the root, or a plan that changed nothing after an adoption [migration](/terragucci/guides/move-resources-between-roots/) applied to it. `never` and `allow_unattended` do not release this hold. The wave's log and the plan note name the root, say it has no accepted plan yet and list what it creates; when the plan carries a `live_lookalikes` array, they list each live object a create may duplicate beside it, with the command that adopts it. The wave's hold reason is "first plan of this root creates resources", and the report's `waves[].first_plan` holds the same facts. Once one plan of the root has applied, its later creates follow the policy as any change does.
 
 With `hold` or `allow_unattended` in [`policy.outcomes`](/terragucci/reference/policy/#holding-or-releasing-a-wave), the policy's rules can hold a wave whatever the policy says, or let a wave whose every changing root they allow apply without an approval; the policy decides the waves no rule speaks to.
 

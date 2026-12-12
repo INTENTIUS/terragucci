@@ -283,6 +283,8 @@ export function planNoteOf(report: Report, options: NoteOptions = {}): PrPlanNot
   const sections: NonNullable<PrPlanNote["sections"]> = [];
   const composed = composeBlock(report, rootLink);
   if (composed) sections.push({ at: "start", text: composed + "\n" });
+  const first = firstPlanBlock(report, rootLink);
+  if (first) sections.push({ at: "start", text: first + "\n" });
   for (const text of [blastLines(report, rootLink), stepsTable(report, rootLink)]) if (text) sections.push({ at: "groups", text: text + "\n" });
   const recurring = recurringBlock(report, rootLink);
   if (recurring) sections.push({ at: "end", text: recurring });
@@ -441,6 +443,25 @@ const joinAnd = (xs: readonly string[]): string => (xs.length <= 1 ? (xs[0] ?? "
 function planLineCounts(r: ReportRoot): { add: number; change: number; destroy: number } {
   const c = r.counts;
   return { add: (c.create ?? 0) + (c.replace ?? 0), change: c.update ?? 0, destroy: (c.delete ?? 0) + (c.replace ?? 0) };
+}
+
+/**
+ * The roots a wave holds because they have had no accepted plan: each root,
+ * its creates, and where the plan carried `live_lookalikes`, the live object a
+ * create may duplicate and the command that adopts it. Undefined when no wave holds one.
+ */
+export function firstPlanBlock(report: Pick<Report, "waves">, name: (root: string) => string = (r) => `\`${r}\``): string | undefined {
+  const held = (report.waves ?? []).flatMap((w) => (w.first_plan ?? []).map((f) => ({ wave: w.number, ...f })));
+  if (held.length === 0) return undefined;
+  let t = `**First plan of ${held.length === 1 ? "a root" : "these roots"} (${held.length}).** ${held.length === 1 ? "This root has" : "These roots have"} no accepted plan yet, and the plan creates resources. The wave waits for an approval of its digest under every gate setting, and \`allow_unattended\` does not release it. Check that none of the creates already exists in the cloud before approving.\n\n`;
+  for (const f of held) {
+    t += `- ${name(f.root)} (wave ${f.wave}) creates ${f.creates.length === 1 ? "1 resource" : `${f.creates.length} resources`}: ${f.creates.map((a) => code(a)).join(", ")}\n`;
+    for (const l of f.lookalikes ?? []) {
+      const live = l.live_type || l.live_id ? `the live ${[l.live_type, l.live_id].filter(Boolean).map((x) => code(x!)).join(" ")}` : "a live object";
+      t += `  - \`${l.address}\` may duplicate ${live}${l.matched_on ? `, matched on ${l.matched_on}` : ""}${l.adopt ? `; adopt it with \`${l.adopt}\`` : ""}\n`;
+    }
+  }
+  return t;
 }
 
 /**

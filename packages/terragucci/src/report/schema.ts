@@ -15,7 +15,7 @@ import type { StoreHead } from "./store-format";
 
 /** The id older releases wrote a stage's report under, still read. */
 export const REPORT_SCHEMA = "terragucci.report/v1";
-export const REPORT_MINOR = 52;
+export const REPORT_MINOR = 53;
 
 /** What replaces every sensitive value in a stored plan. */
 export const REDACTED = "(sensitive, redacted by terragucci)";
@@ -685,6 +685,15 @@ export interface ReportWave {
    * holds the wave whatever the gate policy says, when it changes anything.
    */
   held_by_steps?: string[];
+  /**
+   * The roots with no accepted plan whose plan creates something (minor 53):
+   * the wave waits for an approval of its digest under every gate setting,
+   * `never` and `allow_unattended` included. `creates` are the plan's create
+   * addresses; `lookalikes` are the entries of the plan's `live_lookalikes`
+   * key, each with the live object it may duplicate, what matched, and the
+   * command that adopts it. Any field of a lookalike but `address` may be absent.
+   */
+  first_plan?: { root: string; creates: string[]; lookalikes?: { address: string; live_type?: string; live_id?: string; matched_on?: string; adopt?: string }[] }[];
   /**
    * A `tf-apply` wave that planned again after its upstreams applied, having
    * read an output they left unknown (minor 49): its plan is covered by the

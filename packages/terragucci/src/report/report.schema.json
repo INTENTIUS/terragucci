@@ -451,6 +451,35 @@
             "items": { "type": "string" },
             "description": "The roots whose on_failure: approve step failed: the gate holds the wave whatever the gate policy says, when it changes anything (minor 17)."
           },
+          "first_plan": {
+            "type": "array",
+            "description": "The roots with no accepted plan whose plan creates something: the wave waits for an approval of its digest under every gate setting, never and allow_unattended included (minor 53).",
+            "items": {
+              "type": "object",
+              "required": ["root", "creates"],
+              "additionalProperties": false,
+              "properties": {
+                "root": { "type": "string" },
+                "creates": { "type": "array", "items": { "type": "string" }, "description": "The addresses its plan creates." },
+                "lookalikes": {
+                  "type": "array",
+                  "description": "The plan's live_lookalikes entries for the root: a planned create that may duplicate a live object. Every field but address may be absent.",
+                  "items": {
+                    "type": "object",
+                    "required": ["address"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "address": { "type": "string" },
+                      "live_type": { "type": "string" },
+                      "live_id": { "type": "string" },
+                      "matched_on": { "type": "string" },
+                      "adopt": { "type": "string", "description": "The command that adopts the live object." }
+                    }
+                  }
+                }
+              }
+            }
+          },
           "covered": {
             "type": "object",
             "required": ["digest", "filled_inputs"],

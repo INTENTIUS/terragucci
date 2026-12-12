@@ -166,7 +166,7 @@ import { atmosEdges, type UpstreamOutputs } from "./atmos";
 import { rootRoleEnv } from "./cloud-identity";
 import { rootSecretEnv } from "./root-secrets";
 import type { ProgressSinks } from "./migrate-progress";
-import { beforeMembers, MIGRATE_LEDGER, MIGRATIONS_DIR, movedSinceApproval, pendingEstateMigrations, pendingWhy, runMigrations, sha as shaOf, type MigrationHold, type MigrationRecord, type PendingEstateRoot } from "./migrate";
+import { beforeMembers, MIGRATE_LEDGER, MIGRATIONS_DIR, migrationHistory, movedSinceApproval, pendingEstateMigrations, pendingWhy, runMigrations, sha as shaOf, type MigrationHold, type MigrationRecord, type PendingEstateRoot } from "./migrate";
 import { sourceChecker, waveSourcesBase, type SourceChecker } from "./sources";
 import { UNIT_REFUSED, uncheckedUnit, unitSourcesExec } from "./sources-terragrunt";
 import { hookCount, hooksUsed, readHooks, runHooks, runUnitHooks, type HookMoment, type StageHooks } from "./hooks";
@@ -182,6 +182,7 @@ import type { GateAnswerRef } from "@intentius/chant/point-decision";
 import { anyRootGate, environmentOf, strictestGate, topGate, waveGate as rootsGate } from "./environments";
 import { rootsByGroup } from "./cloud-identity";
 import { CHANT_EXIT } from "@intentius/chant/exit-codes";
+import { ACCEPTED_PATH, acceptedRootsOf, adoptedRootsOf, appliedRootsOf, firstPlanLines, firstPlanRoots, FIRST_PLAN_REASON, type AcceptedRecord, type FirstPlanRoot } from "./first-plan";
 import { committedSpecAt, WAVE_CLIENT, WAVES_SPEC, readCallFile, readWaveRecord, specAtBase, waveCallArgv, waveExit, waveRecordPath, wavesStepSpec, writeSpec, type WaveCall, type WaveRequest } from "./chant-waves";
 import { compositionFor, compositionLine, composeTarget, isComposeTarget, specWavesWithRun, stepWavesWithRun, wavesWithRun, type Composition } from "./compose";
 import { composeGroup } from "@intentius/chant-lexicon-terraform/components/compose-group";
@@ -563,6 +564,69 @@ export function readLedger(repo: string, path: string = LEDGER_PATH): GateLedger
   const applied = git(repo, ["show", `${LEDGER_READ_REF}:${appliedPathFor(path)}`]);
   const text = applied.status === 0 ? applied.stdout : "";
   return { ...ledger, applied: parseApplied(text), finished: parseFinished(text) };
+}
+
+/**
+ * The roots that have had an accepted plan, as origin's chant/lifecycle holds
+ * them now (./first-plan.ts): the roots a `tf-apply` wave applied, from chant's
+ * run ledger in any environment, and the roots whose no-change plan after an
+ * adoption migration a wave recorded. `adopted` maps each root an adoption
+ * migration applied to onto the migration. Throws when origin cannot be read.
+ */
+export function acceptedRoots(repo: string): { accepted: Set<string>; adopted: Map<string, string> } {
+  if (!fetchLifecycle(repo)) return { accepted: new Set(), adopted: new Map() };
+  const tree = git(repo, ["ls-tree", "-r", "--name-only", LEDGER_READ_REF]);
+  const files = tree.status === 0 ? tree.stdout.split("\n").filter((f) => f.endsWith("runs__tf-apply.jsonl")) : [];
+  const texts: string[] = [];
+  for (const f of files) {
+    const show = git(repo, ["show", `${LEDGER_READ_REF}:${f}`]);
+    if (show.status === 0) texts.push(show.stdout);
+  }
+  const accepted = appliedRootsOf(texts);
+  for (const r of acceptedRootsOf(fetchedLedgerFile(repo, ACCEPTED_PATH) ?? "")) accepted.add(r);
+  return { accepted, adopted: adoptedRootsOf(migrationHistory(repo)) };
+}
+
+/**
+ * The roots of `plans` whose plan creates something and that have had no accepted plan, with a
+ * no-change plan after an adoption migration recorded for the roots it makes accepted (`record`).
+ * When the ledger cannot be read every root counts as having none, so the hold fails closed;
+ * a plan note (`failOpen`) says nothing instead.
+ */
+export async function firstPlanOf(repo: string, plans: readonly { root: string; plan: unknown; digest?: string }[], log: (line: string) => void, o: { record?: boolean; failOpen?: boolean } = {}): Promise<FirstPlanRoot[]> {
+  let known: ReturnType<typeof acceptedRoots>;
+  try {
+    known = acceptedRoots(repo);
+  } catch (e) {
+    if (o.failOpen) {
+      log(`the ledger could not be read (${(e as Error).message}), so the plan says nothing about first plans`);
+      return [];
+    }
+    log(`the ledger could not be read (${(e as Error).message}), so no root counts as having an accepted plan`);
+    return firstPlanRoots(plans, new Set());
+  }
+  if (o.record) {
+    const now = new Date().toISOString();
+    const commit = git(repo, ["rev-parse", "--verify", "-q", "HEAD"]).stdout.trim();
+    const fresh: AcceptedRecord[] = [];
+    for (const p of plans) {
+      const migration = known.adopted.get(p.root);
+      if (!migration || known.accepted.has(p.root) || p.plan === undefined || changesSomething(p.plan)) continue;
+      fresh.push({ version: 1, kind: "accepted-plan", op: "tf-apply", root: p.root, via: "no-change-after-adoption", migration, ...(p.digest ? { planDigest: p.digest } : {}), ...(commit ? { commit } : {}), timestamp: now });
+    }
+    if (fresh.length > 0) {
+      try {
+        await writeLedger(repo, ACCEPTED_PATH, fresh.map((r) => JSON.stringify(r)), {}, `Accepted plan: ${fresh.map((r) => r.root).join(", ")}`);
+        for (const r of fresh) {
+          known.accepted.add(r.root);
+          log(`${r.root}: its plan changes nothing after migration ${r.migration} adopted it, so it has an accepted plan`);
+        }
+      } catch (e) {
+        log(`the accepted plan of ${fresh.map((r) => r.root).join(", ")} was not recorded: ${(e as Error).message}`);
+      }
+    }
+  }
+  return firstPlanRoots(plans, known.accepted);
 }
 
 /** A file on origin's chant/lifecycle as readLedger last fetched it; undefined when there is none. */
@@ -1672,6 +1736,17 @@ function stepAfterPlan(s: StepContext): import("@intentius/chant/op").OpWaveAfte
       // chant's verdict gives on the same estimate, for the report's digest, the pending fact and a review's digest.
       const costHeld = changes > 0 && w.costHold !== undefined && w.waveCost !== undefined;
       if (costHeld) console.log(`${label}: ${costReason(w.waveCost!, w.costSource)}, so chant's cost hold makes it wait for an approval`);
+      // A root that has never had an accepted plan holds every wave that creates in it, under every gate and allow_unattended (./first-plan.ts).
+      // A composed run is one target in chant's ledger, so it has no per-root record to read.
+      if (!w.composed) {
+        const first = await firstPlanOf(repo, plans.filter((p) => !p.error).map((p) => ({ root: p.root, plan: p.plan, ...(p.member ? { digest: p.member.planDigest } : {}) })), (l) => console.log(`${label}: ${l}`), { record: true });
+        if (first.length > 0) {
+          w.firstPlan = first;
+          for (const f of first) for (const l of firstPlanLines(f)) console.log(`${label}: ${l}`);
+          console.log(`${label}: ${FIRST_PLAN_REASON}, so the wave waits for an approval of its digest under gate ${gate}${ctx.unattended ? " (allow_unattended does not release it)" : ""}`);
+          holds.push(`${first.map((f) => f.root).join(", ")}: ${FIRST_PLAN_REASON}`);
+        }
+      }
       const priced = w.costMember;
       // The digest chant decides, as it takes it over the plans that change something and the cost: the stored report names it.
       const members = plans.filter((p) => p.member).map((p) => p.member!);
@@ -1691,7 +1766,7 @@ function stepAfterPlan(s: StepContext): import("@intentius/chant/op").OpWaveAfte
         ...(approvals.length ? { approvals } : {}),
         ...(j.overriders?.length ? { overriders: j.overriders, overridersSource: "policy.override in the config" } : {}),
         // The wave's own report carries chant's risk record (chant#5422) as waves[].risk, which the plan note's risk table reads.
-        report: storedWaveReport(repo, options, planned.wave, w.digest ?? "", roots, plans, w.risk),
+        report: storedWaveReport(repo, options, planned.wave, w.digest ?? "", roots, plans, w.risk, w.firstPlan),
       };
     },
   };
@@ -2553,6 +2628,8 @@ export interface WaveRun {
   share?: number;
   /** The roots whose `onFailure: "approve"` hook failed, which hold the wave at its gate. */
   heldBySteps?: string[];
+  /** The roots with no accepted plan whose plan creates something: the wave waits for an approval under every gate (./first-plan.ts). */
+  firstPlan?: FirstPlanRoot[];
   /** The estimate of the wave's plans, with `cost` set. */
   cost?: ReportCost;
   /** The wave's monthly cost, and with `cost.approve_above` at base whether it waits for it. */
@@ -2758,7 +2835,7 @@ async function writeWaveReport(repo: string, options: ApplyWaveOptions, w: Requi
   const report = buildReport({
     run: { ...runFacts(repo, env, settings.forge), ...(settings.policy ? { actor: detectActor(repo, env, settings.policy.agents) } : {}), stage: APPLY_OP, wave, ...(w.share !== undefined ? { share: w.share } : {}), binary, runtime: settings.runtime, started: w.started, finished: new Date().toISOString(), terragucci: VERSION },
     roots: w.planned.map((p) => withEnvironment(planInput(p), envOf(p.root))),
-    waves: [{ number: wave, roots: w.roots, ...(waveEnvironments.length ? { environments: waveEnvironments } : {}), ...(w.digest ? { setDigest: w.digest } : {}), ...(w.approval ? { approval: w.approval } : {}), ...(w.gate ? { gate: w.gate } : {}), ...(w.waitingSince ? { waitingSince: w.waitingSince } : {}), ...(w.refused ? { refused: w.refused } : {}), ...(w.review ? { review: w.review } : {}), ...(w.excluded?.length ? { excluded: w.excluded } : {}), ...(w.approvalRules?.length ? { approvalRules: w.approvalRules } : {}), ...(w.policyGate ? { policyGate: w.policyGate } : {}), ...(w.heldBySteps ? { heldBySteps: w.heldBySteps } : {}), ...(w.covered ? { covered: w.covered } : {}), ...(w.waveCost ? { cost: w.waveCost } : {}), ...(w.risk ? { risk: w.risk } : {}), ...(w.state ? { state: w.state } : {}), ...(w.blocked?.size ? { blocked: w.blocked } : {}), ...(w.outcomes?.length ? { outcomes: w.outcomes } : {}), ...(w.waveReads?.length ? { reads: w.waveReads } : {}), ...(w.preview ? { preview: w.preview } : {}), ...(w.composed ? { composed: w.composed } : {}) }],
+    waves: [{ number: wave, roots: w.roots, ...(waveEnvironments.length ? { environments: waveEnvironments } : {}), ...(w.digest ? { setDigest: w.digest } : {}), ...(w.approval ? { approval: w.approval } : {}), ...(w.gate ? { gate: w.gate } : {}), ...(w.waitingSince ? { waitingSince: w.waitingSince } : {}), ...(w.refused ? { refused: w.refused } : {}), ...(w.review ? { review: w.review } : {}), ...(w.excluded?.length ? { excluded: w.excluded } : {}), ...(w.approvalRules?.length ? { approvalRules: w.approvalRules } : {}), ...(w.policyGate ? { policyGate: w.policyGate } : {}), ...(w.heldBySteps ? { heldBySteps: w.heldBySteps } : {}), ...(w.firstPlan?.length ? { firstPlan: w.firstPlan } : {}), ...(w.covered ? { covered: w.covered } : {}), ...(w.waveCost ? { cost: w.waveCost } : {}), ...(w.risk ? { risk: w.risk } : {}), ...(w.state ? { state: w.state } : {}), ...(w.blocked?.size ? { blocked: w.blocked } : {}), ...(w.outcomes?.length ? { outcomes: w.outcomes } : {}), ...(w.waveReads?.length ? { reads: w.waveReads } : {}), ...(w.preview ? { preview: w.preview } : {}), ...(w.composed ? { composed: w.composed } : {}) }],
     redacted,
     ...(w.policy ? { policy: w.policy } : {}),
   });
@@ -2937,13 +3014,13 @@ export function groupsWithRun(roots: readonly string[], selectors: Record<string
 }
 
 /** The report of a wave's plans, as a waiting wave keeps it beside its pending fact and respond wave-refused reads it. */
-function storedWaveReport(repo: string, options: ApplyWaveOptions, wave: number, digest: string, roots: string[], planned: WavePlan[], risk?: ChangeRisk): string {
+function storedWaveReport(repo: string, options: ApplyWaveOptions, wave: number, digest: string, roots: string[], planned: WavePlan[], risk?: ChangeRisk, firstPlan?: FirstPlanRoot[]): string {
   const env = options.env ?? process.env;
   const now = new Date().toISOString();
   return JSON.stringify(buildReport({
     run: { ...runFacts(repo, env), stage: "tf-apply", wave, binary: options.binary, runtime: "forge", started: now, finished: now },
     roots: planned.map((p) => ({ path: p.root, plan: p.plan, planner: plannerForBinary(options.binary), ...(p.cone ? { cone: p.cone } : {}) })),
-    waves: [{ number: wave, roots, setDigest: digest, ...(risk ? { risk } : {}) }],
+    waves: [{ number: wave, roots, setDigest: digest, ...(risk ? { risk } : {}), ...(firstPlan?.length ? { firstPlan } : {}) }],
   }));
 }
 
