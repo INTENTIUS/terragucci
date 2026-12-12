@@ -20,7 +20,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { basename, join, relative, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { planFile, type PlannedFile } from "@intentius/chant/planned-files";
 import { bucketLines, checkStoreBucket, type LiveStore } from "@intentius/chant-lexicon-terraform/live-roots";
 import type { BucketReport, BucketTarget } from "@intentius/chant/bucket-check";
@@ -30,7 +30,9 @@ import { TOOL_VERSIONS } from "./images";
 import { installEngine, pathLine } from "./install";
 import type { PolicyExec } from "./report/policy";
 import { defaultPolicyExec } from "./report/policy";
-import { rootDir } from "./root-config";
+import { directoryEstate, estateSlug, instanceEstateName, instanceRoot, instancesOf, rootDir } from "./root-config";
+
+export { estateSlug };
 
 /** The file name choudoufu reads as a `live` block's body. */
 export const ESTATE_FILE = "estate.chdf.hcl";
@@ -59,12 +61,6 @@ export function parseRecords(url: string): RecordsTarget {
   const prefix = (m[2] ?? "").replace(/^\/+|\/+$/g, "");
   if (prefix.split("/").some((seg) => seg === "" || seg === "." || seg === "..") && prefix !== "") throw new ConfigError(`--records prefix "${prefix}" has an empty or relative segment`);
   return { bucket: m[1]!, ...(prefix ? { prefix } : {}) };
-}
-
-/** The marker grammar's name for a path or label: lowercase, each run of other characters one `-`, a letter first. */
-export function estateSlug(text: string): string {
-  const s = text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-  return /^[a-z]/.test(s) ? s : s ? `e-${s}` : "";
 }
 
 /** The estate file's text: the estate name (none when a flag names it per run), and an `s3` record store. */
@@ -110,11 +106,38 @@ export function stateBlocks(dir: string): StateBlocks {
   return out;
 }
 
+/**
+ * Where a `cloud` block picks its workspaces by tags: the file and line of the
+ * `cloud` block that holds `workspaces { tags = ... }`. Undefined when no
+ * block does. A block that names a workspace picks one, and nothing here reads it.
+ */
+export function cloudTags(dir: string): { file: string; line: number } | undefined {
+  for (const f of tfFiles(dir)) {
+    if (isJson(f)) continue;
+    const text = blankComments(readFileSync(f, "utf-8"));
+    for (const m of text.matchAll(/^[ \t]*cloud\s*\{/gm)) {
+      let depth = 1;
+      let i = (m.index ?? 0) + m[0].length;
+      const start = i;
+      for (; i < text.length && depth > 0; i++) {
+        if (text[i] === "{") depth++;
+        else if (text[i] === "}") depth--;
+      }
+      const body = text.slice(start, i);
+      const ws = /\bworkspaces\s*\{([\s\S]*?)\}/.exec(body);
+      if (ws && /^\s*tags\s*=/m.test(ws[1]!)) return { file: relative(dir, f).split("\\").join("/"), line: text.slice(0, m.index ?? 0).split("\n").length };
+    }
+  }
+  return undefined;
+}
+
 /** One root of the cold start: its estate file, or why init left it. */
 export interface ColdRoot {
   root: string;
-  /** The estate name the file carries; absent when the root keeps what it had. */
+  /** The estate name the file carries; absent when the root keeps what it had, and for a directory that runs as instances. */
   estate?: string;
+  /** A directory that runs as several roots: each instance's estate name, which terragucci passes to the engine as `-estate=<name>` on plan and apply. The file names none. */
+  instances?: { root: string; estate: string }[];
   file: string;
   status: "written" | "kept";
   /** Why an existing estate file or live block was left as it is. */
@@ -218,7 +241,18 @@ export async function coldStart(repo: string, roots: readonly string[], o: ColdS
   if (fresh.length > 0 && !o.records) {
     throw new ConfigError(`${fresh.map((f) => f.root).join(", ")} ${fresh.length === 1 ? "has" : "have"} only a cloud block, and choudoufu keeps its records in a bucket you name: add --records s3://<bucket>[/<prefix>]; init creates no bucket`);
   }
+  // A cloud block that picks workspaces by tags says nothing of which ones the root had: instances names them.
+  for (const f of fresh) {
+    const tags = cloudTags(f.dir);
+    if (tags && instancesOf(repo, f.root).length === 0) {
+      throw new ConfigError(`${f.root === "." ? "" : `${f.root}/`}${tags.file}:${tags.line}: the cloud block picks workspaces by tags, so nothing says which workspaces, and so which estates, ${f.root} had; list the names in terragucci.yml, such as instances: { ${f.root}: [<name>, <name>] }, and run init again`);
+    }
+  }
   const target = o.records ? parseRecords(o.records) : undefined;
+  if (target?.prefix) {
+    const instanced = fresh.filter((f) => instancesOf(repo, f.root).length > 0).map((f) => f.root);
+    if (instanced.length) throw new ConfigError(`--records names the prefix ${target.prefix}, and ${instanced.join(", ")} runs as instances, each under an estate named by a flag per run, which a fixed key_prefix cannot follow; name the bucket alone`);
+  }
   const region = o.env.AWS_REGION ?? o.env.AWS_DEFAULT_REGION;
   if (fresh.length > 0 && !region) throw new ConfigError("--records needs the bucket's region: set AWS_REGION, which the estate file's record_store carries");
 
@@ -276,12 +310,26 @@ export async function coldStart(repo: string, roots: readonly string[], o: ColdS
       out.push({ ...base, status: "kept", reason: existsSync(join(f.dir, ESTATE_FILE)) ? `${ESTATE_FILE} is there` : "a live block is there", ...(findings ? { findings } : {}) });
       continue;
     }
-    const estate = estateSlug(f.root === "." ? basename(resolve(repo)) : f.root);
-    if (!estate) throw new ConfigError(`${f.root}: no estate name can be made from its path; name it in an ${ESTATE_FILE} by hand`);
+    const names = instancesOf(repo, f.root);
+    if (names.length > 0) {
+      // One file for the directory, with no estate line: each instance's name reaches the engine as -estate on its own plan and apply.
+      const instances = names.map((n) => ({ root: instanceRoot(f.root, n), estate: instanceEstateName(repo, f.root, n) }));
+      for (const i of instances) checkName(i.root, i.estate);
+      files.push(planFile(join(f.dir, ESTATE_FILE), estateFileText(undefined, target!, region!)));
+      out.push({ ...base, status: "written", instances, ...(findings ? { findings } : {}) });
+      continue;
+    }
+    const estate = directoryEstate(repo, f.root);
+    checkName(f.root, estate);
     files.push(planFile(join(f.dir, ESTATE_FILE), estateFileText(estate, target!, region!)));
     out.push({ ...base, status: "written", estate, ...(findings ? { findings } : {}) });
   }
   return { roots: out, files, bucket, notes, ...(engine ? { engine } : {}), ...(binary !== "choudoufu" ? { binary } : {}) };
+}
+
+/** An estate name must fit the marker grammar; one that cannot is named with the root and the two ways out. */
+function checkName(root: string, name: string): void {
+  if (!/^[a-z][a-z0-9-]{0,127}$/.test(name)) throw new ConfigError(`${root}: the estate name ${JSON.stringify(name)} is outside the marker grammar (a lowercase letter, then lowercase letters, digits and "-", at most 128); set estate_prefix in terragucci.yml to a shorter name, or write the estate file by hand`);
 }
 
 /** init's lines for the cold start. */
@@ -293,7 +341,10 @@ export function coldLines(c: ColdStart): string[] {
   else if (e?.source === "unavailable") lines.push(`engine: choudoufu is not on the path and could not be fetched (${e.note}), so what each root still asks of the platform is not reported; install it with terragucci install choudoufu ${e.version}`);
   for (const r of c.roots) {
     if (r.status === "kept") lines.push(`estate: ${r.root}: kept as it is, ${r.reason}; init never edits one`);
-    else lines.push(`estate: ${r.root}: ${r.estate}, in ${r.file}`);
+    else if (r.instances) {
+      lines.push(`estate: ${r.root}: ${r.file} names no estate, and each instance runs under its own:`);
+      for (const i of r.instances) lines.push(`estate: ${i.root}: ${i.estate} (passed as -estate=${i.estate} on its plan and apply)`);
+    } else lines.push(`estate: ${r.root}: ${r.estate}, in ${r.file}`);
     if (r.findings === undefined) continue;
     if (r.findings.length === 0) lines.push(`platform: ${r.root}: live-check finds nothing in this root that still asks the platform for anything`);
     for (const f of r.findings) lines.push(`platform: ${findingLine(r.root, f)}`);

@@ -108,7 +108,7 @@ The approval mode decides what else `init` writes.
 A root whose only state block is a `cloud` block has no state terragucci can read, so choudoufu keeps its records in a bucket you name. With `--binary choudoufu`, `init` writes `estate.chdf.hcl` beside each such root:
 
 ```hcl
-estate = "shop"
+estate = "acme-infra-shop"
 
 record_store "s3" {
   bucket = "acme-records"
@@ -116,7 +116,7 @@ record_store "s3" {
 }
 ```
 
-The estate name is the root's path in the repository, lowercased, with each run of other characters written as one `-`. The root at the repository's top takes the repository directory's name. The region is `AWS_REGION` or `AWS_DEFAULT_REGION`. A prefix in `--records s3://acme-records/team` becomes the store's `key_prefix`, `team/tofu-records/<estate>/`. The `cloud` block stays as it is; choudoufu ignores it under an estate file.
+The estate name is [`estate_prefix`](/terragucci/reference/config/#estate-names) (the repository's name by default) and the root's path in the repository, lowercased, with each run of other characters written as one `-`, here `acme-infra-shop` for `shop` in the repository `acme/infra`. A directory under `instances` gets one file with no `estate` line, and each instance's name, `<prefix>-<path>-<instance>`, goes to the engine as `-estate=<name>` on its plan and apply. A `cloud` block that picks workspaces by tags is refused, with its file and line, until `instances` names the directory's workspaces. `init` prints each name beside its root. The region is `AWS_REGION` or `AWS_DEFAULT_REGION`. A prefix in `--records s3://acme-records/team` becomes the store's `key_prefix`, `team/tofu-records/<estate>/`. The `cloud` block stays as it is; choudoufu ignores it under an estate file.
 
 | Situation | What `init` does |
 |---|---|

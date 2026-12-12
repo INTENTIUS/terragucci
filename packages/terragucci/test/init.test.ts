@@ -431,8 +431,8 @@ describe("init for roots whose only state block is cloud", async () => {
     await init(dir, { ...base, liveExec: stub("{}") });
     const shop = readFileSync(join(dir, "shop/estate.chdf.hcl"), "utf-8");
     const billing = readFileSync(join(dir, "billing/estate.chdf.hcl"), "utf-8");
-    expect(shop).toContain('estate = "shop"');
-    expect(billing).toContain('estate = "billing"');
+    expect(shop).toContain('estate = "infra-shop"');
+    expect(billing).toContain('estate = "infra-billing"');
     for (const t of [shop, billing]) {
       expect(t).toContain('record_store "s3" {');
       expect(t).toContain('bucket = "b"');
@@ -504,5 +504,56 @@ describe("init for roots whose only state block is cloud", async () => {
     const text = describeInit(dir, r);
     expect(text).toContain(`fetched choudoufu ${TOOL_VERSIONS.choudoufu} into /opt/choudoufu-${TOOL_VERSIONS.choudoufu}`);
     expect(text).toContain(`export PATH="/opt/choudoufu-${TOOL_VERSIONS.choudoufu}:$PATH"`);
+  });
+
+  describe("estate names", () => {
+    const named = (dir: string) => Object.fromEntries(["shop", "billing"].map((r) => [r, /estate = "([^"]+)"/.exec(readFileSync(join(dir, r, "estate.chdf.hcl"), "utf-8"))?.[1]]));
+
+    it("carry the repository's name, so two repositories with the same root path get different estates", async () => {
+      const a = write(withRemote("https://github.com/acme/infra.git"), { "shop/main.tf": cloud("shop") });
+      const b = write(withRemote("https://github.com/acme/platform.git"), { "shop/main.tf": cloud("shop") });
+      await init(a, { ...base, liveExec: stub("{}") });
+      await init(b, { ...base, liveExec: stub("{}") });
+      expect(named(a).shop).toBe("infra-shop");
+      expect(named(b).shop).toBe("platform-shop");
+    });
+
+    it("start with estate_prefix when the config sets one", async () => {
+      const dir = repo({ "terragucci.yml": "estate_prefix: acme-prod\n" });
+      await init(dir, { ...base, liveExec: stub("{}") });
+      expect(named(dir)).toEqual({ shop: "acme-prod-shop", billing: "acme-prod-billing" });
+    });
+
+    it("give each instance of a directory its own name, written in no file: one estate file with no estate line", async () => {
+      const dir = repo({ "terragucci.yml": "instances:\n  shop: [canary, prod]\n", "billing/main.tf": cloud("billing") });
+      const r = await init(dir, { ...base, liveExec: stub("{}") });
+      const file = readFileSync(join(dir, "shop/estate.chdf.hcl"), "utf-8");
+      expect(file).not.toMatch(/^estate\s*=/m);
+      expect(file).toContain('bucket = "b"');
+      expect(r.cold?.roots.find((x) => x.root === "shop")?.instances).toEqual([
+        { root: "shop@canary", estate: "infra-shop-canary" },
+        { root: "shop@prod", estate: "infra-shop-prod" },
+      ]);
+      const text = describeInit(dir, r);
+      expect(text).toContain("estate: shop@canary: infra-shop-canary (passed as -estate=infra-shop-canary on its plan and apply)");
+      expect(text).toContain("estate: shop@prod: infra-shop-prod");
+      expect(named(dir).billing).toBe("infra-billing");
+    });
+
+    it("refuse a cloud block that picks workspaces by tags, with file and line, until instances names them", async () => {
+      const tagged = `# the workspaces\nterraform {\n  cloud {\n    organization = "acme"\n    workspaces {\n      tags = ["shop"]\n    }\n  }\n}\n`;
+      const dir = repo({ "shop/main.tf": tagged });
+      await expect(init(dir, { ...base, liveExec: stub("{}") })).rejects.toThrow(/shop\/main\.tf:3: the cloud block picks workspaces by tags.*instances: \{ shop: \[<name>, <name>\] \}/);
+      expect(existsSync(join(dir, "shop/estate.chdf.hcl"))).toBe(false);
+      const withInstances = repo({ "shop/main.tf": tagged, "terragucci.yml": "instances:\n  shop: [canary, prod]\n" });
+      const r = await init(withInstances, { ...base, liveExec: stub("{}") });
+      expect(r.cold?.roots.find((x) => x.root === "shop")?.instances?.map((i) => i.estate)).toEqual(["infra-shop-canary", "infra-shop-prod"]);
+    });
+
+    it("refuse a name outside the marker grammar, and a records prefix beside instances", async () => {
+      await expect(init(repo({ "terragucci.yml": `estate_prefix: ${"a".repeat(63)}\n`, ["x".repeat(70) + "/main.tf"]: cloud("x") }), { ...base, liveExec: stub("{}") })).rejects.toThrow(/outside the marker grammar/);
+      const dir = repo({ "terragucci.yml": "instances:\n  shop: [canary, prod]\n" });
+      await expect(init(dir, { ...base, records: "s3://b/team", liveExec: stub("{}") })).rejects.toThrow(/prefix team.*shop runs as instances/);
+    });
   });
 });

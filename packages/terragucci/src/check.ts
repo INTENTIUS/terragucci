@@ -8,6 +8,7 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { findConfig, loadConfig, resolveRepo } from "./config";
+import { instanceEstate, instanceRoot, instancesOf } from "./root-config";
 import { CHOUDOUFU_SECRETS_TIP, TIPS_URL } from "./tips";
 import { choudoufuSecretsMessage, REFUSE_BLOCK } from "./tips/secrets";
 import { onLocalStore, parseLiveSetup, rememberLiveSetup, setupLine } from "@intentius/chant-lexicon-terraform/live-roots";
@@ -194,7 +195,11 @@ export async function checkRoot(binary: string, dir: string, repo: string, optio
     }
   }
   if (binary === "choudoufu") {
-    const c = await exec(binary, ["live-check", "-json", dir], repo);
+    // A directory that runs as instances has an estate file with no estate: live-check reads it under the first instance's name, which the verdict does not depend on.
+    const first = instancesOf(repo, dir)[0];
+    const asEstate = first ? instanceEstate(repo, instanceRoot(dir, first)) : undefined;
+    const estateArg = asEstate ? [`-estate=${asEstate}`] : [];
+    const c = await exec(binary, ["live-check", ...estateArg, "-json", dir], repo);
     const live = parseLiveCheck(c.stdout);
     // A choudoufu with choudoufu#2293 says where the root's records go and which estate it is; an older one says neither.
     const setup = parseLiveSetup(c.stdout);
@@ -213,7 +218,7 @@ export async function checkRoot(binary: string, dir: string, repo: string, optio
     }
     // A refusal the JSON does not list is named only by the text output.
     const textRefusals = async (): Promise<void> => {
-      const t = await exec(binary, ["live-check", dir], repo);
+      const t = await exec(binary, ["live-check", ...estateArg, dir], repo);
       for (const l of liveCheckTextLines(t)) {
         log.push(`refused: ${dir}: ${l}`);
         report.push(`- refused: \`${dir}\`: ${l}`);

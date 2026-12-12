@@ -18,8 +18,9 @@
  * address a root keeps its state at, the plan, the apply, drift and the
  * locks all take the same values.
  */
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { parseYAMLDocument } from "@intentius/chant/yaml";
 import { findConfig, type SourceLists, type SourcesByRoot } from "./config";
 import { globMatch } from "./detect";
@@ -32,6 +33,7 @@ export interface RootConfig {
   backend_config?: Record<string, string | string[]>;
   var_files?: Record<string, string | string[]>;
   instances?: Record<string, string[]>;
+  estate_prefix?: string;
 }
 
 /** One root's inputs: the `-backend-config` files and the `-var-file` files, in the order the config lists them. */
@@ -52,6 +54,7 @@ function pick(raw: unknown): RootConfig {
   if (isObject(raw.backend_config)) out.backend_config = raw.backend_config as RootConfig["backend_config"];
   if (isObject(raw.var_files)) out.var_files = raw.var_files as RootConfig["var_files"];
   if (isObject(raw.instances)) out.instances = raw.instances as RootConfig["instances"];
+  if (typeof raw.estate_prefix === "string") out.estate_prefix = raw.estate_prefix;
   return out;
 }
 
@@ -155,6 +158,69 @@ export function rootVarFiles(repo: string, root: string): string[] {
   return rootInputs(repo, root).varFiles;
 }
 
+/** The marker grammar's name for a path or label: lowercase, each run of other characters one `-`, a letter first. Empty when nothing is left. */
+export function estateSlug(text: string): string {
+  const s = text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  return /^[a-z]/.test(s) ? s : s ? `e-${s}` : "";
+}
+
+/**
+ * The prefix every estate name init writes starts with: `estate_prefix` in
+ * terragucci.yml, else the repository's name (the origin remote's last path
+ * segment, else the directory's name), in the marker grammar. Two repositories
+ * that deploy into one account and share a root path get different names.
+ */
+export function estatePrefix(repo: string): string {
+  const set = rootConfigOf(repo).estate_prefix;
+  if (set) return set;
+  const key = resolve(repo);
+  const known = repoNames.get(key);
+  if (known) return known;
+  let raw: string | undefined;
+  try {
+    raw = execFileSync("git", ["-C", repo, "remote", "get-url", "origin"], { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"] }).trim().replace(/\.git$/, "").split(/[/:]/).pop();
+  } catch {
+    /* no git, or no origin */
+  }
+  const name = estateSlug(raw || basename(resolve(repo))) || "infra";
+  repoNames.set(key, name);
+  return name;
+}
+
+/** The repository names estatePrefix found, by directory, so a run reads the origin remote once. */
+const repoNames = new Map<string, string>();
+
+/** The estate name of the plain root in directory `dir`: `<prefix>-<path>`, the prefix alone for the repository's top directory. */
+export function directoryEstate(repo: string, dir: string): string {
+  const path = estateSlug(dir === "." || dir === "" ? "" : dir);
+  return path ? `${estatePrefix(repo)}-${path}` : estatePrefix(repo);
+}
+
+/** The estate name of one instance: `<prefix>-<path>-<instance>`. */
+export function instanceEstateName(repo: string, dir: string, instance: string): string {
+  return `${directoryEstate(repo, dir)}-${estateSlug(instance)}`;
+}
+
+/**
+ * The estate an instance root runs under, passed to the engine as
+ * `-estate=<name>` on plan and apply. Only a directory whose
+ * `estate.chdf.hcl` names no estate takes it: that is the file init writes for
+ * a directory that runs as several instances. A directory that declares its
+ * own estate, or has no estate file, runs as its configuration says.
+ */
+export function instanceEstate(repo: string, root: string): string | undefined {
+  const { dir, instance } = splitRoot(repo, root);
+  if (!instance) return undefined;
+  const file = join(repo, dir, "estate.chdf.hcl");
+  if (!existsSync(file)) return undefined;
+  try {
+    if (/^\s*estate\s*=/m.test(readFileSync(file, "utf-8").replace(/(^|[^:"])(#|\/\/).*$/gm, "$1"))) return undefined;
+  } catch {
+    return undefined;
+  }
+  return instanceEstateName(repo, dir, instance);
+}
+
 /** A path as one word of a TF_CLI_ARGS value, which splits on spaces and reads quotes. */
 function word(flag: string, path: string): string {
   return /[\s"'\\]/.test(path) ? `${flag}="${path.replace(/(["\\])/g, "\\$1")}"` : `${flag}=${path}`;
@@ -177,11 +243,17 @@ const appended = (value: string | undefined, words: string[]): string => [value?
 export function rootInputsEnv(repo: string, root: string, env: NodeJS.ProcessEnv, inputs = true): NodeJS.ProcessEnv {
   const { instance } = splitRoot(repo, root);
   const files = inputs ? rootInputs(repo, root) : { backendConfig: [], varFiles: [] };
+  // An instance of a choudoufu estate directory runs under its own estate name, which the engine takes as a flag.
+  const estate = inputs && instance ? instanceEstate(repo, root) : undefined;
   if (!instance && files.backendConfig.length === 0 && files.varFiles.length === 0) return env;
   const out: NodeJS.ProcessEnv = { ...env };
   if (instance) out.TF_DATA_DIR = join(".terraform", "instances", instance);
   if (files.backendConfig.length) out.TF_CLI_ARGS_init = appended(env.TF_CLI_ARGS_init, ["-reconfigure", ...files.backendConfig.map((f) => word("-backend-config", f))]);
   if (files.varFiles.length) out.TF_CLI_ARGS_plan = appended(env.TF_CLI_ARGS_plan, files.varFiles.map((f) => word("-var-file", f)));
+  if (estate) {
+    out.TF_CLI_ARGS_plan = appended(out.TF_CLI_ARGS_plan, [`-estate=${estate}`]);
+    out.TF_CLI_ARGS_apply = appended(env.TF_CLI_ARGS_apply, [`-estate=${estate}`]);
+  }
   return out;
 }
 

@@ -525,6 +525,7 @@ function settings(top: boolean): Record<keyof ProjectSettings | (typeof VOCABULA
       additionalProperties: { type: "array", minItems: 2, uniqueItems: true, items: pat(/^[A-Za-z0-9][A-Za-z0-9_.-]*$/) },
       description: "A root directory to the names it runs under: each name is a root called <directory>@<name>.",
     },
+    estate_prefix: { type: "string", pattern: "^[a-z][a-z0-9-]{0,62}$", description: "The start of every estate name init writes under choudoufu: <prefix>-<path>, and <prefix>-<path>-<instance> for an instance. Default: the repository's name." },
     binary: { ...enumOf(BINARIES), description: "The binary the pipeline runs. Detected when absent." },
     version: top
       ? { anyOf: [str, { type: "object", additionalProperties: pat(RELEASE_VERSION) }], description: "The binary's release, or a map of root glob to release." }

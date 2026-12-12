@@ -942,6 +942,13 @@ export interface ProjectSettings {
    * `waves.canary` and `waves.after` like any root.
    */
   instances?: Record<string, string[]>;
+  /**
+   * The start of every estate name `terragucci init` writes under choudoufu:
+   * `<prefix>-<path>` for a root, and `<prefix>-<path>-<instance>` for an
+   * instance. Default: the repository's name, so two repositories that deploy
+   * into one account and share a root path get different estates.
+   */
+  estate_prefix?: string;
   /** The binary the pipeline runs. Detected when absent. */
   binary?: Binary;
   /**
@@ -1585,6 +1592,7 @@ export const PROJECT_FILE_KEYS = [
   "backend_config",
   "var_files",
   "instances",
+  "estate_prefix",
   "waves",
   "parallelism",
   "synth",
@@ -1636,7 +1644,7 @@ export function findConfig(dir: string): string | undefined {
 
 export const SETTING_KEYS = new Set([
   "roots", "binary", "version", "forge", "url", "forge_url", "gate", "approval", "approval_rules", "apply", "branches", "locks", "waves", "drift", "comments", "gitlab", "runtime",
-  "reports", "token_env", "env", "telemetry", "tips", "modules", "oidc", "identity", "parallelism", "terragrunt", "atmos", "policy", "sources", "comment_allow", "check", "evidence", "respond", "agent", "decide", "audit_region", "audit_log_group", "dashboards", "synth", "image", "notify", "cost", "rollouts", "control", "atlantis_comments", "generate", "review", "own_jobs", "ephemeral", "runner", "pass", "environments", "promotion", "risk", "replan_dependents", "config_sets", "release", "recheck", "secrets", "templates", "backend_config", "var_files", "instances", "prow",
+  "reports", "token_env", "env", "telemetry", "tips", "modules", "oidc", "identity", "parallelism", "terragrunt", "atmos", "policy", "sources", "comment_allow", "check", "evidence", "respond", "agent", "decide", "audit_region", "audit_log_group", "dashboards", "synth", "image", "notify", "cost", "rollouts", "control", "atlantis_comments", "generate", "review", "own_jobs", "ephemeral", "runner", "pass", "environments", "promotion", "risk", "replan_dependents", "config_sets", "release", "recheck", "secrets", "templates", "backend_config", "var_files", "instances", "estate_prefix", "prow",
 ]);
 
 export const TERRAGRUNT_KEYS = ["version", "exclude", "parallelism", "dependents", "credentials"];
@@ -1761,6 +1769,9 @@ function checkSettings(s: unknown, where: string, problems: string[]): void {
   }
   checkVersion(s.version, s.binary, where, problems);
   checkGenerate(s.generate, `${where}.generate`, problems);
+  if (s.estate_prefix !== undefined && !(typeof s.estate_prefix === "string" && /^[a-z][a-z0-9-]{0,62}$/.test(s.estate_prefix))) {
+    problems.push(`${where}.estate_prefix must be an estate name's start: a lowercase letter, then lowercase letters, digits and "-", at most 63`);
+  }
   if (s.audit_region !== undefined && !(typeof s.audit_region === "string" && /^[a-z]{2}(-[a-z]+)+-\d+$/.test(s.audit_region))) {
     problems.push(`${where}.audit_region must be an AWS region, such as us-east-1`);
   }

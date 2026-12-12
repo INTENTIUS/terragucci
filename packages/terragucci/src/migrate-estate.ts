@@ -24,7 +24,7 @@ import { MIGRATE_LOCK, MIGRATION_SCHEMA, migrationDigest, placesOf, planningErro
 import { MigrationProgress } from "./migrate-progress";
 import { rosterOf, type RosterFacts } from "./report/roster";
 import type { Shape } from "./shape";
-import { rootPath } from "./root-config";
+import { instanceEstate, rootPath } from "./root-config";
 
 /** An estate migration's plan, each root's estate, and what its write holds while it runs: its progress, and when it began. */
 export interface EstateRun {
@@ -33,8 +33,11 @@ export interface EstateRun {
   at: { progress?: MigrationProgress; now?: string };
 }
 
-/** A root's estate: the name choudoufu resolves (choudoufu#2293) when its live-check prints one, else the live block's own. */
+/** A root's estate: the instance's own name, else the name choudoufu resolves (choudoufu#2293) when its live-check prints one, else the live block's own. */
 async function estateName(repo: string, root: string, place: Place, binary: string, exec: BinaryExec): Promise<string> {
+  // An instance of a directory whose estate file names none runs under the name terragucci gives it (instanceEstate), and every engine call of the migration takes that name.
+  const own = instanceEstate(repo, root);
+  if (own) return own;
   const setup = await readLiveSetup(place.dir, { binary, exec, env: place.env });
   const e = setup?.estate ?? estateOf(rootPath(repo, root)).estate;
   if (!e) throw new ConfigError(`${root} has a live block that ${setup ? "resolves no estate (several tofu-estate values, or a name outside the marker grammar)" : "names no estate"}`);
