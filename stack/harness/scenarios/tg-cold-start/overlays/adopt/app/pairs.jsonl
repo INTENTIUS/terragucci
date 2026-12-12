@@ -1,0 +1,4 @@
+{"pairs":"v1"}
+{"address":"aws_s3_bucket.web","id":"hs-tg-cold-start-web","from":"hand"}
+{"address":"aws_s3_bucket.logs[0]","id":"hs-tg-cold-start-logs-0","from":"hand"}
+{"address":"aws_s3_bucket.logs[1]","id":"hs-tg-cold-start-logs-1","from":"hand"}

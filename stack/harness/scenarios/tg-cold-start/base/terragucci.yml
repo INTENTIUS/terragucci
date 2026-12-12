@@ -1,0 +1,20 @@
+# tg-cold-start (terragucci#1560): a repository of roots whose only state
+# block is a cloud block, applied once by stock OpenTofu (stock.sh, a need of
+# the scenario) and its state discarded, then run by choudoufu. seed/ adds the
+# estate files `terragucci init --binary choudoufu --records
+# s3://demo-live-records` writes, so the base is the repository after the
+# walk's step 3. The adopt pull request takes app and data in from pairs files.
+# No gate is set: the default holds a root's first plan that creates.
+forge: forgejo
+binary: choudoufu
+url: http://forgejo:3000/terragucci-admin/hs-tg-cold-start
+token_env: TERRAGUCCI_FORGEJO_TOKEN
+estate_prefix: hs-tg-cold-start
+reports:
+  bucket: s3://terragucci-reports
+  endpoint: http://floci:4566
+  prefix: hs-tg-cold-start
+env:
+  # choudoufu addresses a record store bucket virtual-hosted; the demo's
+  # records proxy forwards demo-live-records path-style to floci.
+  AWS_ENDPOINT_URL_S3: http://demo-records:4566

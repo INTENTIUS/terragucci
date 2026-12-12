@@ -1,0 +1,207 @@
+{
+  "$schema": "https://intentius.io/chant/schemas/e2e-harness/e2e-scenario/v1/e2e-scenario.schema.json",
+  "contract": 1,
+  "id": "tg-cold-start",
+  "product": "terragucci",
+  "claim": "choudoufu/cold-start",
+  "title": "Roots whose state is gone are adopted from pairs files under one approval of their digest, and a root merged without its pairs holds on its first plan",
+  "tree": {
+    "base": "base",
+    "overlays": "overlays"
+  },
+  "reportUrl": "s3://terragucci-reports/hs-tg-cold-start",
+  "limits": {
+    "out-of-band": 1800
+  },
+  "steps": [
+    {
+      "id": "base-settled",
+      "do": "out-of-band",
+      "label": "every run of the base has finished",
+      "command": [
+        "stack/harness/check.sh",
+        "settle"
+      ],
+      "expect": [
+        {
+          "exit": 0
+        }
+      ]
+    },
+    {
+      "id": "base-held",
+      "do": "out-of-band",
+      "label": "before any pair, the base's apply held app and data on their first plan, which creates their live buckets again",
+      "command": [
+        "stack/harness/check.sh",
+        "reports",
+        "hs-tg-cold-start",
+        "[.[] | select(.run.stage == \"tf-apply\") | .waves[]? | .first_plan[]? | .root] | (index(\"app\") != null and index(\"data\") != null)"
+      ],
+      "expect": [
+        {
+          "exit": 0
+        }
+      ]
+    },
+    {
+      "id": "adopt",
+      "do": "open",
+      "branch": "adopt",
+      "overlay": "adopt",
+      "title": "app, data: adopt from pairs files"
+    },
+    {
+      "id": "merge-adopt",
+      "do": "merge",
+      "pull": "adopt"
+    },
+    {
+      "id": "waits",
+      "do": "out-of-band",
+      "label": "wave 1 proved the pairs and stopped to wait for the migration's digest",
+      "command": [
+        "stack/harness/check.sh",
+        "settle"
+      ],
+      "expect": [
+        {
+          "exit": 0
+        }
+      ]
+    },
+    {
+      "id": "held-only-paired",
+      "do": "out-of-band",
+      "label": "no wave holds a root on its first plan but app and data, the two the pairs adopt",
+      "command": [
+        "stack/harness/check.sh",
+        "reports",
+        "hs-tg-cold-start",
+        "[.[] | select(.run.stage == \"tf-apply\") | .waves[]? | .first_plan[]? | .root] | unique | all(. == \"app\" or . == \"data\")"
+      ],
+      "expect": [
+        {
+          "exit": 0
+        }
+      ]
+    },
+    {
+      "id": "approve",
+      "do": "out-of-band",
+      "label": "the reviewer approves the waiting migration, which starts its apply again",
+      "command": [
+        "stack/harness/check.sh",
+        "approve",
+        "cold-start"
+      ],
+      "expect": [
+        {
+          "exit": 0
+        }
+      ]
+    },
+    {
+      "id": "adopted",
+      "do": "out-of-band",
+      "label": "the resumed apply finished green: the markers were written and each root's plan after the write showed nothing but the in-place updates the proof listed",
+      "command": [
+        "stack/harness/check.sh",
+        "main-runs",
+        "1"
+      ],
+      "expect": [
+        {
+          "exit": 0
+        }
+      ]
+    },
+    {
+      "id": "stamped-plain",
+      "do": "out-of-band",
+      "label": "the plain resource, app's web bucket, carries app's estate",
+      "command": [
+        "stack/harness/check.sh",
+        "bucket-estate",
+        "hs-tg-cold-start-web",
+        "hs-tg-cold-start-app"
+      ],
+      "expect": [
+        {
+          "exit": 0
+        }
+      ]
+    },
+    {
+      "id": "stamped-count",
+      "do": "out-of-band",
+      "label": "a count member, logs[1], carries app's estate",
+      "command": [
+        "stack/harness/check.sh",
+        "bucket-estate",
+        "hs-tg-cold-start-logs-1",
+        "hs-tg-cold-start-app"
+      ],
+      "expect": [
+        {
+          "exit": 0
+        }
+      ]
+    },
+    {
+      "id": "stamped-for-each",
+      "do": "out-of-band",
+      "label": "a for_each member, data[\"curated\"], carries data's estate",
+      "command": [
+        "stack/harness/check.sh",
+        "bucket-estate",
+        "hs-tg-cold-start-curated",
+        "hs-tg-cold-start-data"
+      ],
+      "expect": [
+        {
+          "exit": 0
+        }
+      ]
+    },
+    {
+      "id": "stamped-module",
+      "do": "out-of-band",
+      "label": "the child-module instance, module.archive's bucket, carries data's estate",
+      "command": [
+        "stack/harness/check.sh",
+        "bucket-estate",
+        "hs-tg-cold-start-archive",
+        "hs-tg-cold-start-data"
+      ],
+      "expect": [
+        {
+          "exit": 0
+        }
+      ]
+    },
+    {
+      "id": "nothing-else-held",
+      "do": "out-of-band",
+      "label": "after the write, still no wave holds a root on its first plan but app and data",
+      "command": [
+        "stack/harness/check.sh",
+        "reports",
+        "hs-tg-cold-start",
+        "[.[] | select(.run.stage == \"tf-apply\") | .waves[]? | .first_plan[]? | .root] | unique | all(. == \"app\" or . == \"data\")"
+      ],
+      "expect": [
+        {
+          "exit": 0
+        }
+      ]
+    }
+  ],
+  "break": {
+    "env": {
+      "BREAK": "1"
+    },
+    "overlay": "break",
+    "note": "the adopt pull request also brings in late, a root whose pairs were skipped: its bucket is live and untagged, so its first plan creates it and the wave holds under the default gate, which held-only-paired or nothing-else-held finds"
+  }
+}

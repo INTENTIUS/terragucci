@@ -218,6 +218,59 @@ describe("the scenarios", () => {
     expect(() => overlayFiles(scenarioPath("tg-compose-terragrunt"), "tree:scenarios/act/pull")).toThrow(/seeded base/);
   });
 
+  it("plays the cold start on roots with only a cloud block, adopted from pairs files, and holds a root merged without its pairs", () => {
+    const id = "tg-cold-start";
+    const dir = join(stack, "harness", "scenarios", id);
+    const entry = index[id]!;
+    expect(entry.binary).toBe("choudoufu");
+    // The stock apply comes before the base is pushed, from a script that is there.
+    const stock = entry.needs.find((n) => n.includes("tg-cold-start/stock.sh"));
+    expect(stock).toBe("script:bash stack/harness/scenarios/tg-cold-start/stock.sh");
+    expect(existsSync(join(dir, "stock.sh"))).toBe(true);
+    expect(entry.needs.indexOf(stock!)).toBe(entry.needs.length - 1);
+
+    // The base: a cloud block and no state block in each root, and no gate, so the default holds.
+    for (const root of ["app", "data"]) {
+      const tf = readFileSync(join(dir, "base", root, "main.tf"), "utf8");
+      expect(tf, root).toMatch(/^\s*cloud\s*\{/m);
+      expect(tf, root).not.toMatch(/\bbackend\s+"/);
+      expect(existsSync(join(dir, "base", root, "estate.chdf.hcl")), root).toBe(false);
+      // seed/ holds the estate file init writes.
+      expect(readFileSync(join(dir, "seed", root, "estate.chdf.hcl"), "utf8"), root).toMatch(new RegExp(`^estate = "hs-tg-cold-start-${root}"$[\\s\\S]*record_store "s3"`, "m"));
+    }
+    const config = readFileSync(join(dir, "base", "terragucci.yml"), "utf8");
+    expect(config).toMatch(/^binary: choudoufu$/m);
+    expect(config).toMatch(/^estate_prefix: hs-tg-cold-start$/m);
+    expect(config).not.toMatch(/^gate:/m);
+
+    // The adopt overlay: a pairs file per root covering a plain resource, a count member, a for_each member and a child-module instance.
+    const adopt = overlayFiles(scenarioPath(id), "adopt");
+    expect(adopt["migrations/cold-start.yml"]).toMatch(/pairs:\n {2}- root: app\n {4}file: app\/pairs\.jsonl\n {2}- root: data\n {4}file: data\/pairs\.jsonl/);
+    const addresses = ["app/pairs.jsonl", "data/pairs.jsonl"].flatMap((f) => {
+      const lines = adopt[f]!.trim().split("\n").map((l) => JSON.parse(l) as { pairs?: string; address?: string; from?: string });
+      expect(lines[0], f).toEqual({ pairs: "v1" });
+      for (const l of lines.slice(1)) expect(l.from, `${f} ${l.address}`).toBe("hand");
+      return lines.slice(1).map((l) => l.address);
+    });
+    expect(addresses).toEqual(["aws_s3_bucket.web", "aws_s3_bucket.logs[0]", "aws_s3_bucket.logs[1]", 'aws_s3_bucket.data["raw"]', 'aws_s3_bucket.data["curated"]', "module.archive.aws_s3_bucket.this"]);
+
+    // The BREAK arm brings in a root with an estate file and no pairs.
+    const brk = overlayFiles(scenarioPath(id), "break");
+    expect(Object.keys(brk).sort()).toEqual(["late/estate.chdf.hcl", "late/main.tf"]);
+    expect(brk["late/estate.chdf.hcl"]).toMatch(/^estate = "hs-tg-cold-start-late"$/m);
+
+    // The approval comes after the wait, and the stamps after the approval.
+    const doc = JSON.parse(readFileSync(scenarioPath(id), "utf8")) as { claim: string; steps: Array<{ id: string; command?: string[] }> };
+    expect(doc.claim).toBe("choudoufu/cold-start");
+    const ids = doc.steps.map((s) => s.id);
+    expect(ids.indexOf("approve")).toBeGreaterThan(ids.indexOf("waits"));
+    expect(doc.steps.find((s) => s.id === "approve")!.command).toEqual(["stack/harness/check.sh", "approve", "cold-start"]);
+    for (const s of ["stamped-plain", "stamped-count", "stamped-for-each", "stamped-module"]) expect(ids.indexOf(s), s).toBeGreaterThan(ids.indexOf("adopted"));
+    const held = doc.steps.find((s) => s.id === "held-only-paired")!.command!;
+    expect(held.slice(0, 3)).toEqual(["stack/harness/check.sh", "reports", "hs-tg-cold-start"]);
+    expect(held[3]).toContain(".first_plan[]?");
+  });
+
   it("refuses a scenario with no claim, no BREAK arm, or a plan step", () => {
     const dir = mkdtempSync(join(tmpdir(), "tg-scenario-"));
     const bad = join(dir, "tg-bad", "scenario.json");
@@ -275,6 +328,34 @@ describe("the scenarios", () => {
     const r = spawnSync(join(root, "node_modules", ".bin", "tsx"), [join(stack, "harness", "harness.ts"), "lint"], { cwd: root, encoding: "utf8" });
     expect(r.stderr).toMatch(/harness lint: (\d+) of \1 scenario\(s\) hold/);
     expect(r.status).toBe(0);
+  });
+});
+
+describe("the tutorial capture's steps", () => {
+  it("lists the cold-start step, whose claim is recorded under choudoufu", () => {
+    const r = spawnSync("bash", [join(stack, "tutorial-capture.sh"), "--list"], { encoding: "utf8", env: { ...process.env, TG_STACK: "capture" } });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toMatch(/^cold-start\n {2}needs {5}alone\n {2}claims {4}choudoufu\/cold-start@choudoufu\n {2}writes {4}data\/tutorial\/cold-start\.json\n {2}views {5}note apply held\n/m);
+  });
+
+  it("admits a claim recorded under the binary a step names, from smoke.json or the harness rows", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tg-claims-pass-"));
+    execFileSync("mkdir", ["-p", join(dir, "stack", "evidence")]);
+    writeFileSync(join(dir, "smoke.json"), JSON.stringify({ claims: [{ claim: "boot/tofu", verdict: "pass" }, { claim: "boot/tofu", binary: "choudoufu", verdict: "fail" }] }));
+    const row = (claim: string, binary: string, date: string, plain: string, brk: string) => ({ claim, engine: { binary, version: "1" }, date, plain, break: brk });
+    writeFileSync(
+      join(dir, "stack", "evidence", "e2e-claims.json"),
+      JSON.stringify({ rows: [row("choudoufu/cold-start", "choudoufu", "2026-12-01", "fail", "caught"), row("choudoufu/cold-start", "choudoufu", "2026-12-02", "pass", "caught"), row("choudoufu/held", "choudoufu", "2026-12-02", "pass", "missed")] }),
+    );
+    const script = readFileSync(join(stack, "tutorial-capture.sh"), "utf8");
+    const fn = /^E2E_CLAIMS=[\s\S]*?^claims_pass\(\) \{[\s\S]*?^\}$/m.exec(script)![0];
+    const pass = (...claims: string[]) => spawnSync("bash", ["-c", `ROOT="$1"; SMOKE="$1/smoke.json"; ${fn}\nshift; claims_pass "$@"`, "x", dir, ...claims]).status;
+    expect(pass("boot/tofu")).toBe(0);
+    expect(pass("boot/tofu@choudoufu")).toBe(1);
+    expect(pass("choudoufu/cold-start@choudoufu")).toBe(0);
+    expect(pass("choudoufu/cold-start")).toBe(1);
+    expect(pass("choudoufu/held@choudoufu")).toBe(1);
+    expect(pass("boot/tofu", "choudoufu/cold-start@choudoufu")).toBe(0);
   });
 });
 

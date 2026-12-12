@@ -27,6 +27,23 @@
       "choudoufu claim 7 (cdf-check, cdf-apply)"
     ]
   },
+  "tg-cold-start": {
+    "binary": "choudoufu",
+    "needs": [
+      "image:choudoufu",
+      "image:tofu",
+      "script:DEMO_SCENARIOS=fan-out-choudoufu stack/demo.sh up",
+      "bucket:demo-live-records",
+      "bucket:terragucci-reports",
+      "script:bash stack/harness/scenarios/tg-cold-start/stock.sh"
+    ],
+    "cites": [
+      "terragucci#1560 (a whole repository when the state cannot be retrieved)",
+      "terragucci#1562 (pairs migrations)",
+      "terragucci#1563 (the first-plan hold)",
+      "choudoufu#2446 (live-import -ids)"
+    ]
+  },
   "tg-derived-store": {
     "binary": "choudoufu",
     "needs": [

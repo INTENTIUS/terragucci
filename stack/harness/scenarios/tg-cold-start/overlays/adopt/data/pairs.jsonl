@@ -1,0 +1,4 @@
+{"pairs":"v1"}
+{"address":"aws_s3_bucket.data[\"raw\"]","id":"hs-tg-cold-start-raw","from":"hand"}
+{"address":"aws_s3_bucket.data[\"curated\"]","id":"hs-tg-cold-start-curated","from":"hand"}
+{"address":"module.archive.aws_s3_bucket.this","id":"hs-tg-cold-start-archive","from":"hand"}

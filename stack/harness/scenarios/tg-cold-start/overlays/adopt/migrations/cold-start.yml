@@ -1,0 +1,7 @@
+# Written by terragucci migrate pair cold-start. Each pairs file is choudoufu's: run the command again to refresh it, or edit it by hand.
+# The approval of this migration binds the bytes of every pairs file named here.
+pairs:
+  - root: app
+    file: app/pairs.jsonl
+  - root: data
+    file: data/pairs.jsonl

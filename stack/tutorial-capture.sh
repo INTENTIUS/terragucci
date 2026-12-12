@@ -67,7 +67,8 @@ pin|chain|modules/publish rollout/tofu|pull files|just example change pin; the r
 drift|booted|drift/tofu|issue|just example change drift, then the drift job dispatched; the drift issue (the example is reset afterwards)
 see-runs|booted|telemetry/dash-pipeline telemetry/dash-changes telemetry/dash-waves telemetry/dash-drift telemetry/dash-estate telemetry/dash-runs telemetry/dash-slos||just see-runs; three runs of the example sent to the observability profile, which fill the dashboards the page describes
 tips|booted|tips/tofu|note report|just example change float and a tf-plan of it with reports.bucket on floci; the plan note'"'"'s tip line and the report'"'"'s Tips section (the pull request is closed afterwards)
-tg|alone|check/terragrunt|check note|the Terragrunt example with its unformatted scenario pushed to a branch and its module-bump scenario as a pull request; the check job'"'"'s hcl fmt failure and the plan note (the example is reset afterwards)'
+tg|alone|check/terragrunt|check note|the Terragrunt example with its unformatted scenario pushed to a branch and its module-bump scenario as a pull request; the check job'"'"'s hcl fmt failure and the plan note (the example is reset afterwards)
+cold-start|alone|choudoufu/cold-start@choudoufu|note apply held|the tg-cold-start harness scenario on this stack, one synthetic estate on floci; the adoption pull request'"'"'s plan note, the apply job'"'"'s log from the markers'"'"' write through each root'"'"'s plan after it, and the base'"'"'s run holding both roots on their first plan'
 
 field() { # step, field number -> that field of the step's row
   awk -F'|' -v s="$1" -v n="$2" '$1 == s { print $n }' <<<"$STEPS"
@@ -143,10 +144,19 @@ pipeline_commands_known
 # `just tutorial-check`, which computes it (`--hash`).
 SOURCE_HASH="$(cd "$ROOT" && node scripts/tutorial-check.mjs --hash)"
 
-claims_pass() { # claim...
-  local c
+# A claim in the STEPS table is recorded under binary tofu; <claim>@<binary>
+# names the one recorded under another binary, such as choudoufu. It passes
+# when smoke.json's forgejo row for it passed, or when the newest harness
+# row for it in e2e-claims.json held both ways (plain pass, BREAK caught).
+E2E_CLAIMS="$ROOT/stack/evidence/e2e-claims.json"
+claims_pass() { # claim[@binary]...
+  local c claim binary
   for c in "$@"; do
-    [ "$(jq -r --arg c "$c" '.claims[] | select(.claim == $c and (.forge // "forgejo") == "forgejo" and (.binary // "tofu") == "tofu") | .verdict' "$SMOKE")" = pass ] || return 1
+    claim="${c%@*}"; binary=tofu
+    [ "$claim" = "$c" ] || binary="${c##*@}"
+    [ "$(jq -r --arg c "$claim" --arg b "$binary" '.claims[] | select(.claim == $c and (.forge // "forgejo") == "forgejo" and (.binary // "tofu") == $b) | .verdict' "$SMOKE")" = pass ] && continue
+    [ -f "$E2E_CLAIMS" ] && [ "$(jq -r --arg c "$claim" --arg b "$binary" '[.rows[] | select(.claim == $c and .engine.binary == $b)] | sort_by(.date) | last | if . == null then "" else "\(.plain) \(.break)" end' "$E2E_CLAIMS")" = "pass caught" ] && continue
+    return 1
   done
 }
 
@@ -800,6 +810,49 @@ step_tg() {
     log "tg: 'just example-terragrunt change module-bump' failed: $(tail -3 "$STAGE/tg-change.out" | tr '\n' ' ')"
   fi
   "$HERE/example-terragrunt.sh" reset >/dev/null 2>&1 || log "tg: reset failed"
+}
+
+# The raw log URL of the oldest job, in a repo's push runs on main, whose log
+# has a line matching the regex; nothing when none has.
+oldest_job_with() { # repo, regex
+  local run job
+  for run in $(api "$URL/api/v1/repos/$1/actions/runs?event=push&branch=main&limit=50" | jq -r '.workflow_runs | reverse | .[].id'); do
+    for job in $(api "$URL/api/v1/repos/$1/actions/runs/$run/jobs" | jq -r 'sort_by(.id) | .[].id'); do
+      if api "$URL/api/v1/repos/$1/actions/jobs/$job/logs" 2>/dev/null | grep -qE "$2"; then
+        echo "$URL/api/v1/repos/$1/actions/jobs/$job/logs"
+        return 0
+      fi
+    done
+  done
+}
+# The cold start (tutorial/cold-start): the tg-cold-start harness scenario run
+# on this stack, one synthetic estate of S3 buckets on floci, then what it
+# left on its repo. The scenario's own output carries times, so it is kept
+# in the stage and not recorded. The views: the plain arm's adoption pull
+# request's plan note; the apply job's log from the markers' write through
+# each root's plan after it; and the base's first run, which held app and
+# data on their first plan.
+step_cold_start() {
+  forge
+  local repo="$USER/hs-tg-cold-start" pr body url
+  [ -z "$REPLAY" ] || return 0
+  if ! (cd "$ROOT" && npx tsx stack/harness/harness.ts run tg-cold-start) >"$STAGE/cold-start.harness.log" 2>&1; then
+    refuse cold-start "the tg-cold-start scenario did not hold on this stack: $(tail -3 "$STAGE/cold-start.harness.log" | tr '\n' ' ')"
+    return 0
+  fi
+  pr="$(api "$URL/api/v1/repos/$repo/pulls?state=all&limit=50" | jq -r '[.[] | select(.head.ref == "adopt")] | sort_by(.number) | .[0].number // empty')"
+  if [ -n "$pr" ]; then
+    body="$(note_body "$pr" "$repo")"
+    if grep -qE 'migration cold-start adopts' <<<"$body"; then printf '%s\n' "$body" | markdown_view cold-start note "$repo"
+    else unrecorded cold-start note "pull request $pr has no plan note naming the cold-start migration"; fi
+  else
+    log "cold-start: $repo has no pull request from adopt"
+  fi
+  url="$(oldest_job_with "$repo" 'stamped into estate')"
+  if [ -n "$url" ]; then job_log cold-start apply "$url" "Apply" 'stamped into estate'; else log "cold-start: no job on main of $repo wrote the markers"; fi
+  url="$(oldest_job_with "$repo" 'first plan of this root creates resources')"
+  if [ -n "$url" ]; then job_log cold-start held "$url" "Apply" 'first plan of this root creates resources' 'first plan of this root creates resources' 'no accepted plan yet'
+  else log "cold-start: no job on main of $repo held a root on its first plan"; fi
 }
 
 # ── which steps run ────────────────────────────────────────────────────────

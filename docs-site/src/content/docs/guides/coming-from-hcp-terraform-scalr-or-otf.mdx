@@ -17,6 +17,10 @@ import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
 
 Each workspace plans in your forge's CI as a root, with a grouped plan note and waves on the pull request. A workspace on local execution keeps its `cloud` block and its state on the platform. Moving its state into your own bucket is optional.
 
+## When the platform does not answer
+
+Everything on this page reads the workspaces over the hosted platform's API. A team that cannot retrieve its state from the hosted platform follows [a whole repository when the state is gone](/terragucci/tutorial/cold-start/) instead: the code, cloud credentials and a records bucket of its own, a pairs file per root naming each live object, and one approval that writes [choudoufu](/terragucci/concepts/glossary/#choudoufu)'s ownership markers. If the platform answers again later, [`--merge`](#a-repository-already-on-terragucci) takes its settings into the file that walk wrote.
+
 ## Keep your workspaces
 
 Set each workspace to local execution, and its root plans and applies in your CI with the `cloud` block as it is ([roots on HCP Terraform](/terragucci/guides/approve-a-wave/#roots-on-hcp-terraform)). Migrations, exports, state versions and ephemeral copies need the state in your bucket ([limits](#limits)).
