@@ -85,12 +85,12 @@ describe("terragucci migrate pair", () => {
   it("refuses an id that two roots pair, naming both roots and addresses, and writes no migration file", async () => {
     const repo = estateRepo();
     const out: string[] = [];
-    const done = await migratePair(repo, "adopt", { binary: "choudoufu", env: {}, exec: stub(repo, { net: [["aws_vpc.main", "same-id"]], data: [["aws_s3_bucket.a", "same-id"]] }), indexStore: listing(), log: (l) => out.push(l) });
+    const done = await migratePair(repo, "adopt", { binary: "choudoufu", env: {}, exec: stub(repo, { net: [["aws_vpc.main", "same-id"]], data: [["aws_vpc.peer", "same-id"]] }), indexStore: listing(), log: (l) => out.push(l) });
     expect(done.code).toBe(1);
     expect(existsSync(join(repo, "migrations/adopt.yml"))).toBe(false);
     const text = out.join("\n");
     expect(text).toContain("id same-id is paired twice");
-    expect(text).toContain("aws_s3_bucket.a in data");
+    expect(text).toContain("aws_vpc.peer in data");
     expect(text).toContain("aws_vpc.main in net");
   });
 
@@ -167,12 +167,14 @@ describe("pairs readers", () => {
     expect(r.ambiguous).toEqual([]);
   });
 
-  it("finds an id paired in two roots, and none in one root's repeats of its own", () => {
+  it("finds an id of one type paired in two roots, and none in one root's repeats of its own or under another type", () => {
     const a = { root: "a", file: "a/p", pairs: [{ address: "x.one", id: "1" }] };
-    const b = { root: "b", file: "b/p", pairs: [{ address: "y.two", id: "1" }] };
-    expect(duplicateIdProblems([a, b])).toEqual(["id 1 is paired twice: x.one in a (a/p) and y.two in b (b/p); one object has one owner"]);
+    const b = { root: "b", file: "b/p", pairs: [{ address: "x.two", id: "1" }] };
+    expect(duplicateIdProblems([a, b])).toEqual(["id 1 is paired twice: x.one in a (a/p) and x.two in b (b/p); one object has one owner"]);
     expect(duplicateIdProblems([a])).toEqual([]);
-    const dir = write(tmp(), { "a/p": '{"pairs":"v1"}\n{"address":"x.one","id":"1"}\n', "b/p": '{"pairs":"v1"}\n{"address":"y.two","id":"1"}\n' });
+    // The engine keys an id by its resource type: the same id under another type is another object.
+    expect(duplicateIdProblems([a, { root: "b", file: "b/p", pairs: [{ address: "y.two", id: "1" }] }])).toEqual([]);
+    const dir = write(tmp(), { "a/p": '{"pairs":"v1"}\n{"address":"x.one","id":"1"}\n', "b/p": '{"pairs":"v1"}\n{"address":"x.two","id":"1"}\n' });
     expect(pairsProblems(dir, [{ root: "a", file: "a/p" }, { root: "b", file: "b/p" }, { root: "c", file: "c/p" }])).toHaveLength(2);
   });
 

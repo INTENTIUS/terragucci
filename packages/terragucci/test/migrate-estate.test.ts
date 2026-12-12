@@ -419,9 +419,9 @@ describe("adopting a state into an estate", () => {
     const rec = first.records[0]!;
     expect(rec).toMatchObject({ change: "adopt", status: "waiting" });
     expect(rec.roots[0]!.proof).toEqual({ changes: [], summary: "live-import: 2 of 2 resource instances verified" });
-    // No plan before the write: the only calls are init and live-import's preview.
+    // No plan before the write: the only calls are init and live-import's preview, beside chant's read of live-import -help for the flags it takes.
     expect(calls.filter((c) => c.startsWith("app: plan"))).toEqual([]);
-    expect(calls.filter((c) => c.startsWith("app: live-import")).map((c) => c.includes("-approve"))).toEqual([false]);
+    expect(calls.filter((c) => c.startsWith("app: live-import") && c !== "app: live-import -help").map((c) => c.includes("-approve"))).toEqual([false]);
     expect(lines.join("\n")).toContain("app: 2 of 2 resource instances in old.tfstate verify against the live system, so the stamp adopts each one");
 
     await approve(work, "adopt-app", rec.digest, T(2));

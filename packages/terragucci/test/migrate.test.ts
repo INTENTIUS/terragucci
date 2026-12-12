@@ -552,14 +552,14 @@ describe("a pairs migration", () => {
     // An empty file is a file; a missing one is refused.
     const gone = write(tmp(), { "net/main.tf": live("net"), "data/main.tf": live("data") });
     await expect(planMigration(gone, m, opts)).rejects.toThrow(/net: its pairs file net\/pairs.jsonl is not in the repo/);
-    const dup = pairsRepo([line("aws_vpc.main", "shared-1")], [line("aws_s3_bucket.a", "shared-1")]);
+    const dup = pairsRepo([line("aws_vpc.main", "shared-1")], [line("aws_vpc.peer", "shared-1")]);
     const err = await planMigration(dup, m, opts).then(
       () => "",
       (e: Error) => e.message,
     );
     expect(err).toContain("id shared-1 is paired twice");
     expect(err).toContain("aws_vpc.main in net");
-    expect(err).toContain("aws_s3_bucket.a in data");
+    expect(err).toContain("aws_vpc.peer in data");
   });
 
   it("proves two pairs roots with -ids and no -state, and writes no marker", async () => {
@@ -568,6 +568,8 @@ describe("a pairs migration", () => {
     const exec: BinaryExec = async (_b, args, dir) => {
       calls.push(`${dir.slice(repo.length + 1)}: ${args.join(" ")}`);
       const ok = (stdout = "") => ({ code: 0, stdout, out: stdout });
+      // planEstate inits each root before it reads the estate.
+      if (args[0] === "init") return ok();
       if (args[0] === "plan") {
         writeFileSync(args.find((a) => a.startsWith("-out="))!.slice(5), JSON.stringify({ resource_changes: [] }));
         return ok("No changes.");
