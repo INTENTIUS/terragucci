@@ -32,7 +32,7 @@ import { lastLines, type BinaryExec } from "@intentius/chant-lexicon-terraform/s
 import { ConfigError } from "./config";
 import { findRoots } from "./detect";
 import { runBinary } from "./binary-env";
-import { instanceEstate, instanceRoot, instancesOf, rootInputsEnv, rootPath, splitRoot } from "./root-config";
+import { instanceEstate, rootDir, rootInputsEnv, rootPath, splitRoot } from "./root-config";
 
 /** One `pairs:` entry of a migration file: an estate root and its committed pairs file, relative to the repo. */
 export interface PairsRoot {
@@ -274,13 +274,9 @@ export function defaultIndexStore(env: NodeJS.ProcessEnv = process.env, home: st
   return join(env.XDG_DATA_HOME || join(home, ".local", "share"), "behold");
 }
 
-/** Every estate root of the repo, an instance of a directory as `<dir>@<name>`. */
+/** Every estate root of the repo, an instance of a directory as `<dir>@<name>`: findRoots names each instance already, and its directory declares the live block. */
 export function estateRoots(repo: string): string[] {
-  const dirs = liveRoots(repo, findRoots(repo));
-  return dirs.flatMap((d) => {
-    const names = instancesOf(repo, d);
-    return names.length > 0 ? names.map((n) => instanceRoot(d, n)) : [d];
-  });
+  return findRoots(repo).filter((r) => liveRoots(repo, [rootDir(repo, r)]).length > 0);
 }
 
 export interface PairOptions {
