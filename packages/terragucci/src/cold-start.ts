@@ -23,7 +23,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { planFile, type PlannedFile } from "@intentius/chant/planned-files";
 import { bucketLines, checkStoreBucket, type LiveStore } from "@intentius/chant-lexicon-terraform/live-roots";
-import type { BucketReport, BucketTarget } from "@intentius/chant/bucket-check";
+import { evaluateS3, type BucketReport, type BucketTarget } from "@intentius/chant/bucket-check";
 import { ConfigError } from "./config";
 import { hasLiveBlock, isJson, tfFiles } from "./detect";
 import { TOOL_VERSIONS } from "./images";
@@ -61,6 +61,16 @@ export function parseRecords(url: string): RecordsTarget {
   const prefix = (m[2] ?? "").replace(/^\/+|\/+$/g, "");
   if (prefix.split("/").some((seg) => seg === "" || seg === "." || seg === "..") && prefix !== "") throw new ConfigError(`--records prefix "${prefix}" has an empty or relative segment`);
   return { bucket: m[1]!, ...(prefix ? { prefix } : {}) };
+}
+
+/**
+ * Every setting a records bucket needs, each with the command that sets it,
+ * as chant's bucket check words them for a bucket that has none of them, so a
+ * person can create the bucket from init's message alone.
+ */
+export function bucketSettingsLines(bucket: string, prefix: string): string[] {
+  const none = evaluateS3({ versioning: {}, lifecycle: { Rules: [] }, publicAccessBlock: {} }, { bucket, namespaces: [prefix] });
+  return none.map((f) => `  ${f.setting}: ${f.fix ?? f.found}`);
 }
 
 /** The estate file's text: the estate name (none when a flag names it per run), and an `s3` record store. */
@@ -254,7 +264,7 @@ export async function coldStart(repo: string, roots: readonly string[], o: ColdS
     if (instanced.length) throw new ConfigError(`--records names the prefix ${target.prefix}, and ${instanced.join(", ")} runs as instances, each under an estate named by a flag per run, which a fixed key_prefix cannot follow; name the bucket alone`);
   }
   const region = o.env.AWS_REGION ?? o.env.AWS_DEFAULT_REGION;
-  if (fresh.length > 0 && !region) throw new ConfigError("--records needs the bucket's region: set AWS_REGION, which the estate file's record_store carries");
+  if (fresh.length > 0 && !region) throw new ConfigError("--records needs the bucket's region, which the estate file's record_store carries; set it and run init again: export AWS_REGION=<the bucket's region>");
 
   const bucket: string[] = [];
   const notes: string[] = [];
@@ -265,7 +275,7 @@ export async function coldStart(repo: string, roots: readonly string[], o: ColdS
       const store: LiveStore = { kind: "s3", bucket: target.bucket, prefix: `${target.prefix ? `${target.prefix}/` : ""}tofu-records/`, source: "record_store" };
       const outcome = await checkStoreBucket(store, { region: region! }, o.env, o.check);
       if ("skipped" in outcome) {
-        throw new ConfigError(`the records bucket s3://${target.bucket} cannot be used: ${outcome.skipped}. init creates and changes no bucket; create it with versioning, a lifecycle rule for noncurrent versions and a public access block (https://intentius.io/choudoufu/docs/use/bucket/), then run init again`);
+        throw new ConfigError(`the records bucket s3://${target.bucket} cannot be used: ${outcome.skipped}. init creates and changes no bucket; create it in ${region} with these settings, then run init again:\n${bucketSettingsLines(target.bucket, store.prefix).join("\n")}`);
       }
       bucket.push(...bucketLines(`s3://${target.bucket}`, outcome));
       if (!outcome.checked.correct) throw new ConfigError(`the records bucket s3://${target.bucket} does not have every setting choudoufu needs; init changes no bucket, so set each and run init again:\n${bucketLines(`s3://${target.bucket}`, outcome).join("\n")}`);

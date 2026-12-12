@@ -113,11 +113,12 @@ describe("terragucci migrate pair", () => {
     expect(done.code).toBe(1);
   });
 
-  it("refuses a migration file it did not write, a name that is not a gate name, a binary that is not choudoufu, and a store with no listing", async () => {
+  it("refuses a migration file it did not write, a name that is not a migration name (saying what one is), a binary that is not choudoufu, and a store with no listing", async () => {
     const repo = write(estateRepo(), { "migrations/adopt.yml": "moves: []\n" });
     const o = { binary: "choudoufu", env: {}, exec: stub(repo, {}), indexStore: listing(), log: () => {} };
     await expect(migratePair(repo, "adopt", o)).rejects.toThrow(/was not written by migrate pair/);
-    await expect(migratePair(repo, "Bad Name", o)).rejects.toThrow(/not a gate name/);
+    await expect(migratePair(repo, "Bad Name", o)).rejects.toThrow(/not a migration name.*lower-case letters, digits, dots, dashes and underscores, starting with a letter or digit, such as cold-start/);
+    await expect(migratePair(repo, "Cold-Start", o)).rejects.toThrow(/not a migration name/);
     await expect(migratePair(repo, "x", { ...o, binary: "tofu" })).rejects.toThrow(/choudoufu/);
     await expect(migratePair(repo, "x", { ...o, indexStore: join(repo, "nowhere") })).rejects.toThrow(/no account listing.*behold index aws/);
     // The store root is the directory that holds index/; index/ itself has no index/ beneath it.

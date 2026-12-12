@@ -465,6 +465,12 @@ describe("init for roots whose only state block is cloud", async () => {
       throw new BucketCheckError("s3: bucket b does not exist; the check creates no bucket");
     };
     await expect(init(dir, { ...base, coldStart: { check: missing as never, onPath: () => true }, liveExec: stub("{}") })).rejects.toThrow(/s3:\/\/b cannot be used.*does not exist.*creates and changes no bucket/);
+    // The message names each setting the bucket needs, with the command that sets it.
+    const msg = await init(dir, { ...base, coldStart: { check: missing as never, onPath: () => true }, liveExec: stub("{}") }).then(() => "", (e: Error) => e.message);
+    expect(msg).toContain("versioning: aws s3api put-bucket-versioning --bucket b --versioning-configuration Status=Enabled");
+    expect(msg).toContain("lifecycle: aws s3api put-bucket-lifecycle-configuration --bucket b");
+    expect(msg).toContain("NoncurrentVersionExpiration");
+    expect(msg).toContain("public_access_block: aws s3api put-public-access-block --bucket b");
     expect(existsSync(join(dir, "shop/estate.chdf.hcl"))).toBe(false);
     expect(existsSync(join(dir, ".github"))).toBe(false);
   });
@@ -476,7 +482,7 @@ describe("init for roots whose only state block is cloud", async () => {
   });
 
   it("--records names the region it needs, and is for choudoufu", async () => {
-    await expect(init(repo(), { ...base, env: {}, liveExec: stub("{}") })).rejects.toThrow(/set AWS_REGION/);
+    await expect(init(repo(), { ...base, env: {}, liveExec: stub("{}") })).rejects.toThrow(/export AWS_REGION=<the bucket's region>/);
     await expect(init(repo(), { binary: "tofu", records: "s3://b", dryRun: true })).rejects.toThrow(/--records is for --binary choudoufu/);
   });
 

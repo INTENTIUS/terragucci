@@ -340,7 +340,7 @@ export async function migratePair(repo: string, name: string, o: PairOptions): P
   const log = o.log ?? ((l: string) => console.log(l));
   const exec = o.exec ?? runBinary;
   const env = o.env ?? process.env;
-  if (!/^[a-z0-9][a-z0-9._-]{0,99}$/.test(name)) throw new ConfigError(`${name} is not a gate name: lower-case letters, digits, dots, dashes and underscores`);
+  if (!/^[a-z0-9][a-z0-9._-]{0,99}$/.test(name)) throw new ConfigError(`${JSON.stringify(name)} is not a migration name, which is also the file name migrations/<name>.yml: use 1 to 100 lower-case letters, digits, dots, dashes and underscores, starting with a letter or digit, such as cold-start`);
   if (!isEstateBinary(o.binary)) throw new ConfigError(`migrate pair runs choudoufu, which reads the listing and writes the pairs files; the binary here is ${o.binary}`);
   const target = join(repo, "migrations", `${name}.yml`);
   if (existsSync(target) && !readFileSync(target, "utf-8").startsWith("# Written by terragucci migrate pair")) throw new ConfigError(`migrations/${name}.yml is there already and was not written by migrate pair`);

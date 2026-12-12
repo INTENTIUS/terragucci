@@ -121,7 +121,9 @@ The estate name is [`estate_prefix`](/terragucci/reference/config/#estate-names)
 | Situation | What `init` does |
 |---|---|
 | a `cloud` root and no `--records` | exits 1 and names the flag |
-| the bucket does not exist, cannot be read, or lacks a setting choudoufu needs | exits 1 before writing anything, with each setting and its fix; `init` creates no bucket and changes none |
+| neither `AWS_REGION` nor `AWS_DEFAULT_REGION` is set | exits 1 and prints the `export AWS_REGION=` line to run |
+| the bucket does not exist or cannot be read | exits 1 before writing anything, and lists the three settings the bucket needs (versioning, a lifecycle rule that expires noncurrent versions, a public access block), each with the command that sets it; `init` creates no bucket |
+| the bucket lacks a setting choudoufu needs | exits 1 before writing anything, with each failing setting and its fix; `init` changes no bucket |
 | the root already has an `estate.chdf.hcl` or a `live` block | leaves it as it is and says so |
 | `--no-bucket-check` | writes the files and does not read the bucket |
 
