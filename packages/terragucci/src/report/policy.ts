@@ -55,6 +55,7 @@ import {
 } from "@intentius/chant/gate-policy";
 import { policyEngineBinary } from "@intentius/chant/policy-engine";
 import { binaryEnv } from "../binary-env";
+import { isEmptyTree } from "../empty-tree";
 import { redactPlan } from "./redact";
 import { REDACTED, type ReportPolicy, type ReportRootPolicy } from "./schema";
 
@@ -739,6 +740,8 @@ function baseConfigPath(repo: string, base: string, options: TrustedOptions): st
 
 /** Read the config at `base` and take its `policy:` key, folding a `.ts` config from the base's own files. */
 async function readBaseConfig(repo: string, base: string, options: TrustedOptions): Promise<BaseConfig> {
+  // The base of a repository's first commit is the empty tree, where every file is absent: no config was in force there.
+  if (isEmptyTree(repo, base)) return { kind: "none" };
   if (gitOut(repo, ["rev-parse", "--verify", "--quiet", `${base}^{commit}`]).status !== 0) return { kind: "none", missing: `${base} is not a commit in this checkout` };
   const rel = baseConfigPath(repo, base, options);
   if (rel === undefined) return { kind: "none" };

@@ -39,6 +39,7 @@ import { readDeclaration, WorkspaceReadError } from "@intentius/chant/workspace/
 import { locateWorkspace } from "@intentius/chant/workspace/which-chant";
 import { binaryEnv } from "./binary-env";
 import { ConfigError } from "./config";
+import { isEmptyTree } from "./empty-tree";
 import type { ReportStep } from "./report/schema";
 
 /** The moments terragucci runs: those of chant's pull-request jobs. */
@@ -112,7 +113,9 @@ function checkoutHooks(repo: string): StageHooks {
  */
 export function readHooks(repo: string, base: string | undefined): HooksSource {
   if (!base) return checked({ hooks: checkoutHooks(repo), from: "checkout" });
+  // The base of a repository's first commit is the empty tree: it has no declaration, as a base without the file has none.
   try {
+    if (isEmptyTree(repo, base)) throw new WorkspaceReadError("declaration-missing", `${base} is the empty tree`);
     return checked({ hooks: hooksIn(repo, base), from: base });
   } catch (e) {
     if (e instanceof ConfigError) throw e;

@@ -53,7 +53,7 @@ export function sealRule(repo: string, at?: string): SealRule {
   return { gates, signers, signersPath: signers.signersPath };
 }
 
-/** The first parent of HEAD, fetched when the checkout is shallow; HEAD itself when it has none. */
+/** The first parent of HEAD, fetched when the checkout is shallow; the empty tree when it has none, where nothing is declared. */
 export function baseCommit(repo: string): string {
   try {
     return chantBaseCommit(repo);

@@ -93,6 +93,8 @@ function repo(): { dir: string; origin: string; job: string } {
   });
   git(job, "add", "-A");
   git(job, ...ID, "commit", "-q", "-m", "main");
+  // The point and the trust are read at base: the commit the wave applies sits on top of the one that declares them.
+  git(job, ...ID, "commit", "-q", "--allow-empty", "-m", "the change");
   git(job, "remote", "add", "origin", origin);
   git(job, "push", "-q", "origin", "main");
   return { dir, origin, job };
