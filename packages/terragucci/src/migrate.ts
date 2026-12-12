@@ -61,6 +61,7 @@ import { MARKER, PIPELINE_PATHS } from "./render";
 import { requestRules, syncLocalLedger } from "./gated-request";
 import { rootRoleEnv } from "./cloud-identity";
 import { planEstate, type EstateRun } from "./migrate-estate";
+import { pairsNoteLines, pairsProblems, type PairsRoot } from "./migrate-pairs";
 import type { Retag, Stamp } from "@intentius/chant-lexicon-terraform/estate-migration";
 import type { MigrationCounts, ProgressSinks } from "./migrate-progress";
 import { literal, stateAddress } from "./state-address";
@@ -97,9 +98,11 @@ export interface Migration {
   /** sha256 of its text. */
   digest: string;
   /** Which kind of migration the file holds: one kind per file. */
-  kind: "moves" | "backends" | "revert";
+  kind: "moves" | "backends" | "pairs" | "revert";
   moves: Move[];
   backends: BackendMove[];
+  /** `pairs:` entries: an estate root and its committed pairs file. */
+  pairs: PairsRoot[];
   restores: Restore[];
   /** The migration a revert puts back. */
   revert?: string;
@@ -108,7 +111,7 @@ export interface Migration {
 export const sha = (text: string | Buffer): string => `sha256:${createHash("sha256").update(text).digest("hex")}`;
 
 /** A migration's name: what its gate is called. */
-const NAME = /^[a-z0-9][a-z0-9._-]{0,99}$/;
+export const NAME = /^[a-z0-9][a-z0-9._-]{0,99}$/;
 /** A resource address with no instance key, in modules with none, or a module call. */
 const ADDRESS = /^(?:module\.[A-Za-z_][\w-]*\.)*(?:[A-Za-z_][\w-]*\.[A-Za-z_][\w-]*|module\.[A-Za-z_][\w-]*)$/;
 
@@ -124,8 +127,8 @@ export function parseMigration(file: string, text: string): Migration {
     throw new ConfigError(`${file}: ${(e as Error).message}`);
   }
   const doc = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
-  for (const k of Object.keys(doc)) if (!["moves", "backends", "revert", "restores"].includes(k)) problems.push(`${k} is not a key of a migration; it has moves, backends, or revert and restores`);
-  const kinds = [doc.moves !== undefined && "moves", doc.backends !== undefined && "backends", (doc.revert !== undefined || doc.restores !== undefined) && "revert"].filter(Boolean) as Migration["kind"][];
+  for (const k of Object.keys(doc)) if (!["moves", "backends", "pairs", "revert", "restores"].includes(k)) problems.push(`${k} is not a key of a migration; it has moves, backends, pairs, or revert and restores`);
+  const kinds = [doc.moves !== undefined && "moves", doc.backends !== undefined && "backends", doc.pairs !== undefined && "pairs", (doc.revert !== undefined || doc.restores !== undefined) && "revert"].filter(Boolean) as Migration["kind"][];
   if (kinds.length > 1) problems.push(`a migration holds one kind of change, and this one has ${kinds.join(" and ")}; write a file for each`);
   const kind: Migration["kind"] = kinds[0] ?? "moves";
   const rootOf = (at: string, k: string, v: unknown): string | undefined => {
@@ -137,11 +140,22 @@ export function parseMigration(file: string, text: string): Migration {
     if (r.startsWith("/") || r.split("/").includes("..")) problems.push(`${at}.${k} must be a directory in the repo, not ${v}`);
     return r;
   };
-  if (kind === "backends") return { name, file, digest: sha(text), kind, moves: [], backends: parseBackends(doc.backends, problems, rootOf, file), restores: [] };
+  if (kind === "pairs" || (kind === "backends" && doc.pairs !== undefined)) {
+    // A root that two keys name is said so; the one-kind rule above says the rest.
+    const pairs = parsePairs(doc.pairs, problems, rootOf);
+    const under = new Set(Array.isArray(doc.backends) ? doc.backends.map((b) => (b && typeof b === "object" ? String((b as Record<string, unknown>).root ?? "").trim().replace(/^\.\//, "").replace(/\/+$/, "") : "")) : []);
+    for (const p of pairs) if (under.has(p.root)) problems.push(`${p.root} is under both backends and pairs; a root is adopted from its state or from its pairs file, not both`);
+    if (kind === "pairs" && !(kinds.length > 1)) {
+      if (problems.length > 0) throw new ConfigError(`${file}:\n  ${problems.join("\n  ")}`);
+      return { name, file, digest: sha(text), kind, moves: [], backends: [], pairs, restores: [] };
+    }
+    throw new ConfigError(`${file}:\n  ${problems.join("\n  ")}`);
+  }
+  if (kind === "backends") return { name, file, digest: sha(text), kind, moves: [], backends: parseBackends(doc.backends, problems, rootOf, file), pairs: [], restores: [] };
   if (kind === "revert") {
     const restores = parseRestores(doc, problems, rootOf);
     if (problems.length > 0) throw new ConfigError(`${file}:\n  ${problems.join("\n  ")}`);
-    return { name, file, digest: sha(text), kind, moves: [], backends: [], restores, revert: String(doc.revert) };
+    return { name, file, digest: sha(text), kind, moves: [], backends: [], pairs: [], restores, revert: String(doc.revert) };
   }
   const moves: Move[] = [];
   if (!Array.isArray(doc.moves) || doc.moves.length === 0) problems.push("moves is missing or empty");
@@ -170,7 +184,25 @@ export function parseMigration(file: string, text: string): Migration {
     if (from && to) moves.push({ from, to, addresses: addresses.filter((a): a is string => typeof a === "string") });
   }
   if (problems.length > 0) throw new ConfigError(`${file}:\n  ${problems.join("\n  ")}`);
-  return { name, file, digest: sha(text), kind, moves, backends: [], restores: [] };
+  return { name, file, digest: sha(text), kind, moves, backends: [], pairs: [], restores: [] };
+}
+
+/** The `pairs:` entries of a file: `{ root, file }` each, a root once, the file a path inside the repo. */
+function parsePairs(raw: unknown, problems: string[], rootOf: (at: string, k: string, v: unknown) => string | undefined): PairsRoot[] {
+  const out: PairsRoot[] = [];
+  if (!Array.isArray(raw) || raw.length === 0) problems.push("pairs is missing or empty");
+  for (const [i, b] of (Array.isArray(raw) ? raw : []).entries()) {
+    const at = `pairs[${i}]`;
+    const o = b && typeof b === "object" ? (b as Record<string, unknown>) : {};
+    for (const k of Object.keys(o)) if (!["root", "file"].includes(k)) problems.push(`${at}.${k} is not a key of a pairs entry; it has root and file`);
+    const root = rootOf(at, "root", o.root);
+    const f = typeof o.file === "string" ? o.file.trim().replace(/^\.\//, "") : "";
+    if (!f) problems.push(`${at}.file must name the root's committed pairs file, relative to the repo`);
+    else if (f.startsWith("/") || f.split("/").includes("..")) problems.push(`${at}.file must be a file in the repo, not ${o.file as string}`);
+    if (root && out.some((x) => x.root === root)) problems.push(`${at}.root: ${root} is named twice; a root has one pairs file`);
+    if (root && f) out.push({ root, file: f });
+  }
+  return out;
 }
 
 /**
@@ -327,6 +359,8 @@ export interface MigrationRecord {
   moves: Move[];
   /** A backend move's roots, and where each state was. */
   backends?: { root: string; from: string }[];
+  /** A pairs adoption's roots and the pairs file of each. */
+  pairs?: PairsRoot[];
   /** The migration a revert puts back. */
   revert?: string;
   roots: MigrationRoot[];
@@ -514,11 +548,14 @@ export function planningError(e: unknown): unknown {
  *   revert    each root's state is the version the reverted migration found,
  *             read from the bucket by its version id, or an empty one
  */
+/** The roots a migration names, from whichever key it holds. */
+export const rootsOfMigration = (m: Migration): string[] => (m.kind === "backends" ? m.backends.map((b) => b.root) : m.kind === "pairs" ? m.pairs.map((p) => p.root) : m.kind === "revert" ? m.restores.map((r) => r.root) : m.moves.flatMap((x) => [x.from, x.to]));
+
 export async function planMigration(repo: string, m: Migration, options: MigrateOptions): Promise<PlannedMigration> {
   const exec = options.exec ?? runBinary;
   const env = options.env ?? process.env;
   const log = options.log ?? (() => {});
-  const roots = [...new Set(m.kind === "backends" ? m.backends.map((b) => b.root) : m.kind === "revert" ? m.restores.map((r) => r.root) : m.moves.flatMap((x) => [x.from, x.to]))].sort();
+  const roots = [...new Set(rootsOfMigration(m))].sort();
   // A unit an explicit stack generates is generated first, as a wave generates it.
   const shape = detectShape(repo, resolveRepo({}));
   await shape.prepareRoots({ roots, binary: options.binary, ...(options.terragrunt?.path ? { terragrunt: options.terragrunt.path } : {}), ...(options.terragrunt?.exec ? { exec: options.terragrunt.exec } : {}) });
@@ -527,6 +564,13 @@ export async function planMigration(repo: string, m: Migration, options: Migrate
   mkdirSync(options.work, { recursive: true });
   // Roots under choudoufu's live markers keep no state file: a move between them is a retag, a backend move into one an adoption.
   const live = liveRoots(repo, roots);
+  if (m.kind === "pairs") {
+    // A pairs file adopts into a choudoufu estate: there is no state to read from a root that keeps one.
+    const stock = roots.filter((r) => !live.includes(r));
+    if (stock.length > 0) throw new ConfigError(`migration ${m.name} cannot run: ${stock.join(", ")} ${stock.length === 1 ? "has" : "have"} no live block, and a pairs file adopts a root into an estate`);
+    const bad = pairsProblems(repo, m.pairs);
+    if (bad.length > 0) throw new ConfigError(`migration ${m.name} cannot run:\n  ${bad.join("\n  ")}`);
+  }
   if (live.length > 0) {
     if (live.length < roots.length) {
       const stock = roots.filter((r) => !live.includes(r));
@@ -625,6 +669,7 @@ function fromOf(b: BackendMove): string {
 /** What a migration does, in one line. */
 export function describeChange(m: Migration, live = false): string {
   if (live && m.kind === "backends") return `adopting the state of ${m.backends.map((b) => `${b.root} from ${fromOf(b)}`).join("; ")} into the estate its code names`;
+  if (m.kind === "pairs") return `adopting ${m.pairs.map((p) => `${p.root} from its pairs file ${p.file}`).join("; ")} into the estate its code names`;
   if (live && m.kind === "moves") return `retagging ${m.moves.map((x) => `${x.addresses.join(", ")} from the estate of ${x.from} to the estate of ${x.to}`).join("; ")}`;
   if (m.kind === "backends") return `moving the state of ${m.backends.map((b) => `${b.root} from ${fromOf(b)}`).join("; ")} to the backend its code names`;
   if (m.kind === "revert") return `putting back the states ${m.revert} wrote: ${m.restores.map((r) => `${r.root} to ${r.version_id ?? "no state"}`).join(", ")}`;
@@ -749,7 +794,7 @@ export function pendingEstateMigrations(repo: string, applied: ReadonlySet<strin
   const out = new Map<string, PendingEstateRoot>();
   let migrations: Migration[];
   try {
-    migrations = listMigrations(repo).filter((m) => (m.kind === "backends" || m.kind === "moves") && !applied.has(m.name));
+    migrations = listMigrations(repo).filter((m) => (m.kind === "backends" || m.kind === "pairs" || m.kind === "moves") && !applied.has(m.name));
   } catch {
     return out;
   }
@@ -765,13 +810,13 @@ export function pendingEstateMigrations(repo: string, applied: ReadonlySet<strin
   for (const m of migrations) {
     if (done.get(m.name)?.status === "applied") continue;
     let roots: string[];
-    if (m.kind === "backends") roots = liveRoots(repo, m.backends.map((b) => b.root));
+    if (m.kind === "backends" || m.kind === "pairs") roots = liveRoots(repo, rootsOfMigration(m));
     else {
       // A moves file is an estate migration only when every root it names is an estate; one that mixes is refused by the migration.
       const all = [...new Set(m.moves.flatMap((x) => [x.from, x.to]))];
       roots = liveRoots(repo, all).length === all.length ? [...new Set(m.moves.map((x) => x.to))] : [];
     }
-    for (const root of roots) if (!out.has(root)) out.set(root, { name: m.name, file_digest: m.digest, change: m.kind === "backends" ? "adopt" : "retag" });
+    for (const root of roots) if (!out.has(root)) out.set(root, { name: m.name, file_digest: m.digest, change: m.kind === "backends" || m.kind === "pairs" ? "adopt" : "retag" });
   }
   return out;
 }
@@ -1030,7 +1075,7 @@ function writeHoldFinished(file: string, result: "applied" | "failed", detail: R
 async function runOne(repo: string, m: Migration, options: RunMigrationsOptions & { env: NodeJS.ProcessEnv; log: (l: string) => void }, work: string): Promise<{ code: number; record: MigrationRecord; command?: string }> {
   const { log, env } = options;
   const label = `migration ${m.name}`;
-  const live = liveRoots(repo, m.kind === "backends" ? m.backends.map((b) => b.root) : m.moves.flatMap((x) => [x.from, x.to])).length > 0;
+  const live = liveRoots(repo, rootsOfMigration(m)).length > 0;
   log(`${label}: ${describeChange(m, live)}`);
   const sinks = live ? options.progress?.(m.name) : undefined;
   let plan: PlannedMigration;
@@ -1043,12 +1088,13 @@ async function runOne(repo: string, m: Migration, options: RunMigrationsOptions 
   }
   const record = plan.record;
   for (const r of record.roots) log(`${r.root}: state ${r.location ?? r.backend ?? "at its backend"}${r.before.version_id ? ` version ${r.before.version_id}` : ""}, ${r.before.digest ? `digest ${r.before.digest}` : "no state yet"}`);
-  const proved = record.change === "retag" ? "live-mv -dry-run finds each resource that moves, and every change a root it leaves plans is one the retag removes" : record.change === "adopt" ? "every resource instance of the state verifies against the live system, so the stamp adopts each one, and the root plans once it is stamped" : "every root plans with no change against its new state";
+  const proved = record.change === "retag" ? "live-mv -dry-run finds each resource that moves, and every change a root it leaves plans is one the retag removes" : record.change === "adopt" ? `every ${m.kind === "pairs" ? "pair of the pairs file" : "resource instance of the state"} verifies against the live system, so the stamp adopts each one, and the root plans once it is stamped` : "every root plans with no change against its new state";
   if (record.status === "proof-failed") {
     const failing = record.roots.filter((r) => r.proof.changes.length > 0).map((r) => r.root).join(", ");
     log(`${label}: ${record.change === "adopt" ? `every resource instance of the state must verify against the live system, and in ${failing} some do not` : record.change === "retag" ? `${proved}, and ${failing} would still change` : `every root must plan with no change against its new state, and ${failing} would change`}; nothing was written`);
     return { code: EXIT.failed, record };
   }
+  if (m.kind === "pairs") for (const l of pairsNoteLines(record)) log(`${label}: ${l}`);
   log(`${label}: ${proved}; digest ${record.digest}`);
   if (options.planOnly || options.prove) return { code: EXIT.applied, record };
 

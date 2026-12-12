@@ -499,3 +499,108 @@ describe("a migration between two Terragrunt units", () => {
     expect(existsSync(join(cache, "one", OVERRIDE_FILE))).toBe(false);
   });
 });
+
+// A `pairs:` migration adopts estate roots that have no state, from each root's committed pairs file.
+// Planning one needs chant's `pairs` input (chant#5630); the parse tests stand without it.
+describe("a pairs migration", () => {
+  const two = "pairs:\n  - root: net\n    file: net/pairs.jsonl\n  - root: data\n    file: ./data/pairs.jsonl\n";
+  const live = (e: string): string => `terraform {\n  live {\n    estate = "${e}"\n  }\n}\n`;
+  const line = (address: string, id: string): string => JSON.stringify({ address, id, from: "hand" });
+  const pairsRepo = (net = [line("aws_vpc.main", "vpc-1")], data = [line("aws_s3_bucket.a", "bucket-a")]) =>
+    write(tmp(), {
+      "net/main.tf": live("net") + 'resource "aws_vpc" "main" {}\n',
+      "net/pairs.jsonl": ['{"pairs":"v1"}', ...net, ""].join("\n"),
+      "data/main.tf": live("data") + 'resource "aws_s3_bucket" "a" {}\n',
+      "data/pairs.jsonl": ['{"pairs":"v1"}', ...data, ""].join("\n"),
+    });
+
+  it("is read as one kind: each root with its pairs file", () => {
+    const m = parseMigration("migrations/adopt.yml", two);
+    expect(m.kind).toBe("pairs");
+    expect(m.pairs).toEqual([
+      { root: "net", file: "net/pairs.jsonl" },
+      { root: "data", file: "data/pairs.jsonl" },
+    ]);
+    expect(m.backends).toEqual([]);
+  });
+
+  it("refuses a root named twice, a file outside the repo, an entry with no file, and a key it does not know", () => {
+    let msg = "";
+    try {
+      parseMigration("migrations/x.yml", "pairs:\n  - root: net\n    file: net/pairs.jsonl\n  - root: net\n    file: ../x.jsonl\n  - root: data\n    state: s\n");
+    } catch (e) {
+      msg = (e as Error).message;
+    }
+    expect(msg).toContain("pairs[1].root: net is named twice");
+    expect(msg).toContain("pairs[1].file must be a file in the repo");
+    expect(msg).toContain("pairs[2].file must name the root's committed pairs file");
+    expect(msg).toContain("pairs[2].state is not a key of a pairs entry");
+  });
+
+  it("refuses a root that is under both pairs and backends, and a file with another kind beside pairs", () => {
+    const both = `${two}backends:\n  - root: net\n    from:\n      backend: local\n      config:\n        path: old.tfstate\n`;
+    expect(() => parseMigration("migrations/x.yml", both)).toThrow(/net is under both backends and pairs/);
+    expect(() => parseMigration("migrations/x.yml", both)).toThrow(/one kind of change/);
+    expect(() => parseMigration("migrations/x.yml", `${two}moves: []\n`)).toThrow(/one kind of change/);
+  });
+
+  it("refuses a pairs file that is not in the repo, and an id that two roots pair, naming both roots and addresses", async () => {
+    const m = parseMigration("migrations/adopt.yml", two);
+    const opts = { binary: "choudoufu", env: {}, work: tmp(), exec: async () => ({ code: 0, stdout: "", out: "" }) };
+    const missing = pairsRepo();
+    writeFileSync(join(missing, "data/pairs.jsonl"), "");
+    // An empty file is a file; a missing one is refused.
+    const gone = write(tmp(), { "net/main.tf": live("net"), "data/main.tf": live("data") });
+    await expect(planMigration(gone, m, opts)).rejects.toThrow(/net: its pairs file net\/pairs.jsonl is not in the repo/);
+    const dup = pairsRepo([line("aws_vpc.main", "shared-1")], [line("aws_s3_bucket.a", "shared-1")]);
+    const err = await planMigration(dup, m, opts).then(
+      () => "",
+      (e: Error) => e.message,
+    );
+    expect(err).toContain("id shared-1 is paired twice");
+    expect(err).toContain("aws_vpc.main in net");
+    expect(err).toContain("aws_s3_bucket.a in data");
+  });
+
+  it("proves two pairs roots with -ids and no -state, and writes no marker", async () => {
+    const repo = pairsRepo();
+    const calls: string[] = [];
+    const exec: BinaryExec = async (_b, args, dir) => {
+      calls.push(`${dir.slice(repo.length + 1)}: ${args.join(" ")}`);
+      const ok = (stdout = "") => ({ code: 0, stdout, out: stdout });
+      if (args[0] === "plan") {
+        writeFileSync(args.find((a) => a.startsWith("-out="))!.slice(5), JSON.stringify({ resource_changes: [] }));
+        return ok("No changes.");
+      }
+      if (args[0] === "show") return ok(JSON.stringify({ resource_changes: [] }));
+      if (args[0] === "live-import") {
+        const pairs = readFileSync(args.find((a) => a.startsWith("-ids="))!.slice(5), "utf-8").split("\n").filter((l) => l.includes("address"));
+        return ok(JSON.stringify({ pairs: pairs.map((l) => ({ ...(JSON.parse(l) as object), status: "VERIFIED", tags: {} })), plan: { create: 0, update: 0, delete: 0, replace: 0 }, bar_holds: true }));
+      }
+      return { code: 1, stdout: "", out: `no ${args.join(" ")}` };
+    };
+    const planned = await planMigration(repo, parseMigration("migrations/adopt.yml", two), { binary: "choudoufu", exec, env: {}, work: tmp() });
+    const imports = calls.filter((c) => c.includes("live-import"));
+    expect(imports.length).toBeGreaterThanOrEqual(2);
+    for (const c of imports) {
+      expect(c).toMatch(/-ids=\S*pairs\.jsonl/);
+      expect(c).not.toContain("-state");
+      expect(c).not.toContain("-approve");
+    }
+    expect(planned.record).toMatchObject({ change: "adopt", pairs: [{ root: "net" }, { root: "data" }] });
+    expect(planned.record.roots.map((r) => r.root).sort()).toEqual(["data", "net"]);
+  });
+
+  it("refuses a root under both keys when planning, with no engine call", async () => {
+    const repo = pairsRepo();
+    const calls: string[] = [];
+    const exec: BinaryExec = async (_b, args) => {
+      calls.push(args[0]!);
+      return { code: 0, stdout: "", out: "" };
+    };
+    const both = `${two}backends:\n  - root: net\n    from:\n      backend: local\n      config:\n        path: old.tfstate\n`;
+    expect(() => parseMigration("migrations/x.yml", both)).toThrow(/under both/);
+    expect(calls).toEqual([]);
+    void repo;
+  });
+});

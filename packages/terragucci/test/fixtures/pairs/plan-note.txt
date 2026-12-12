@@ -1,0 +1,5 @@
+migration adopt adopts 2 roots from pairs files
+data: 1 verified, 1 refused or missing
+  aws_s3_bucket.logs: refused, no live object has this id
+net: 3 verified
+digest sha256:5f3c1a0e9d7b24c86a1f0b3e5d9c7a2468b0e1d3f5a79c2b4d6e8f0a1c3e5b7d

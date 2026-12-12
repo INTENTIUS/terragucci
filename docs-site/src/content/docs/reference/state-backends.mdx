@@ -45,4 +45,4 @@ A [choudoufu](/terragucci/concepts/glossary/#choudoufu) root under live resource
 | record versions after an apply | listed with `choudoufu live-history` from an `s3` store; a `local` or `kubernetes` store keeps none |
 | `unlock-state` | nothing to release: no state lock is held, and it runs no binary |
 | `state export` | no; it reads a state backend |
-| migrations | a move between estates retags the resources; a `backends` migration adopts a root on `s3` (with a lock file), `gcs`, `azurerm` or `local` state into an estate |
+| migrations | a move between estates retags the resources; a `backends` migration adopts a root on `s3` (with a lock file) or `local` state into an estate; a `pairs` migration adopts a root that has no state from its committed pairs file |

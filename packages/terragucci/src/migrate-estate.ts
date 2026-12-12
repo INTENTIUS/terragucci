@@ -16,7 +16,7 @@
 import { hostname } from "node:os";
 import { join } from "node:path";
 import type { StateMigrationEngine } from "@intentius/chant/state-migration";
-import { isEstateBinary, planEstateMigration, takesProgressJson, type EstateMigrationPlan } from "@intentius/chant-lexicon-terraform/estate-migration";
+import { isEstateBinary, planEstateMigration, takesProgressJson, type EstateMigrationInput, type EstateMigrationPlan } from "@intentius/chant-lexicon-terraform/estate-migration";
 import { lastLines } from "@intentius/chant-lexicon-terraform/state";
 import { ConfigError } from "./config";
 import { estateOf, readLiveSetup } from "@intentius/chant-lexicon-terraform/live-roots";
@@ -42,6 +42,17 @@ async function estateName(repo: string, root: string, place: Place, binary: stri
   const e = setup?.estate ?? estateOf(rootPath(repo, root)).estate;
   if (!e) throw new ConfigError(`${root} has a live block that ${setup ? "resolves no estate (several tofu-estate values, or a name outside the marker grammar)" : "names no estate"}`);
   return e;
+}
+
+/**
+ * chant's `planEstateMigration` input for a `pairs:` migration: `pairs: [{ root, file }]`, the file an absolute path (chant#5630 passes it to `live-import -ids=`).
+ *
+ * TEMPORARY: the chant release terragucci depends on lacks the `pairs` input (chant#5630). The key is
+ * passed through an object that is cast to the installed input type, and the cast comes out when
+ * the pinned chant declares `pairs` on `EstateMigrationInput`.
+ */
+function pairsInput(repo: string, m: Migration): Pick<EstateMigrationInput, "moves" | "backends"> {
+  return { pairs: m.pairs.map((p) => ({ root: p.root, file: join(repo, p.file) })) } as unknown as Pick<EstateMigrationInput, "moves" | "backends">;
 }
 
 /** What an estate migration's write names beyond the plans, by root: the live id of each resource it retagged or stamped, and the resource each follower moved with. */
@@ -81,7 +92,7 @@ export async function planEstate(repo: string, m: Migration, roots: string[], op
   try {
     plan = await planEstateMigration({
       name: m.name,
-      ...(m.kind === "moves" ? { moves: m.moves } : { backends: m.backends }),
+      ...(m.kind === "moves" ? { moves: m.moves } : m.kind === "pairs" ? pairsInput(repo, m) : { backends: m.backends }),
       roots: roots.map((root) => ({ root, binary: options.binary, dir: places.get(root)!.dir, env: places.get(root)!.env, estate: estates.get(root)!, init: false })),
       work: options.work,
       exec,
@@ -99,6 +110,7 @@ export async function planEstate(repo: string, m: Migration, roots: string[], op
     throw planningError(e);
   }
   const from = new Map(m.backends.map((b) => [b.root, b.from.backend] as const));
+  for (const p of m.pairs) from.set(p.root, "pairs");
   const out: MigrationRoot[] = plan.roots.map((r) => ({ ...r, backend: "estate", ...(r.source ? { source: { backend: from.get(r.root), ...r.source } } : {}) }));
   const record: MigrationRecord = {
     schema: MIGRATION_SCHEMA,
@@ -107,7 +119,7 @@ export async function planEstate(repo: string, m: Migration, roots: string[], op
     file_digest: m.digest,
     change: plan.change,
     moves: m.moves,
-    ...(plan.change === "retag" ? { retags: plan.retags } : { stamps: plan.stamps, backends: m.backends.map((b) => ({ root: b.root, from: out.find((r) => r.root === b.root)?.source?.location ?? b.from.backend })) }),
+    ...(plan.change === "retag" ? { retags: plan.retags } : { stamps: plan.stamps, ...(m.kind === "pairs" ? { pairs: m.pairs } : { backends: m.backends.map((b) => ({ root: b.root, from: out.find((r) => r.root === b.root)?.source?.location ?? b.from.backend })) }) }),
     roots: out,
     digest: migrationDigest(m, out),
     status: out.some((r) => r.proof.changes.length > 0) ? "proof-failed" : "planned",

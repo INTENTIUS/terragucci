@@ -71,6 +71,7 @@
  *   terragucci action --decide --layers <a,b;c> --out <file> [--forge forgejo]   (read a `/terragucci action` comment or the action workflow's dispatch; run by the generated action workflow)
  *   terragucci action --from <file> [--forge forgejo]   (run the action the decision names and reply on its pull request; run by the generated action workflow)
  *   terragucci action --resume [--dry-run] [--out <file>]   (run each action whose approval now stands, as the person who asked; run by the resume job)
+ *   terragucci migrate pair <name> [--prove] [--index-store <dir>] [--binary <b>]   (pair every estate root with the newest local listing, write each root's pairs file and migrations/<name>.yml; --prove runs live-import -ids without -approve per root and prints the marker writes)
  *   terragucci migrate revert <migration>   (write the migration that puts back the states an applied migration wrote)
  *   terragucci unlock-state <root> [--binary <b>] [--config <file>] [--actor <name>]   (release a state lock no live run holds, once its approval stands; see unlock.ts)
  *   terragucci ephemeral up|down|sweep [--pr <n>] [--head <sha>] [--reason closed|expired] [--base <ref>]   (a pull request's copy of the ephemeral roots; see ephemeral.ts)
@@ -195,6 +196,7 @@ import type { Fetch } from "./forge";
 import { renderText } from "./report/views";
 import { parseLayers, runStage } from "./report/stage";
 import { migrationPipelineProblems, runMigrations, writeRevert } from "./migrate";
+import { migratePair } from "./migrate-pairs";
 import { exportState } from "./export";
 import { StoreError } from "@intentius/chant/object-store";
 import { StateSourceError } from "@intentius/chant-lexicon-terraform/state";
@@ -284,6 +286,7 @@ const USAGE = `usage:
   terragucci reject <op> <gate> --plan <digest> --reason <text> [--sign [<key>]]   turn down the release a stage's gate waits on
   terragucci pause <env> --reason <text>   stop releases entering a stage; terragucci resume <env> --reason <text> lets them in again
   terragucci release cut <label|auto> --yes | terragucci pipeline artifacts publish --stage <env>   (run by the merge's last wave with promotion: chant's release cut and artifacts publish)
+  terragucci migrate pair <name> [--prove] [--index-store <dir>] [--binary <b>]
   terragucci migrate revert <migration>
   terragucci unlock-state <root> [--binary <b>] [--config <file>] [--actor <name>]
   terragucci action <root> <address> [--json] [--actor <name>] [--binary <b>] [--config <file>]   run one Terraform action block under a gated request (exit 3 while it waits)
@@ -362,7 +365,7 @@ function parse(argv: string[]): { cmd: string; flags: Record<string, string | tr
       const k = eq < 0 ? a.slice(2) : a.slice(2, eq);
       const v = eq < 0 ? undefined : a.slice(eq + 1);
       if (v !== undefined) flags[k] = v;
-      else if (rest[i + 1] !== undefined && !rest[i + 1].startsWith("--") && !["force", "merge", "dry-run", "json", "terragrunt", "rest", "again", "poll", "no-cost", "check", "approval-status", "review", "stand-down", "publish", "no-open", "propose", "no-hook", "units", "self-hosted", "no-roots", "require-clouds", "pre-commit", "decide", "resume", "allow-skip", "urgent"].includes(k)) flags[k] = rest[++i];
+      else if (rest[i + 1] !== undefined && !rest[i + 1].startsWith("--") && !["force", "merge", "dry-run", "json", "terragrunt", "rest", "again", "poll", "no-cost", "check", "approval-status", "review", "stand-down", "publish", "no-open", "propose", "no-hook", "units", "self-hosted", "no-roots", "require-clouds", "pre-commit", "decide", "resume", "allow-skip", "urgent", "prove"].includes(k)) flags[k] = rest[++i];
       else flags[k] = true;
       if (typeof flags[k] === "string") (repeated[k] ??= []).push(flags[k] as string);
     } else args.push(a);
@@ -1167,7 +1170,13 @@ export async function main(argv: string[]): Promise<number> {
         return done.code;
       }
       case "migrate": {
-        if (args[0] !== "revert" || !args[1]) throw new ConfigError("migrate takes: migrate revert <migration>");
+        if (args[0] === "pair") {
+          if (!args[1] || args.length > 2) throw new ConfigError("migrate pair takes one migration name: migrate pair <name> [--prove] [--index-store <dir>] [--binary <b>]");
+          const binary = str(flags, "binary") ?? (await configBinary(cwd)) ?? "choudoufu";
+          const done = await migratePair(cwd, args[1], { binary, ...(str(flags, "index-store") ? { indexStore: str(flags, "index-store") } : {}), prove: flags.prove === true });
+          return done.code;
+        }
+        if (args[0] !== "revert" || !args[1]) throw new ConfigError("migrate takes: migrate pair <name> or migrate revert <migration>");
         const file = writeRevert(cwd, args[1]);
         console.log(`wrote ${file}: it puts back each state ${args[1]} wrote, to the version it recorded before`);
         console.log(`revert the code of ${args[1]} in the same change; the plan job proves the revert and wave 1 waits for its approval`);

@@ -3,7 +3,7 @@ title: Migration files
 description: The files that move resources from one root's state to another's, move a state to a new backend, or put a migration back, and the record each leaves.
 ---
 
-A migration file is `migrations/<name>.yml` at the top of the repo, and holds one kind of change: `moves`, `backends`, or a `revert`. [Move resources between roots](/terragucci/guides/move-resources-between-roots/) walks through each.
+A migration file is `migrations/<name>.yml` at the top of the repo, and holds one kind of change: `moves`, `backends`, `pairs`, or a `revert`. [Move resources between roots](/terragucci/guides/move-resources-between-roots/) walks through each.
 
 A repo whose pipeline applies each wave in [one job per identity](/terragucci/concepts/waves-and-approvals/#one-apply-job-per-identity) cannot run migrations: wave 1's deciding job runs them, and it holds the plan roles alone, which cannot write a state. A pull request's plan fails on a migration that has not applied, naming the file.
 
@@ -122,6 +122,43 @@ backends:
 
 `path` is relative to the repo, or absolute. The job reads a state of format version 4 that has resources and both a lineage and a serial. The digest covers its contents, so a file changed after the approval is refused. Put the file in place in the job rather than in git, since a state holds secrets.
 
+## Pairs
+
+A root that keeps its resources under choudoufu's live markers and has no state to read is adopted from a pairs file: one line per resource, with its address and the id of the live object. The file is the root's, committed beside it.
+
+```yaml
+pairs:
+  - root: envs/dev/network
+    file: envs/dev/network/pairs.jsonl
+  - root: envs/dev/data
+    file: envs/dev/data/pairs.jsonl
+```
+
+| Key | Holds |
+|---|---|
+| `pairs[].root` | an estate root, named once in the file |
+| `pairs[].file` | its pairs file, relative to the repo |
+
+A file holds `pairs` or `backends`, never both, and a root named under both keys is refused. An id that appears in the pairs files of two roots is refused, naming both roots and addresses, so one approval cannot pair one live object twice.
+
+`terragucci migrate pair <name>` runs on the machine that has the account listing, from the repository root, and needs choudoufu as the binary. For every estate root it runs `choudoufu live-import -pair-out=<file> -index-store=<dir>` against the newest local listing, and writes the root's pairs file (`<root>/pairs.jsonl`, or `<dir>/<instance>.pairs.jsonl` for an instance of a directory) and `migrations/<name>.yml`. The index store is `--index-store`, else `BEHOLD_INDEX_DIR`, else `$XDG_DATA_HOME/behold/index`, else `~/.local/share/behold/index`.
+
+For each root it prints five groups, each entry with its reason.
+
+| Group | Holds |
+|---|---|
+| paired | a declared resource and the live id it takes |
+| more than one candidate | a resource that two or more listed objects fit, with each candidate and the line that settles it |
+| no counterpart | a resource nothing in the listing fits |
+| listed and claimed by no block | a listed object that no declared resource matches |
+| declared types the listing did not cover | resource types the listing has no entry for |
+
+Run again, the command asks choudoufu to pair again. choudoufu keeps every line written by hand or taken from a log, so a pair typed into the file stays. A hand or log pair needs no entry in the listing; it goes in as written and the dry run and the approval check it like any other.
+
+`--prove` runs `choudoufu live-import -ids=<file>` without `-approve` for each root once the files are written. It prints the tags each pair would get, each refused or missing pair with its reason, and the plan the root would show once marked. It writes nothing to the cloud, and exits 1 when a pair is refused or missing, or when the plan would create, destroy or replace anything.
+
+The listing stays on the machine that ran the pairing. The pipeline reads the committed pairs files and nothing else. The plan note for a `pairs` migration shows, per root, how many resources verified, each refused or missing pair with its reason, and the digest. The approval binds the bytes of each pairs file, so a file changed after the plan is refused.
+
 ## Revert
 
 `terragucci migrate revert <name>` writes `migrations/<name>-revert.yml` from the line `_gates/tf-migrate/done.jsonl` keeps for a migration that applied:
@@ -154,7 +191,8 @@ With [choudoufu](/terragucci/concepts/glossary/#choudoufu) as the binary, when e
 | File | Change | Refused when |
 |---|---|---|
 | `moves` | `retag`: each resource's tags are rewritten by `choudoufu live-mv -from-estate`, run in `to` | the roots are one estate, an address is a module call, `from`'s plan does not destroy the address, or `live-mv -dry-run` refuses a resource |
-| `backends` | `adopt`: the state in `from` is read once and `choudoufu live-import` stamps each resource it verifies | the state is missing, the `s3` backend takes no lock file, or an instance of the state does not verify |
+| `backends` | `adopt`: the state in `from` is read once and `choudoufu live-import` stamps each resource it verifies. Only an `s3` state with a lock file (`use_lockfile = true`) or a `local` state can be adopted | the state is missing, the backend is any other, the `s3` backend takes no lock file, or an instance of the state does not verify |
+| `pairs` | `adopt`: `choudoufu live-import -ids=<file>` stamps each pair of the root's pairs file that verifies | the file is missing, a root is also under `backends`, an id is paired in two roots, or a pair is refused or missing |
 
 A `retag` is proved by `live-mv -dry-run -json`, run for each resource in the root it joins: choudoufu must find the resource in the estate it leaves, and one refusal stops the migration. The resources carry the other estate's tags until the retag, and a plan of the root they join is refused before then, so its first plan comes once the tags are rewritten. The root they only leave is planned, and each change it plans must be a destroy the retag removes. Nothing plans a root that both gives and takes resources before the write; its addresses move as the file names them. An `adopt` is proved by `live-import` without `-approve` alone. Its root is not planned before the stamp, since choudoufu refuses to plan a root while an untagged live object is at a resource's identity. Every instance must come back `VERIFIED`, or `UNTAGGABLE` and composed from a verified parent; the others are the proof's changes. Its digest binds those entries along with the old state's version id and digest. Until either kind of migration applies, `stage tf-plan` and wave 1 list each root it adopts or retags resources into as planned by the migration in place of planning it. After the write every root plans and must show no change.
 
@@ -193,7 +231,7 @@ The proof plan runs the root's own binary against its new state, through a `terr
 | `name`, `file`, `file_digest`, `change` | the migration file, and its kind: `moves`, `backends`, `revert`, or for estates `retag` or `adopt` |
 | `retags[]` | a retag: each instance's `address`, its roots `from` and `to`, `from_estate`, `to_estate`, the `live_id` of the resource, and the `followers` that move with it |
 | `stamps[]` | an adoption: each instance of the old state, its `status` as `live-import` verified it, and its `live_id` |
-| `moves`, `backends`, `revert` | what it does: the moves; each root and where its state was; the migration a revert puts back |
+| `moves`, `backends`, `pairs`, `revert` | what it does: the moves; each root and where its state was; each root and its pairs file; the migration a revert puts back |
 | `digest` | what an approval binds |
 | `status` | `planned`, `proof-failed`, `waiting`, `refused`, `applied` or `failed` |
 | `roots[].root`, `location` | each affected root and where its state is; for an estate, `estate <name>`, and `backend` is `estate` |

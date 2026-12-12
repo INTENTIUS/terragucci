@@ -1044,6 +1044,12 @@ An environment whose gate is not `never` stops once, at its stage's gate, before
 ## migrate
 
 ```bash
+terragucci migrate pair <name> [--prove] [--index-store <dir>] [--binary <b>]
+```
+
+Pairs every estate root with the newest local listing, and writes each root's pairs file and `migrations/<name>.yml`. Run from the repository root with choudoufu as the binary. `--prove` then runs `live-import -ids` without `-approve` for each root and prints the tags it would write. `--index-store` names the listing's store; the default is `BEHOLD_INDEX_DIR`, else `$XDG_DATA_HOME/behold/index`, else `~/.local/share/behold/index`. Exit code 1 when an id is paired in two roots (no migration file is written), or under `--prove` when a pair is refused or missing or the plan would create, destroy or replace anything. See [Pairs](/terragucci/reference/migration-files/#pairs).
+
+```bash
 terragucci migrate revert <migration>
 ```
 

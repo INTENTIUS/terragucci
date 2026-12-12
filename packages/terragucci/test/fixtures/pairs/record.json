@@ -1,0 +1,15 @@
+{
+  "name": "adopt",
+  "digest": "sha256:5f3c1a0e9d7b24c86a1f0b3e5d9c7a2468b0e1d3f5a79c2b4d6e8f0a1c3e5b7d",
+  "roots": [
+    { "root": "data", "proof": { "changes": ["aws_s3_bucket.logs: refused, no live object has this id"] } },
+    { "root": "net", "proof": { "changes": [] } }
+  ],
+  "stamps": [
+    { "root": "data", "address": "aws_s3_bucket.assets", "status": "VERIFIED" },
+    { "root": "data", "address": "aws_s3_bucket.logs", "status": "REFUSED" },
+    { "root": "net", "address": "aws_vpc.main", "status": "VERIFIED" },
+    { "root": "net", "address": "aws_subnet.a", "status": "VERIFIED" },
+    { "root": "net", "address": "aws_subnet.b", "status": "DRIFTED" }
+  ]
+}

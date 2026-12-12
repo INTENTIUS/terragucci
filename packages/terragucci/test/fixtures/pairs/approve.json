@@ -1,0 +1,140 @@
+{
+  "live_import_ids": "v1",
+  "estate": "acme",
+  "pairs_file": "pairs.jsonl",
+  "approve": true,
+  "bar_holds": true,
+  "bar_reason": "",
+  "wrote": true,
+  "counts": {
+    "pairs": 5,
+    "refused": 1,
+    "missing": 0,
+    "would_write": 4,
+    "found_by_configuration": 0,
+    "record_carried": 0,
+    "not_written": 0
+  },
+  "entries": [
+    {
+      "address": "aws_s3_bucket.logs",
+      "type": "aws_s3_bucket",
+      "id": "acme-logs",
+      "from": "log:ci.log:15",
+      "status": "VERIFIED",
+      "reason": "The live object matches the state's recorded attributes.",
+      "identity": "import id \"acme-logs\" matches.",
+      "carrier": "tags",
+      "tags": {
+        "tofu-address": "aws_s3_bucket.logs",
+        "tofu-estate": "acme"
+      },
+      "slot_note": "",
+      "outcome": "STAMPED",
+      "outcome_detail": "Wrote tofu-estate and tofu-address.",
+      "tags_written": {
+        "tofu-address": "aws_s3_bucket.logs",
+        "tofu-estate": "acme"
+      }
+    },
+    {
+      "address": "aws_vpc.main",
+      "type": "aws_vpc",
+      "id": "vpc-0abc",
+      "from": "show-json:show.json",
+      "status": "VERIFIED",
+      "reason": "The live object matches the state's recorded attributes.",
+      "identity": "cidr_block \"10.0.0.0/16\" matches.",
+      "carrier": "tags",
+      "tags": {
+        "tofu-address": "aws_vpc.main",
+        "tofu-estate": "acme"
+      },
+      "slot_note": "",
+      "outcome": "STAMPED",
+      "outcome_detail": "Wrote tofu-estate and tofu-address.",
+      "tags_written": {
+        "tofu-address": "aws_vpc.main",
+        "tofu-estate": "acme"
+      }
+    },
+    {
+      "address": "aws_vpc.pool[0]",
+      "type": "aws_vpc",
+      "id": "vpc-0p1",
+      "from": "hand",
+      "status": "VERIFIED",
+      "reason": "The live object matches the state's recorded attributes.",
+      "identity": "cidr_block \"10.1.0.0/16\" matches.",
+      "carrier": "tags",
+      "tags": {
+        "tofu-address": "aws_vpc.pool:0",
+        "tofu-estate": "acme",
+        "tofu-slot": "0"
+      },
+      "slot_note": "",
+      "outcome": "STAMPED",
+      "outcome_detail": "Wrote tofu-estate, tofu-address and tofu-slot = \"0\".",
+      "tags_written": {
+        "tofu-address": "aws_vpc.pool:0",
+        "tofu-estate": "acme",
+        "tofu-slot": "0"
+      }
+    },
+    {
+      "address": "aws_vpc.pool[1]",
+      "type": "aws_vpc",
+      "id": "vpc-0p2",
+      "from": "hand",
+      "status": "VERIFIED",
+      "reason": "The live object matches the state's recorded attributes.",
+      "identity": "cidr_block \"10.2.0.0/16\" matches.",
+      "carrier": "tags",
+      "tags": {
+        "tofu-address": "aws_vpc.pool:1",
+        "tofu-estate": "acme",
+        "tofu-slot": "1"
+      },
+      "slot_note": "",
+      "outcome": "STAMPED",
+      "outcome_detail": "Wrote tofu-estate, tofu-address and tofu-slot = \"1\".",
+      "tags_written": {
+        "tofu-address": "aws_vpc.pool:1",
+        "tofu-estate": "acme",
+        "tofu-slot": "1"
+      }
+    },
+    {
+      "address": "aws_s3_bucket.ghost",
+      "type": "aws_s3_bucket",
+      "id": "acme-ghost",
+      "from": "hand",
+      "status": "REFUSED",
+      "reason": "No resource block aws_s3_bucket.ghost is declared in the root module. A marker at an address no block declares is one the next plan would act on as undeclared, so it is never written. Nothing is written for it.",
+      "identity": "",
+      "carrier": "",
+      "tags": {},
+      "slot_note": ""
+    }
+  ],
+  "plan": {
+    "ran": true,
+    "error": "",
+    "create": 0,
+    "update": 1,
+    "delete": 0,
+    "replace": 0,
+    "creates": [],
+    "updates": [
+      "aws_s3_bucket.logs"
+    ],
+    "deletes": [],
+    "replaces": []
+  },
+  "stamped": {
+    "stamped": 4,
+    "already_stamped": 0,
+    "failed": 0,
+    "skipped": 0
+  }
+}
