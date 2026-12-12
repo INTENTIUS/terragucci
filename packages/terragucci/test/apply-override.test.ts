@@ -13,14 +13,17 @@ import { signerLine, sshsig, sshKey } from "./sshsig";
 import { T, setup, approve } from "./apply-helpers";
 
 /**
- * The gate facts on origin's ledger. On chant's wave writers the branch also
- * carries the wave's run record and the change set its plans make, which are
- * no gate fact; on a chant without them the branch is not there at all.
+ * The gate facts the waves wrote on origin's ledger. On chant's wave writers
+ * the branch also carries the wave's run record and the change set its plans
+ * make, which are no gate fact; on a chant without them the branch is not
+ * there at all. The branch's first commit is setup's accepted plans, so only
+ * the files changed since count.
  */
-const gateFacts = (origin: string): string[] =>
-  git(origin, "branch", "--list", "chant/lifecycle").trim() === ""
-    ? []
-    : git(origin, "ls-tree", "-r", "--name-only", "chant/lifecycle").split("\n").filter((f) => f.startsWith("_gates/") || f.includes(OVERRIDE_OP));
+const gateFacts = (origin: string): string[] => {
+  if (git(origin, "branch", "--list", "chant/lifecycle").trim() === "") return [];
+  const seed = git(origin, "rev-list", "--max-parents=0", "chant/lifecycle").trim();
+  return git(origin, "diff", "--name-only", seed, "chant/lifecycle").split("\n").filter((f) => f.startsWith("_gates/") || f.includes(OVERRIDE_OP));
+};
 
 describe("a wave behind its gate", () => {
   afterEach(() => vi.restoreAllMocks());

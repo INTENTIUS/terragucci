@@ -1,11 +1,13 @@
 /** What the applyWave tests share: a work tree with an origin, a fake tofu, the gate ledger's records and an approval. */
 
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { vi } from "vitest";
 import { type PendingRecord } from "../src/apply";
-import { git, tmp, write } from "./helpers";
+import { acceptAll, git, tmp, write } from "./helpers";
+
+export { acceptRoots } from "./helpers";
 
 // Hours from the start of the run: chant stamps the pending facts it records with the time it runs, so an approval at T(h) is newer than any of them.
 export const T0 = Date.now();
@@ -38,40 +40,13 @@ exit 0
 /** The fake tofu every wave test runs: waves plan and apply on chant's step (terragucci#1303). */
 export const FAKE = STEP_FAKE;
 
-/** Every directory under `dir`, relative, the way a wave names its roots. */
-function directories(dir: string, at = ""): string[] {
-  const out: string[] = [];
-  for (const name of readdirSync(join(dir, at))) {
-    if (name === ".git" || name === "node_modules") continue;
-    const rel = at ? `${at}/${name}` : name;
-    if (statSync(join(dir, rel)).isDirectory()) out.push(rel, ...directories(dir, rel));
-  }
-  return out;
-}
-
-/**
- * Give each of `roots` an accepted plan on origin's chant/lifecycle, as the
- * waves' first-plan hold reads it (../src/first-plan.ts), so a wave that only
- * creates applies as it did before the hold. The branch holds that one file.
- */
-export function acceptRoots(origin: string, roots: string[]): void {
-  const clone = join(tmp("tg-accept-"), "l");
-  execFileSync("git", ["clone", "-q", origin, clone]);
-  git(clone, "checkout", "-q", "--orphan", "chant/lifecycle");
-  git(clone, "rm", "-rfq", "--ignore-unmatch", ".");
-  mkdirSync(join(clone, "_gates/tf-apply"), { recursive: true });
-  writeFileSync(join(clone, "_gates/tf-apply/accepted.jsonl"), roots.map((root) => JSON.stringify({ version: 1, kind: "accepted-plan", op: "tf-apply", root, via: "no-change-after-adoption", migration: "seed", timestamp: T(-1) })).join("\n") + "\n");
-  git(clone, "add", "_gates/tf-apply/accepted.jsonl");
-  git(clone, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "accepted plans");
-  git(clone, "push", "-q", "origin", "chant/lifecycle");
-}
-
 /**
  * `files` are committed on main, the base the seal rule reads. Every directory
- * in the work tree has an accepted plan, unless `fresh`: a root that was
- * never applied, which the first-plan hold stops at its first create.
+ * in the work tree, and each of `accept` (roots a test adds later), has an
+ * accepted plan, unless `fresh`: a root that was never applied, which the
+ * first-plan hold stops at its first create.
  */
-export function setup(files: Record<string, string> = {}, o: { fresh?: boolean } = {}): { work: string; origin: string; bin: string; log: string } {
+export function setup(files: Record<string, string> = {}, o: { fresh?: boolean; accept?: string[] } = {}): { work: string; origin: string; bin: string; log: string } {
   const dir = tmp("tg-wave-");
   const origin = join(dir, "origin.git");
   git(dir, "init", "-q", "--bare", origin);
@@ -81,6 +56,8 @@ export function setup(files: Record<string, string> = {}, o: { fresh?: boolean }
   write(work, files);
   git(work, "add", "-A");
   git(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one");
+  // The commit the wave applies sits on top of `files`: a first commit's base is the empty tree, where no file is.
+  git(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "two");
   git(work, "remote", "add", "origin", origin);
   git(work, "push", "-q", "origin", "main");
   const plans = join(dir, "plans");
@@ -91,7 +68,7 @@ export function setup(files: Record<string, string> = {}, o: { fresh?: boolean }
   chmodSync(bin, 0o755);
   vi.stubEnv("PLANS", plans);
   vi.stubEnv("LOG", join(dir, "apply.log"));
-  if (!o.fresh) acceptRoots(origin, directories(work));
+  if (!o.fresh) acceptAll(origin, work, o.accept);
   return { work, origin, bin, log: join(dir, "apply.log") };
 }
 

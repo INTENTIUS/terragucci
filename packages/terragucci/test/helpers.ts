@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll } from "vitest";
@@ -80,6 +80,45 @@ export function bareFrom(dir: string): string {
   git(dir, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "init");
   git(dir, "push", "-q", bare, "main");
   return bare;
+}
+
+/**
+ * Give each of `roots` an accepted plan on origin's chant/lifecycle, as the
+ * waves' first-plan hold reads it (../src/first-plan.ts), so a wave that only
+ * creates applies as it did before the hold. The branch's first commit holds
+ * that one file; call it before anything else writes the branch.
+ */
+export function acceptRoots(origin: string, roots: string[]): void {
+  const clone = join(tmp("tg-accept-"), "l");
+  execFileSync("git", ["clone", "-q", origin, clone], { stdio: "ignore" });
+  git(clone, "checkout", "-q", "--orphan", "chant/lifecycle");
+  git(clone, "rm", "-rfq", "--ignore-unmatch", ".");
+  mkdirSync(join(clone, "_gates/tf-apply"), { recursive: true });
+  const at = new Date(Date.now() - 3600_000).toISOString();
+  writeFileSync(join(clone, "_gates/tf-apply/accepted.jsonl"), roots.map((root) => JSON.stringify({ version: 1, kind: "accepted-plan", op: "tf-apply", root, via: "no-change-after-adoption", migration: "seed", timestamp: at })).join("\n") + "\n");
+  git(clone, "add", "_gates/tf-apply/accepted.jsonl");
+  git(clone, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "accepted plans");
+  git(clone, "push", "-q", "origin", "chant/lifecycle");
+}
+
+/** Every directory under `dir`, relative, the way a wave names its roots. */
+function directories(dir: string, at = ""): string[] {
+  const out: string[] = [];
+  for (const name of readdirSync(join(dir, at))) {
+    if (name === ".git" || name === "node_modules") continue;
+    const rel = at ? `${at}/${name}` : name;
+    if (statSync(join(dir, rel)).isDirectory()) out.push(rel, ...directories(dir, rel));
+  }
+  return out;
+}
+
+/**
+ * An accepted plan for every directory in `work` and for `roots`, for the
+ * tests a wave applies in that are not about the first-plan hold: the root of
+ * a test origin was never applied, so its first create would hold.
+ */
+export function acceptAll(origin: string, work: string, roots: string[] = []): void {
+  acceptRoots(origin, [...new Set([...directories(work), ...roots])]);
 }
 
 /** Enough of JSON Schema for this one: type, const, enum, required, properties, items, additionalProperties and local $ref. */

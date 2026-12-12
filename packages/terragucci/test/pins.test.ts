@@ -14,7 +14,7 @@ import { checkScript } from "../src/render";
 import { runStage } from "../src/report/stage";
 import { binariesLine } from "../src/report/views";
 import type { Report } from "../src/report/schema";
-import { git, tmp, write } from "./helpers";
+import { acceptAll, git, tmp, write } from "./helpers";
 
 // chant#4553: on chant's exit-code table a usage error is 1; terragucci's own table made it 2.
 const USAGE = 1;
@@ -210,6 +210,7 @@ describe("a stage whose roots run two versions", () => {
     git(dir, "init", "-q", "--bare", join(dir, "origin.git"));
     git(repo, "remote", "add", "origin", join(dir, "origin.git"));
     git(repo, "push", "-q", "origin", "main");
+    acceptAll(join(dir, "origin.git"), repo);
     vi.spyOn(console, "log").mockImplementation(() => {});
     try {
       expect(await applyWave(repo, { wave: 1, layers: [["a", "b"]], binary: job, gate: "never", installer, env: { PATH: process.env.PATH } })).toBe(0);

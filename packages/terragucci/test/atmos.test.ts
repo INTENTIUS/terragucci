@@ -38,7 +38,7 @@ import { workspaceEnv, workspaceInit, WORKSPACE_FILE } from "../src/workspace";
 import { applyWave } from "../src/apply";
 import { ROOTS_NOT_ATMOS } from "../src/config";
 import { init } from "../src/init";
-import { git, tmp, write } from "./helpers";
+import { acceptAll, git, tmp, write } from "./helpers";
 
 type Obj = Record<string, unknown>;
 
@@ -244,11 +244,12 @@ describe("init in an Atmos repo", () => {
 
 const hasTofu = spawnSync("tofu", ["version"], { encoding: "utf-8" }).status === 0;
 
-/** Give `work` a bare origin under `dir` and push main: a wave reads the gate ledger from origin before it applies a change. */
-function withOrigin(dir: string, work: string): void {
+/** Give `work` a bare origin under `dir` and push main: a wave reads the gate ledger from origin before it applies a change. `roots` have an accepted plan beside its directories. */
+function withOrigin(dir: string, work: string, roots: string[] = []): void {
   git(dir, "init", "-q", "--bare", join(dir, "origin.git"));
   git(work, "remote", "add", "origin", join(dir, "origin.git"));
   git(work, "push", "-q", "origin", "main");
+  acceptAll(join(dir, "origin.git"), work, roots);
 }
 
 describe.skipIf(!hasTofu)("two instances of one component, applied with the real tofu", () => {
@@ -445,9 +446,11 @@ describe.skipIf(!hasTofu)("a read of an unapplied upstream, with the real tofu",
     git(work, "init", "-q", "-b", "main");
     git(work, "add", "-A");
     git(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "one");
-    withOrigin(dir, work);
-    const env = { ...process.env, TF_IN_AUTOMATION: "1" } as Record<string, string>;
+    // gate: never is read at base, so the commit the waves apply sits on top of the one that sets it.
+    git(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "two");
     const layers = [["dev/vpc"], ["dev/app"]];
+    withOrigin(dir, work, layers.flat());
+    const env = { ...process.env, TF_IN_AUTOMATION: "1" } as Record<string, string>;
     const logs: string[] = [];
     const first = await runStage("tf-plan", work, { binary: "tofu", layers, out: join(dir, "plan1"), env }, (l) => logs.push(l));
     expect(logs.join("\n")).toMatch(/dev\/app: held back, dev\/vpc has no state yet/);

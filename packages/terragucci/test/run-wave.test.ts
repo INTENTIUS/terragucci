@@ -363,7 +363,7 @@ describe("terragucci run wave: a wave on chant's step", () => {
   it("applies a root in its environment's group job, after the deciding job, and the apply status is green", async () => {
     const roots = ["envs/dev/net", "envs/prod/net"];
     const config = "binary: tofu\napply:\n  branches:\n    release: [\"envs/prod/**\"]\nenvironments:\n  dev: { roots: [\"envs/dev/**\"], gate: never }\n  prod: { roots: [\"envs/prod/**\"], gate: always }\n";
-    const s = setup({ [CHANT_CONFIG]: chantConfigText(roots, "tofu"), [WAVES_SPEC]: shape([roots], "never"), "terragucci.yml": config });
+    const s = setup({ [CHANT_CONFIG]: chantConfigText(roots, "tofu"), [WAVES_SPEC]: shape([roots], "never"), "terragucci.yml": config }, { accept: roots });
     writeFileSync(s.bin, STEP_FAKE);
     writeFileSync(join(dirname(s.log), "plans", "net.json"), JSON.stringify({ resource_changes: [{ address: "terraform_data.x", mode: "managed", type: "terraform_data", name: "x", change: { actions: ["create"], before: null, after: { input: "1" }, after_unknown: {} } }] }));
     vi.stubEnv("PATH", `${dirname(s.bin)}:${process.env.PATH}`);

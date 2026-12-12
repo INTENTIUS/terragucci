@@ -10,7 +10,7 @@ import { applyWave } from "../src/apply";
 import { runStage } from "../src/report/stage";
 import { REPORT_MINOR } from "../src/report/schema";
 import { decodeTracesJson, decodeTracesProto, duration, rootTimings, SpanReceiver, type CollectedSpan } from "@intentius/chant-lexicon-terraform/engine-timings";
-import { git, tmp, write } from "./helpers";
+import { acceptAll, git, tmp, write } from "./helpers";
 import { plan as planJson, rc } from "./report-fixtures";
 
 // ── OTLP, by hand ────────────────────────────────────────────────────────────
@@ -369,6 +369,7 @@ describe("terragucci stage tf-apply names where each root's time went", () => {
     git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one");
     git(repo, "remote", "add", "origin", origin);
     git(repo, "push", "-q", "origin", "main");
+    acceptAll(origin, repo);
     const lines: string[] = [];
     vi.spyOn(console, "log").mockImplementation((l: string) => void lines.push(l));
     try {

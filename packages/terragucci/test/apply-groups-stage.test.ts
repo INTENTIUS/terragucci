@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { applyWave, decidedPath } from "../src/apply";
-import { git, tmp } from "./helpers";
+import { acceptAll, git, tmp } from "./helpers";
 import { T, FAKE } from "./apply-helpers";
 
 describe("a wave split by identity", () => {
@@ -23,6 +23,7 @@ describe("a wave split by identity", () => {
     git(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one");
     git(work, "remote", "add", "origin", origin);
     git(work, "push", "-q", "origin", "main");
+    acceptAll(origin, work);
     const plans = join(dir, "plans");
     mkdirSync(plans);
     for (const r of roots) writeFileSync(join(plans, `${r}.json`), create(r));

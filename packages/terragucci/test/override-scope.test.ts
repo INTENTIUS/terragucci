@@ -97,7 +97,7 @@ describe("tf-apply under scoped policy.override entries", () => {
   it("in a wave with roots of two entries, an override by someone named only for the other root is refused before anything applies", async () => {
     const lines: string[] = [];
     vi.spyOn(console, "log").mockImplementation((l: string) => void lines.push(l));
-    const { work, origin, bin, log } = setup({ "terragucci.yml": config, "policy/p.rego": "package main\n" });
+    const { work, origin, bin, log } = setup({ "terragucci.yml": config, "policy/p.rego": "package main\n" }, { accept: ["b"] });
     mkdirSync(join(work, "b"), { recursive: true });
     copyFileSync(join(process.env.PLANS!, "a.json"), join(process.env.PLANS!, "b.json"));
     expect(await applyWave(work, opts(bin, [["a", "b"]], 1))).toBe(1);

@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { APPLIED_PATH, applyWave, decidedPath, parseApplied as readApplied, parseLedger } from "../src/apply";
-import { git, tmp } from "./helpers";
+import { acceptAll, git, tmp } from "./helpers";
 import { T, FAKE } from "./apply-helpers";
 
 describe("planning a wave's roots", () => {
@@ -52,6 +52,7 @@ exit 0
     git(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one");
     git(work, "remote", "add", "origin", origin);
     git(work, "push", "-q", "origin", "main");
+    acceptAll(origin, work);
     const run = join(dir, "run");
     mkdirSync(run);
     const bin = join(dir, "tofu");
@@ -97,8 +98,9 @@ exit 0
       for (const r of both.slice(0, 2)) writeFileSync(join(work, r, ".opentofu-version"), "1.9.9\n");
       writeFileSync(join(work, "chant.workspace.json"), `${JSON.stringify({ name: "t", schema: 1, minReader: "0.102.0", members: [], ci: { hooks: { before: { plan: [{ name: "mark", command: ["sh", "-c", mark], perRun: true }] } } } }, null, 2)}\n`);
       git(work, "add", "-A");
-      // ci.hooks are read at base: the wave's one commit.
+      // ci.hooks are read at base: the wave's commit sits on top of the one that declares them.
       git(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--amend", "-m", "one");
+      git(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "two");
       git(work, "push", "-q", "-f", "origin", "main");
       let installs = 0;
       const installer = async (_tool: string, version: string): Promise<string> => {
@@ -159,6 +161,7 @@ describe("a wave split across jobs", () => {
     git(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one");
     git(work, "remote", "add", "origin", origin);
     git(work, "push", "-q", "origin", "main");
+    acceptAll(origin, work);
     const plans = join(dir, "plans");
     mkdirSync(plans);
     for (const r of roots) writeFileSync(join(plans, `${r}.json`), create(r));

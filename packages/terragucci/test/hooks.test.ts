@@ -8,7 +8,7 @@ import { init as initRepo } from "../src/init";
 import { hookName, hookProblems, hooksAt, readHooks, runHooks, runUnitHooks } from "../src/hooks";
 import { renderNote } from "../src/report/views";
 import { runStage } from "../src/report/stage";
-import { git, tmp, write } from "./helpers";
+import { acceptAll, git, tmp, write } from "./helpers";
 import { STEP_FAKE as FAKE } from "./apply-helpers";
 
 // Hours from the start of the run: chant stamps the pending facts it records with the time it runs, so an approval at T(h) is newer than any of them.
@@ -228,6 +228,7 @@ describe("a wave with ci.hooks", () => {
     git(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "two");
     git(work, "remote", "add", "origin", origin);
     git(work, "push", "-q", "origin", "main");
+    acceptAll(origin, work);
     const plans = join(dir, "plans");
     mkdirSync(plans);
     writeFileSync(join(plans, "a.json"), JSON.stringify({ resource_changes: [{ address: "terraform_data.x", mode: "managed", type: "terraform_data", name: "x", change: { actions: ["create"], before: null, after: { input: "1" }, after_unknown: {} } }] }));

@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { TerragruntExec } from "@intentius/chant-lexicon-terraform/terragrunt/run";
 import { parseLedger } from "../src/apply";
-import { git, tmp, write } from "./helpers";
+import { acceptAll, git, tmp, write } from "./helpers";
 
 // Hours from the start of the run: chant stamps the pending facts it records with the time it runs, so an approval at T(h) is newer than any of them.
 export const T0 = Date.now();
@@ -72,6 +72,7 @@ export function setup(): { work: string; origin: string } {
   git(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "one");
   git(work, "remote", "add", "origin", origin);
   git(work, "push", "-q", "origin", "main");
+  acceptAll(origin, work);
   return { work, origin };
 }
 
@@ -108,5 +109,6 @@ export function setupWith(files: Record<string, string>, units = ["live/a", "liv
   git(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "the change");
   git(work, "remote", "add", "origin", origin);
   git(work, "push", "-q", "origin", "main");
+  acceptAll(origin, work);
   return { work, origin };
 }

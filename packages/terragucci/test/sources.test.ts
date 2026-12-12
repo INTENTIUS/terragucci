@@ -10,7 +10,7 @@ import { main } from "../src/cli";
 import { init } from "../src/init";
 import { checkScript } from "../src/render";
 import { checkLockedSources, checkRootSources, governingSources, lockedSources, moduleForms, providerForms, rootSources, sourceAllowed, sourceChecker, sourceGlob, sourceRefusalLines } from "../src/sources";
-import { git, tmp, write } from "./helpers";
+import { acceptAll, git, tmp, write } from "./helpers";
 
 const parser = await loadHclParser();
 // A usage error exits 1 under chant's exit-code table (chant#4553), 2 before it.
@@ -352,6 +352,7 @@ describe("a tf-apply wave with sources", () => {
     git(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "two");
     git(work, "remote", "add", "origin", origin);
     git(work, "push", "-q", "origin", "main");
+    acceptAll(origin, work);
     const bin = join(dir, "tofu");
     writeFileSync(bin, FAKE);
     chmodSync(bin, 0o755);
@@ -545,6 +546,7 @@ describe("a tf-apply wave checks what init fetched before plan", () => {
     git(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "two");
     git(work, "remote", "add", "origin", origin);
     git(work, "push", "-q", "origin", "main");
+    acceptAll(origin, work);
     const bin = join(dir, "tofu");
     writeFileSync(bin, INITING_FAKE);
     chmodSync(bin, 0o755);

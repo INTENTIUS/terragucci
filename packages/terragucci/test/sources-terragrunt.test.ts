@@ -11,7 +11,7 @@ import { init } from "../src/init";
 import { runStage } from "../src/report/stage";
 import { terragruntCheckScript } from "../src/render-terragrunt";
 import { SOURCES_NEXT_ENV, sourcesWrapper } from "../src/sources-terragrunt";
-import { git, tmp, write } from "./helpers";
+import { acceptAll, git, tmp, write } from "./helpers";
 
 // A usage error exits 1 under chant's exit-code table (chant#4553), 2 before it.
 const USAGE = 1;
@@ -241,6 +241,7 @@ function setupUnits(config: string): { work: string } {
   git(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "two");
   git(work, "remote", "add", "origin", origin);
   git(work, "push", "-q", "origin", "main");
+  acceptAll(origin, work);
   return { work };
 }
 

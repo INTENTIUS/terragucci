@@ -12,7 +12,7 @@ import { init } from "../src/init";
 import type { Installer } from "../src/pins";
 import { runStage } from "../src/report/stage";
 import { groupUnits, unitTerragruntPin } from "../src/unit-pins";
-import { git, tmp, write } from "./helpers";
+import { acceptAll, git, tmp, write } from "./helpers";
 
 /** A script that says it is `name` at `version`, as `tofu version -json` and `terragrunt --version` do. */
 function tool(dir: string, name: "tofu" | "terragrunt", version: string): string {
@@ -96,6 +96,7 @@ function repo(): { work: string; bin: string; tg: string } {
   git(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "one");
   git(work, "remote", "add", "origin", origin);
   git(work, "push", "-q", "origin", "main");
+  acceptAll(origin, work);
   const tools = join(dir, "job");
   return { work, bin: tool(tools, "tofu", "1.13.1"), tg: tool(tools, "terragrunt", "1.1.6") };
 }
