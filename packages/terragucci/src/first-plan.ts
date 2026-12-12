@@ -217,7 +217,7 @@ export function adoptedRootsOf(history: string): Map<string, string> {
 
 /** The log lines of one root of a held wave: the root, that it has no accepted plan yet, and what its plan creates. */
 export function firstPlanLines(f: FirstPlanRoot): string[] {
-  const lines = [f.creates.length === 0 ? `${f.root}: no accepted plan yet, and what its plan creates could not be read` : `${f.root}: no accepted plan yet, and its plan creates ${f.creates.length === 1 ? "1 resource" : `${f.creates.length} resources`}: ${f.creates.join(", ")}`];
+  const lines = [f.creates.length === 0 ? `${f.root}: no accepted plan yet. What its plan creates could not be read.` : `${f.root}: no accepted plan yet. Its plan creates ${f.creates.length === 1 ? "1 resource" : `${f.creates.length} resources`}: ${f.creates.join(", ")}`];
   for (const l of f.lookalikes ?? []) lines.push(`${f.root}: ${lookalikeText(l)}`);
   return lines;
 }
@@ -225,5 +225,5 @@ export function firstPlanLines(f: FirstPlanRoot): string[] {
 /** One lookalike as a sentence: the planned address, the live object it may duplicate, what matched, and the adoption command. */
 export function lookalikeText(l: Lookalike): string {
   const live = l.live_type || l.live_id ? ` the live ${[l.live_type, l.live_id].filter(Boolean).join(" ")}` : " a live object";
-  return `${l.address} may duplicate${live}${l.matched_on ? ` (matched on ${l.matched_on})` : ""}${l.adopt ? `; adopt it with ${l.adopt}` : ""}`;
+  return `${l.address} may duplicate${live}${l.matched_on ? ` (matched on ${l.matched_on})` : ""}${l.adopt ? `. Adopt it with ${l.adopt}` : ""}`;
 }

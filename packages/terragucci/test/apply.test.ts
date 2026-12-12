@@ -191,7 +191,7 @@ describe("a wave behind its gate", () => {
       expect(await applyWave(work, opts(bin, "never"))).toBe(3);
       expect(existsSync(log)).toBe(false);
       const said = out.mock.calls.flat().join("\n");
-      expect(said).toContain("a: no accepted plan yet, and its plan creates 1 resource: terraform_data.x");
+      expect(said).toContain("a: no accepted plan yet. Its plan creates 1 resource: terraform_data.x");
       expect(said).toContain(FIRST_PLAN_REASON);
     });
 

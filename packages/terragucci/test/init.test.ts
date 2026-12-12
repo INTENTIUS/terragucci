@@ -487,7 +487,7 @@ describe("init for roots whose only state block is cloud", async () => {
   });
 
   it("--records under a stock binary from terragucci.yml says the file wins and to run init before import", async () => {
-    await expect(init(repo({ "terragucci.yml": "binary: terraform\n" }), { ...base, dryRun: true, liveExec: stub("{}") })).rejects.toThrow(/terragucci\.yml sets binary: terraform, which wins over --binary\. Set binary: choudoufu there.*run init --binary choudoufu --records before import/);
+    await expect(init(repo({ "terragucci.yml": "binary: terraform\n" }), { ...base, dryRun: true, liveExec: stub("{}") })).rejects.toThrow(/terragucci\.yml sets binary: terraform\. That setting wins over --binary\. Set binary: choudoufu there.*Run init --binary choudoufu --records before import/);
   });
 
   it("prints what live-check says each root still asks of the platform, with file and line, and prints a kind it does not know generically", async () => {

@@ -116,8 +116,8 @@ describe("terragucci migrate pair", () => {
   it("refuses a migration file it did not write, a name that is not a migration name (saying what one is), a binary that is not choudoufu, and a store with no listing", async () => {
     const repo = write(estateRepo(), { "migrations/adopt.yml": "moves: []\n" });
     const o = { binary: "choudoufu", env: {}, exec: stub(repo, {}), indexStore: listing(), log: () => {} };
-    await expect(migratePair(repo, "adopt", o)).rejects.toThrow(/was not written by migrate pair/);
-    await expect(migratePair(repo, "Bad Name", o)).rejects.toThrow(/not a migration name.*lower-case letters, digits, dots, dashes and underscores, starting with a letter or digit, such as cold-start/);
+    await expect(migratePair(repo, "adopt", o)).rejects.toThrow(/migrate pair replaces only a file it wrote/);
+    await expect(migratePair(repo, "Bad Name", o)).rejects.toThrow(/not a migration name.*lower-case letters, digits, dots, dashes and underscores\. Start with a letter or digit, as in cold-start/);
     await expect(migratePair(repo, "Cold-Start", o)).rejects.toThrow(/not a migration name/);
     await expect(migratePair(repo, "x", { ...o, binary: "tofu" })).rejects.toThrow(/choudoufu/);
     await expect(migratePair(repo, "x", { ...o, indexStore: join(repo, "nowhere") })).rejects.toThrow(/no account listing.*behold index aws/);
@@ -170,7 +170,7 @@ describe("pairs readers", () => {
   it("finds an id of one type paired in two roots, and none in one root's repeats of its own or under another type", () => {
     const a = { root: "a", file: "a/p", pairs: [{ address: "x.one", id: "1" }] };
     const b = { root: "b", file: "b/p", pairs: [{ address: "x.two", id: "1" }] };
-    expect(duplicateIdProblems([a, b])).toEqual(["id 1 is paired twice: x.one in a (a/p) and x.two in b (b/p); one object has one owner"]);
+    expect(duplicateIdProblems([a, b])).toEqual(["id 1 is paired twice: x.one in a (a/p) and x.two in b (b/p). One object has one owner."]);
     expect(duplicateIdProblems([a])).toEqual([]);
     // The engine keys an id by its resource type: the same id under another type is another object.
     expect(duplicateIdProblems([a, { root: "b", file: "b/p", pairs: [{ address: "y.two", id: "1" }] }])).toEqual([]);

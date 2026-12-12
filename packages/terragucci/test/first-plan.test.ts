@@ -66,7 +66,7 @@ describe("a composed wave's plan", () => {
   it("holds a member whose plan could not be read, and says so", () => {
     const [f] = unreadableRoots(["net", "app"], new Set(["app"]));
     expect(f).toEqual({ root: "net", creates: [] });
-    expect(firstPlanLines(f!)).toEqual(["net: no accepted plan yet, and what its plan creates could not be read"]);
+    expect(firstPlanLines(f!)).toEqual(["net: no accepted plan yet. What its plan creates could not be read."]);
   });
   it("reads a composed-apply record as an accepted plan", () => {
     const line = JSON.stringify({ version: 1, kind: "accepted-plan", op: "tf-apply", root: "net", via: "composed-apply", migration: "compose:wave-1", timestamp: "t" });
@@ -89,8 +89,8 @@ describe("firstPlanRoots", () => {
   it("carries the plan's lookalikes beside the creates, in the log lines", () => {
     const [f] = firstPlanRoots([{ root: "net", plan: plan([["create"]], { live_lookalikes: [{ address: "aws_s3_bucket.b0", type: "aws_s3_bucket", live_id: "orders", matched_on: [{ attribute: "bucket", value: "orders" }], adopt_command: "adopt-it" }] }) }], new Set());
     expect(firstPlanLines(f!)).toEqual([
-      "net: no accepted plan yet, and its plan creates 1 resource: aws_s3_bucket.b0",
-      "net: aws_s3_bucket.b0 may duplicate the live aws_s3_bucket orders (matched on bucket=orders); adopt it with adopt-it",
+      "net: no accepted plan yet. Its plan creates 1 resource: aws_s3_bucket.b0",
+      "net: aws_s3_bucket.b0 may duplicate the live aws_s3_bucket orders (matched on bucket=orders). Adopt it with adopt-it",
     ]);
   });
 });

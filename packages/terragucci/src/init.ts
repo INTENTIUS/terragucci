@@ -305,9 +305,9 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
   if (options.records && binary.value !== "choudoufu") {
     // import writes a stock binary into terragucci.yml, and the file wins over --binary: say so, or the person is left rerunning the same command.
     const fromFile = binary.reason === "terragucci.yml"
-      ? `; terragucci.yml sets binary: ${binary.value}, which wins over --binary. Set binary: choudoufu there and run init again. terragucci import writes a stock binary, so run init --binary choudoufu --records before import, and import with --merge, which keeps binary`
+      ? ` terragucci.yml sets binary: ${binary.value}. That setting wins over --binary. Set binary: choudoufu there and run init again. terragucci import writes a stock binary. Run init --binary choudoufu --records before import. Then import with --merge to keep binary.`
       : "";
-    throw new ConfigError(`--records is for --binary choudoufu: it names the bucket that keeps a cloud-block root's records${fromFile}`);
+    throw new ConfigError(`--records is for --binary choudoufu. It names the bucket that keeps a cloud-block root's records.${fromFile}`);
   }
   // A root whose only state block is a cloud block gets an estate file naming the bucket (./cold-start.ts); a missing bucket or --records stops init here.
   const cold = binary.value === "choudoufu" ? await coldStart(repo, roots, { ...(options.records ? { records: options.records } : {}), env: options.env ?? process.env, ...(options.dryRun ? { dryRun: true } : {}), ...(options.bucketCheck === false ? { bucketCheck: false } : {}), ...(options.liveExec ? { liveExec: options.liveExec } : {}), ...options.coldStart }) : undefined;

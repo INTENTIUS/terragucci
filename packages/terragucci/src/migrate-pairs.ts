@@ -87,7 +87,7 @@ export function duplicateIdProblems(files: readonly { root: string; file: string
       // The engine refuses a repeat per resource type: the key is the type and the id.
       const key = `${typeOfAddress(p.address)}\u0000${p.id}`;
       const first = seen.get(key);
-      if (first && first.root !== f.root) out.push(`id ${p.id} is paired twice: ${first.address} in ${first.root} (${first.file}) and ${p.address} in ${f.root} (${f.file}); one object has one owner`);
+      if (first && first.root !== f.root) out.push(`id ${p.id} is paired twice: ${first.address} in ${first.root} (${first.file}) and ${p.address} in ${f.root} (${f.file}). One object has one owner.`);
       else if (!first) seen.set(key, { root: f.root, file: f.file, address: p.address });
     }
   }
@@ -101,7 +101,7 @@ export function pairsProblems(repo: string, pairs: readonly PairsRoot[]): string
   for (const p of pairs) {
     const path = join(repo, p.file);
     if (!existsSync(path)) {
-      out.push(`${p.root}: its pairs file ${p.file} is not in the repo; run terragucci migrate pair, and commit the file`);
+      out.push(`${p.root}: its pairs file ${p.file} is missing from the repo. Run terragucci migrate pair and commit the file.`);
       continue;
     }
     read.push({ root: p.root, file: p.file, pairs: readPairLines(readFileSync(path, "utf-8")) });
@@ -214,7 +214,7 @@ export function pairingLines(root: string, estate: string | undefined, file: str
 
 /** The lines `--prove` prints for one root: the tags each pair would get, each refused or missing pair with its reason, and the plan. `report` is chant's reading of the dry run (`parseIdsReport`). */
 export function proveLines(root: string, estate: string, report: IdsReport): string[] {
-  const lines = [`${root} (estate ${estate}): live-import -ids without -approve; nothing is written to the cloud`];
+  const lines = [`${root} (estate ${estate}): live-import -ids without -approve only reads the cloud`];
   const bad = (e: IdsEntry): boolean => e.status === "REFUSED" || e.status === "MISSING";
   for (const e of report.entries.filter((x) => !bad(x))) {
     const tags = Object.entries(e.tags).map(([k, v]) => `${k}=${v}`).join(", ");
@@ -300,7 +300,7 @@ export interface PairResult {
 /** The migration file's text for `entries`. */
 export function pairsMigrationText(name: string, entries: readonly PairsRoot[]): string {
   return [
-    `# Written by terragucci migrate pair ${name}. Each pairs file is choudoufu's: run the command again to refresh it, or edit it by hand.`,
+    `# Written by terragucci migrate pair ${name}. choudoufu writes each pairs file. Run the command again to refresh it or edit it by hand.`,
     "# The approval of this migration binds the bytes of every pairs file named here.",
     "pairs:",
     ...entries.flatMap((e) => [`  - root: ${e.root}`, `    file: ${e.file}`]),
@@ -336,14 +336,14 @@ export async function migratePair(repo: string, name: string, o: PairOptions): P
   const log = o.log ?? ((l: string) => console.log(l));
   const exec = o.exec ?? runBinary;
   const env = o.env ?? process.env;
-  if (!/^[a-z0-9][a-z0-9._-]{0,99}$/.test(name)) throw new ConfigError(`${JSON.stringify(name)} is not a migration name, which is also the file name migrations/<name>.yml: use 1 to 100 lower-case letters, digits, dots, dashes and underscores, starting with a letter or digit, such as cold-start`);
-  if (!isEstateBinary(o.binary)) throw new ConfigError(`migrate pair runs choudoufu, which reads the listing and writes the pairs files; the binary here is ${o.binary}`);
+  if (!/^[a-z0-9][a-z0-9._-]{0,99}$/.test(name)) throw new ConfigError(`${JSON.stringify(name)} is not a migration name. The name is also the file name migrations/<name>.yml. Use 1 to 100 lower-case letters, digits, dots, dashes and underscores. Start with a letter or digit, as in cold-start.`);
+  if (!isEstateBinary(o.binary)) throw new ConfigError(`migrate pair runs choudoufu to read the listing and write the pairs files. The binary here is ${o.binary}.`);
   const target = join(repo, "migrations", `${name}.yml`);
-  if (existsSync(target) && !readFileSync(target, "utf-8").startsWith("# Written by terragucci migrate pair")) throw new ConfigError(`migrations/${name}.yml is there already and was not written by migrate pair`);
+  if (existsSync(target) && !readFileSync(target, "utf-8").startsWith("# Written by terragucci migrate pair")) throw new ConfigError(`migrations/${name}.yml already exists. migrate pair replaces only a file it wrote.`);
   const roots = estateRoots(repo);
-  if (roots.length === 0) throw new ConfigError("no root of this repository has a live block or an estate file; terragucci init --binary choudoufu writes one");
+  if (roots.length === 0) throw new ConfigError("no root of this repository has a live block or an estate file. terragucci init --binary choudoufu writes one.");
   const store = resolve(o.indexStore ?? defaultIndexStore(env));
-  if (!existsSync(join(store, "index"))) throw new ConfigError(`no account listing in ${store}: ${join(store, "index")} is not there; list the account first with npx @intentius/behold index aws --account <id> --regions <regions>, or name the directory that holds a listing's index/ with --index-store`);
+  if (!existsSync(join(store, "index"))) throw new ConfigError(`no account listing in ${store}: ${join(store, "index")} is missing. List the account first with npx @intentius/behold index aws --account <id> --regions <regions>. Or name the directory that holds a listing's index/ with --index-store.`);
   const result: PairResult = { code: 0, roots: [] };
   const estates = new Map<string, string>();
   const entries: PairsRoot[] = [];
@@ -368,7 +368,7 @@ export async function migratePair(repo: string, name: string, o: PairOptions): P
   const problems = duplicateIdProblems(entries.map((e) => ({ ...e, pairs: readPairLines(readFileSync(join(repo, e.file), "utf-8")) })));
   if (problems.length > 0) {
     for (const p of problems) log(`refused: ${p}`);
-    log(`${name}: no migration file was written; settle the lines above in the pairs files and run it again`);
+    log(`${name}: no migration file was written. Settle the lines above in the pairs files and run it again.`);
     return { ...result, code: 1 };
   }
   mkdirSync(dirname(target), { recursive: true });
@@ -378,7 +378,7 @@ export async function migratePair(repo: string, name: string, o: PairOptions): P
   if (!o.prove) return result;
   for (const e of entries) {
     const estate = estates.get(e.root);
-    if (!estate) throw new ConfigError(`${e.root}: no estate name is written for it, so the dry run cannot name one; give its live block or estate file an estate`);
+    if (!estate) throw new ConfigError(`${e.root}: give its live block or estate file an estate. The dry run needs an estate name.`);
     const dir = rootPath(repo, e.root);
     const ran = await exec(o.binary, ["live-import", "-no-color", `-ids=${isAbsolute(e.file) ? e.file : join(repo, e.file)}`, `-estate=${estate}`, "-json"], dir, rootInputsEnv(repo, e.root, env));
     let report: IdsReport;

@@ -551,7 +551,7 @@ describe("a pairs migration", () => {
     writeFileSync(join(missing, "data/pairs.jsonl"), "");
     // An empty file is a file; a missing one is refused.
     const gone = write(tmp(), { "net/main.tf": live("net"), "data/main.tf": live("data") });
-    await expect(planMigration(gone, m, opts)).rejects.toThrow(/net: its pairs file net\/pairs.jsonl is not in the repo/);
+    await expect(planMigration(gone, m, opts)).rejects.toThrow(/net: its pairs file net\/pairs.jsonl is missing from the repo/);
     const dup = pairsRepo([line("aws_vpc.main", "shared-1")], [line("aws_vpc.peer", "shared-1")]);
     const err = await planMigration(dup, m, opts).then(
       () => "",
