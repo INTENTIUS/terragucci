@@ -421,10 +421,10 @@ describe("init for roots whose only state block is cloud", async () => {
   const cloud = (name: string) => `terraform {\n  cloud {\n    organization = "acme"\n    workspaces {\n      name = "${name}"\n    }\n  }\n}\n`;
   const live = `terraform {\n  live {\n    estate = "kept"\n  }\n}\n`;
   const env = { AWS_REGION: "eu-west-1" } as NodeJS.ProcessEnv;
-  const ok = async (_t: unknown, o: { namespaces: string[] }) => ({ store: "s3" as const, bucket: "b", namespaces: o.namespaces, correct: true, settings: [] });
+  const ok = async (_t: unknown, o: { namespaces: string[] }) => ({ store: "s3" as const, bucket: "records", namespaces: o.namespaces, correct: true, settings: [] });
   const repo = (files: Record<string, string> = {}) => write(withRemote("https://github.com/acme/infra.git"), { "shop/main.tf": cloud("shop"), "billing/main.tf": cloud("billing"), "kept/main.tf": live, ...files });
   const stub = (out: string) => async () => ({ status: 0, stdout: out, stderr: "" });
-  const base = { binary: "choudoufu" as const, env, records: "s3://b", coldStart: { check: ok as never, onPath: () => true } };
+  const base = { binary: "choudoufu" as const, env, records: "s3://records", coldStart: { check: ok as never, onPath: () => true } };
 
   it("with --records writes an estate file beside each cloud root: distinct literal names and the bucket; a root with a live block is untouched", async () => {
     const dir = repo();
@@ -435,7 +435,7 @@ describe("init for roots whose only state block is cloud", async () => {
     expect(billing).toContain('estate = "infra-billing"');
     for (const t of [shop, billing]) {
       expect(t).toContain('record_store "s3" {');
-      expect(t).toContain('bucket = "b"');
+      expect(t).toContain('bucket = "records"');
       expect(t).toContain('region = "eu-west-1"');
     }
     // The cloud block stays, and the root with a live block gets no file.
@@ -462,28 +462,28 @@ describe("init for roots whose only state block is cloud", async () => {
   it("a named bucket that does not exist stops init before any write, and nothing creates it", async () => {
     const dir = repo();
     const missing = async () => {
-      throw new BucketCheckError("s3: bucket b does not exist; the check creates no bucket");
+      throw new BucketCheckError("s3: bucket records does not exist; the check creates no bucket");
     };
-    await expect(init(dir, { ...base, coldStart: { check: missing as never, onPath: () => true }, liveExec: stub("{}") })).rejects.toThrow(/s3:\/\/b cannot be used.*does not exist.*creates and changes no bucket/);
+    await expect(init(dir, { ...base, coldStart: { check: missing as never, onPath: () => true }, liveExec: stub("{}") })).rejects.toThrow(/s3:\/\/records cannot be used.*does not exist.*creates and changes no bucket/);
     // The message names each setting the bucket needs, with the command that sets it.
     const msg = await init(dir, { ...base, coldStart: { check: missing as never, onPath: () => true }, liveExec: stub("{}") }).then(() => "", (e: Error) => e.message);
-    expect(msg).toContain("versioning: aws s3api put-bucket-versioning --bucket b --versioning-configuration Status=Enabled");
-    expect(msg).toContain("lifecycle: aws s3api put-bucket-lifecycle-configuration --bucket b");
+    expect(msg).toContain("versioning: aws s3api put-bucket-versioning --bucket records --versioning-configuration Status=Enabled");
+    expect(msg).toContain("lifecycle: aws s3api put-bucket-lifecycle-configuration --bucket records");
     expect(msg).toContain("NoncurrentVersionExpiration");
-    expect(msg).toContain("public_access_block: aws s3api put-public-access-block --bucket b");
+    expect(msg).toContain("public_access_block: aws s3api put-public-access-block --bucket records");
     expect(existsSync(join(dir, "shop/estate.chdf.hcl"))).toBe(false);
     expect(existsSync(join(dir, ".github"))).toBe(false);
   });
 
   it("a bucket that fails the check stops init with the setting and its fix", async () => {
     const dir = repo();
-    const failing = async () => ({ store: "s3" as const, bucket: "b", namespaces: [], correct: false, settings: [{ setting: "versioning" as const, verdict: "fail" as const, found: "versioning is Suspended", unwaivable: false, fix: "aws s3api put-bucket-versioning --bucket b --versioning-configuration Status=Enabled" }] });
+    const failing = async () => ({ store: "s3" as const, bucket: "records", namespaces: [], correct: false, settings: [{ setting: "versioning" as const, verdict: "fail" as const, found: "versioning is Suspended", unwaivable: false, fix: "aws s3api put-bucket-versioning --bucket records --versioning-configuration Status=Enabled" }] });
     await expect(init(repo(), { ...base, coldStart: { check: failing as never, onPath: () => true }, liveExec: stub("{}") })).rejects.toThrow(/versioning is Suspended; fix: aws s3api put-bucket-versioning/);
   });
 
   it("--records names the region it needs, and is for choudoufu", async () => {
     await expect(init(repo(), { ...base, env: {}, liveExec: stub("{}") })).rejects.toThrow(/export AWS_REGION=<the bucket's region>/);
-    await expect(init(repo(), { binary: "tofu", records: "s3://b", dryRun: true })).rejects.toThrow(/--records is for --binary choudoufu/);
+    await expect(init(repo(), { binary: "tofu", records: "s3://records", dryRun: true })).rejects.toThrow(/--records is for --binary choudoufu/);
   });
 
   it("--records under a stock binary from terragucci.yml says the file wins and to run init before import", async () => {
@@ -517,7 +517,8 @@ describe("init for roots whose only state block is cloud", async () => {
   });
 
   describe("estate names", () => {
-    const named = (dir: string) => Object.fromEntries(["shop", "billing"].map((r) => [r, /estate = "([^"]+)"/.exec(readFileSync(join(dir, r, "estate.chdf.hcl"), "utf-8"))?.[1]]));
+    // The estate each root's file names; a root with no file is left out.
+    const named = (dir: string) => Object.fromEntries(["shop", "billing"].filter((r) => existsSync(join(dir, r, "estate.chdf.hcl"))).map((r) => [r, /estate = "([^"]+)"/.exec(readFileSync(join(dir, r, "estate.chdf.hcl"), "utf-8"))?.[1]]));
 
     it("carry the repository's name, so two repositories with the same root path get different estates", async () => {
       const a = write(withRemote("https://github.com/acme/infra.git"), { "shop/main.tf": cloud("shop") });
@@ -529,17 +530,17 @@ describe("init for roots whose only state block is cloud", async () => {
     });
 
     it("start with estate_prefix when the config sets one", async () => {
-      const dir = repo({ "terragucci.yml": "estate_prefix: acme-prod\n" });
+      const dir = repo({ "terragucci.yml": "binary: choudoufu\nestate_prefix: acme-prod\n" });
       await init(dir, { ...base, liveExec: stub("{}") });
       expect(named(dir)).toEqual({ shop: "acme-prod-shop", billing: "acme-prod-billing" });
     });
 
     it("give each instance of a directory its own name, written in no file: one estate file with no estate line", async () => {
-      const dir = repo({ "terragucci.yml": "instances:\n  shop: [canary, prod]\n", "billing/main.tf": cloud("billing") });
+      const dir = repo({ "terragucci.yml": "binary: choudoufu\ninstances:\n  shop: [canary, prod]\n", "billing/main.tf": cloud("billing") });
       const r = await init(dir, { ...base, liveExec: stub("{}") });
       const file = readFileSync(join(dir, "shop/estate.chdf.hcl"), "utf-8");
       expect(file).not.toMatch(/^estate\s*=/m);
-      expect(file).toContain('bucket = "b"');
+      expect(file).toContain('bucket = "records"');
       expect(r.cold?.roots.find((x) => x.root === "shop")?.instances).toEqual([
         { root: "shop@canary", estate: "infra-shop-canary" },
         { root: "shop@prod", estate: "infra-shop-prod" },
@@ -555,15 +556,15 @@ describe("init for roots whose only state block is cloud", async () => {
       const dir = repo({ "shop/main.tf": tagged });
       await expect(init(dir, { ...base, liveExec: stub("{}") })).rejects.toThrow(/shop\/main\.tf:3: the cloud block picks workspaces by tags.*instances: \{ shop: \[<name>, <name>\] \}/);
       expect(existsSync(join(dir, "shop/estate.chdf.hcl"))).toBe(false);
-      const withInstances = repo({ "shop/main.tf": tagged, "terragucci.yml": "instances:\n  shop: [canary, prod]\n" });
+      const withInstances = repo({ "shop/main.tf": tagged, "terragucci.yml": "binary: choudoufu\ninstances:\n  shop: [canary, prod]\n" });
       const r = await init(withInstances, { ...base, liveExec: stub("{}") });
       expect(r.cold?.roots.find((x) => x.root === "shop")?.instances?.map((i) => i.estate)).toEqual(["infra-shop-canary", "infra-shop-prod"]);
     });
 
     it("refuse a name outside the marker grammar, and a records prefix beside instances", async () => {
       await expect(init(repo({ "terragucci.yml": `estate_prefix: ${"a".repeat(63)}\n`, ["x".repeat(70) + "/main.tf"]: cloud("x") }), { ...base, liveExec: stub("{}") })).rejects.toThrow(/outside the marker grammar/);
-      const dir = repo({ "terragucci.yml": "instances:\n  shop: [canary, prod]\n" });
-      await expect(init(dir, { ...base, records: "s3://b/team", liveExec: stub("{}") })).rejects.toThrow(/prefix team.*shop runs as instances/);
+      const dir = repo({ "terragucci.yml": "binary: choudoufu\ninstances:\n  shop: [canary, prod]\n" });
+      await expect(init(dir, { ...base, records: "s3://records/team", liveExec: stub("{}") })).rejects.toThrow(/prefix team.*shop runs as instances/);
     });
   });
 });
