@@ -19,12 +19,15 @@ import { defaultPolicyExec, type PolicyExec } from "./report/policy";
 /**
  * `choudoufu live-check -json <dir>` for one root, run in the directory with
  * `exec` (default the policy engine's runner), and the setup it prints,
- * remembered for the process by the lexicon's `readLiveSetup`.
+ * remembered for the process by the lexicon's `readLiveSetup`. `estate` is the
+ * run's estate for one instance of a directory that runs as several
+ * (`instanceEstate`): the setup comes back as that instance runs.
  */
-export function readLiveSetup(dir: string, options: { binary?: string; exec?: PolicyExec } = {}): Promise<LiveSetup | undefined> {
+export function readLiveSetup(dir: string, options: { binary?: string; exec?: PolicyExec; estate?: string } = {}): Promise<LiveSetup | undefined> {
   const exec = options.exec ?? defaultPolicyExec;
   return chantReadLiveSetup(dir, {
     ...(options.binary ? { binary: options.binary } : {}),
+    ...(options.estate ? { estate: options.estate } : {}),
     exec: async (binary, args, at) => {
       const r = await exec(binary, args, at);
       return { code: r.status ?? 1, stdout: r.stdout, out: `${r.stdout}${r.stderr}` };

@@ -2,14 +2,18 @@
   "name": "adopt",
   "digest": "sha256:5f3c1a0e9d7b24c86a1f0b3e5d9c7a2468b0e1d3f5a79c2b4d6e8f0a1c3e5b7d",
   "roots": [
-    { "root": "data", "proof": { "changes": ["aws_s3_bucket.logs: refused, no live object has this id"] } },
-    { "root": "net", "proof": { "changes": [] } }
-  ],
-  "stamps": [
-    { "root": "data", "address": "aws_s3_bucket.assets", "status": "VERIFIED" },
-    { "root": "data", "address": "aws_s3_bucket.logs", "status": "REFUSED" },
-    { "root": "net", "address": "aws_vpc.main", "status": "VERIFIED" },
-    { "root": "net", "address": "aws_subnet.a", "status": "VERIFIED" },
-    { "root": "net", "address": "aws_subnet.b", "status": "DRIFTED" }
+    {
+      "root": "data",
+      "source": { "location": "pairs.jsonl", "digest": "sha256:a41b0c6e2f8d93a7c5e1b0d4f6a28c39e7b5d1f0a3c68e2b4d97f1a0c5e3b8d6" },
+      "proof": {
+        "changes": ["aws_s3_bucket.logs: refused, no live object has this id", "aws_s3_bucket.site[\"eu\"]: missing, the live system reports that it does not exist"],
+        "summary": "live-import -ids: 1 of 3 pairs verified; the plan updates 1 in place: aws_s3_bucket.assets"
+      }
+    },
+    {
+      "root": "net",
+      "source": { "location": "pairs.jsonl", "digest": "sha256:0d7c2e9b4a1f6385c0e2d7a9b1f4638e5c0a2d9b7e1f4c6a8035d2b9e7f1a4c6" },
+      "proof": { "changes": [], "summary": "live-import -ids: 3 of 3 pairs verified" }
+    }
   ]
 }

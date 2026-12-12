@@ -575,7 +575,8 @@ describe("a pairs migration", () => {
       if (args[0] === "show") return ok(JSON.stringify({ resource_changes: [] }));
       if (args[0] === "live-import") {
         const pairs = readFileSync(args.find((a) => a.startsWith("-ids="))!.slice(5), "utf-8").split("\n").filter((l) => l.includes("address"));
-        return ok(JSON.stringify({ pairs: pairs.map((l) => ({ ...(JSON.parse(l) as object), status: "VERIFIED", tags: {} })), plan: { create: 0, update: 0, delete: 0, replace: 0 }, bar_holds: true }));
+        const entries = pairs.map((l) => ({ ...(JSON.parse(l) as { address: string; id: string }), type: "aws_vpc", from: "hand", status: "VERIFIED", reason: "", identity: "", carrier: "tags", tags: {}, slot_note: "" }));
+        return ok(JSON.stringify({ live_import_ids: "v1", estate: "e", pairs_file: "pairs.jsonl", approve: false, bar_holds: true, bar_reason: "", wrote: false, counts: { pairs: entries.length }, entries, plan: { ran: true, error: "", creates: [], updates: [], deletes: [], replaces: [] } }));
       }
       return { code: 1, stdout: "", out: `no ${args.join(" ")}` };
     };

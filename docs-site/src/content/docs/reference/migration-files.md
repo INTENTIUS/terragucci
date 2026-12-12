@@ -137,7 +137,7 @@ pairs:
 | Key | Holds |
 |---|---|
 | `pairs[].root` | an estate root, named once in the file |
-| `pairs[].file` | its pairs file, relative to the repo |
+| `pairs[].file` | its pairs file, a path relative to the repository root, not to the root's directory |
 
 A file holds `pairs` or `backends`, never both, and a root named under both keys is refused. An id that appears in the pairs files of two roots is refused, naming both roots and addresses, so one approval cannot pair one live object twice.
 
@@ -157,7 +157,13 @@ Run again, the command asks choudoufu to pair again. choudoufu keeps every line 
 
 `--prove` runs `choudoufu live-import -ids=<file>` without `-approve` for each root once the files are written. It prints the tags each pair would get, each refused or missing pair with its reason, and the plan the root would show once marked. It writes nothing to the cloud, and exits 1 when a pair is refused or missing, or when the plan would create, destroy or replace anything.
 
-The listing stays on the machine that ran the pairing. The pipeline reads the committed pairs files and nothing else. The plan note for a `pairs` migration shows, per root, how many resources verified, each refused or missing pair with its reason, and the digest. The approval binds the bytes of each pairs file, so a file changed after the plan is refused.
+The listing stays on the machine that ran the pairing. The pipeline reads the committed pairs files and nothing else.
+
+The plan of a `pairs` migration runs `live-import -ids=<file>` without `-approve` in each root, and the plan note shows, per root, how many pairs verified, the pairs file it read, and each change the proof shows with its reason: `<address>: refused, <reason>`, `<address>: missing, <reason>`, `<address>: not written, <status>, <reason>` for a pair whose object cannot carry a marker, a plan that did not run, and each create, destroy or replace. The in-place updates the plan would make are listed and do not stop the migration. The note ends with the digest, which binds the bytes of each pairs file and the dry run's report.
+
+After an approval, a pairs file with a byte changed is not the one approved: the run writes nothing and ends `moved` with exit code 4, and the changed plan needs a new approval. A write that fails spends its approval. Run again after a new approval, the write stamps nothing twice, since choudoufu answers `ALREADY_STAMPED` for each object it marked the first time. If a root plans a change after the write, the migration ends `failed` with the markers written, and the finished line names what it stamped: `stamped` lists the roots, `<root>.stamped` counts the resources stamped in each, and `unverified` and `<root>.plan` name a root that still plans a change and what it plans. Nothing is rolled back; the markers are removed by hand.
+
+An instance of a directory that runs as several (`<dir>@<name>`, with an estate file that names no estate) takes its estate from terragucci, passed to choudoufu as `-estate=<name>` on each command of the migration.
 
 ## Revert
 

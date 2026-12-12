@@ -17,7 +17,7 @@ import { basename, join, relative, resolve, sep } from "node:path";
 import { rootRoleEnv } from "../cloud-identity";
 import { rootSecretEnv } from "../root-secrets";
 import { workspaceEnv, workspaceInit } from "../workspace";
-import { rootDir, rootInputsEnv, rootPath } from "../root-config";
+import { instanceEstate, rootDir, rootInputsEnv, rootPath } from "../root-config";
 import { atmosDependencies, fillReads, upstreamOutputs, type UpstreamOutputs } from "../atmos";
 import { plannerForBinary, terraformChangeSetPart } from "@intentius/chant-lexicon-terraform/change-set";
 import { planTerragruntWave, TerragruntMockRefusal, type TerragruntExec, type TerragruntWavePlan } from "@intentius/chant-lexicon-terraform/terragrunt/run";
@@ -1063,9 +1063,9 @@ export async function runStage(stage: string, repo: string, options: StageOption
   const estateReadsOf = new Map(estatePlans ? roots.map((r) => [r, estateOutputReads(rootPath(repo, r))] as const) : []);
   const estateOwner = new Map<string, string>();
   // choudoufu's resolved estate (choudoufu#2293) for each live root, where the binary prints it; else the live block's.
-  for (const r of estatePlans ? liveRoots(repo, all) : []) await readLiveSetup(rootPath(repo, r), { binary });
+  for (const r of estatePlans ? liveRoots(repo, all) : []) await readLiveSetup(rootPath(repo, r), { binary, ...(instanceEstate(repo, r) ? { estate: instanceEstate(repo, r)! } : {}) });
   for (const r of estatePlans ? all : []) {
-    const e = resolvedEstate(rootPath(repo, r));
+    const e = resolvedEstate(rootPath(repo, r), undefined, instanceEstate(repo, r));
     if (e) estateOwner.set(e, r);
   }
   const readEstates = new Set([...estateReadsOf.values()].flat().map((b) => b.estate));
@@ -1306,7 +1306,7 @@ export async function runStage(stage: string, repo: string, options: StageOption
       }
       // The secrets the plan leaves in state, and what could keep each out, from the provider schema the root initialised (../tips/secrets.ts).
       // A choudoufu estate under secrets = "refuse" keeps sensitive arguments out of its records, so its own setting governs them.
-      const estateLive = liveEstate(dir);
+      const estateLive = liveEstate(dir, instanceEstate(repo, root));
       const held: Awaited<ReturnType<typeof rootSecrets>> = estateLive?.secrets === "refuse" ? { secrets: [] } : await rootSecrets(plan, bin, () => run("providers", "schema", "-json"));
       if (held.note) lines.push(`${root}: ${held.note}`);
       if (live.has(root)) plan = terraformLivePlanDrift(plan);

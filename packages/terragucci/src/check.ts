@@ -204,7 +204,7 @@ export async function checkRoot(binary: string, dir: string, repo: string, optio
     // A choudoufu with choudoufu#2293 says where the root's records go and which estate it is; an older one says neither.
     const setup = parseLiveSetup(c.stdout);
     if (setup) {
-      rememberLiveSetup(join(repo, dir), setup);
+      rememberLiveSetup(join(repo, dir), setup, asEstate);
       const line = setupLine(dir, setup);
       log.push(`setup: ${line}`);
       report.push(`- setup: ${line.replace(`${dir}: `, "")}`);

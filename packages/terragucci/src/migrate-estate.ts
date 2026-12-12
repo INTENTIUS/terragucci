@@ -16,7 +16,7 @@
 import { hostname } from "node:os";
 import { join } from "node:path";
 import type { StateMigrationEngine } from "@intentius/chant/state-migration";
-import { isEstateBinary, planEstateMigration, takesProgressJson, type EstateMigrationInput, type EstateMigrationPlan } from "@intentius/chant-lexicon-terraform/estate-migration";
+import { isEstateBinary, planEstateMigration, takesProgressJson, type EstateMigrationPlan, type PairsSource } from "@intentius/chant-lexicon-terraform/estate-migration";
 import { lastLines } from "@intentius/chant-lexicon-terraform/state";
 import { ConfigError } from "./config";
 import { estateOf, readLiveSetup } from "@intentius/chant-lexicon-terraform/live-roots";
@@ -24,7 +24,7 @@ import { MIGRATE_LOCK, MIGRATION_SCHEMA, migrationDigest, placesOf, planningErro
 import { MigrationProgress } from "./migrate-progress";
 import { rosterOf, type RosterFacts } from "./report/roster";
 import type { Shape } from "./shape";
-import { instanceEstate, rootPath } from "./root-config";
+import { instanceEstate, rootPath, withoutEstateFlag } from "./root-config";
 
 /** An estate migration's plan, each root's estate, and what its write holds while it runs: its progress, and when it began. */
 export interface EstateRun {
@@ -45,14 +45,11 @@ async function estateName(repo: string, root: string, place: Place, binary: stri
 }
 
 /**
- * chant's `planEstateMigration` input for a `pairs:` migration: `pairs: [{ root, file }]`, the file an absolute path (chant#5630 passes it to `live-import -ids=`).
- *
- * TEMPORARY: the chant release terragucci depends on lacks the `pairs` input (chant#5630). The key is
- * passed through an object that is cast to the installed input type, and the cast comes out when
- * the pinned chant declares `pairs` on `EstateMigrationInput`.
+ * chant's `PairsSource` list for a `pairs:` migration. The migration file's `file:` is relative to the
+ * repository; chant reads a path relative to the root's directory, or an absolute one, so each is passed absolute.
  */
-function pairsInput(repo: string, m: Migration): Pick<EstateMigrationInput, "moves" | "backends"> {
-  return { pairs: m.pairs.map((p) => ({ root: p.root, file: join(repo, p.file) })) } as unknown as Pick<EstateMigrationInput, "moves" | "backends">;
+function pairsInput(repo: string, m: Migration): PairsSource[] {
+  return m.pairs.map((p) => ({ root: p.root, file: join(repo, p.file) }));
 }
 
 /** What an estate migration's write names beyond the plans, by root: the live id of each resource it retagged or stamped, and the resource each follower moved with. */
@@ -92,8 +89,14 @@ export async function planEstate(repo: string, m: Migration, roots: string[], op
   try {
     plan = await planEstateMigration({
       name: m.name,
-      ...(m.kind === "moves" ? { moves: m.moves } : m.kind === "pairs" ? pairsInput(repo, m) : { backends: m.backends }),
-      roots: roots.map((root) => ({ root, binary: options.binary, dir: places.get(root)!.dir, env: places.get(root)!.env, estate: estates.get(root)!, init: false })),
+      ...(m.kind === "moves" ? { moves: m.moves } : m.kind === "pairs" ? { pairs: pairsInput(repo, m) } : { backends: m.backends }),
+      // An instance of a directory carries its estate to chant (`instance`), which passes it as `-estate` to plan and live-mv itself: the same flag in the environment's TF_CLI_ARGS_plan would make it two.
+      roots: roots.map((root) => {
+        const estate = estates.get(root)!;
+        const instance = instanceEstate(repo, root) !== undefined;
+        const env = places.get(root)!.env;
+        return { root, binary: options.binary, dir: places.get(root)!.dir, env: instance ? withoutEstateFlag(env, estate) : env, estate, ...(instance ? { instance: true } : {}), init: false };
+      }),
       work: options.work,
       exec,
       ...(options.fetch ? { fetch: options.fetch } : {}),

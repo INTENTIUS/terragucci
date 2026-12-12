@@ -236,7 +236,10 @@ const appended = (value: string | undefined, words: string[]): string => [value?
  * `-backend-config` files go to `init` (with `-reconfigure`, since the
  * directory's data may hold another backend) and its `-var-file` files to
  * `plan`, through `TF_CLI_ARGS_init` and `TF_CLI_ARGS_plan`, after whatever
- * the job's environment already sets. A run that hands the binary its roots
+ * the job's environment already sets. An instance of a choudoufu estate
+ * directory also gets `-estate=<name>` there for `plan` and `apply`: the
+ * waves run them through chant's capability, which has no estate argument,
+ * so the environment is the one place the flag comes from on that path. A run that hands the binary its roots
  * as chant does passes the files itself: it asks for the data directory
  * alone.
  */
@@ -253,6 +256,24 @@ export function rootInputsEnv(repo: string, root: string, env: NodeJS.ProcessEnv
   if (estate) {
     out.TF_CLI_ARGS_plan = appended(out.TF_CLI_ARGS_plan, [`-estate=${estate}`]);
     out.TF_CLI_ARGS_apply = appended(env.TF_CLI_ARGS_apply, [`-estate=${estate}`]);
+  }
+  return out;
+}
+
+/**
+ * `env` without the `-estate=<estate>` words `rootInputsEnv` adds to `TF_CLI_ARGS_plan` and `TF_CLI_ARGS_apply`.
+ * A caller that passes `-estate` itself (chant's estate migration, for an instance root) takes the flag from one
+ * place only. The engine reads `TF_CLI_ARGS_<command>` per command (`live-plan`, `live-import` and `live-mv` take
+ * `TF_CLI_ARGS_live_plan` and so on, which terragucci never sets), so the two never meet on those.
+ */
+export function withoutEstateFlag(env: NodeJS.ProcessEnv, estate: string): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = { ...env };
+  for (const k of ["TF_CLI_ARGS_plan", "TF_CLI_ARGS_apply"] as const) {
+    const v = out[k];
+    if (v === undefined) continue;
+    const words = v.split(" ").filter((w) => w !== `-estate=${estate}`).join(" ").trim();
+    if (words) out[k] = words;
+    else delete out[k];
   }
   return out;
 }

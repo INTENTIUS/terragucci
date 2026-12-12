@@ -1,7 +1,8 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { duplicateIdProblems, estateRoots, migratePair, pairsFileOf, pairsNoteLines, pairsProblems, readDryRun, readPairingReport, proveLines } from "../src/migrate-pairs";
+import { parseIdsReport } from "@intentius/chant-lexicon-terraform/estate-migration";
+import { duplicateIdProblems, estateRoots, migratePair, pairsFileOf, pairsNoteLines, pairsProblems, readPairingReport, proveLines } from "../src/migrate-pairs";
 import { parseMigration, type BinaryExec } from "../src/migrate";
 import { tmp, write } from "./helpers";
 
@@ -142,18 +143,24 @@ describe("pairs readers", () => {
     expect(pairsProblems(dir, [{ root: "a", file: "a/p" }, { root: "b", file: "b/p" }, { root: "c", file: "c/p" }])).toHaveLength(2);
   });
 
-  it("reads the engine's dry-run document: the bar, its reason, each status, and the plan's addresses", () => {
-    const run = readDryRun(JSON.parse(readFileSync(join(import.meta.dirname, "fixtures/pairs/dry-run.json"), "utf-8")));
-    expect(run.bar).toBe(false);
-    expect(run.barReason).toContain("2 to create");
+  it("reads the engine's dry-run document with chant's parser: the bar, its reason, each status, and the plan's addresses", () => {
+    const run = parseIdsReport(readFileSync(join(import.meta.dirname, "fixtures/pairs/dry-run.json"), "utf-8"));
+    expect(run.bar_holds).toBe(false);
+    expect(run.bar_reason).toContain("2 to create");
     expect(run.entries.map((e) => e.status)).toEqual(["VERIFIED", "VERIFIED", "VERIFIED", "VERIFIED", "MISSING", "UNTAGGABLE", "REFUSED"]);
-    expect(run.plan.create).toEqual(['aws_s3_bucket.site["eu"]', "random_id.suffix"]);
-    expect(run.plan.update).toEqual(["aws_s3_bucket.logs"]);
+    expect(run.plan.creates).toEqual(['aws_s3_bucket.site["eu"]', "random_id.suffix"]);
+    expect(run.plan.updates).toEqual(["aws_s3_bucket.logs"]);
     const text = proveLines("r", "acme", run).join("\n");
     expect(text).toContain("would tag aws_vpc.main (vpc-0abc): tofu-address=aws_vpc.main, tofu-estate=acme");
     expect(text).toContain("missing aws_s3_bucket.site");
     expect(text).toContain("refused aws_s3_bucket.ghost");
     expect(text).toContain("the bar does not hold");
+  });
+
+  it("reads the write's report: the outcomes the finished line counts", () => {
+    const wrote = parseIdsReport(readFileSync(join(import.meta.dirname, "fixtures/pairs/approve.json"), "utf-8"));
+    expect(wrote.approve).toBe(true);
+    expect(wrote.entries.some((e) => e.outcome !== undefined)).toBe(true);
   });
 
   it("keys a duplicate id by type and id: one id under two types is not a repeat", () => {
@@ -162,15 +169,15 @@ describe("pairs readers", () => {
     expect(duplicateIdProblems([a, { root: "b", file: "b/p", pairs: [{ address: "module.m.aws_vpc.pool[0]", id: "1" }] }])).toHaveLength(1);
   });
 
-  it("reads a dry run given as counts, and finds the bar from them", () => {
-    const run = readDryRun({ entries: [{ address: "a.b", status: "REFUSED", reason: "not found" }], plan: { create: 1, update: 0, delete: 0, replace: 0 } });
-    expect(run.bar).toBe(false);
+  it("states each refused or missing pair of a dry run with its reason", () => {
+    const run = parseIdsReport(JSON.stringify({ live_import_ids: "v1", entries: [{ address: "a.b", status: "REFUSED", reason: "not found" }], plan: { ran: true, creates: ["a.c"] } }));
+    expect(run.bar_holds).toBe(false);
     expect(proveLines("r", "e", run).join("\n")).toContain("refused a.b: not found");
   });
 });
 
 describe("the plan note of a pairs migration", () => {
-  it("shows per root the verified count, each refusal with its reason, and the digest", () => {
+  it("shows per root the verified count, the pairs file, each change with its reason, the in-place updates and the digest", () => {
     const record = JSON.parse(readFileSync(join(import.meta.dirname, "fixtures/pairs/record.json"), "utf-8")) as Parameters<typeof pairsNoteLines>[0];
     const expected = readFileSync(join(import.meta.dirname, "fixtures/pairs/plan-note.txt"), "utf-8").trimEnd();
     expect(pairsNoteLines(record).join("\n")).toBe(expected);

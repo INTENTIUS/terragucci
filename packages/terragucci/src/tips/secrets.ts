@@ -212,12 +212,12 @@ export function choudoufuSecretsMessage(repo: string, root: string, env: NodeJS.
 }
 
 /** A choudoufu root's estate as the report names it: the estate, where its record store is, and its `secrets` setting. Undefined for a root with no live block. */
-export function liveEstate(dir: string): { estate: string; record_store: string; secrets: string } | undefined {
+export function liveEstate(dir: string, asEstate?: string): { estate: string; record_store: string; secrets: string } | undefined {
   const s = liveSecrets(dir);
-  const estate = resolvedEstate(dir);
+  const estate = resolvedEstate(dir, undefined, asEstate);
   if (!s || !estate) return undefined;
   // choudoufu's resolved store (choudoufu#2293) when this job read it, else the live block's record_store.
-  const derived = knownLiveSetup(dir)?.store;
+  const derived = (knownLiveSetup(dir, asEstate) ?? knownLiveSetup(dir))?.store;
   const store = liveRecordStore(dir, estate);
   const where = derived?.kind === "gcs" ? `gs://${derived.bucket}/${derived.prefix}` : !store ? "local" : store.kind === "s3" ? `s3://${store.bucket}/${store.prefix}` : store.kind === "local" ? "local" : store.name;
   return { estate, record_store: where, secrets: s.setting };

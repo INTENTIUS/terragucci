@@ -18,14 +18,16 @@
  * log lines); terragucci never edits one. The listing stays on the machine
  * that ran the pairing: a pipeline needs the committed files and nothing else.
  *
- * Each reader of a document another tool prints (`readPairingReport`,
- * `readDryRun`) takes what it finds and ignores what it does not know.
+ * `readPairingReport` takes what it finds in the pairing's document and
+ * ignores what it does not know. The dry run's document is read by chant's
+ * `parseIdsReport`, the one parser the migration itself uses.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { isEstateBinary } from "@intentius/chant-lexicon-terraform/estate-migration";
+import { idsProofChanges, isEstateBinary, parseIdsReport, type IdsEntry, type IdsReport } from "@intentius/chant-lexicon-terraform/estate-migration";
 import { estateOf, liveRoots } from "@intentius/chant-lexicon-terraform/live-roots";
+import { MigrationError } from "@intentius/chant-lexicon-terraform/state-migration";
 import { lastLines, type BinaryExec } from "@intentius/chant-lexicon-terraform/state";
 import { ConfigError } from "./config";
 import { findRoots } from "./detect";
@@ -197,92 +199,51 @@ export function pairingLines(root: string, estate: string | undefined, file: str
 
 // ── the dry run (choudoufu live-import -ids=FILE, no -approve) ───────────
 
-export interface DryRunEntry {
-  address: string;
-  type?: string;
-  id?: string;
-  from?: string;
-  /** VERIFIED, DRIFTED and so on; `REFUSED` or `MISSING` for a pair that cannot be adopted. */
-  status: string;
-  reason?: string;
-  tags: Record<string, string>;
-}
-
-export interface DryRun {
-  entries: DryRunEntry[];
-  plan: { create: string[]; update: string[]; delete: string[]; replace: string[] };
-  /** Whether the plan holds the bar: no create, destroy or replace. */
-  bar: boolean;
-  /** Why it does not, as the engine says it. */
-  barReason?: string;
-  /** The plan could not run: its error. */
-  planError?: string;
-}
-
-const addressesOf = (v: unknown): string[] => (Array.isArray(v) ? v.map((a) => (typeof a === "string" ? a : text((a as Record<string, unknown> | null)?.address) ?? "")).filter(Boolean) : []);
-
-/** The dry run's JSON document, read defensively: entries under `pairs`, `entries` or `resources`, the plan under `plan` or `plan_summary`, as counts or address lists. */
-export function readDryRun(doc: unknown): DryRun {
-  const o = doc && typeof doc === "object" ? (doc as Record<string, unknown>) : {};
-  const list = (["pairs", "entries", "resources"].map((k) => o[k]).find(Array.isArray) as unknown[] | undefined) ?? [];
-  const entries = list.map((e): DryRunEntry => {
-    const x = e && typeof e === "object" ? (e as Record<string, unknown>) : {};
-    const tags: Record<string, string> = {};
-    if (x.tags && typeof x.tags === "object" && !Array.isArray(x.tags)) for (const [k, v] of Object.entries(x.tags as Record<string, unknown>)) tags[k] = String(v);
-    return { address: text(x.address) ?? "?", ...(text(x.type) ? { type: text(x.type) } : {}), ...(text(x.id) ? { id: text(x.id) } : {}), ...(text(x.from) ? { from: text(x.from) } : {}), status: text(x.status) ?? "", ...(text(x.reason) ? { reason: text(x.reason) } : {}), tags };
-  });
-  const p = (o.plan ?? o.plan_summary) && typeof (o.plan ?? o.plan_summary) === "object" ? ((o.plan ?? o.plan_summary) as Record<string, unknown>) : {};
-  const of = (k: string): string[] => addressesOf(p[k] ?? p[`${k}_addresses`] ?? p[`${k}s`]);
-  const plan = { create: of("create"), update: of("update"), delete: of("delete"), replace: of("replace") };
-  // A plan given as counts only: a placeholder per change keeps the numbers.
-  for (const k of ["create", "update", "delete", "replace"] as const) {
-    const c = p[k];
-    if (plan[k].length === 0 && typeof c === "number") plan[k] = Array.from({ length: c }, () => "?");
-  }
-  const said = [o.bar_holds, o.bar_met, (o.bar && typeof o.bar === "object" ? (o.bar as Record<string, unknown>).holds : o.bar)].find((v) => typeof v === "boolean") as boolean | undefined;
-  return { entries, plan, bar: said ?? plan.create.length + plan.delete.length + plan.replace.length === 0, ...(text(o.bar_reason) ? { barReason: text(o.bar_reason) } : {}), ...(text(p.error) ? { planError: text(p.error) } : {}) };
-}
-
-/** The lines `--prove` prints for one root: the tags each pair would get, each refused or missing pair with its reason, and the plan. */
-export function proveLines(root: string, estate: string, run: DryRun): string[] {
+/** The lines `--prove` prints for one root: the tags each pair would get, each refused or missing pair with its reason, and the plan. `report` is chant's reading of the dry run (`parseIdsReport`). */
+export function proveLines(root: string, estate: string, report: IdsReport): string[] {
   const lines = [`${root} (estate ${estate}): live-import -ids without -approve; nothing is written to the cloud`];
-  const bad = (e: DryRunEntry): boolean => e.status === "REFUSED" || e.status === "MISSING";
-  for (const e of run.entries.filter((x) => !bad(x))) {
+  const bad = (e: IdsEntry): boolean => e.status === "REFUSED" || e.status === "MISSING";
+  for (const e of report.entries.filter((x) => !bad(x))) {
     const tags = Object.entries(e.tags).map(([k, v]) => `${k}=${v}`).join(", ");
     lines.push(`  would tag ${e.address}${e.id ? ` (${e.id})` : ""}${tags ? `: ${tags}` : ""}`);
   }
-  for (const e of run.entries.filter(bad)) lines.push(`  ${e.status.toLowerCase()} ${e.address}${e.id ? ` (${e.id})` : ""}: ${e.reason ?? "no reason given"}`);
-  const n = (k: keyof DryRun["plan"]): number => run.plan[k].length;
-  lines.push(`  plan: ${n("create")} to create, ${n("update")} to update in place, ${n("delete")} to destroy, ${n("replace")} to replace; ${run.bar ? "the bar holds: no create, destroy or replace" : "the bar does not hold: no create, destroy or replace is allowed"}`);
-  if (run.planError) lines.push(`  the plan did not run: ${run.planError}`);
-  if (!run.bar && run.barReason) lines.push(`  ${run.barReason}`);
-  for (const k of ["create", "delete", "replace", "update"] as const) if (run.plan[k].length > 0 && run.plan[k].some((a) => a !== "?")) lines.push(`    ${k}: ${run.plan[k].join(", ")}`);
+  for (const e of report.entries.filter(bad)) lines.push(`  ${e.status.toLowerCase()} ${e.address}${e.id ? ` (${e.id})` : ""}: ${e.reason || "no reason given"}`);
+  const p = report.plan;
+  lines.push(`  plan: ${p.creates.length} to create, ${p.updates.length} to update in place, ${p.deletes.length} to destroy, ${p.replaces.length} to replace; ${report.bar_holds ? "the bar holds: no create, destroy or replace" : "the bar does not hold: no create, destroy or replace is allowed"}`);
+  if (!p.ran) lines.push(`  the plan did not run: ${p.error}`);
+  if (!report.bar_holds && report.bar_reason) lines.push(`  ${report.bar_reason}`);
+  for (const [k, g] of [["create", p.creates], ["delete", p.deletes], ["replace", p.replaces], ["update", p.updates]] as const) if (g.length > 0) lines.push(`    ${k}: ${g.join(", ")}`);
   return lines;
 }
 
 // ── the plan note ────────────────────────────────────────────────────────
 
-const REFUSAL = /^(.+?): (refused|missing), (.*)$/s;
+/** What the plan note reads of chant's record of a pairs migration: each root's proof (`changes`, `summary`) and its `source` (the pairs file and the digest binding it and the report). */
+export interface PairsNoteRecord {
+  name: string;
+  digest: string;
+  roots: readonly { root: string; source?: { location?: string; digest: string }; proof: { changes: readonly string[]; summary: string } }[];
+}
+
+/** `live-import -ids: N of M pairs verified` and what follows it, as chant's proof summary words it. */
+const SUMMARY = /^live-import -ids: (\d+) of (\d+) pairs? verified(?:; the plan updates (\d+) in place: (.*))?$/s;
 
 /**
- * The plan note's lines for a `pairs:` migration: per root how many instances
- * verified, each refused or missing pair with its reason, and the digest.
- * Refusals come from the proof's changes (`<address>: refused, <reason>`);
- * a refused or missing stamp the proof gave no reason for is listed too.
+ * The plan note's lines for a `pairs:` migration, from chant's record: per
+ * root how many pairs verified (its proof summary), the pairs file it read,
+ * each change the proof shows (`<address>: refused, <reason>`, `missing`,
+ * `not written`, a plan that did not run, a create, destroy or replace), the
+ * plan's in-place updates, and the migration's digest.
  */
-export function pairsNoteLines(record: { name: string; digest: string; roots: readonly { root: string; proof: { changes: readonly string[] } }[]; stamps?: readonly { root: string; address: string; status: string }[] }): string[] {
+export function pairsNoteLines(record: PairsNoteRecord): string[] {
   const lines = [`migration ${record.name} adopts ${record.roots.length === 1 ? "one root" : `${record.roots.length} roots`} from pairs files`];
   for (const r of record.roots) {
-    const own = (record.stamps ?? []).filter((s) => s.root === r.root);
-    const failed = new Map<string, string>();
-    for (const c of r.proof.changes) {
-      const m = REFUSAL.exec(c);
-      failed.set(m ? m[1]! : c, m ? `${m[2]}, ${m[3]}` : "refused");
-    }
-    for (const s of own) if ((s.status === "REFUSED" || s.status === "MISSING") && !failed.has(s.address)) failed.set(s.address, s.status.toLowerCase());
-    const verified = own.filter((s) => s.status !== "REFUSED" && s.status !== "MISSING").length;
-    lines.push(`${r.root}: ${verified} verified${failed.size > 0 ? `, ${failed.size} refused or missing` : ""}`);
-    for (const [address, why] of failed) lines.push(`  ${address}: ${why}`);
+    const m = SUMMARY.exec(r.proof.summary);
+    const n = r.proof.changes.length;
+    lines.push(`${r.root}: ${m ? `${m[1]} of ${m[2]} verified` : r.proof.summary}${n > 0 ? `, ${n} change${n === 1 ? "" : "s"} the proof shows` : ""}`);
+    if (r.source?.location) lines.push(`  pairs file ${r.source.location}, bound as ${r.source.digest}`);
+    for (const c of r.proof.changes) lines.push(`  ${c}`);
+    if (m?.[3]) lines.push(`  the plan updates ${m[3]} in place: ${m[4]}`);
   }
   lines.push(`digest ${record.digest}`);
   return lines;
@@ -407,16 +368,18 @@ export async function migratePair(repo: string, name: string, o: PairOptions): P
     if (!estate) throw new ConfigError(`${e.root}: no estate name is written for it, so the dry run cannot name one; give its live block or estate file an estate`);
     const dir = rootPath(repo, e.root);
     const ran = await exec(o.binary, ["live-import", "-no-color", `-ids=${isAbsolute(e.file) ? e.file : join(repo, e.file)}`, `-estate=${estate}`, "-json"], dir, rootInputsEnv(repo, e.root, env));
-    const doc = jsonOf(ran.stdout);
-    // A refusal of the whole file (a malformed line, an address twice) exits nonzero with no document.
-    if (doc === undefined) {
+    let report: IdsReport;
+    try {
+      report = parseIdsReport(ran.stdout);
+    } catch (err) {
+      // A refusal of the whole file (a malformed line, an address twice) exits nonzero with no document.
+      if (!(err instanceof MigrationError)) throw err;
       log(`${e.root}: the dry run failed: ${lastLines(ran.out)}`);
       result.code = 1;
       continue;
     }
-    const run = readDryRun(doc);
-    for (const l of proveLines(e.root, estate, run)) log(l);
-    if (!run.bar || run.entries.some((x) => x.status === "REFUSED" || x.status === "MISSING") || ran.code !== 0) result.code = 1;
+    for (const l of proveLines(e.root, estate, report)) log(l);
+    if (!report.bar_holds || idsProofChanges(e.root, report).changes.length > 0 || ran.code !== 0) result.code = 1;
   }
   return result;
 }

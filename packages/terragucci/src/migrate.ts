@@ -996,7 +996,7 @@ async function runGated(
     engine: plan.engine,
     words: { op: MIGRATE_OP, approveCommand: (name, digest) => migrateApproveCommand(name, digest, sealed) },
     fields: { file: m.file, file_digest: m.digest, change: m.kind },
-    detail: (r) => migrationDetail(writtenRecord(plan, r), m),
+    detail: (r) => ({ ...migrationDetail(writtenRecord(plan, r), m), ...(plan.estate?.plan.detail(r) ?? {}) }),
     rules: requestRules(o.rule),
     // chant's attachment binds each root's plan; what the migration does is said here, which `terragucci approve` shows.
     description: `${label}: ${describeChange(m, !!plan.estate)}`,
@@ -1125,9 +1125,11 @@ async function runOne(repo: string, m: Migration, options: RunMigrationsOptions 
   log(`${label}: approved by ${a.approvedBy} for this digest`);
   const finishedFile = options.hold.finished;
   let result: MigrationRecord;
+  let written: StateMigrationResult | undefined;
   try {
     // The wave's gate decided the approval: chant's write under the locks, with no request of its own.
-    result = writtenRecord(plan, await writeStateMigration(plan.engine, plan.roots));
+    written = await writeStateMigration(plan.engine, plan.roots);
+    result = writtenRecord(plan, written);
   } catch (e) {
     log(`${label}: ${(e as Error).message}`);
     sinks?.end?.("failed", undefined, (e as Error).message);
@@ -1137,6 +1139,6 @@ async function runOne(repo: string, m: Migration, options: RunMigrationsOptions 
   }
   sinks?.end?.(result.status, result.progress, result.error);
   result = { ...result, approved_by: a.approvedBy, finished: new Date().toISOString(), ...(commit ? { commit } : {}) };
-  if (finishedFile) writeHoldFinished(finishedFile, result.status === "applied" ? "applied" : "failed", { approved_by: a.approvedBy, ...migrationDetail(result, m) });
+  if (finishedFile) writeHoldFinished(finishedFile, result.status === "applied" ? "applied" : "failed", { approved_by: a.approvedBy, ...migrationDetail(result, m), ...(written ? plan.estate?.plan.detail(written) ?? {} : {}) });
   return ended(result, plan, label, log);
 }

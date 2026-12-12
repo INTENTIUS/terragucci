@@ -1,5 +1,9 @@
 migration adopt adopts 2 roots from pairs files
-data: 1 verified, 1 refused or missing
+data: 1 of 3 verified, 2 changes the proof shows
+  pairs file pairs.jsonl, bound as sha256:a41b0c6e2f8d93a7c5e1b0d4f6a28c39e7b5d1f0a3c68e2b4d97f1a0c5e3b8d6
   aws_s3_bucket.logs: refused, no live object has this id
-net: 3 verified
+  aws_s3_bucket.site["eu"]: missing, the live system reports that it does not exist
+  the plan updates 1 in place: aws_s3_bucket.assets
+net: 3 of 3 verified
+  pairs file pairs.jsonl, bound as sha256:0d7c2e9b4a1f6385c0e2d7a9b1f4638e5c0a2d9b7e1f4c6a8035d2b9e7f1a4c6
 digest sha256:5f3c1a0e9d7b24c86a1f0b3e5d9c7a2468b0e1d3f5a79c2b4d6e8f0a1c3e5b7d

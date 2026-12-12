@@ -160,7 +160,7 @@ import { binaryEnv, runBinarySync, terragruntExec, tokenlessBinary } from "./bin
 import { azureBootstrapRefusal, backendBootstrap, bootstrapUnits } from "./generate";
 import { readStateVersion } from "@intentius/chant-lexicon-terraform/state";
 import { rootWorkspace, workspaceEnv } from "./workspace";
-import { rootDir, rootInputsEnv, rootPath } from "./root-config";
+import { instanceEstate, rootDir, rootInputsEnv, rootPath } from "./root-config";
 import { STORE_WORDS } from "./report/object-store";
 import { atmosEdges, type UpstreamOutputs } from "./atmos";
 import { rootRoleEnv } from "./cloud-identity";
@@ -1541,7 +1541,7 @@ function stepRunHooks(s: StepContext): import("@intentius/chant/op").OpWaveRunHo
         logStateVersions([run.target], w.states);
       }
       const versions = await listRecordVersions(repo, [planned], 1);
-      if (!state) console.log(`${run.target}: no state file; its records are in ${liveEstate(join(repo, run.target))?.record_store ?? "its estate's record store"}`);
+      if (!state) console.log(`${run.target}: no state file; its records are in ${liveEstate(join(repo, run.target), instanceEstate(repo, run.target))?.record_store ?? "its estate's record store"}`);
       if (versions.has(run.target)) (w.recordVersions ??= new Map()).set(run.target, versions.get(run.target)!);
       const shown = showAppliedState(repo, planned);
       if (shown !== undefined) (w.appliedStates ??= new Map()).set(run.target, shown);
@@ -2877,7 +2877,7 @@ async function writeWaveReport(repo: string, options: ApplyWaveOptions, w: Requi
     const versions = w.recordVersions?.get(p.root);
     const reads = w.reads?.get(p.root)?.length ? { reads: w.reads.get(p.root) } : {};
     // An applied choudoufu live root names its record store in place of a state (appliedStateVersion).
-    const live = w.applied?.has(p.root) ? liveEstate(rootPath(repo, p.root)) : undefined;
+    const live = w.applied?.has(p.root) ? liveEstate(rootPath(repo, p.root), instanceEstate(repo, p.root)) : undefined;
     return { path: p.root, plan: p.plan, planner: plannerForBinary(binary), ...(p.bin ? { binary: p.bin } : {}), ...(p.cone ? { cone: p.cone } : {}), files: { json: planFiles(p.root).json }, ...(p.error ? { error: p.error } : {}), ...policy, ...steps, ...reads, ...(w.applied?.has(p.root) ? { applied: true, versions: rootVersions(rootPath(repo, p.root), env) } : {}), ...(state ? { state } : {}), ...(live ? { live } : {}), ...(w.appliedStates?.has(p.root) ? { appliedState: w.appliedStates.get(p.root) } : {}), ...(versions ? { recordVersions: versions } : {}), ...deps };
   }
   if (w.cost) report.cost = w.cost;
@@ -2906,7 +2906,7 @@ async function writeWaveReport(repo: string, options: ApplyWaveOptions, w: Requi
       console.log(`wave ${wave}: the report was not copied to ${settings.reports.bucket}: ${(e as Error).message}`);
     }
     // Each applied root's roster, from the plan it applied (./report/roster.ts). A roster that is not written never fails the wave.
-    const rosters = waveRosters(report, new Map(w.planned.filter((p) => p.plan !== undefined).map((p) => [p.root, { plan: p.plan, estate: resolvedEstate(rootPath(repo, p.root)) }])));
+    const rosters = waveRosters(report, new Map(w.planned.filter((p) => p.plan !== undefined).map((p) => [p.root, { plan: p.plan, estate: resolvedEstate(rootPath(repo, p.root), undefined, instanceEstate(repo, p.root)) }])));
     try {
       const keys = await uploadRosters(storeFromEnv(settings.reports, env), rosters, settings.reports.prefix);
       if (rosters.length > 0) console.log(`wave ${wave}: rosters of ${rosters.map((r) => `${r.roster.estate} (${r.roster.resources.length})`).join(", ")} written to ${keys[keys.length - 1]}`);
@@ -3059,8 +3059,9 @@ async function listRecordVersions(repo: string, applied: PlannedRoot[], limit: n
   await eachLimited(applied, limit, async (p) => {
     if (!p.plan || applyScope(p.bin.name ?? p.binary) !== "resource") return;
     const dir = rootPath(repo, p.root);
-    await readLiveSetup(dir, { binary: p.binary });
-    const estate = resolvedEstate(dir);
+    const asEstate = instanceEstate(repo, p.root);
+    await readLiveSetup(dir, { binary: p.binary, ...(asEstate ? { estate: asEstate } : {}) });
+    const estate = resolvedEstate(dir, undefined, asEstate);
     if (!estate) return;
     const addresses = planAppliedChanges(p.plan).map((c) => c.address);
     if (addresses.length === 0) return;
