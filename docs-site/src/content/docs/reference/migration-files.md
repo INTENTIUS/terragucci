@@ -141,7 +141,7 @@ pairs:
 
 A file holds `pairs` or `backends`, never both, and a root named under both keys is refused. An id that appears in the pairs files of two roots is refused, naming both roots and addresses, so one approval cannot pair one live object twice.
 
-`terragucci migrate pair <name>` runs on the machine that has the account listing, from the repository root, and needs choudoufu as the binary. For every estate root it runs `choudoufu live-import -pair-out=<file> -index-store=<dir>` against the newest local listing, and writes the root's pairs file (`<root>/pairs.jsonl`, or `<dir>/<instance>.pairs.jsonl` for an instance of a directory) and `migrations/<name>.yml`. The index store is `--index-store`, else `BEHOLD_INDEX_DIR`, else `$XDG_DATA_HOME/behold/index`, else `~/.local/share/behold/index`.
+`terragucci migrate pair <name>` runs on the machine that has the account listing, from the repository root, and needs choudoufu as the binary. For every estate root it runs `choudoufu live-import -pair-out=<file> -index-store=<dir>` against the newest local listing, and writes the root's pairs file (`<root>/pairs.jsonl`, or `<dir>/<instance>.pairs.jsonl` for an instance of a directory) and `migrations/<name>.yml`. The listing is read from the directory that holds behold's `index/`: `--index-store`, else the parent of `BEHOLD_INDEX_DIR`, else `$XDG_DATA_HOME/behold`, else `~/.local/share/behold`.
 
 For each root it prints five groups, each entry with its reason.
 

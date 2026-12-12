@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseIdsReport } from "@intentius/chant-lexicon-terraform/estate-migration";
-import { duplicateIdProblems, estateRoots, migratePair, pairsFileOf, pairsNoteLines, pairsProblems, readPairingReport, proveLines } from "../src/migrate-pairs";
+import { defaultIndexStore, duplicateIdProblems, estateRoots, pairingLines, migratePair, pairsFileOf, pairsNoteLines, pairsProblems, readPairingReport, proveLines } from "../src/migrate-pairs";
 import { parseMigration, type BinaryExec } from "../src/migrate";
 import { tmp, write } from "./helpers";
 
@@ -54,12 +54,15 @@ function stub(repo: string, pairs: Record<string, [string, string][]>, calls: st
   };
 }
 
+// A listing store root: the directory that holds behold's index/.
+const listing = () => write(tmp(), { "index/aws/123456789012/v.json": "{}" });
+
 const estateRepo = () => write(tmp(), { "net/main.tf": live("net") + 'resource "aws_vpc" "main" {}\n', "data/main.tf": live("data") + 'resource "aws_s3_bucket" "a" {}\n', "plain/main.tf": 'resource "aws_s3_bucket" "p" {}\n' });
 
 describe("terragucci migrate pair", () => {
   it("pairs two estate roots: two pairs files, one migration file, and the five groups per root", async () => {
     const repo = estateRepo();
-    const store = tmp();
+    const store = listing();
     const out: string[] = [];
     const calls: string[] = [];
     const done = await migratePair(repo, "adopt", { binary: "choudoufu", env: {}, exec: stub(repo, { net: [["aws_vpc.main", "vpc-1"]], data: [["aws_s3_bucket.a", "bucket-a"]] }, calls), indexStore: store, log: (l) => out.push(l) });
@@ -82,7 +85,7 @@ describe("terragucci migrate pair", () => {
   it("refuses an id that two roots pair, naming both roots and addresses, and writes no migration file", async () => {
     const repo = estateRepo();
     const out: string[] = [];
-    const done = await migratePair(repo, "adopt", { binary: "choudoufu", env: {}, exec: stub(repo, { net: [["aws_vpc.main", "same-id"]], data: [["aws_s3_bucket.a", "same-id"]] }), indexStore: tmp(), log: (l) => out.push(l) });
+    const done = await migratePair(repo, "adopt", { binary: "choudoufu", env: {}, exec: stub(repo, { net: [["aws_vpc.main", "same-id"]], data: [["aws_s3_bucket.a", "same-id"]] }), indexStore: listing(), log: (l) => out.push(l) });
     expect(done.code).toBe(1);
     expect(existsSync(join(repo, "migrations/adopt.yml"))).toBe(false);
     const text = out.join("\n");
@@ -95,7 +98,7 @@ describe("terragucci migrate pair", () => {
     const repo = estateRepo();
     const out: string[] = [];
     const calls: string[] = [];
-    const done = await migratePair(repo, "adopt", { binary: "choudoufu", env: {}, exec: stub(repo, { net: [["aws_vpc.main", "vpc-1"]], data: [["aws_s3_bucket.a", "bucket-a"]] }, calls), indexStore: tmp(), prove: true, log: (l) => out.push(l) });
+    const done = await migratePair(repo, "adopt", { binary: "choudoufu", env: {}, exec: stub(repo, { net: [["aws_vpc.main", "vpc-1"]], data: [["aws_s3_bucket.a", "bucket-a"]] }, calls), indexStore: listing(), prove: true, log: (l) => out.push(l) });
     const ids = calls.filter((c) => c.includes("-ids="));
     expect(ids).toHaveLength(2);
     for (const c of ids) {
@@ -110,13 +113,15 @@ describe("terragucci migrate pair", () => {
     expect(done.code).toBe(1);
   });
 
-  it("refuses a migration file it did not write, and a name that is not a gate name, and a binary that is not choudoufu", async () => {
+  it("refuses a migration file it did not write, a name that is not a gate name, a binary that is not choudoufu, and a store with no listing", async () => {
     const repo = write(estateRepo(), { "migrations/adopt.yml": "moves: []\n" });
-    const o = { binary: "choudoufu", env: {}, exec: stub(repo, {}), indexStore: tmp(), log: () => {} };
+    const o = { binary: "choudoufu", env: {}, exec: stub(repo, {}), indexStore: listing(), log: () => {} };
     await expect(migratePair(repo, "adopt", o)).rejects.toThrow(/was not written by migrate pair/);
     await expect(migratePair(repo, "Bad Name", o)).rejects.toThrow(/not a gate name/);
     await expect(migratePair(repo, "x", { ...o, binary: "tofu" })).rejects.toThrow(/choudoufu/);
-    await expect(migratePair(repo, "x", { ...o, indexStore: join(repo, "nowhere") })).rejects.toThrow(/index store/);
+    await expect(migratePair(repo, "x", { ...o, indexStore: join(repo, "nowhere") })).rejects.toThrow(/no account listing.*behold index aws/);
+    // The store root is the directory that holds index/; index/ itself has no index/ beneath it.
+    await expect(migratePair(repo, "x", { ...o, indexStore: join(listing(), "index") })).rejects.toThrow(/no account listing/);
   });
 
   it("writes an instanced directory's files as <dir>/<instance>.pairs.jsonl", () => {
@@ -127,7 +132,34 @@ describe("terragucci migrate pair", () => {
   });
 });
 
+describe("the listing's store root", () => {
+  it("is the directory that holds index/: the parent of BEHOLD_INDEX_DIR, else $XDG_DATA_HOME/behold, else ~/.local/share/behold", () => {
+    expect(defaultIndexStore({ BEHOLD_INDEX_DIR: "/data/behold/index" }, "/home/dev")).toBe("/data/behold");
+    expect(defaultIndexStore({ XDG_DATA_HOME: "/xdg" }, "/home/dev")).toBe("/xdg/behold");
+    expect(defaultIndexStore({}, "/home/dev")).toBe("/home/dev/.local/share/behold");
+  });
+});
+
 describe("pairs readers", () => {
+  it("reads the engine's pairing report: the five groups, those already owned, those not expanded with the reason, and a candidate with no import id", () => {
+    const r = readPairingReport(JSON.parse(readFileSync(join(import.meta.dirname, "fixtures/pairs/pairing-report.json"), "utf-8")));
+    expect([r.paired.length, r.ambiguous.length, r.unmatched.length, r.unclaimed.length, r.not_listed.length, r.owned.length, r.undetermined.length, r.kept]).toEqual([5, 3, 4, 7, 2, 1, 1, 2]);
+    expect(r.declared).toBe(17);
+    const text = pairingLines(".", "acme", "pairs.jsonl", r).join("\n");
+    expect(text).toContain("already owned by this estate (1)");
+    expect(text).toContain("aws_s3_bucket.mine  acme-mine");
+    expect(text).toContain("could not be expanded (1)");
+    expect(text).toContain("aws_s3_bucket.derived: count reads aws_s3_bucket.assets.bucket, which is not known from configuration");
+    expect(text).toContain("no import id: There is no translation from AWS::IAM::RolePolicy");
+    expect(text).toContain("note: Blocks under undetermined");
+  });
+
+  it("prints no owned or not-expanded section when the report has none", () => {
+    const text = pairingLines(".", undefined, "pairs.jsonl", readPairingReport({ paired: [] })).join("\n");
+    expect(text).not.toContain("already owned");
+    expect(text).not.toContain("could not be expanded");
+  });
+
   it("reads a report with a group missing and a field it does not know", () => {
     const r = readPairingReport({ paired: [{ address: "a.b", id: "1", extra: true }], future: [] });
     expect(r.paired).toEqual([{ address: "a.b", id: "1", candidates: [] }]);

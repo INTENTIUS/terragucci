@@ -117,7 +117,7 @@ export interface PairingEntry {
   id?: string;
   reason?: string;
   /** `ambiguous` and `unmatched`: the listed objects that could settle it. */
-  candidates: { id?: string; native_id?: string; name?: string; line?: string }[];
+  candidates: { id?: string; id_reason?: string; native_id?: string; name?: string; line?: string }[];
   /** `not_listed`: the addresses of the declared type. */
   addresses?: string[];
   /** `unclaimed`: the listed object. */
@@ -126,20 +126,26 @@ export interface PairingEntry {
   native_id?: string;
   name?: string;
   owner?: string;
+  /** Why the listed object has no import id (`id` is empty). */
+  id_reason?: string;
 }
 
-/** The five groups the pairing prints per root, and the counts it reports. */
+/** The groups the pairing prints per root, and the counts it reports. */
 export interface PairingReport {
   paired: PairingEntry[];
   ambiguous: PairingEntry[];
   unmatched: PairingEntry[];
   unclaimed: PairingEntry[];
   not_listed: PairingEntry[];
+  /** Already marked as this estate's: nothing to pair. */
+  owned: PairingEntry[];
+  /** Blocks whose instances could not be expanded from configuration, each with the reason. */
+  undetermined: PairingEntry[];
   kept: number;
   declared?: number;
+  /** The engine's notes on the groups, printed as they are. */
+  notes: string[];
 }
-
-const GROUPS = ["paired", "ambiguous", "unmatched", "unclaimed", "not_listed"] as const;
 const text = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
 
 /** A pairing report, read defensively: a missing group is empty, a field it does not know is dropped. */
@@ -150,7 +156,7 @@ export function readPairingReport(doc: unknown): PairingReport {
       const x = e && typeof e === "object" ? (e as Record<string, unknown>) : {};
       const candidates = (Array.isArray(x.candidates) ? (x.candidates as unknown[]) : []).map((c) => {
         const y = c && typeof c === "object" ? (c as Record<string, unknown>) : {};
-        return { ...(text(y.id) ? { id: text(y.id) } : {}), ...(text(y.native_id) ? { native_id: text(y.native_id) } : {}), ...(text(y.name) ? { name: text(y.name) } : {}), ...(text(y.line) ? { line: text(y.line) } : {}) };
+        return { ...(text(y.id) ? { id: text(y.id) } : {}), ...(text(y.id_reason) ? { id_reason: text(y.id_reason) } : {}), ...(text(y.native_id) ? { native_id: text(y.native_id) } : {}), ...(text(y.name) ? { name: text(y.name) } : {}), ...(text(y.line) ? { line: text(y.line) } : {}) };
       });
       return {
         ...(text(x.address) ? { address: text(x.address) } : {}),
@@ -162,6 +168,7 @@ export function readPairingReport(doc: unknown): PairingReport {
         ...(text(x.native_id) ? { native_id: text(x.native_id) } : {}),
         ...(text(x.name) ? { name: text(x.name) } : {}),
         ...(text(x.owner) ? { owner: text(x.owner) } : {}),
+        ...(text(x.id_reason) ? { id_reason: text(x.id_reason) } : {}),
         ...(Array.isArray(x.addresses) ? { addresses: x.addresses.filter((a): a is string => typeof a === "string") } : {}),
         candidates,
       };
@@ -173,12 +180,15 @@ export function readPairingReport(doc: unknown): PairingReport {
     unmatched: group("unmatched"),
     unclaimed: group("unclaimed"),
     not_listed: group("not_listed"),
+    owned: group("owned"),
+    undetermined: group("undetermined"),
     kept: Array.isArray(o.kept) ? o.kept.length : 0,
     ...(typeof counts.declared === "number" ? { declared: counts.declared } : {}),
+    notes: Array.isArray(o.notes) ? o.notes.filter((n): n is string => typeof n === "string" && n !== "") : [],
   };
 }
 
-/** The lines `migrate pair` prints for one root: the five groups, each entry with its reason. */
+/** The lines `migrate pair` prints for one root: the five groups, then those already owned and those that could not be expanded when there are any, each entry with its reason. */
 export function pairingLines(root: string, estate: string | undefined, file: string, r: PairingReport): string[] {
   const n = (g: readonly unknown[]): number => g.length;
   const lines = [`${root}${estate ? ` (estate ${estate})` : ""}: ${n(r.paired)} paired, ${n(r.ambiguous)} with more than one candidate, ${n(r.unmatched)} with no counterpart, ${n(r.unclaimed)} listed and claimed by no block, ${n(r.not_listed)} declared types the listing did not cover; wrote ${file}`];
@@ -187,12 +197,15 @@ export function pairingLines(root: string, estate: string | undefined, file: str
     lines.push(`  ${title} (${g.length})`);
     for (const e of g) lines.push(...one(e).map((l) => `    ${l}`));
   };
-  const candidates = (e: PairingEntry): string[] => e.candidates.map((c) => `candidate ${c.id ?? c.native_id ?? "?"}${c.name ? ` (${c.name})` : ""}${c.line ? `; to take it, add this line to ${file}: ${c.line}` : ""}`);
+  const candidates = (e: PairingEntry): string[] => e.candidates.map((c) => `candidate ${c.id ?? c.native_id ?? "?"}${c.name ? ` (${c.name})` : ""}${c.line ? `; to take it, add this line to ${file}: ${c.line}` : c.id_reason ? `; no import id: ${c.id_reason}` : ""}`);
   section("paired", r.paired, (e) => [`${e.address}  ${e.id}`]);
   section("more than one candidate", r.ambiguous, (e) => [`${e.address}: ${e.reason ?? "more than one listed object fits"}`, ...candidates(e).map((l) => `  ${l}`)]);
   section("no counterpart", r.unmatched, (e) => [`${e.address}: ${e.reason ?? "no listed object fits"}`, ...candidates(e).map((l) => `  ${l}`)]);
   section("listed and claimed by no block", r.unclaimed, (e) => [`${e.listed_type ?? e.type ?? "?"} ${e.id ?? e.native_id ?? e.node ?? "?"}${e.name ? ` (${e.name})` : ""}${e.owner ? ` owned by ${e.owner}` : ""}: ${e.reason ?? "no declared instance matches"}`]);
   section("declared types the listing did not cover", r.not_listed, (e) => [`${e.type ?? "?"} (${(e.addresses ?? []).join(", ")}): ${e.reason ?? "the listing did not cover this type"}`]);
+  section("already owned by this estate", r.owned, (e) => [`${e.address}  ${e.id ?? e.native_id ?? "?"}`]);
+  section("could not be expanded", r.undetermined, (e) => [`${e.address}: ${e.reason ?? "its instances are not known from configuration"}`]);
+  for (const note of r.notes) lines.push(`  note: ${note}`);
   if (r.kept > 0) lines.push(`  kept ${r.kept} hand or log line${r.kept === 1 ? "" : "s"} as written`);
   return lines;
 }
@@ -251,10 +264,14 @@ export function pairsNoteLines(record: PairsNoteRecord): string[] {
 
 // ── migrate pair ─────────────────────────────────────────────────────────
 
-/** The index store the pairing reads, as behold names it: `BEHOLD_INDEX_DIR`, else `$XDG_DATA_HOME/behold/index`, else `~/.local/share/behold/index`. */
+/**
+ * The listing's store root, the directory that holds behold's `index/`, which
+ * the engine's `-index-store` reads: the parent of `BEHOLD_INDEX_DIR`, else
+ * `$XDG_DATA_HOME/behold`, else `~/.local/share/behold`.
+ */
 export function defaultIndexStore(env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string {
-  if (env.BEHOLD_INDEX_DIR) return env.BEHOLD_INDEX_DIR;
-  return join(env.XDG_DATA_HOME || join(home, ".local", "share"), "behold", "index");
+  if (env.BEHOLD_INDEX_DIR) return dirname(resolve(env.BEHOLD_INDEX_DIR));
+  return join(env.XDG_DATA_HOME || join(home, ".local", "share"), "behold");
 }
 
 /** Every estate root of the repo, an instance of a directory as `<dir>@<name>`. */
@@ -270,7 +287,7 @@ export interface PairOptions {
   binary: string;
   env?: NodeJS.ProcessEnv;
   exec?: BinaryExec;
-  /** `--index-store`; default {@link defaultIndexStore}. */
+  /** `--index-store`, the store root that holds `index/`; default {@link defaultIndexStore}. */
   indexStore?: string;
   /** `--prove`: run the dry run per root once the files are written. */
   prove?: boolean;
@@ -330,7 +347,7 @@ export async function migratePair(repo: string, name: string, o: PairOptions): P
   const roots = estateRoots(repo);
   if (roots.length === 0) throw new ConfigError("no root of this repository has a live block or an estate file; terragucci init --binary choudoufu writes one");
   const store = resolve(o.indexStore ?? defaultIndexStore(env));
-  if (!existsSync(store)) throw new ConfigError(`the index store ${store} is not there; run behold index first, or name another with --index-store`);
+  if (!existsSync(join(store, "index"))) throw new ConfigError(`no account listing in ${store}: ${join(store, "index")} is not there; list the account first with npx @intentius/behold index aws --account <id> --regions <regions>, or name the directory that holds a listing's index/ with --index-store`);
   const result: PairResult = { code: 0, roots: [] };
   const estates = new Map<string, string>();
   const entries: PairsRoot[] = [];

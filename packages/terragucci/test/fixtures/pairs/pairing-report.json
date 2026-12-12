@@ -1,0 +1,347 @@
+{
+  "pairing": "v1",
+  "pairs_file": "pairs.jsonl",
+  "estate": "acme",
+  "index": {
+    "scope": "cloud/aws/123456789012/5d1e0c93a7f2",
+    "version": "20261212T100000Z-5d1e0c93a7f2.json",
+    "account": "123456789012",
+    "regions": [
+      "us-east-1"
+    ],
+    "store": "/home/dev/.local/share/behold",
+    "chosen": "Read 20261212T100000Z-5d1e0c93a7f2.json, the newest of 1 version(s) in 1 scope(s) of account 123456789012 in /home/dev/.local/share/behold. Listings of other accounts (222222222222) were not read."
+  },
+  "paired": [
+    {
+      "address": "aws_lambda_function.handler",
+      "type": "aws_lambda_function",
+      "id": "handler",
+      "node": "aws/123456789012/us-east-1/AWS::Lambda::Function/arn:aws:lambda:us-east-1:123456789012:function:handler",
+      "listed_type": "AWS::Lambda::Function",
+      "native_id": "arn:aws:lambda:us-east-1:123456789012:function:handler",
+      "on": "import id rendered from configuration"
+    },
+    {
+      "address": "aws_s3_bucket.assets",
+      "type": "aws_s3_bucket",
+      "id": "acme-assets",
+      "node": "aws/123456789012/us-east-1/AWS::S3::Bucket/acme-assets",
+      "listed_type": "AWS::S3::Bucket",
+      "native_id": "acme-assets",
+      "on": "import id rendered from configuration"
+    },
+    {
+      "address": "aws_s3_bucket.logs[\"eu\"]",
+      "type": "aws_s3_bucket",
+      "id": "acme-logs-eu",
+      "node": "aws/123456789012/us-east-1/AWS::S3::Bucket/acme-logs-eu",
+      "listed_type": "AWS::S3::Bucket",
+      "native_id": "acme-logs-eu",
+      "on": "import id rendered from configuration"
+    },
+    {
+      "address": "aws_s3_bucket.logs[\"us\"]",
+      "type": "aws_s3_bucket",
+      "id": "acme-logs-us",
+      "node": "aws/123456789012/us-east-1/AWS::S3::Bucket/acme-logs-us",
+      "listed_type": "AWS::S3::Bucket",
+      "native_id": "acme-logs-us",
+      "on": "import id rendered from configuration"
+    },
+    {
+      "address": "aws_sqs_queue.orders",
+      "type": "aws_sqs_queue",
+      "id": "https://sqs.us-east-1.amazonaws.com/123456789012/orders",
+      "node": "aws/123456789012/us-east-1/AWS::SQS::Queue/https://sqs.us-east-1.amazonaws.com/123456789012/orders",
+      "listed_type": "AWS::SQS::Queue",
+      "native_id": "https://sqs.us-east-1.amazonaws.com/123456789012/orders",
+      "on": "import id rendered from configuration"
+    }
+  ],
+  "ambiguous": [
+    {
+      "address": "aws_security_group.web",
+      "type": "aws_security_group",
+      "reason": "2 listed objects match name = web, and one to one or nothing gives no pair. Keep the right one's line.",
+      "candidates": [
+        {
+          "node": "aws/123456789012/us-east-1/AWS::EC2::SecurityGroup/sg-0aaa",
+          "listed_type": "AWS::EC2::SecurityGroup",
+          "native_id": "sg-0aaa",
+          "id": "sg-0aaa",
+          "name": "web",
+          "tags": {},
+          "owner": "",
+          "line": "{\"address\":\"aws_security_group.web\",\"id\":\"sg-0aaa\",\"from\":\"hand\"}",
+          "type": "aws_security_group"
+        },
+        {
+          "node": "aws/123456789012/us-east-1/AWS::EC2::SecurityGroup/sg-0bbb",
+          "listed_type": "AWS::EC2::SecurityGroup",
+          "native_id": "sg-0bbb",
+          "id": "sg-0bbb",
+          "name": "web",
+          "tags": {},
+          "owner": "",
+          "line": "{\"address\":\"aws_security_group.web\",\"id\":\"sg-0bbb\",\"from\":\"hand\"}",
+          "type": "aws_security_group"
+        }
+      ]
+    },
+    {
+      "address": "aws_vpc.a",
+      "type": "aws_vpc",
+      "reason": "One listed object (aws/123456789012/us-east-1/AWS::EC2::VPC/vpc-0shared) matches 2 declared instances (aws_vpc.a, aws_vpc.b), and one to one or nothing gives no pair.",
+      "candidates": [
+        {
+          "node": "aws/123456789012/us-east-1/AWS::EC2::VPC/vpc-0shared",
+          "listed_type": "AWS::EC2::VPC",
+          "native_id": "vpc-0shared",
+          "id": "vpc-0shared",
+          "name": "",
+          "tags": {},
+          "owner": "",
+          "line": "{\"address\":\"aws_vpc.a\",\"id\":\"vpc-0shared\",\"from\":\"hand\"}",
+          "type": "aws_vpc"
+        }
+      ]
+    },
+    {
+      "address": "aws_vpc.b",
+      "type": "aws_vpc",
+      "reason": "One listed object (aws/123456789012/us-east-1/AWS::EC2::VPC/vpc-0shared) matches 2 declared instances (aws_vpc.a, aws_vpc.b), and one to one or nothing gives no pair.",
+      "candidates": [
+        {
+          "node": "aws/123456789012/us-east-1/AWS::EC2::VPC/vpc-0shared",
+          "listed_type": "AWS::EC2::VPC",
+          "native_id": "vpc-0shared",
+          "id": "vpc-0shared",
+          "name": "",
+          "tags": {},
+          "owner": "",
+          "line": "{\"address\":\"aws_vpc.b\",\"id\":\"vpc-0shared\",\"from\":\"hand\"}",
+          "type": "aws_vpc"
+        }
+      ]
+    }
+  ],
+  "unmatched": [
+    {
+      "address": "aws_iam_role_policy.inline",
+      "type": "aws_iam_role_policy",
+      "reason": "The configuration gives aws_iam_role_policy.inline the import id \"app:inline\", and no listed AWS::IAM::RolePolicy gives an import id to compare it with: There is no translation from AWS::IAM::RolePolicy's Cloud Control identifier to aws_iam_role_policy's import id: aws_iam_role_policy's import id segment role is not one of AWS::IAM::RolePolicy's identifier properties (PolicyName, RoleName). Pair it by hand.",
+      "candidates": [
+        {
+          "node": "aws/123456789012/global/AWS::IAM::RolePolicy/inline|app",
+          "listed_type": "AWS::IAM::RolePolicy",
+          "native_id": "inline|app",
+          "id": "",
+          "id_reason": "There is no translation from AWS::IAM::RolePolicy's Cloud Control identifier to aws_iam_role_policy's import id: aws_iam_role_policy's import id segment role is not one of AWS::IAM::RolePolicy's identifier properties (PolicyName, RoleName).",
+          "name": "inline",
+          "tags": {},
+          "owner": "",
+          "type": "aws_iam_role_policy"
+        }
+      ]
+    },
+    {
+      "address": "aws_s3_bucket.other",
+      "type": "aws_s3_bucket",
+      "reason": "Its provider configuration aws.other is outside the listing: it runs in account 444444444444, and the listing is of account 123456789012. Pair it from a log or by hand.",
+      "candidates": []
+    },
+    {
+      "address": "aws_s3_bucket.replica",
+      "type": "aws_s3_bucket",
+      "reason": "Its provider configuration aws.replica is outside the listing: the listing does not cover region eu-west-1 (it covers us-east-1). Pair it from a log or by hand.",
+      "candidates": []
+    },
+    {
+      "address": "aws_s3_bucket.taken",
+      "type": "aws_s3_bucket",
+      "reason": "The listed object that matches (import id rendered from configuration) is in the way: The listed object carries tofu-estate = \"other-estate\": another estate owns it, and adoption never takes another estate's resource. It is never paired.",
+      "candidates": [
+        {
+          "node": "aws/123456789012/us-east-1/AWS::S3::Bucket/acme-taken",
+          "listed_type": "AWS::S3::Bucket",
+          "native_id": "acme-taken",
+          "id": "acme-taken",
+          "name": "acme-taken",
+          "tags": {
+            "tofu-address": "aws_s3_bucket.data",
+            "tofu-estate": "other-estate"
+          },
+          "owner": "other-estate",
+          "line": "{\"address\":\"aws_s3_bucket.taken\",\"id\":\"acme-taken\",\"from\":\"hand\"}",
+          "type": "aws_s3_bucket"
+        }
+      ]
+    }
+  ],
+  "unclaimed": [
+    {
+      "node": "aws/123456789012/global/AWS::IAM::RolePolicy/inline|app",
+      "listed_type": "AWS::IAM::RolePolicy",
+      "native_id": "inline|app",
+      "id": "",
+      "id_reason": "There is no translation from AWS::IAM::RolePolicy's Cloud Control identifier to aws_iam_role_policy's import id: aws_iam_role_policy's import id segment role is not one of AWS::IAM::RolePolicy's identifier properties (PolicyName, RoleName).",
+      "name": "inline",
+      "tags": {},
+      "owner": "",
+      "reason": "No declared instance matches it.",
+      "type": "aws_iam_role_policy"
+    },
+    {
+      "node": "aws/123456789012/us-east-1/AWS::EC2::SecurityGroup/sg-0aaa",
+      "listed_type": "AWS::EC2::SecurityGroup",
+      "native_id": "sg-0aaa",
+      "id": "sg-0aaa",
+      "name": "web",
+      "tags": {},
+      "owner": "",
+      "reason": "It matches more than one way (aws_security_group.web), so it is not paired.",
+      "type": "aws_security_group"
+    },
+    {
+      "node": "aws/123456789012/us-east-1/AWS::EC2::SecurityGroup/sg-0bbb",
+      "listed_type": "AWS::EC2::SecurityGroup",
+      "native_id": "sg-0bbb",
+      "id": "sg-0bbb",
+      "name": "web",
+      "tags": {},
+      "owner": "",
+      "reason": "It matches more than one way (aws_security_group.web), so it is not paired.",
+      "type": "aws_security_group"
+    },
+    {
+      "node": "aws/123456789012/us-east-1/AWS::EC2::VPC/vpc-0other",
+      "listed_type": "AWS::EC2::VPC",
+      "native_id": "vpc-0other",
+      "id": "vpc-0other",
+      "name": "",
+      "tags": {},
+      "owner": "",
+      "reason": "No declared instance matches it.",
+      "type": "aws_vpc"
+    },
+    {
+      "node": "aws/123456789012/us-east-1/AWS::EC2::VPC/vpc-0shared",
+      "listed_type": "AWS::EC2::VPC",
+      "native_id": "vpc-0shared",
+      "id": "vpc-0shared",
+      "name": "",
+      "tags": {},
+      "owner": "",
+      "reason": "It matches more than one way (aws_vpc.a, aws_vpc.b), so it is not paired.",
+      "type": "aws_vpc"
+    },
+    {
+      "node": "aws/123456789012/us-east-1/AWS::S3::Bucket/acme-taken",
+      "listed_type": "AWS::S3::Bucket",
+      "native_id": "acme-taken",
+      "id": "acme-taken",
+      "name": "acme-taken",
+      "tags": {
+        "tofu-address": "aws_s3_bucket.data",
+        "tofu-estate": "other-estate"
+      },
+      "owner": "other-estate",
+      "reason": "Its markers name owner \"other-estate\": it is in the way and never paired.",
+      "type": "aws_s3_bucket"
+    },
+    {
+      "node": "aws/123456789012/us-east-1/AWS::S3::Bucket/stray-bucket",
+      "listed_type": "AWS::S3::Bucket",
+      "native_id": "stray-bucket",
+      "id": "stray-bucket",
+      "name": "stray-bucket",
+      "tags": {},
+      "owner": "",
+      "reason": "No declared instance matches it.",
+      "type": "aws_s3_bucket"
+    }
+  ],
+  "not_listed": [
+    {
+      "type": "aws_cloudwatch_log_group",
+      "addresses": [
+        "aws_cloudwatch_log_group.app"
+      ],
+      "reason": "The index version did not list AWS::Logs::LogGroup in us-east-1."
+    },
+    {
+      "type": "random_id",
+      "addresses": [
+        "random_id.suffix"
+      ],
+      "reason": "No listed AWS type corresponds to random_id, so a listing of an AWS account cannot name its objects. Pair it from a log or by hand."
+    }
+  ],
+  "kept": [
+    {
+      "address": "aws_vpc.main",
+      "id": "vpc-0main",
+      "from": "log:ci.log:12",
+      "conflict": "",
+      "line": 2
+    },
+    {
+      "address": "aws_iam_role.app",
+      "id": "app-role",
+      "from": "hand",
+      "conflict": "The listing pairs aws_iam_role.app with id \"app\" (index node aws/123456789012/global/AWS::IAM::Role/app); this line names \"app-role\". The line is kept and the listing pair is not written.",
+      "line": 3
+    }
+  ],
+  "uncovered_providers": [
+    {
+      "provider": "aws.other",
+      "file": "main.tf",
+      "line": 11,
+      "account": "444444444444",
+      "region": "us-east-1",
+      "reason": "it runs in account 444444444444, and the listing is of account 123456789012."
+    },
+    {
+      "provider": "aws.replica",
+      "file": "main.tf",
+      "line": 6,
+      "account": "123456789012",
+      "region": "eu-west-1",
+      "reason": "the listing does not cover region eu-west-1 (it covers us-east-1)."
+    }
+  ],
+  "owned": [
+    {
+      "address": "aws_s3_bucket.mine",
+      "type": "aws_s3_bucket",
+      "id": "acme-mine",
+      "node": "aws/123456789012/us-east-1/AWS::S3::Bucket/acme-mine",
+      "listed_type": "AWS::S3::Bucket",
+      "native_id": "acme-mine",
+      "on": "import id rendered from configuration"
+    }
+  ],
+  "undetermined": [
+    {
+      "address": "aws_s3_bucket.derived",
+      "reason": "count reads aws_s3_bucket.assets.bucket, which is not known from configuration"
+    }
+  ],
+  "counts": {
+    "declared": 17,
+    "paired": 5,
+    "ambiguous": 3,
+    "unmatched": 4,
+    "unclaimed": 7,
+    "not_listed": 2,
+    "kept": 2,
+    "owned": 1,
+    "undetermined": 1
+  },
+  "notes": [
+    "Blocks under undetermined have a count, for_each or enabled that reads something no variable gives, so their instances are not known and none of them is paired. Pair them from a log or by hand."
+  ],
+  "next": "Check the pairs, which writes nothing: choudoufu live-import -ids=pairs.jsonl"
+}
