@@ -15,7 +15,7 @@ import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
 
 ## Result
 
-Each workspace plans in your forge's CI as a root, with a grouped plan note and waves on the pull request. A workspace on local execution keeps its `cloud` block and its state on the platform. Moving its state into your own bucket is optional.
+Each workspace becomes a root that plans in your forge's CI. A workspace on local execution keeps its `cloud` block and its state on the platform. Moving its state into your own bucket is optional.
 
 ## Paths
 
@@ -23,14 +23,14 @@ Each workspace plans in your forge's CI as a root, with a grouped plan note and 
 |---|---|
 | The platform answers, and your roots stay on Terraform or OpenTofu | [the steps](#steps), on local execution or with the state [moved to your bucket](#state-move) |
 | The platform answers, and you are leaving it for the [choudoufu](/terragucci/concepts/glossary/#choudoufu) engine | [onto the engine](#onto-the-engine) |
-| The platform no longer gives you your state | [a whole repository when the state is gone](/terragucci/tutorial/cold-start/) |
-| You took that walk, and the platform answers again | [if access to the state comes back](/terragucci/tutorial/cold-start/#if-access-to-the-state-comes-back) |
+| The platform no longer gives you your state | behold's [cold start guide](https://intentius.io/behold/using/cold-start/), or [through your pipeline](/terragucci/tutorial/cold-start/) |
+| You took that walk, and the platform answers again | [state access returns](/terragucci/tutorial/cold-start/#state-access-returns) |
 
 The engine keeps no state file. Each live resource carries tags naming the root that owns it, and an S3 bucket of yours holds what the cloud cannot.
 
 ## Keep your workspaces
 
-Set each workspace to local execution, and its root plans and applies in your CI with the `cloud` block as it is ([roots on HCP Terraform](/terragucci/guides/approve-a-wave/#roots-on-hcp-terraform)). Migrations, exports, state versions and ephemeral copies need the state in your bucket ([limits](#limits)).
+Set each workspace to local execution, and its root plans and applies in your CI with the `cloud` block as it is ([roots on HCP Terraform](/terragucci/guides/approve-a-wave/#roots-on-hcp-terraform)). Some features need the state in your bucket ([limits](#limits)).
 
 These HCP Terraform features keep working:
 
@@ -40,8 +40,6 @@ These HCP Terraform features keep working:
 | Stacks, with [deferred changes](https://developer.hashicorp.com/terraform/cloud-docs/stacks/deploy/runs) and [deployment groups](https://developer.hashicorp.com/terraform/language/stacks/deploy/conditions) | order components by their dependencies and defer a step until the values it needs exist; a deployment group sets auto-approve rules for several deployments at once |
 | [Cost estimation](https://developer.hashicorp.com/terraform/cloud-docs/cost-estimation) | built in on Standard and Premium, and on Free per HashiCorp's [free-tier post](https://www.hashicorp.com/en/blog/continuing-hcp-terraform-s-enhanced-free-tier-experience); terragucci's [`cost`](/terragucci/guides/estimate-cost/) needs Infracost |
 | [Health assessments](https://developer.hashicorp.com/terraform/cloud-docs/workspaces/health) | on Standard and Premium, drift detection and continuous validation of `check` blocks; terragucci's [`drift`](/terragucci/guides/turn-on-drift-checks/) runs on a cron schedule you set |
-
-HCP Terraform's Stacks, cost estimates, health assessments, no-code provisioning and workspace UI keep working. terragucci adds the grouped plan note, waves and digest-bound approvals in your CI.
 
 ## Concepts
 
@@ -102,12 +100,12 @@ export TF_TOKEN_acme_scalr_io=...      # or SCALR_TOKEN
 npx terragucci import scalr --hostname acme.scalr.io --dry-run
 ```
 
-It reads every environment the token sees; `--environment` names one, by name or ID.
+It reads every environment the token sees. `--environment` names one.
 
 </TabItem>
 </Tabs>
 
-A workspace becomes a root when it is connected to this repo (the `origin` remote, or `--repo owner/name`), at its working directory, or when a `cloud` block or `remote` backend in the repo names it. Then, for each root:
+A workspace becomes a root when it is connected to this repo (the `origin` remote, or `--repo owner/name`), at its working directory, or when a `cloud` block or `remote` backend in the repo names it.
 
 | On the platform | What the import writes |
 |---|---|
@@ -122,18 +120,18 @@ A workspace becomes a root when it is connected to this repo (the `origin` remot
 | Run trigger (HCP Terraform) | `waves.after`, unless a `terraform_remote_state` read already gives the order |
 | Policy group (Scalr) | nothing: it lists each group, its repo and each policy's enforcement level, to port as [below](#policies) |
 
-It prints every setting under the headings of the [other imports](/terragucci/reference/cli/#import): written, done with no key, not mapped. A workspace connected to another repo, or to none that no block in the repo names, is listed and skipped. Scalr's API lists no run triggers, so for Scalr an order the reads do not give goes in `waves.after` by hand.
+It prints every setting under the headings of the [other imports](/terragucci/reference/cli/#import): written, done with no key, not mapped. Other workspaces are listed and skipped. Scalr's API lists no run triggers, so for Scalr an order the reads do not give goes in `waves.after` by hand.
 
 ### A repository already on terragucci
 
-With a `terragucci.yml` in place, `import` stops and names two ways on: `--force` replaces the file, and `--merge` adds to it. This is the case for a repository that already runs on terragucci, on the [choudoufu](/terragucci/concepts/glossary/#choudoufu) engine (`binary: choudoufu`) or with a pinned `version`, and now has the platform's settings to take in.
+With a `terragucci.yml` in place, `import` stops. `--force` replaces the file. `--merge` adds the platform's settings to it.
 
 ```bash
 npx terragucci import hcp --organization acme --merge --dry-run
 npx terragucci import hcp --organization acme --merge
 ```
 
-`--merge` adds only what the file lacks: roots, `pass.secrets` names, `env` keys, `waves.after` entries from run triggers, and a `<root>/terraform.tfvars` where there is none. A key the file already has is left as it is and listed under "Kept as the file has them". `binary` and `version` are never changed. `--dry-run --merge` prints the merged file and writes nothing. The file is written again as YAML, so comments in it are not carried over.
+`--merge` adds only what the file lacks. A key the file already has is left as it is and listed under "Kept as the file has them". `binary` and `version` are never changed. `--dry-run --merge` prints the merged file and writes nothing. The file is written again as YAML, so comments in it are not carried over.
 
 ## Steps
 
@@ -249,17 +247,11 @@ With Terraform or OpenTofu (`tofu` in place of `terraform`). Neither binary migr
 
 ## Onto the engine
 
-This path is for a team that can still reach the platform's API and is moving to `binary: choudoufu`, the [choudoufu](/terragucci/concepts/glossary/#choudoufu) engine. The engine reads each workspace's state once and writes ownership tags on each resource it verifies. Before it writes, it plans the root as if the tags were in place, and writes nothing in that root unless the plan has no create, destroy or replace.
+This path is for a team that can still reach the platform's API and is moving to `binary: choudoufu`, the [choudoufu](/terragucci/concepts/glossary/#choudoufu) engine. The engine reads each workspace's state once and tags each resource it verifies. It writes nothing in a root whose plan with the tags in place would create, destroy or replace.
 
 <Steps>
 
-1. Cut the platform off before anything is written. A platform run after the tags exist plans against its old state and removes them.
-
-   - Lock each workspace on the platform.
-   - Remove the platform's webhook or app from each repository.
-   - Remove its cloud role, or deny that role removing tags whose names start with `tofu-`.
-
-   A locked workspace still gives its state in step 4, and that state no longer changes.
+1. Cut the platform off first: a platform run after the write would remove the tags. Lock each workspace and take the platform's webhook or app off each repository. Remove its cloud role, or deny it removing `tofu-` tags.
 
 2. Set up the engine from the repository's top directory, before any `import`:
 
@@ -268,14 +260,14 @@ This path is for a team that can still reach the platform's API and is moving to
    npx @intentius/terragucci init --binary choudoufu --records s3://<bucket>
    ```
 
-   For each root whose only state block is a `cloud` block, `init` writes `estate.chdf.hcl` beside it with the root's estate name and the bucket for its records, and leaves the `cloud` block as it is. It writes the pipeline file, and runs `choudoufu live-check` in each root to print what the root still asks of the platform.
+   `init` writes the estate files and the pipeline file. It prints what each root still asks of the platform.
 
    | You see | Do this |
    |---|---|
-   | `platform: <root>: live-check finds nothing in this root that still asks the platform for anything` | nothing; the root is ready |
-   | `platform: <file>:<line> <kind> ...; instead: ...` | a registry module, another workspace's outputs, a variable's value or a credential still comes from the platform. Do what `instead:` says at that line, before the migration in step 5 merges |
-   | `--records is for --binary choudoufu ... terragucci.yml sets binary: <stock>` | `import` ran first and wrote a stock binary, which wins over `--binary`. Set `binary: choudoufu` in `terragucci.yml` and run `init` again |
-   | a missing region, or a bucket setting | run the command it prints for each, then `init` again ([set up](/terragucci/tutorial/cold-start/#3-set-up) lists each case) |
+   | `platform: <root>: live-check finds nothing ...` | nothing; the root is ready |
+   | `platform: <file>:<line> <kind> ...; instead: ...` | do what `instead:` says at that line before step 5 merges |
+   | `--records is for --binary choudoufu ... terragucci.yml sets binary: <stock>` | set `binary: choudoufu` in `terragucci.yml` and run `init` again |
+   | a missing region or bucket setting | run the command it prints, then `init` again |
 
 3. Take the platform's settings into `terragucci.yml`:
 
@@ -284,9 +276,9 @@ This path is for a team that can still reach the platform's API and is moving to
    npx @intentius/terragucci import <platform> --merge
    ```
 
-   The [CLI reference](/terragucci/reference/cli/#import) lists each `<platform>` and its flags. `--merge` adds what [the import table](#import-the-workspaces) maps and never changes `binary`. It pulls no state and reads no sensitive value: create each name it lists under `pass` as a CI secret ([variables](#variables)).
+   `--merge` never changes `binary` and reads no sensitive value. Create each name it lists under `pass` as a CI secret ([variables](#variables)).
 
-4. Pull each workspace's state while the API answers, copy it to your bucket, and check it against the cloud. In each root, with the token in `TF_TOKEN_<host>` and `terraform` or `tofu`:
+4. In each root, copy the state to your bucket and check it. The token goes in `TF_TOKEN_<host>`:
 
    ```bash
    terraform init
@@ -296,20 +288,14 @@ This path is for a team that can still reach the platform's API and is moving to
    choudoufu live-import -state=$HOME/states/prod-network.tfstate
    ```
 
-   Keep the state files outside the repository. When `choudoufu` is not on your path, use the `export PATH=` line `init` printed in step 2. `live-import` without `-approve` writes nothing. You should see each instance `VERIFIED` or `DRIFTED`, then:
-
-   ```text
-   The root's plan with every instance -approve would stamp or record in place: 0 to create, 0 to update in place, 0 to destroy, 0 to replace.
-   ```
-
-   In-place updates are allowed.
+   Keep the state files outside the repository. `live-import` without `-approve` writes nothing. Each instance should be `VERIFIED` or `DRIFTED`, and the plan line should show only in-place updates.
 
    | You see | Do this |
    |---|---|
-   | a create | the state lacks a declared instance, or the cloud no longer has it. Comment out its block for the migration; a later pull request puts it back and plans the create |
-   | a replace | a drifted object the code would replace. Change the code to match the object |
-   | `No tag has been written, and -approve would write none: <reason>` | fix what the reason names, and run `live-import` again |
-   | `MISSING`, `UNTAGGABLE` or `UNADMITTED_TYPE` | these are never tagged; the report gives the reason under each |
+   | a create | comment out the block for the migration; a later pull request puts it back |
+   | a replace | change the code to match the drifted object |
+   | `No tag has been written ...: <reason>` | fix the reason and run `live-import` again |
+   | `MISSING`, `UNTAGGABLE` or `UNADMITTED_TYPE` | never tagged; the report says why |
 
 5. Add one migration that adopts every root from its copy:
 
@@ -326,23 +312,21 @@ This path is for a team that can still reach the platform's API and is moving to
            use_lockfile: true
    ```
 
-   Commit it with the estate files, the pipeline file and `terragucci.yml`, open a pull request, and read the plan note. Merge it, then approve from a checkout you can push to, with your forge token set:
+   Open a pull request with it and the files steps 2 and 3 wrote. Merge it, then approve with your forge token set:
 
    ```bash
    npx @intentius/terragucci approve leave-platform
    ```
 
-   You should see the apply job tag each root, then plan each root again with no create, destroy or replace. The engine makes the plan from step 4 again at the write.
+   The apply job repeats step 4's check before it tags. Each root's plan after the tags should show no create, destroy or replace.
 
    | You see | Do this |
    |---|---|
-   | the plan note shows an instance that does not verify | fix it as in step 4, and push again |
-   | a root where the engine wrote nothing, with its reason | fix it as in step 4, then approve the change in a new pull request once it merges |
-   | `approve` has no token to start the run | the approval stands; re-run the waiting job from your forge |
+   | an instance that does not verify | fix it as in step 4 and push again |
+   | a root where the engine wrote nothing | fix the reason, then approve the change in a new pull request |
+   | `approve` has no token to start the run | re-run the waiting job from your forge |
 
-6. A root's accepted plan is its first plan with no change after the migration, or its first applied wave. Before a root has one, a wave that would create anything in it waits for an approval of its digest, whatever [`gate`](/terragucci/reference/stages/#gate-policy) says. Do not approve a create of something that already exists.
-
-   Leave the workspaces locked, or delete them.
+6. Until a root has a plan with no change after the migration, any wave that would create in it waits for an approval of its digest under every [`gate`](/terragucci/reference/stages/#gate-policy). Do not approve a create of something that already exists. Leave the workspaces locked, or delete them.
 
 </Steps>
 
@@ -366,7 +350,7 @@ A masked CI/CD variable named `TF_VAR_<name>` reaches every job, and `TF_` varia
 </TabItem>
 <TabItem label="GitHub and Forgejo">
 
-Create a repository secret named as the variable, such as `TF_VAR_db_password`, and list it under [`pass`](/terragucci/reference/config/#secrets-and-variables); the jobs that plan, apply and check drift get it under that name. A repository variable goes under `vars`.
+Create a repository secret named as the variable, such as `TF_VAR_db_password`. List it under [`pass`](/terragucci/reference/config/#secrets-and-variables) and every job gets it. A repository variable goes under `vars`.
 
 ```yaml
 pass:
@@ -400,7 +384,13 @@ terragucci does not run Sentinel. Rewrite each policy in Rego over the plan JSON
 </TabItem>
 <TabItem label="Scalr">
 
-Scalr hands a policy the plan as `input.tfplan` and the run (workspace, environment, VCS, user, cost estimate) as `input.tfrun`. Set `input: plan` and change `input.tfplan` to `input`; terragucci has no `tfrun`, so rewrite a check of it against [the run fields](/terragucci/reference/policy/#the-run-fields) under `input: hcp`, or drop it. In `scalr-policy.hcl`, a `hard-mandatory` policy becomes a `deny` rule, a `soft-mandatory` one a `deny` rule a person in `policy.override` can let through, and an `advisory` one a `warn` rule. `terragucci import scalr` lists each policy group and its policies' levels.
+Scalr hands a policy the plan as `input.tfplan` and the run (workspace, environment, VCS, user, cost estimate) as `input.tfrun`. Set `input: plan` and change `input.tfplan` to `input`. terragucci has no `tfrun`; rewrite a check of it against [the run fields](/terragucci/reference/policy/#the-run-fields) under `input: hcp`. `terragucci import scalr` lists each policy's level from `scalr-policy.hcl`:
+
+| Level | Rule |
+|---|---|
+| `hard-mandatory` | `deny` |
+| `soft-mandatory` | `deny`, which a person in `policy.override` can let through |
+| `advisory` | `warn` |
 
 </TabItem>
 </Tabs>
@@ -438,12 +428,6 @@ A run task posts the plan to a service and waits for a pass or fail. A hook in [
 | Sensitive variables | not exported by the platform; recreated from their source |
 | Roots still on a `cloud` block | planned, but [migrations](/terragucci/guides/move-resources-between-roots/), [export](/terragucci/guides/export-a-state-version/), [state versions](/terragucci/guides/find-a-state-version/) and [ephemeral copies](/terragucci/guides/ephemeral-environments/) refuse them; on remote execution the job's `oidc` roles do not reach the run |
 | Run history | stays on the platform |
-
-## Gaps
-
-terragucci does not run Sentinel and has no equivalent of HCP Terraform Stacks. It has no workspace UI, so a new app comes from a template as a pull request. Run history stays on the platform. The [limits](#limits) table lists the rest.
-
-Teams and permissions move to your forge and your cloud IAM, and terragucci keeps no accounts of its own.
 
 ## Next
 
