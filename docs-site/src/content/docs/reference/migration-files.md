@@ -3,7 +3,7 @@ title: Migration files
 description: The files that move resources from one root's state to another's, move a state to a new backend, or put a migration back, and the record each leaves.
 ---
 
-A migration file is `migrations/<name>.yml` at the top of the repo, and holds one kind of change: `moves`, `backends`, `pairs`, or a `revert`. [Move resources between roots](/terragucci/guides/move-resources-between-roots/) walks through each.
+A migration file is `migrations/<name>.yml` at the top of the repo. It holds one kind of change: `moves`, `backends`, `pairs` or a `revert`. [Move resources between roots](/terragucci/guides/move-resources-between-roots/) walks through each.
 
 A repo whose pipeline applies each wave in [one job per identity](/terragucci/concepts/waves-and-approvals/#one-apply-job-per-identity) cannot run migrations: wave 1's deciding job runs them, and it holds the plan roles alone, which cannot write a state. A pull request's plan fails on a migration that has not applied, naming the file.
 
@@ -124,7 +124,7 @@ backends:
 
 ## Pairs
 
-A root that keeps its resources under choudoufu's live markers and has no state to read is adopted from a pairs file: one line per resource, with its address and the id of the live object. The file is the root's, committed beside it.
+A root under choudoufu's live markers with lost state is adopted from a pairs file. Each line gives a resource's address and the id of its live object. The file is committed beside the root.
 
 ```yaml
 pairs:
@@ -136,36 +136,68 @@ pairs:
 
 | Key | Holds |
 |---|---|
-| `pairs[].root` | an estate root, named once in the file |
-| `pairs[].file` | its pairs file, a path relative to the repository root, not to the root's directory |
+| `pairs[].root` | an estate root named once in the file |
+| `pairs[].file` | its pairs file as a path from the repository root |
 
-A file holds `pairs` or `backends`, never both, and a root named under both keys is refused. An id that appears in the pairs files of two roots is refused, naming both roots and addresses, so one approval cannot pair one live object twice.
+A file holds either `pairs` or `backends`. A root named under both keys is refused. An id in the pairs files of two roots is refused with both roots and addresses named.
 
-`terragucci migrate pair <name>` runs on the machine that has the account listing, from the repository root, and needs choudoufu as the binary. For every estate root it runs `choudoufu live-import -pair-out=<file> -index-store=<dir>` against the newest local listing, and writes the root's pairs file (`<root>/pairs.jsonl`, or `<dir>/<instance>.pairs.jsonl` for an instance of a directory) and `migrations/<name>.yml`. The listing is read from the directory that holds behold's `index/`: `--index-store`, else the parent of `BEHOLD_INDEX_DIR`, else `$XDG_DATA_HOME/behold`, else `~/.local/share/behold`.
+Run `terragucci migrate pair <name>` from the repository root on the machine that has the account listing. It needs choudoufu as the binary. For every estate root it runs `choudoufu live-import -pair-out=<file> -index-store=<dir>` against the newest local listing. It writes each root's pairs file and `migrations/<name>.yml`. A root's pairs file is `<root>/pairs.jsonl`. An instance of a directory gets `<dir>/<instance>.pairs.jsonl`.
 
-For each root it prints five groups, each entry with its reason.
+The listing is read from the directory that holds behold's `index/`. terragucci looks in this order.
+
+1. `--index-store`
+2. the parent of `BEHOLD_INDEX_DIR`
+3. `$XDG_DATA_HOME/behold`
+4. `~/.local/share/behold`
+
+For each root it prints five groups. Each entry carries its reason.
 
 | Group | Holds |
 |---|---|
 | paired | a declared resource and the live id it takes |
-| more than one candidate | a resource that two or more listed objects fit, with each candidate and the line that settles it |
+| more than one candidate | a resource that two or more listed objects fit. Each candidate shows the line that settles it |
 | no counterpart | a resource nothing in the listing fits |
 | listed and claimed by no block | a listed object that no declared resource matches |
 | declared types the listing did not cover | resource types the listing has no entry for |
 
-Two more groups are printed when they have entries: resources already owned by this estate, which need no pair, and blocks whose instances could not be expanded from configuration (a `count` or `for_each` that reads something no variable gives), which are paired from a log or by hand.
+Two more groups print when they have entries. One holds resources this estate already owns. They need no pair. The other holds blocks whose instances configuration alone cannot expand (a `count` or `for_each` that reads something no variable gives). Pair those from a log or by hand.
 
-Run again, the command asks choudoufu to pair again. choudoufu keeps every line written by hand or taken from a log, so a pair typed into the file stays. A hand or log pair needs no entry in the listing; it goes in as written and the dry run and the approval check it like any other.
+A second run pairs again. choudoufu keeps every line written by hand or taken from a log. A hand or log pair goes in as written with no entry in the listing. The dry run and the approval check it like any other.
 
-`--prove` runs `choudoufu live-import -ids=<file>` without `-approve` for each root once the files are written. It prints the tags each pair would get, each refused or missing pair with its reason, and the plan the root would show once marked. It writes nothing to the cloud, and exits 1 when a pair is refused or missing, or when the plan would create, destroy or replace anything.
+`--prove` runs `choudoufu live-import -ids=<file>` without `-approve` for each root once the files are written. It prints these.
 
-The listing stays on the machine that ran the pairing. The pipeline reads the committed pairs files and nothing else.
+- the tags each pair would get
+- each refused or missing pair with its reason
+- the plan the root would show once marked
 
-The plan of a `pairs` migration runs `live-import -ids=<file>` without `-approve` in each root, and the plan note shows, per root, how many pairs verified, the pairs file it read, and each change the proof shows with its reason: `<address>: refused, <reason>`, `<address>: missing, <reason>`, `<address>: not written, <status>, <reason>` for a pair whose object cannot carry a marker, a plan that did not run, and each create, destroy or replace. The in-place updates the plan would make are listed and do not stop the migration. The note ends with the digest, which binds the bytes of each pairs file and the dry run's report.
+The proof only reads the cloud. A refused or missing pair exits 1. A plan with any change beyond in-place updates exits 1 too.
 
-After an approval, a pairs file with a byte changed is not the one approved: the run writes nothing and ends `moved` with exit code 4, and the changed plan needs a new approval. A write that fails spends its approval. Run again after a new approval, the write stamps nothing twice, since choudoufu answers `ALREADY_STAMPED` for each object it marked the first time. If a root plans a change after the write, the migration ends `failed` with the markers written, and the finished line names what it stamped: `stamped` lists the roots, `<root>.stamped` counts the resources stamped in each, and `unverified` and `<root>.plan` name a root that still plans a change and what it plans. Nothing is rolled back; the markers are removed by hand.
+The listing stays on your machine. The pipeline reads only the committed pairs files.
 
-An instance of a directory that runs as several (`<dir>@<name>`, with an estate file that names no estate) takes its estate from terragucci, passed to choudoufu as `-estate=<name>` on each command of the migration.
+The plan of a `pairs` migration runs `live-import -ids=<file>` without `-approve` in each root. The plan note shows per root how many pairs verified and the pairs file it read. It lists each change the proof shows with its reason.
+
+| Change | Line in the note |
+|---|---|
+| a refused pair | `<address>: refused, <reason>` |
+| a missing pair | `<address>: missing, <reason>` |
+| a pair whose object cannot carry a marker | `<address>: not written, <status>, <reason>` |
+
+A plan that failed to run is listed too. So is each create, destroy or replace. The in-place updates the plan would make are listed and let the migration go on. The digest closes the note. It binds the bytes of each pairs file and the dry run's report.
+
+A pairs file changed by one byte after the approval makes the run write nothing and end `moved` with exit code 4. The changed plan needs a new approval. A write that fails spends its approval. A run after a new approval stamps each object once. choudoufu answers `ALREADY_STAMPED` for each object it marked the first time.
+
+A root that plans a change after the write ends the migration `failed` with the markers written. The finished line names what it stamped.
+
+| Field | Holds |
+|---|---|
+| `stamped` | the roots |
+| `<root>.stamped` | how many resources it stamped in that root |
+| `unverified` | a root that still plans a change |
+| `<root>.plan` | what that root plans |
+
+The markers stay in place. Remove them by hand.
+
+A directory can run as several instances (`<dir>@<name>`) with an estate file that names no estate. Each instance takes its estate from terragucci. terragucci passes it to choudoufu as `-estate=<name>` on each command of the migration.
 
 ## Revert
 
@@ -199,10 +231,10 @@ With [choudoufu](/terragucci/concepts/glossary/#choudoufu) as the binary, when e
 | File | Change | Refused when |
 |---|---|---|
 | `moves` | `retag`: each resource's tags are rewritten by `choudoufu live-mv -from-estate`, run in `to` | the roots are one estate, an address is a module call, `from`'s plan does not destroy the address, or `live-mv -dry-run` refuses a resource |
-| `backends` | `adopt`: the state in `from` is read once and `choudoufu live-import` stamps each resource it verifies. Only an `s3` state with a lock file (`use_lockfile = true`) or a `local` state can be adopted | the state is missing, the backend is any other, the `s3` backend takes no lock file, or an instance of the state does not verify |
+| `backends` | `adopt`: `choudoufu live-import` reads the state in `from` once and stamps each resource it verifies. The state is an `s3` state with a lock file (`use_lockfile = true`) or a `local` state | the state is missing, the backend is any other, the `s3` backend takes no lock file, or an instance of the state does not verify |
 | `pairs` | `adopt`: `choudoufu live-import -ids=<file>` stamps each pair of the root's pairs file that verifies | the file is missing, a root is also under `backends`, an id is paired in two roots, or a pair is refused or missing |
 
-A `retag` is proved by `live-mv -dry-run -json`, run for each resource in the root it joins: choudoufu must find the resource in the estate it leaves, and one refusal stops the migration. The resources carry the other estate's tags until the retag, and a plan of the root they join is refused before then, so its first plan comes once the tags are rewritten. The root they only leave is planned, and each change it plans must be a destroy the retag removes. Nothing plans a root that both gives and takes resources before the write; its addresses move as the file names them. An `adopt` is proved by `live-import` without `-approve`, which checks each instance against its live object and plans the root as if every instance the write stamps were already tagged. Every instance must come back `VERIFIED`, or `UNTAGGABLE` and composed from a verified parent; the others are the proof's changes, and so is a create, destroy or replace in that plan. In-place updates pass. The write plans the root again and writes nothing unless that plan still has none. Its digest binds those entries along with the old state's version id and digest. Until either kind of migration applies, `stage tf-plan` and wave 1 list each root it adopts or retags resources into as planned by the migration in place of planning it. After the write every root plans and must show no change.
+A `retag` is proved by `live-mv -dry-run -json`, run for each resource in the root it joins: choudoufu must find the resource in the estate it leaves, and one refusal stops the migration. The resources carry the other estate's tags until the retag, and a plan of the root they join is refused before then, so its first plan comes once the tags are rewritten. The root they only leave is planned, and each change it plans must be a destroy the retag removes. Nothing plans a root that both gives and takes resources before the write; its addresses move as the file names them. `live-import` without `-approve` proves an `adopt`. It checks each instance against its live object. It plans the root as if every instance the write stamps were already tagged. Every instance must come back `VERIFIED` or else `UNTAGGABLE` and composed from a verified parent. Any other instance counts as one of the proof's changes. Any change in that plan beyond an in-place update counts too. The write plans the root again and writes only when that plan still passes. Its digest binds those entries along with the old state's version id and digest. Until either kind of migration applies, `stage tf-plan` and wave 1 list each root it adopts or retags resources into as planned by the migration in place of planning it. After the write every root plans and must show no change.
 
 A file whose roots mix estates and roots with a state is refused, as is any other binary. An address with `count` or `for_each` moves each instance the source plan destroys.
 

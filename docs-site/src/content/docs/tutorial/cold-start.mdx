@@ -1,28 +1,31 @@
 ---
 title: A whole repository when the state is gone
-description: Adopt every root of a repository whose state is lost through your own pipeline, with one approval of the pairs files.
+description: Adopt every root of a repository with lost state through your own pipeline and one approval of its pairs files.
 sidebar:
   order: 11
 prompt: |
   Read https://intentius.io/terragucci/tutorial/cold-start/.
-  In my repository, run `npx @intentius/terragucci init --binary choudoufu --records s3://<bucket> --dry-run` with the bucket I name, and show me what it prints, the `platform:` lines with their file and line first.
-  Then run `npx @intentius/terragucci migrate pair cold-start --prove` and summarize each root: what paired, what is left open with its candidates, and what was refused, each with its reason.
-  Do not edit a pairs line or an estate file, do not create a bucket, and write no tags.
+  In my repository run `npx @intentius/terragucci init --binary choudoufu --records s3://<bucket> --dry-run` with the bucket I name. Show me what it prints with the `platform:` lines and their file and line first.
+  Then run `npx @intentius/terragucci migrate pair cold-start --prove` and summarize each root. Give what paired, what is left open with its candidates and what was refused with its reason.
+  Leave the pairs lines and estate files as they are. Create no bucket and write no tags.
   Never apply, approve (a pull request review or `terragucci approve`), override a policy denial (`terragucci override`), use `--mode apply`, or merge; never touch `.chant/allowed_signers` or `chant/lifecycle`.
 ---
 
-This page is for a team that has lost its state and wants the adoption reviewed in its own pipeline. The pipeline writes the [choudoufu](/terragucci/concepts/glossary/#choudoufu) engine's ownership tags once, after one approval. Everyone else should start with behold's [cold start guide](https://intentius.io/behold/using/cold-start/), which needs no terragucci.
+This page is for a team that has lost its state and wants the adoption reviewed in its own pipeline. The pipeline writes the [choudoufu](/terragucci/concepts/glossary/#choudoufu) engine's ownership tags once after one approval. Other teams start with behold's [cold start guide](https://intentius.io/behold/using/cold-start/). It runs on its own.
 
 ## Before you start
 
 | You need | For |
 |---|---|
-| a listing of the account, from `npx @intentius/behold index aws --account <id> --regions <regions>` | `migrate pair` reads the newest one on your machine |
-| a CI pipeline with a cloud role that can read and tag every declared resource and write the records bucket | the approved migration writes the tags from there; see [getting started](/terragucci/getting-started/) |
-| an S3 bucket for the records, with versioning, a noncurrent-version lifecycle rule and a public access block | `init` checks the bucket and never creates it |
+| a listing of the account from `npx @intentius/behold index aws --account <id> --regions <regions>` | `migrate pair` reads the newest one on your machine |
+| a CI pipeline with a cloud role that can read and tag every declared resource and write the records bucket | the approved migration writes the tags from there ([getting started](/terragucci/getting-started/)) |
+| an S3 records bucket with versioning, a noncurrent-version lifecycle rule and a public access block | `init` checks the bucket. You create it. |
 | Node.js 22 or later | every command runs with `npx` |
 
-Cut the platform off first: remove its webhook or app from each repository, and remove its cloud role or deny it removing `tofu-` tags. A platform run after the write plans against its old state and strips the tags. The [guided walk](https://intentius.io/behold/using/cold-start/) explains why.
+Cut the platform off first. A platform run after the write plans against its old state and strips the tags.
+
+- Remove its webhook or app from each repository.
+- Remove its cloud role or deny it removing `tofu-` tags.
 
 ## 1. Set up
 
@@ -35,11 +38,11 @@ Add `--dry-run` to see what it would write. `init` writes an `estate.chdf.hcl` b
 
 | You see | Do this |
 |---|---|
-| `estate: <root>: ...` and `platform: <root>: live-check finds nothing ...` | nothing; the root is ready |
-| a `records bucket:` line naming a missing setting | run the command it prints, then `init` again |
-| a request for the region | run the `export AWS_REGION=` line it prints, then `init` again |
-| `platform: <file>:<line> ...` | the root still asks the platform for a module, an output, a variable or a credential. Do what `instead:` says at that line. A variable becomes a CI secret `TF_VAR_<name>`, listed under `pass.secrets` ([secrets you pass](/terragucci/reference/environment/#secrets-and-variables-you-pass)) |
-| a `cloud` block that picks workspaces by tags | list the workspace names in `terragucci.yml` as `instances: { <root>: [<name>] }` ([instances](/terragucci/reference/config/#backend-config-var-files-and-instances)) and run `init` again |
+| `estate: <root>: ...` and `platform: <root>: live-check finds nothing ...` | Move on. The root is ready. |
+| a `records bucket:` line naming a missing setting | Run the command it prints. Then run `init` again. |
+| a request for the region | Run the `export AWS_REGION=` line it prints. Then run `init` again. |
+| `platform: <file>:<line> ...` | Do what `instead:` says at that line. A variable becomes a CI secret `TF_VAR_<name>` listed under `pass.secrets` ([secrets you pass](/terragucci/reference/environment/#secrets-and-variables-you-pass)). |
+| a `cloud` block that picks workspaces by tags | List the workspace names in `terragucci.yml` as `instances: { <root>: [<name>] }` ([instances](/terragucci/reference/config/#backend-config-var-files-and-instances)) and run `init` again. |
 
 ## 2. Pair
 
@@ -47,60 +50,60 @@ Add `--dry-run` to see what it would write. `init` writes an `estate.chdf.hcl` b
 npx @intentius/terragucci migrate pair cold-start
 ```
 
-`cold-start` names the migration. The command writes `<root>/pairs.jsonl` per root and `migrations/cold-start.yml`. It prints each resource left open with its reason. Settle those, then prove the pairs:
+`cold-start` names the migration. The command writes `<root>/pairs.jsonl` per root and `migrations/cold-start.yml`. It prints each resource left open with its reason. Settle those and prove the pairs.
 
 ```bash
 npx @intentius/terragucci migrate pair cold-start --prove
 ```
 
-It writes nothing. You should see `would tag <address>` per resource. Each root's `plan:` line should end `the bar holds: no create, destroy or replace`.
+The proof only reads the cloud. You should see `would tag <address>` per resource. Each root's `plan:` line should end `the bar holds: no create, destroy or replace`.
 
 | You see | Do this |
 |---|---|
-| more than one candidate | copy the right line into the pairs file and run `migrate pair` again; your lines are kept |
-| no counterpart, object live | add `{"address":"<address>","id":"<import id>","from":"hand"}` to the pairs file |
-| no counterpart, object gone | remove the block for now; a later pull request puts it back and plans the create |
-| `no account listing` | list the account first, or point `--index-store` at the listing |
-| `--prove` exits 1, or prints `refused`, `missing` or a create | fix the line it names and prove again before opening the pull request |
+| more than one candidate | Copy the right line into the pairs file and run `migrate pair` again. It keeps your lines. |
+| no counterpart for a live object | Add `{"address":"<address>","id":"<import id>","from":"hand"}` to the pairs file. |
+| no counterpart for an object that is gone | Remove the block for now. A later pull request puts it back and plans the create. |
+| `no account listing` | List the account first or point `--index-store` at the listing. |
+| `--prove` exits 1 or prints `refused`, `missing` or a create | Fix the line it names. Prove again before you open the pull request. |
 
 ## 3. Approve
 
-1. Open a pull request with everything steps 1 and 2 wrote, and `terragucci.yml`.
+1. Open a pull request with `terragucci.yml` and everything steps 1 and 2 wrote.
 2. Read the plan note. For each root it shows how many pairs verified.
-3. Merge. The run on the main branch waits for the migration. A pull request review does not release it.
-4. Approve it with your forge token set ([resume after an approval](/terragucci/reference/pipeline/#resume-after-an-approval)):
+3. Merge. The run on the main branch waits for the migration. The approval in step 4 releases it.
+4. Approve it with your forge token set ([resume after an approval](/terragucci/reference/pipeline/#resume-after-an-approval)).
 
    ```bash
    npx @intentius/terragucci approve cold-start
    ```
 
-The apply job writes `tofu-estate` and `tofu-address` on each resource. Each root's plan after the write should show no create, destroy or replace. In-place updates the note listed may remain.
+The apply job writes `tofu-estate` and `tofu-address` on each resource. Each root's plan after the write should show only the in-place updates the note listed.
 
 | You see | Do this |
 |---|---|
-| `refused`, `missing` or a create in the plan note | do not merge; fix the pairs and push again |
-| `approve` has no token to start the run | the approval stands; re-run the waiting job from your forge |
-| the run ends `moved` | a pairs file changed after the approval; approve again |
-| the migration ends `failed` and names a root as `unverified` | prove again, pair what it names in a new pull request, and approve that |
+| `refused`, `missing` or a create in the plan note | Fix the pairs and push again before you merge. |
+| `approve` finds no token to start the run | The approval stands. Re-run the waiting job from your forge. |
+| the run ends `moved` | A pairs file changed after the approval. Approve again. |
+| the migration ends `failed` and names a root as `unverified` | Prove again. Pair what it names in a new pull request and approve that. |
 
 ## A skipped adoption
 
-A root merged with an estate file and no approved migration plans a create for each live resource it has not tagged. The pipeline holds that apply under every `gate`. Its reason is `first plan of this root creates resources`. Do not approve it. Pair the root and approve a migration; after that the root applies like any other.
+A root merged with an estate file ahead of an approved migration plans a create for each untagged live resource. The pipeline holds that apply under every `gate` with the reason `first plan of this root creates resources`. Leave it held. Pair the root and approve a migration. The root then applies like any other.
 
 ## Backing out
 
-Before the approval nothing is written: delete the estate files, the pairs files and the migration file. After it, run this in each root:
+Everything before the approval is local files. Delete the estate files and the pairs files along with the migration file. After the approval run this in each root.
 
 ```bash
 choudoufu live-release
 choudoufu live-release -approve
 ```
 
-The first line lists what it would remove and changes nothing. With `-approve` it removes the engine's tags from each resource of the root's estate. Once every tag is gone it deletes the estate's records. Other tags and the resources stay as they are. A failed removal is listed; fix it and run the line again. Then delete the estate files. [Migration files](/terragucci/reference/migration-files/#pairs) describes the write.
+The first line lists what it would remove. `-approve` removes the engine's tags from each resource of the root's estate. It deletes the estate's records once every tag is gone. Other tags and the resources stay as they are. A failed removal is listed. Fix it and run the line again. Then delete the estate files. [Migration files](/terragucci/reference/migration-files/#pairs) describes the write.
 
 ## State access returns
 
-If the platform answers again, its state is stale: do not run its workspaces against these roots. To take its settings into `terragucci.yml` without changing what you have:
+A platform that answers again holds stale state. Keep its workspaces away from these roots. This command takes its settings into `terragucci.yml` and keeps what you have.
 
 ```bash
 npx @intentius/terragucci import <platform> --merge
