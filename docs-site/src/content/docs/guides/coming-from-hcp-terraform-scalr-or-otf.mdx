@@ -17,9 +17,16 @@ import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
 
 Each workspace plans in your forge's CI as a root, with a grouped plan note and waves on the pull request. A workspace on local execution keeps its `cloud` block and its state on the platform. Moving its state into your own bucket is optional.
 
-## When the platform does not answer
+## Paths
 
-Everything on this page reads the workspaces over the hosted platform's API. If you cannot get your state back from it, follow [a whole repository when the state is gone](/terragucci/tutorial/cold-start/) instead. You need your code, cloud credentials, a CI pipeline and an S3 bucket of your own; the [choudoufu](/terragucci/concepts/glossary/#choudoufu) engine then tags each live resource as owned after one approval, and no state is needed. If the platform answers again later, [`--merge`](#a-repository-already-on-terragucci) takes its settings into the file that walk wrote.
+| Your case | Follow |
+|---|---|
+| The platform answers, and your roots stay on Terraform or OpenTofu | [the steps](#steps), on local execution or with the state [moved to your bucket](#state-move) |
+| The platform answers, and you are leaving it for the [choudoufu](/terragucci/concepts/glossary/#choudoufu) engine | [onto the engine](#onto-the-engine) |
+| The platform no longer gives you your state | [a whole repository when the state is gone](/terragucci/tutorial/cold-start/) |
+| You took that walk, and the platform answers again | [if access to the state comes back](/terragucci/tutorial/cold-start/#if-access-to-the-state-comes-back) |
+
+The engine keeps no state file. Each live resource carries tags naming the root that owns it, and an S3 bucket of yours holds what the cloud cannot.
 
 ## Keep your workspaces
 
@@ -155,7 +162,7 @@ npx terragucci import hcp --organization acme --merge
 
    The plan note on that pull request should show no change for each root.
 
-6. If you moved a workspace's state, disconnect that workspace so only one place applies it.
+6. If you moved a workspace's state with a stock binary, disconnect that workspace so only one place applies it. On the engine the platform is cut off first ([onto the engine](#onto-the-engine)).
 
 </Steps>
 
@@ -237,6 +244,105 @@ With Terraform or OpenTofu (`tofu` in place of `terraform`). Neither binary migr
    ```
 
    It should report no changes. Commit the `s3` block; the old state stays on the platform until you delete the workspace.
+
+</Steps>
+
+## Onto the engine
+
+This path is for a team that can still reach the platform's API and is moving to `binary: choudoufu`, the [choudoufu](/terragucci/concepts/glossary/#choudoufu) engine. The engine reads each workspace's state once and writes ownership tags on each resource it verifies. Before it writes, it plans the root as if the tags were in place, and writes nothing in that root unless the plan has no create, destroy or replace.
+
+<Steps>
+
+1. Cut the platform off before anything is written. A platform run after the tags exist plans against its old state and removes them.
+
+   - Lock each workspace on the platform.
+   - Remove the platform's webhook or app from each repository.
+   - Remove its cloud role, or deny that role removing tags whose names start with `tofu-`.
+
+   A locked workspace still gives its state in step 4, and that state no longer changes.
+
+2. Set up the engine from the repository's top directory, before any `import`:
+
+   ```bash
+   export AWS_REGION=<the bucket's region>
+   npx @intentius/terragucci init --binary choudoufu --records s3://<bucket>
+   ```
+
+   For each root whose only state block is a `cloud` block, `init` writes `estate.chdf.hcl` beside it with the root's estate name and the bucket for its records, and leaves the `cloud` block as it is. It writes the pipeline file, and runs `choudoufu live-check` in each root to print what the root still asks of the platform.
+
+   | You see | Do this |
+   |---|---|
+   | `platform: <root>: live-check finds nothing in this root that still asks the platform for anything` | nothing; the root is ready |
+   | `platform: <file>:<line> <kind> ...; instead: ...` | a registry module, another workspace's outputs, a variable's value or a credential still comes from the platform. Do what `instead:` says at that line, before the migration in step 5 merges |
+   | `--records is for --binary choudoufu ... terragucci.yml sets binary: <stock>` | `import` ran first and wrote a stock binary, which wins over `--binary`. Set `binary: choudoufu` in `terragucci.yml` and run `init` again |
+   | a missing region, or a bucket setting | run the command it prints for each, then `init` again ([set up](/terragucci/tutorial/cold-start/#3-set-up) lists each case) |
+
+3. Take the platform's settings into `terragucci.yml`:
+
+   ```bash
+   npx @intentius/terragucci import <platform> --merge --dry-run
+   npx @intentius/terragucci import <platform> --merge
+   ```
+
+   The [CLI reference](/terragucci/reference/cli/#import) lists each `<platform>` and its flags. `--merge` adds what [the import table](#import-the-workspaces) maps and never changes `binary`. It pulls no state and reads no sensitive value: create each name it lists under `pass` as a CI secret ([variables](#variables)).
+
+4. Pull each workspace's state while the API answers, copy it to your bucket, and check it against the cloud. In each root, with the token in `TF_TOKEN_<host>` and `terraform` or `tofu`:
+
+   ```bash
+   terraform init
+   terraform state pull > $HOME/states/prod-network.tfstate
+   aws s3 cp $HOME/states/prod-network.tfstate s3://<bucket>/platform-state/envs/prod/network.tfstate
+   choudoufu init
+   choudoufu live-import -state=$HOME/states/prod-network.tfstate
+   ```
+
+   Keep the state files outside the repository. When `choudoufu` is not on your path, use the `export PATH=` line `init` printed in step 2. `live-import` without `-approve` writes nothing. You should see each instance `VERIFIED` or `DRIFTED`, then:
+
+   ```text
+   The root's plan with every instance -approve would stamp or record in place: 0 to create, 0 to update in place, 0 to destroy, 0 to replace.
+   ```
+
+   In-place updates are allowed.
+
+   | You see | Do this |
+   |---|---|
+   | a create | the state lacks a declared instance, or the cloud no longer has it. Comment out its block for the migration; a later pull request puts it back and plans the create |
+   | a replace | a drifted object the code would replace. Change the code to match the object |
+   | `No tag has been written, and -approve would write none: <reason>` | fix what the reason names, and run `live-import` again |
+   | `MISSING`, `UNTAGGABLE` or `UNADMITTED_TYPE` | these are never tagged; the report gives the reason under each |
+
+5. Add one migration that adopts every root from its copy:
+
+   ```yaml
+   # migrations/leave-platform.yml
+   backends:
+     - root: envs/prod/network
+       from:
+         backend: s3
+         config:
+           bucket: <bucket>
+           key: platform-state/envs/prod/network.tfstate
+           region: <region>
+           use_lockfile: true
+   ```
+
+   Commit it with the estate files, the pipeline file and `terragucci.yml`, open a pull request, and read the plan note. Merge it, then approve from a checkout you can push to, with your forge token set:
+
+   ```bash
+   npx @intentius/terragucci approve leave-platform
+   ```
+
+   You should see the apply job tag each root, then plan each root again with no create, destroy or replace. The engine makes the plan from step 4 again at the write.
+
+   | You see | Do this |
+   |---|---|
+   | the plan note shows an instance that does not verify | fix it as in step 4, and push again |
+   | a root where the engine wrote nothing, with its reason | fix it as in step 4, then approve the change in a new pull request once it merges |
+   | `approve` has no token to start the run | the approval stands; re-run the waiting job from your forge |
+
+6. A root's accepted plan is its first plan with no change after the migration, or its first applied wave. Before a root has one, a wave that would create anything in it waits for an approval of its digest, whatever [`gate`](/terragucci/reference/stages/#gate-policy) says. Do not approve a create of something that already exists.
+
+   Leave the workspaces locked, or delete them.
 
 </Steps>
 
