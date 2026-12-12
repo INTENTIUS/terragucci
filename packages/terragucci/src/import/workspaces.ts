@@ -17,9 +17,9 @@
  *   run triggers           `waves.after`, less what the reads already order
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { emitYAML } from "@intentius/chant/yaml";
+import { emitYAML, parseYAMLDocument } from "@intentius/chant/yaml";
 import { ConfigError, findConfig, RELEASE_VERSION, validateConfig, type ForgeName, type ProjectSettings } from "../config";
 import { detectForge, findRoots, rootDependencies, stateOf } from "../detect";
 import { Notes, rootOf, wavesAfterOf, type ImportNote } from "./notes";
@@ -321,12 +321,71 @@ export interface WorkspaceImportResult extends WorkspaceConverted {
   missing: string[];
   /** The repo the workspaces were matched against, and how it was found. */
   repo?: string;
+  /** With `--merge`: what the existing file lacked and took, and the keys it already had and kept. */
+  merge?: { added: string[]; kept: string[] };
+}
+
+const isMap = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/**
+ * Take from `read` only what `existing` lacks. A key in both stays as the
+ * file has it and is listed in `kept`; a list gains the entries it lacks.
+ * `binary` and `version` are never touched.
+ */
+export function mergeSettings(existing: Record<string, unknown>, read: ProjectSettings): { merged: Record<string, unknown>; added: string[]; kept: string[] } {
+  const merged: Record<string, unknown> = JSON.parse(JSON.stringify(existing));
+  const added: string[] = [];
+  const kept: string[] = [];
+  const union = (path: string, have: unknown, want: unknown[]): unknown[] => {
+    const cur = Array.isArray(have) ? [...have] : [];
+    for (const x of want) {
+      if (cur.includes(x)) kept.push(`${path}: ${String(x)}`);
+      else {
+        cur.push(x);
+        added.push(`${path}: ${String(x)}`);
+      }
+    }
+    return cur;
+  };
+  const byKey = (path: string, have: unknown, want: Record<string, unknown>): Record<string, unknown> => {
+    const cur = isMap(have) ? have : {};
+    for (const [k, v] of Object.entries(want)) {
+      if (k in cur) kept.push(`${path}.${k}`);
+      else {
+        cur[k] = v;
+        added.push(`${path}.${k}`);
+      }
+    }
+    return cur;
+  };
+  for (const [key, want] of Object.entries(read as Record<string, unknown>)) {
+    if (key === "binary" || key === "version") continue;
+    const have = merged[key];
+    if (key === "roots" && Array.isArray(want)) merged.roots = union("roots", have, want);
+    else if (key === "env" && isMap(want)) merged.env = byKey("env", have, want);
+    else if (key === "pass" && isMap(want) && Array.isArray(want.secrets)) {
+      const pass = isMap(have) ? have : {};
+      pass.secrets = union("pass.secrets", pass.secrets, want.secrets);
+      merged.pass = pass;
+    } else if (key === "waves" && isMap(want) && isMap(want.after)) {
+      const waves = isMap(have) ? have : {};
+      waves.after = byKey("waves.after", waves.after, want.after);
+      merged.waves = waves;
+    } else if (have === undefined) {
+      merged[key] = want;
+      added.push(key);
+    } else kept.push(key);
+  }
+  return { merged, added, kept };
 }
 
 /** Read the platform's workspaces with `reader`, convert them, and write terragucci.yml and the tfvars unless `dryRun`. */
-export async function importWorkspaces(repo: string, reader: () => Promise<PlatformRead>, o: { repo?: string; forge?: ForgeName; dryRun?: boolean; force?: boolean } = {}): Promise<WorkspaceImportResult> {
+export async function importWorkspaces(repo: string, reader: () => Promise<PlatformRead>, o: { repo?: string; forge?: ForgeName; dryRun?: boolean; force?: boolean; merge?: boolean } = {}): Promise<WorkspaceImportResult> {
   const existing = findConfig(repo);
-  if (!o.dryRun && existing && !o.force) throw new ConfigError(`${relative(repo, existing)} is already here; --force replaces it, or --dry-run prints what would be written`);
+  if (o.merge && o.force) throw new ConfigError("--merge keeps the file and --force replaces it; give one");
+  if (o.merge && !existing) throw new ConfigError("--merge adds to a terragucci.yml, and there is none here; run import without it");
+  if (!o.dryRun && existing && !o.force && !o.merge) throw new ConfigError(`${relative(repo, existing)} is already here; --merge adds what it lacks and keeps the rest, --force replaces it, or --dry-run prints what would be written`);
+  if (o.merge && existing && !/\.ya?ml$/.test(existing)) throw new ConfigError(`${relative(repo, existing)} is not YAML; --merge reads and writes YAML only`);
   if (!o.dryRun && existing && !/\.ya?ml$/.test(existing)) throw new ConfigError(`${relative(repo, existing)} is not YAML; move it aside first`);
   const read = await reader();
   const found = findRoots(repo);
@@ -341,8 +400,27 @@ export async function importWorkspaces(repo: string, reader: () => Promise<Platf
   const repoName = o.repo ?? originRepo(repo);
   const converted = convertWorkspaces(read, { ...(repoName ? { repo: repoName } : {}), ...(forge ? { forge } : {}), codeStates, reads, hasTfvars: (r) => existsSync(join(repo, r, "terraform.tfvars")) });
   if (!repoName) converted.notes.unshift({ key: "repo", kind: "unmapped", row: "", text: "the repo has no origin remote, so every workspace connected to a repository was read as this one's; --repo owner/name narrows it" });
-  const { settings, tfvars } = converted;
-  const yaml = `# Written by terragucci import ${read.source} from ${read.from}. What became of each setting: ${PLATFORM_GUIDE_URL}\n${Object.keys(settings).length ? emitYAML(settings, 0).trim() : "{}"}\n`;
+  const { tfvars } = converted;
+  let settings: ProjectSettings = converted.settings;
+  let merge: { added: string[]; kept: string[] } | undefined;
+  let yaml: string;
+  if (o.merge && existing) {
+    let raw: unknown;
+    try {
+      const text = readFileSync(existing, "utf-8");
+      raw = text.trim() === "" ? {} : parseYAMLDocument(text);
+    } catch (e) {
+      throw new ConfigError(`${relative(repo, existing)}: ${(e as Error).message}`);
+    }
+    if (!isMap(raw)) throw new ConfigError(`${relative(repo, existing)} is not a map of settings`);
+    const m = mergeSettings(raw, converted.settings);
+    validateConfig(m.merged, relative(repo, existing));
+    settings = m.merged as ProjectSettings;
+    merge = { added: m.added, kept: m.kept };
+    yaml = `# Merged by terragucci import ${read.source} from ${read.from}. What became of each setting: ${PLATFORM_GUIDE_URL}\n${Object.keys(settings).length ? emitYAML(settings, 0).trim() : "{}"}\n`;
+  } else {
+    yaml = `# Written by terragucci import ${read.source} from ${read.from}. What became of each setting: ${PLATFORM_GUIDE_URL}\n${Object.keys(settings).length ? emitYAML(settings, 0).trim() : "{}"}\n`;
+  }
   const missing = (settings.roots ?? []).filter((r) => findRoots(repo, [r]).length === 0);
   const tfvarsFiles = [...tfvars.keys()].filter((r) => !missing.includes(r)).map((r) => (r === "." ? "terraform.tfvars" : `${r}/terraform.tfvars`));
   let wrote: string | undefined;
@@ -352,7 +430,7 @@ export async function importWorkspaces(repo: string, reader: () => Promise<Platf
     wrote = relative(repo, out);
     for (const [r, text] of tfvars) if (!missing.includes(r)) writeFileSync(join(repo, r, "terraform.tfvars"), text);
   }
-  return { ...converted, source: read.source, from: read.from, yaml, tfvarsFiles, missing, ...(wrote ? { wrote } : {}), ...(repoName ? { repo: repoName } : {}) };
+  return { ...converted, settings, ...(merge ? { merge } : {}), source: read.source, from: read.from, yaml, tfvarsFiles, missing, ...(wrote ? { wrote } : {}), ...(repoName ? { repo: repoName } : {}) };
 }
 
 const HEADINGS: Record<ImportNote["kind"], string> = {
@@ -366,8 +444,14 @@ const HEADINGS: Record<ImportNote["kind"], string> = {
 export function describeWorkspaceImport(r: WorkspaceImportResult): string {
   const out: string[] = [];
   const files = r.tfvarsFiles.length ? ` and ${r.tfvarsFiles.join(", ")}` : "";
-  out.push(r.wrote ? `read ${PLATFORM_NAMES[r.source]} ${r.from}, wrote ${r.wrote}${files}:` : `read ${PLATFORM_NAMES[r.source]} ${r.from}; dry run, nothing written. terragucci.yml would be${files ? `, with${files},` : ""}:`);
+  const verb = r.merge ? "merged into" : "wrote";
+  out.push(r.wrote ? `read ${PLATFORM_NAMES[r.source]} ${r.from}, ${verb} ${r.wrote}${files}:` : `read ${PLATFORM_NAMES[r.source]} ${r.from}; dry run, nothing written. terragucci.yml would be${r.merge ? " (merged)" : ""}${files ? `, with${files},` : ""}:`);
   out.push("", ...r.yaml.trimEnd().split("\n").map((l) => `  ${l}`));
+  if (r.merge) {
+    out.push("", `Added to the existing file: ${r.merge.added.length ? r.merge.added.join(", ") : "nothing"}`);
+    out.push(`Kept as the file has them: ${r.merge.kept.length ? r.merge.kept.join(", ") : "nothing"}`);
+    out.push("binary and version are not changed by --merge.");
+  }
   for (const kind of ["mapped", "default", "unmapped", "left-out"] as const) {
     const notes = r.notes.filter((n) => n.kind === kind);
     if (!notes.length) continue;

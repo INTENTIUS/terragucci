@@ -154,6 +154,57 @@ describe("import hcp", () => {
   });
 });
 
+describe("import --merge", () => {
+  const ws = (name: string, extra: Partial<PlatformWorkspace> = {}): PlatformWorkspace => ({ id: `ws-${name}`, name, at: `workspaces[${name}]`, owners: ["acme"], workingDirectory: name, repo: "acme/shop", vars: [], ...extra });
+  const three = (): PlatformRead => ({
+    source: "hcp",
+    host: "app.terraform.io",
+    from: "app.terraform.io/acme",
+    workspaces: [
+      ws("net", { version: "1.9.0", binary: "tofu", vars: [{ key: "region", value: "us-east-1", category: "terraform", sensitive: false, hcl: false, at: "workspaces[net].vars.region" }, { key: "TEAM", value: "shop", category: "env", sensitive: false, hcl: false, at: "workspaces[net].vars.TEAM" }] }),
+      ws("app", { version: "1.9.0", binary: "tofu", upstream: ["ws-net"], vars: [{ key: "size", value: "small", category: "terraform", sensitive: false, hcl: false, at: "workspaces[app].vars.size" }, { key: "db_password", category: "terraform", sensitive: true, hcl: false, at: "workspaces[app].vars.db_password" }] }),
+      ws("data", { version: "1.9.0", binary: "tofu", vars: [{ key: "TEAM", value: "other", category: "env", sensitive: false, hcl: false, at: "workspaces[data].vars.TEAM" }] }),
+    ],
+  });
+  const repoOf = (): string => write(tmp(), { "net/main.tf": backend("net.tfstate"), "app/main.tf": backend("app.tfstate"), "data/main.tf": backend("data.tfstate"), "terragucci.yml": "binary: choudoufu\nversion: 1.9.0\nroots:\n  - net\nenv:\n  TEAM: mine\n" });
+
+  it("keeps binary and version, adds the roots and variables the file lacks, and lists the keys it kept", async () => {
+    const repo = repoOf();
+    const r = await importWorkspaces(repo, async () => three(), { repo: "acme/shop", merge: true });
+    const cfg = await loadConfig(join(repo, "terragucci.yml"));
+    expect(cfg.binary).toBe("choudoufu");
+    expect(cfg.version).toBe("1.9.0");
+    expect([...(cfg.roots ?? [])].sort()).toEqual(["app", "data", "net"]);
+    expect(cfg.env).toEqual({ TEAM: "mine" });
+    expect(cfg.pass).toEqual({ secrets: ["TF_VAR_db_password"] });
+    expect(cfg.waves).toEqual({ after: { app: ["net"] } });
+    expect(readFileSync(join(repo, "app/terraform.tfvars"), "utf-8")).toContain('size = "small"');
+    expect(r.merge?.kept).toEqual(expect.arrayContaining(["roots: net"]));
+    const text = describeWorkspaceImport(r);
+    expect(text).toContain("Kept as the file has them:");
+    expect(text).toContain("roots: net");
+    expect(text).toContain("roots: app");
+    expect(text).toContain("binary and version are not changed by --merge");
+  });
+
+  it("--dry-run --merge prints the merge and writes nothing", async () => {
+    const repo = repoOf();
+    const before = readFileSync(join(repo, "terragucci.yml"), "utf-8");
+    const r = await importWorkspaces(repo, async () => three(), { repo: "acme/shop", merge: true, dryRun: true });
+    expect(r.wrote).toBeUndefined();
+    expect(readFileSync(join(repo, "terragucci.yml"), "utf-8")).toBe(before);
+    expect(existsSync(join(repo, "app/terraform.tfvars"))).toBe(false);
+    expect(r.yaml).toContain("binary: choudoufu");
+    expect(r.yaml).toContain("- app");
+    expect(describeWorkspaceImport(r)).toContain("dry run, nothing written");
+  });
+
+  it("the refusal without a flag names --merge beside --force", async () => {
+    const repo = repoOf();
+    await expect(importWorkspaces(repo, async () => three(), { repo: "acme/shop" })).rejects.toThrow(/--merge.*--force/);
+  });
+});
+
 describe("import scalr", () => {
   it("reads every environment's workspaces and variables over Scalr's API, keeping each scope once", async () => {
     const api = fakeApi("scalr.json");

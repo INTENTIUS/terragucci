@@ -113,6 +113,17 @@ A workspace becomes a root when it is connected to this repo (the `origin` remot
 
 It prints every setting under the headings of the [other imports](/terragucci/reference/cli/#import): written, done with no key, not mapped. A workspace connected to another repo, or to none that no block in the repo names, is listed and skipped. Scalr's API lists no run triggers, so for Scalr an order the reads do not give goes in `waves.after` by hand.
 
+### A repository already on terragucci
+
+With a `terragucci.yml` in place, `import` stops and names two ways on: `--force` replaces the file, and `--merge` adds to it. This is the case for a repository that already runs on terragucci, with `binary: choudoufu` or a pinned `version`, and now has the platform's settings to take in.
+
+```bash
+npx terragucci import hcp --organization acme --merge --dry-run
+npx terragucci import hcp --organization acme --merge
+```
+
+`--merge` adds only what the file lacks: roots, `pass.secrets` names, `env` keys, `waves.after` entries from run triggers, and a `<root>/terraform.tfvars` where there is none. A key the file already has is left as it is and listed under "Kept as the file has them". `binary` and `version` are never changed. `--dry-run --merge` prints the merged file and writes nothing. The file is written again as YAML, so comments in it are not carried over.
+
 ## Steps
 
 <Steps>

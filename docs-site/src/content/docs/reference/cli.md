@@ -154,8 +154,9 @@ Reads the file named, else `atlantis.yaml` (or `atlantis.yml`), or OpenTaco's `d
 | `--forge` | the forge, when the remote cannot tell; on GitLab the import keeps `apply.when: merge` and writes no `locks: plan`, and on Forgejo no `apply.merge: auto`, since those need a schedule or a token it cannot name |
 | `--dry-run` | print what would be written, and write nothing |
 | `--force` | replace an existing `terragucci.yml` |
+| `--merge` | with `import hcp`, `otf` or `scalr`: add to an existing `terragucci.yml` only what it lacks, keep the rest and list it, and never change `binary` or `version` |
 
-It exits 1 when the file is missing or not YAML, or when `terragucci.yml` exists and `--force` is not given. A project `dir` that matches no directory with Terraform files is written and named.
+It exits 1 when the file is missing or not YAML, or when `terragucci.yml` exists and neither `--force` nor (for a platform) `--merge` is given. A project `dir` that matches no directory with Terraform files is written and named.
 
 Run [`init`](#init) next to write the pipeline.
 
