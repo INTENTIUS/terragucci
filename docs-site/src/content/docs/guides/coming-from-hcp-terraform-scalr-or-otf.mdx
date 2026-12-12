@@ -19,7 +19,7 @@ Each workspace plans in your forge's CI as a root, with a grouped plan note and 
 
 ## When the platform does not answer
 
-Everything on this page reads the workspaces over the hosted platform's API. A team that cannot retrieve its state from the hosted platform follows [a whole repository when the state is gone](/terragucci/tutorial/cold-start/) instead: the code, cloud credentials and a records bucket of its own, a pairs file per root naming each live object, and one approval that writes [choudoufu](/terragucci/concepts/glossary/#choudoufu)'s ownership markers. If the platform answers again later, [`--merge`](#a-repository-already-on-terragucci) takes its settings into the file that walk wrote.
+Everything on this page reads the workspaces over the hosted platform's API. If you cannot get your state back from it, follow [a whole repository when the state is gone](/terragucci/tutorial/cold-start/) instead. You need your code, cloud credentials, a CI pipeline and an S3 bucket of your own; the [choudoufu](/terragucci/concepts/glossary/#choudoufu) engine then tags each live resource as owned after one approval, and no state is needed. If the platform answers again later, [`--merge`](#a-repository-already-on-terragucci) takes its settings into the file that walk wrote.
 
 ## Keep your workspaces
 
@@ -119,7 +119,7 @@ It prints every setting under the headings of the [other imports](/terragucci/re
 
 ### A repository already on terragucci
 
-With a `terragucci.yml` in place, `import` stops and names two ways on: `--force` replaces the file, and `--merge` adds to it. This is the case for a repository that already runs on terragucci, with `binary: choudoufu` or a pinned `version`, and now has the platform's settings to take in.
+With a `terragucci.yml` in place, `import` stops and names two ways on: `--force` replaces the file, and `--merge` adds to it. This is the case for a repository that already runs on terragucci, on the [choudoufu](/terragucci/concepts/glossary/#choudoufu) engine (`binary: choudoufu`) or with a pinned `version`, and now has the platform's settings to take in.
 
 ```bash
 npx terragucci import hcp --organization acme --merge --dry-run

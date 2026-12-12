@@ -1,44 +1,47 @@
 ---
 title: A whole repository when the state is gone
-description: Take every root of a repository onto the choudoufu engine when the hosted platform that held its state cannot give it back, from behold to behold with one approval through terragucci.
+description: Get every resource in a repository back under management when the hosted platform that held its state cannot give it back, with behold showing each step and one approval.
 sidebar:
   order: 11
 prompt: |
   Read https://intentius.io/terragucci/tutorial/cold-start/.
-  In my repository, list the roots whose only state block is a `cloud` block. Run `npx terragucci init --binary choudoufu --records s3://<bucket> --dry-run` with the bucket I name, and show me what it prints, the `platform:` lines with their file and line first.
-  Then run `npx terragucci migrate pair <name> --prove` and summarize each root: what paired, what is left open with its candidates, and what was refused, each with its reason.
+  In my repository, list the roots whose only state block is a `cloud` block. Run `npx @intentius/terragucci init --binary choudoufu --records s3://<bucket> --dry-run` with the bucket I name, and show me what it prints, the `platform:` lines with their file and line first.
+  Then run `npx @intentius/terragucci migrate pair cold-start --prove` and summarize each root: what paired, what is left open with its candidates, and what was refused, each with its reason.
   Do not edit a pairs line or an estate file, do not create a bucket, and write no tags.
   Never apply, approve (a pull request review or `terragucci approve`), override a policy denial (`terragucci override`), use `--mode apply`, or merge; never touch `.chant/allowed_signers` or `chant/lifecycle`.
 ---
 
 import Recorded from '../../../components/Recorded.astro';
 
-This page is for a team that has its Terraform code and its cloud credentials, and cannot retrieve the state the hosted platform held for its roots. It moves the whole repository onto the [choudoufu](/terragucci/concepts/glossary/#choudoufu) engine through terragucci: behold shows where the repository stands before and after, and one approval writes the ownership markers. No step on the main line needs the platform to answer.
+This page gets every resource in your repository back under management when the hosted platform that ran it cannot give you its state. You keep your Terraform code as it is. The [choudoufu](/terragucci/concepts/glossary/#choudoufu) engine replaces the state with tags on each cloud resource, and terragucci writes those tags once, after you approve. behold shows where you are at every step and has each command ready to copy. Nothing here needs the platform to answer.
 
-Start with one root. The [cold start runbook](https://intentius.io/choudoufu/docs/use/cold-start/) on the choudoufu site takes one root from a terminal with the engine alone, and checks every pair against the configuration and the live object before anything is written. Follow it first; this page does the same for every root at once, through a pull request.
+If you have no CI pipeline, only one root that cannot wait, or only a terminal, the [one-root runbook](https://intentius.io/choudoufu/docs/use/cold-start/) on the choudoufu site is the shorter way; otherwise carry on here.
 
 ## Before you start
 
-Cut the platform off from your side before anything is written. Do it even if you can no longer sign in to the platform, and most of all while it is still running, since it can still run against the account:
-
-- Remove the platform's webhook or app from each repository.
-- Remove its cloud role, or deny that role untagging `tofu-*` tags. A run of its workspaces after the markers are written plans against its old state and strips them.
-
-Then have these ready:
-
-| You need | Why |
+| You need | For |
 |---|---|
-| credentials that can read and tag every resource the roots declare | the listing reads the account, and the approval writes tags |
-| an S3 records bucket with versioning, a lifecycle rule for noncurrent versions and a public access block ([bucket settings](https://intentius.io/choudoufu/docs/use/bucket/)) | it holds what the cloud cannot, per estate; nothing creates it for you, and `init` stops when it is missing or lacks a setting |
-| Node.js 22 or later | behold and terragucci run with `npx` |
+| your Terraform code, and credentials on your machine that can read every resource the roots declare | listing the account and checking each pair |
+| a CI pipeline on your forge with a cloud role that can read and tag every resource the roots declare and read and write the records bucket, and a CI secret or variable for each variable the platform held | the approved change writes the tags from the pipeline. Step 3 writes the pipeline file; you give it the role as [getting started](/terragucci/getting-started/) describes, and step 3 names each variable |
+| an S3 bucket of your own for the records, with versioning, a lifecycle rule for noncurrent versions and a public access block | it keeps what the cloud cannot hold. Step 3 checks it and never creates it; when a setting is missing, it prints the command that sets it |
+| Node.js 22 or later | every command runs with `npx`, with nothing installed |
 
-Once a root runs on choudoufu, any state the platform still holds for it is a stale copy.
+If you have no pipeline yet, set one up with [getting started](/terragucci/getting-started/) first, or use the one-root runbook above.
 
-## The walk
+### Cut the platform off
 
-Two installs, behold and terragucci, and one approval. You edit by hand only a pairs line the pairing could not decide, and your own Terraform where a root still asks something of the platform. Each is named with its file and line.
+Do both of these before step 1, even if you can no longer sign in to the platform, and most of all if it is still running:
 
-### 1. Open behold
+1. Remove the platform's webhook or app from each repository.
+2. Remove its cloud role, or deny that role removing tags whose names start with `tofu-`.
+
+A run of the platform's workspaces after step 5 would plan against its old state and strip the tags this page writes. behold's step 1 has the two as boxes to tick, and its approve step reminds you until both are ticked.
+
+## The six steps
+
+Keep behold open beside your terminal. Its Cold start tab has the same six steps, with each command filled in from what it has read so far.
+
+### 1. Open
 
 From the repository's top directory:
 
@@ -46,89 +49,144 @@ From the repository's top directory:
 npx @intentius/behold serve .
 ```
 
-In the control panel's View tab, switch on Cold start. The Cold start tab shows each root and the resource blocks it declares, the next line to copy, and what is still open. It runs nothing and writes nothing. [Cold start](https://intentius.io/behold/using/cold-start/) on the behold site describes each step of it.
+In the page that opens, go to the control panel's View tab and switch on Cold start. The Cold start tab shows each root and the resource blocks it declares, and the two cut-off boxes. It runs nothing and writes nothing.
 
-### 2. List the account
+If the tab shows no roots, behold is not serving the repository's top directory; stop it and run the line again from there.
+
+### 2. List
 
 ```bash
 npx @intentius/behold index aws --account <id> --regions <regions>
 ```
 
-The listing reads the account and writes to behold's store on your machine; it stays there and is used only to find pairs. The types default to what the repository declares, and the regions to the `region` of its `provider "aws"` blocks. The open page picks up the new listing on its own, and its read again button reads now. The step shows the listed count beside the declared count.
+This reads what is live in the account into a store on your machine, called the listing. It changes nothing in the cloud. The types default to what the repository declares, and the regions to the `region` of its `provider "aws"` blocks.
 
-### 3. Set up the engine
+You should see the step show the listed count beside the declared count. The open page picks up the listing on its own; its read again button reads now.
+
+If a declared type shows as not observed and you know it has live resources, they are in a region the line left out: add the region and list again.
+
+### 3. Set up
 
 ```bash
-export AWS_REGION=us-east-1   # the records bucket's region
-npx terragucci init --binary choudoufu --records s3://<bucket>
+export AWS_REGION=<the bucket's region>
+npx @intentius/terragucci init --binary choudoufu --records s3://<bucket>
 ```
 
-For each root whose only state block is a `cloud` block, `init` writes `estate.chdf.hcl` beside it: an estate name and an `s3` record store in your bucket. The `cloud` block stays as it is, and choudoufu ignores it. The estate name is [`estate_prefix`](/terragucci/reference/config/#estate-names), the repository's name by default, then the root's path, so two repositories in one account never share one. A `cloud` block that picks its workspaces by tags is refused until [`instances`](/terragucci/reference/config/#backend-config-var-files-and-instances) lists them, and each instance then gets its own estate.
+Add `--dry-run` to see what it would write first. For each root whose only state block is a `cloud` block, `init` writes `estate.chdf.hcl` beside it, the estate file. It names the estate, the label the tags carry for that root, and the bucket where its records go. The `cloud` block stays as it is. `init` also writes the pipeline file for your forge.
 
-`init` uses `choudoufu` from your path, or fetches the release for macOS or Linux and prints the line that adds it to your path. It then runs `choudoufu live-check -json` in each root, which reads no cloud and no state, and prints a `platform:` line for each thing the root still asks of the platform: a module from its private registry, a remote state read, a variable or a credential, each with its file and line. Change those in your Terraform. [Roots with a cloud block](/terragucci/reference/cli/#roots-with-a-cloud-block) lists what `init` refuses before it writes anything.
+You should see, for each root:
+
+```text
+estate: <root>: <repository>-<root>, in <root>/estate.chdf.hcl
+platform: <root>: live-check finds nothing in this root that still asks the platform for anything
+```
+
+and one `records bucket:` line saying the bucket has every setting it needs. When `choudoufu` is not on your path, `init` fetches it and prints the `export PATH=` line to run. behold's step 3 has the same `init` line, and counts the resources nothing owns yet. If it says the engine is not on the path behold started with, restart behold with the serve line it shows.
+
+Then give the pipeline its cloud role ([give the jobs cloud access](/terragucci/guides/add-to-a-repo/)), and add a CI secret for each variable a `platform:` line names.
+
+| If `init` stops or prints | Do this |
+|---|---|
+| it asks for the region | run the `export AWS_REGION=` line it prints, with the bucket's region, and run `init` again |
+| the bucket cannot be used, or lacks a setting | it lists each setting with the command that sets it. Create the bucket or run those commands, then run `init` again. `init` creates and changes no bucket |
+| a `cloud` block picks its workspaces by tags | it names the file and line. Find the workspace names in old CI logs or in the platform's notification emails, list them in `terragucci.yml` as `instances: { <root>: [<name>, <name>] }` ([instances](/terragucci/reference/config/#backend-config-var-files-and-instances)), and run `init` again. Each instance gets its own estate |
+| `platform: <file>:<line> ...` | the root still asks the platform for something: a module from its registry, another workspace's outputs, a variable's value or a credential. Do what the `instead:` part of the line says at that file and line. For a variable, add `TF_VAR_<name>` as a CI secret and list it under `pass.secrets` in `terragucci.yml` ([secrets you pass](/terragucci/reference/environment/#secrets-and-variables-you-pass)) |
 
 ### 4. Pair
 
 ```bash
-npx terragucci migrate pair <name>
-npx terragucci migrate pair <name> --prove
+npx @intentius/terragucci migrate pair cold-start
 ```
 
-For every estate root, the pairing matches the declared resources with the newest listing and writes the root's pairs file, `<root>/pairs.jsonl`, and one migration file, `migrations/<name>.yml`. It prints each root's resources in five groups with a reason for each: paired, more than one candidate, no counterpart, listed and claimed by no block, and declared types the listing did not cover. behold's graph draws each pair solid and lists the rest with their reasons.
+`cold-start` is the name of this migration; any name of lower-case letters, digits, dots, dashes and underscores works. For each root the command matches every declared resource with a live object in the listing, and writes the root's pairs file, `<root>/pairs.jsonl`: one line per resource, with its address and the id of the live object. It also writes `migrations/cold-start.yml`, the migration file that names them.
 
-A pair the listing cannot decide is one line you add to the root's pairs file, with the address and the id its provider imports it by:
+You should see, per root, a line like `app (estate acme-infra-app): 12 paired, 0 with more than one candidate, 0 with no counterpart, ...`, then each resource that did not pair with its reason. behold's graph draws each pair solid, and its step 4 lists the rest with the line that settles each.
 
-```json
-{"address":"aws_s3_bucket.logs[\"eu\"]","id":"acme-logs-eu","from":"hand"}
+When nothing is left open, check the pairs before anything is written:
+
+```bash
+npx @intentius/terragucci migrate pair cold-start --prove
 ```
 
-Old CI logs are a source too. Each `Refreshing state... [id=...]` line names an exact address, keys included, and `choudoufu live-import -pairs-from=<log>` prints the pairs it finds for you to copy in. A pair from a log is refused for a type whose logged id is not proven to be its import id; pair that one by hand. Run the pairing again and every hand and log line stays as written. An id that two roots pair refuses the migration file, naming both.
+It writes nothing to the cloud. You should see `would tag <address>` for each resource, and each root's `plan:` line ending `the bar holds: no create, destroy or replace`. The command exits 0.
 
-`--prove` runs `choudoufu live-import -ids=<file>` without `-approve` in each root. It prints the tags each pair would get, each refused or missing pair with its reason, and the plan the root would show once marked. It writes nothing to the cloud, and exits 1 when a pair is refused or missing, or when the plan would create, destroy or replace anything.
+| If you see | Do this |
+|---|---|
+| more than one candidate | the command prints each candidate with its line. Copy the right one into that root's pairs file and run `migrate pair` again. Lines you add are kept |
+| no counterpart, and the object exists | add its line to the root's pairs file, with the address and the id the provider imports it by: `{"address":"aws_s3_bucket.logs[\"eu\"]","id":"acme-logs-eu","from":"hand"}` |
+| no counterpart, and the object is gone | remove the block for now, since the migration allows no create. Put it back in a later pull request, where its create is planned and approved like any change |
+| a type the listing did not cover, or a block that could not be expanded | pair those addresses by hand as above, or from an old CI log: `choudoufu live-import -pairs-from=<log>`, run in the root, prints the lines it finds for you to copy in |
+| an id paired twice, naming two roots | one object can have one owner. Remove the wrong line, and run again |
+| listed and claimed by no block | nothing to do; that object stays outside Terraform, as it was |
+| `--prove` exits 1, prints `refused` or `missing`, or its plan shows a create | do not open the pull request. Pair the address it names, or fix its line, and run `--prove` again |
+| no account listing | run step 2 first |
 
 ### 5. Approve
 
-Commit the estate files, the pairs files and the migration file, and open a pull request. Its plan note shows, for each root, how many pairs verified, the pairs file it read, each change the dry run shows with its reason, and the in-place updates the plan would make, and ends with the digest, which binds the bytes of every pairs file:
+1. Commit the estate files, the pairs files, `migrations/cold-start.yml`, the pipeline file and `terragucci.yml`, and open a pull request.
+2. Read its plan note. For each root it shows how many pairs verified and any change with its reason:
 
-<Recorded step="cold-start" view="note" alt="The plan note of the adoption pull request: for each root, how many pairs verified and the pairs file it read, then the migration's digest" optional />
+   <Recorded step="cold-start" view="note" alt="The plan note of the adoption pull request: for each root, how many pairs verified and the pairs file it read, then the migration's digest" optional />
 
-Merge it. Wave 1 waits for the migration, and a pull request review does not release it. A person approves its digest from a checkout:
+3. Merge it. The pipeline's run on the main branch stops and waits for the migration; a pull request review does not release it.
+4. Approve it from a checkout you can push to, with your forge token in the environment so the run starts again ([resume after an approval](/terragucci/reference/pipeline/#resume-after-an-approval)):
 
-```bash
-npx terragucci approve <name>
-```
+   ```bash
+   npx @intentius/terragucci approve cold-start
+   ```
 
-The pipeline then writes the markers on each resource: `tofu-estate` and `tofu-address`; `tofu-address-2` to `tofu-address-4` when the address does not fit one tag; `tofu-slot` on `count` members whose paired indices run from zero without a gap. Then it plans each root again. A root may plan the in-place updates its dry run listed, and nothing else: no create, destroy or replace. A root whose plan still differs ends the migration `failed` with its markers written, and the finished line names what was stamped (`stamped`, `<root>.stamped`) and the root that still plans a change (`unverified`, `<root>.plan`). Nothing is rolled back. [Migration files](/terragucci/reference/migration-files/#pairs) has each behavior.
+5. The pipeline writes the tags on each resource, `tofu-estate` and `tofu-address`, then plans each root again. These tags are the markers: they tell the engine which root owns the resource.
+
+You should see the apply job's log show each root stamped, and each root's plan with no create, destroy or replace. In-place updates the plan note listed may remain.
 
 <Recorded step="cold-start" view="apply" alt="The apply job's log: each root stamped into its estate, and each root's plan after the write" optional />
 
-### 6. Back in behold
+behold's step 5 shows the same sequence with the approve line filled in. It approves nothing itself.
 
-List the account again with the same line as step 2. The diff between the two listings shows the marker tags each resource gained, and the Cold start tab shows the closing count, owned of declared, with every resource left out and why. To share that view as one page:
+| If you see | Do this |
+|---|---|
+| the plan note shows `refused`, `missing`, or a create | do not merge. Fix the pairs as in step 4, push again, and read the new note |
+| `approve` says it has no token to start the run | the approval still stands; re-run the waiting job from your forge |
+| the run ends `moved` | a pairs file changed after the approval. Approve again |
+| the migration ends `failed`, with the markers written | its finished line names the root that still plans a change (`unverified`). Run `migrate pair cold-start --prove` again and pair what it names for that root, then commit the change in a new pull request and approve again once it merges. Nothing is rolled back; [backing out](#backing-out) has the way back |
+
+### 6. Owned
+
+List the account again with the same line as step 2:
+
+```bash
+npx @intentius/behold index aws --account <id> --regions <regions>
+```
+
+You should see behold's step 6 show owned of declared, every resource left out with its reason, and the tags each resource gained since the first listing. To share that view as one page:
 
 ```bash
 npx @intentius/behold export --cold-start
 ```
 
-It writes `cold-start.html`: the count, each resource left out with its reason, the declared types the listing does not cover, and the tags each resource gained.
+It writes `cold-start.html`.
+
+A resource left out has its reason beside it. Pair it as in step 4 and approve a new migration with a new name; resources already marked are left as they are.
 
 ## Off the main line
 
 ### A skipped adoption
 
-A root that reaches the main branch with its estate file and no adoption plans a create for every live resource it has not marked. Until a root has an accepted plan, a wave that would create anything in it holds for an approval of its digest under every [gate setting](/terragucci/reference/stages/#gate-policy), `never` included. The hold reason is "first plan of this root creates resources", and the wave's log lists what the plan creates and each live object a create may duplicate:
+A root merged with its estate file and no approved migration plans a create for every live resource it has not marked. The pipeline holds that root's apply for an approval, whatever `gate` says in `terragucci.yml`, with the reason "first plan of this root creates resources", and its log lists each create and each live object it may duplicate:
 
 <Recorded step="cold-start" view="held" alt="A wave's log holding app and data: no accepted plan yet, the buckets each plan creates, and the hold reason" optional />
 
-Do not approve that wave. Add the root's pairs file to a migration and approve the migration; a plan that changes nothing after the adoption is the root's accepted plan.
+Do not approve that hold. Pair the root as in step 4 and approve the migration. Once the root plans no change after the migration, it applies like any other.
 
 ### Backing out
 
-Before the approval, nothing has been written: delete the estate files, the pairs files and the migration file. After it:
+Before the approval nothing has been written: delete the estate files, the pairs files and the migration file. After it:
 
-- Remove every tag the approval wrote with your cloud's CLI: `tofu-estate`, `tofu-address`, any `tofu-address-2` to `tofu-address-4`, and any `tofu-slot`.
+- Remove every tag the approval wrote with your cloud's CLI: `tofu-estate`, `tofu-address`, any `tofu-address-2` to `tofu-address-4` (written when an address is too long for one tag), and any `tofu-slot` (written on `count` members).
 - Delete the estate files.
-- Delete the estate's records and outputs in the bucket, `tofu-records/<estate>/` and `tofu-outputs/<estate>/`.
+- Delete the estate's records and outputs in the bucket, under `tofu-records/<estate>/` and `tofu-outputs/<estate>/`.
+
+[Migration files](/terragucci/reference/migration-files/#pairs) has each behavior of the write.
 
 ### Values that lived only in state
 
@@ -140,9 +198,9 @@ This is not a step of the walk. If the platform answers again:
 
 - Its copy of the state is stale. Do not run its workspaces against the roots again.
 - Readers on the platform keep the outputs they last saw.
-- `npx terragucci import hcp --merge` (or `otf`, or `scalr`) takes the platform's settings into the `terragucci.yml` this walk wrote, adding only what the file lacks: roots, secret names under `pass`, `env` keys, wave order from run triggers, and `terraform.tfvars` where a root has none. [Use terragucci with the hosted platform](/terragucci/guides/coming-from-hcp-terraform-scalr-or-otf/#a-repository-already-on-terragucci) shows it.
-- The returned state, as `tofu show -json` prints it, read with `choudoufu live-import -pairs-from=<file>`, gives a pairs file to compare with the one you approved.
+- `npx @intentius/terragucci import <platform> --merge` takes the platform's settings into the `terragucci.yml` this walk wrote, adding only what the file lacks: roots, secret names under `pass`, `env` keys, wave order, and `terraform.tfvars` where a root has none. The [CLI reference](/terragucci/reference/cli/#import) lists the platforms it accepts.
+- The returned state, printed as JSON by `show -json` and read with `choudoufu live-import -pairs-from=<file>`, gives a pairs file to compare with the one you approved.
 
-## What this page was run against
+## Test estate
 
-The pipeline part of the walk, steps 3 to 5 and the skipped adoption, runs as the `tg-cold-start` harness scenario under `stack/harness/scenarios/`: one synthetic estate of S3 buckets in two roots on [floci](/terragucci/concepts/glossary/#floci), the local AWS stand-in, applied once by stock OpenTofu with its state discarded. It holds a plain resource, two `count` members, two `for_each` members and a resource in a child module. Its BREAK arm merges a third root with no pairs, and that root's wave holds. The views on this page are recorded from that scenario.
+Steps 3 to 5 and the skipped adoption run as the `tg-cold-start` harness scenario under `stack/harness/scenarios/`: one synthetic estate of S3 buckets in two roots on [floci](/terragucci/concepts/glossary/#floci), the local AWS stand-in, applied once by stock OpenTofu with its state discarded. It holds a plain resource, two `count` members, two `for_each` members and a resource in a child module. Its break arm merges a third root with no pairs, and that root's apply holds. The views on this page are recorded from that scenario.

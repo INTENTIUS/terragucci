@@ -153,6 +153,8 @@ For each root it prints five groups, each entry with its reason.
 | listed and claimed by no block | a listed object that no declared resource matches |
 | declared types the listing did not cover | resource types the listing has no entry for |
 
+Two more groups are printed when they have entries: resources already owned by this estate, which need no pair, and blocks whose instances could not be expanded from configuration (a `count` or `for_each` that reads something no variable gives), which are paired from a log or by hand.
+
 Run again, the command asks choudoufu to pair again. choudoufu keeps every line written by hand or taken from a log, so a pair typed into the file stays. A hand or log pair needs no entry in the listing; it goes in as written and the dry run and the approval check it like any other.
 
 `--prove` runs `choudoufu live-import -ids=<file>` without `-approve` for each root once the files are written. It prints the tags each pair would get, each refused or missing pair with its reason, and the plan the root would show once marked. It writes nothing to the cloud, and exits 1 when a pair is refused or missing, or when the plan would create, destroy or replace anything.
