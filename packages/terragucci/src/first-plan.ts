@@ -57,46 +57,80 @@ export function createsOf(plan: unknown): string[] {
   return [...new Set(out)].sort();
 }
 
-const text = (v: unknown): string | undefined => {
-  if (typeof v === "string" && v !== "") return v;
-  if (typeof v === "number") return String(v);
-  if (Array.isArray(v)) {
-    const parts = v.map(text).filter((x): x is string => x !== undefined);
-    return parts.length ? parts.join(", ") : undefined;
-  }
-  return undefined;
-};
+const str = (v: unknown): string | undefined => (typeof v === "string" && v !== "" ? v : undefined);
 
-const firstText = (o: Record<string, unknown>, keys: string[]): string | undefined => {
-  for (const k of keys) {
-    const t = text(o[k]);
-    if (t !== undefined) return t;
+/** What an entry matched on, as one phrase: the attributes, else the basis the engine gave. */
+function matchText(e: Record<string, unknown>): string | undefined {
+  const attrs = Array.isArray(e.matched_on)
+    ? e.matched_on.flatMap((m) => (isObject(m) && str(m.attribute) ? [`${str(m.attribute)}=${typeof m.value === "string" || typeof m.value === "number" || typeof m.value === "boolean" ? String(m.value) : JSON.stringify(m.value)}`] : []))
+    : [];
+  if (attrs.length) return attrs.join(", ");
+  const held = str(e.held_by);
+  switch (str(e.basis)) {
+    case "single_unowned":
+      return "the only unowned object of its type";
+    case "controller_held":
+      return held ? `held by ${held}` : "held by a controller";
+    case "matched_attributes":
+      return undefined;
+    default:
+      return str(e.basis);
   }
-  return undefined;
-};
+}
 
 /**
  * The plan's top-level `live_lookalikes` array, which choudoufu writes: one
- * entry per planned create that may duplicate a live object. The key's field
- * names are read by the first spelling present, and an entry with no address
- * is dropped, so a plan without the key, or with fewer fields, reads as less
- * evidence and never as an error. This is the one place that knows the shape.
+ * entry per planned create that may duplicate a live object, each
+ * `{address, type, live_id, display_name, basis, matched_on: [{attribute,
+ * value}], held_by, marker_estate, marker_address, adopt_command,
+ * post_create_marker}` with empty fields omitted. `basis` is
+ * `matched_attributes`, `single_unowned` or `controller_held`. An entry with
+ * no address is dropped and any other field may be missing, so a plan without
+ * the key, or with fewer fields, reads as less evidence and never as an
+ * error. This is the one place that knows the shape.
  */
 export function readLookalikes(plan: unknown): Lookalike[] {
   const list = isObject(plan) && Array.isArray(plan.live_lookalikes) ? plan.live_lookalikes : [];
   const out: Lookalike[] = [];
   for (const e of list) {
     if (!isObject(e)) continue;
-    const live = isObject(e.live) ? e.live : isObject(e.match) ? e.match : {};
-    const address = firstText(e, ["address", "planned_address", "resource_address", "resource"]);
+    const address = str(e.address);
     if (address === undefined) continue;
-    const live_type = firstText(e, ["live_type", "object_type", "type"]) ?? firstText(live, ["type", "object_type"]);
-    const live_id = firstText(e, ["live_id", "object_id", "id"]) ?? firstText(live, ["id", "object_id"]);
-    const matched_on = firstText(e, ["matched_on", "matched", "match_on", "on", "reason"]);
-    const adopt = firstText(e, ["adopt", "adoption_command", "adopt_command", "command"]);
+    const live_type = str(e.type);
+    const live_id = str(e.live_id);
+    const matched_on = matchText(e);
+    const adopt = str(e.adopt_command);
     out.push({ address, ...(live_type ? { live_type } : {}), ...(live_id ? { live_id } : {}), ...(matched_on ? { matched_on } : {}), ...(adopt ? { adopt } : {}) });
   }
   return out;
+}
+
+/**
+ * A composed run's plan as the plans of its member roots. The composed plan's
+ * addresses begin `module.<name>.` for the member whose module it is; a
+ * resource or lookalike under no member's module may belong to any of them, so
+ * it goes to every member and the hold errs toward holding.
+ */
+export function splitComposedPlan(plan: unknown, modules: ReadonlyMap<string, string>): { root: string; plan: unknown }[] {
+  const changes = isObject(plan) && Array.isArray(plan.resource_changes) ? plan.resource_changes : [];
+  const looks = isObject(plan) && Array.isArray(plan.live_lookalikes) ? plan.live_lookalikes : [];
+  const names = [...modules.values()];
+  const owner = (address: unknown): string | undefined => {
+    if (typeof address !== "string") return undefined;
+    return names.find((m) => address.startsWith(`module.${m}.`) || address.startsWith(`module.${m}[`));
+  };
+  return [...modules.entries()].map(([root, mod]) => {
+    const mine = (e: unknown): boolean => {
+      const o = owner(isObject(e) ? e.address : undefined);
+      return o === undefined || o === mod;
+    };
+    return { root, plan: { resource_changes: changes.filter(mine), live_lookalikes: looks.filter(mine) } };
+  });
+}
+
+/** Roots whose plan could not be read: what they create is unknown, so each with no accepted plan holds with no creates listed. */
+export function unreadableRoots(roots: readonly string[], accepted: ReadonlySet<string>): FirstPlanRoot[] {
+  return roots.filter((r) => !accepted.has(r)).map((root) => ({ root, creates: [] }));
 }
 
 /** The roots among `plans` that have no accepted plan and whose plan creates something, by root. */
@@ -136,7 +170,7 @@ export interface AcceptedRecord {
   kind: "accepted-plan";
   op: "tf-apply";
   root: string;
-  via: "no-change-after-adoption";
+  via: "no-change-after-adoption" | "composed-apply";
   migration: string;
   planDigest?: string;
   commit?: string;
@@ -183,7 +217,7 @@ export function adoptedRootsOf(history: string): Map<string, string> {
 
 /** The log lines of one root of a held wave: the root, that it has no accepted plan yet, and what its plan creates. */
 export function firstPlanLines(f: FirstPlanRoot): string[] {
-  const lines = [`${f.root}: no accepted plan yet, and its plan creates ${f.creates.length === 1 ? "1 resource" : `${f.creates.length} resources`}: ${f.creates.join(", ")}`];
+  const lines = [f.creates.length === 0 ? `${f.root}: no accepted plan yet, and what its plan creates could not be read` : `${f.root}: no accepted plan yet, and its plan creates ${f.creates.length === 1 ? "1 resource" : `${f.creates.length} resources`}: ${f.creates.join(", ")}`];
   for (const l of f.lookalikes ?? []) lines.push(`${f.root}: ${lookalikeText(l)}`);
   return lines;
 }

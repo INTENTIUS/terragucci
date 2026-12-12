@@ -88,6 +88,16 @@ describe("tf-apply with policy.outcomes", () => {
     expect(report(work).waves[0].policy_gate).toBeUndefined();
   });
 
+  it("allow_unattended does not release a root that has never had an accepted plan and creates", async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((l: string) => void lines.push(l));
+    const { work, bin, log } = setup(files("[deny, allow_unattended]"), { fresh: true });
+    expect(await applyWave(work, run(bin, "always", opa({ allow_unattended: true })))).toBe(3);
+    expect(existsSync(log)).toBe(false);
+    expect(lines.join("\n")).toContain("allow_unattended does not release it");
+    expect(report(work).waves[0].first_plan).toMatchObject([{ root: "a", creates: ["terraform_data.x"] }]);
+  });
+
   it("a hold rule makes a wave wait under gate: never", async () => {
     const lines: string[] = [];
     vi.spyOn(console, "log").mockImplementation((l: string) => void lines.push(l));

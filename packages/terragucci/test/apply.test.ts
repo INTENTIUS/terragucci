@@ -215,13 +215,13 @@ describe("a wave behind its gate", () => {
       const { work, origin, bin } = setup({}, { fresh: true });
       vi.spyOn(console, "log").mockImplementation(() => {});
       const plan = JSON.parse(readFileSync(join(process.env.PLANS!, "a.json"), "utf-8")) as Record<string, unknown>;
-      writeFileSync(join(process.env.PLANS!, "a.json"), JSON.stringify({ ...plan, live_lookalikes: [{ address: "terraform_data.x", type: "aws_s3_bucket", id: "orders", matched_on: "name", adopt: "choudoufu live-import terraform_data.x orders" }] }));
+      writeFileSync(join(process.env.PLANS!, "a.json"), JSON.stringify({ ...plan, live_lookalikes: [{ address: "terraform_data.x", type: "aws_s3_bucket", live_id: "orders", basis: "matched_attributes", matched_on: [{ attribute: "bucket", value: "orders" }], adopt_command: "choudoufu live-import terraform_data.x orders", post_create_marker: false }] }));
       expect(await applyWave(work, opts(bin, "never"))).toBe(3);
       const clone = join(tmp("tg-read-"), "l");
       execFileSync("git", ["clone", "-q", "-b", "chant/lifecycle", origin, clone]);
       const stored = git(clone, "grep", "-l", "first_plan", "HEAD", "--", "_gates/tf-apply/wave-1").trim().split("\n")[0]!.replace(/^HEAD:/, "");
       const report = JSON.parse(readFileSync(join(clone, stored), "utf-8")) as { waves: { first_plan?: { root: string; creates: string[]; lookalikes?: { live_id?: string }[] }[] }[] };
-      expect(report.waves[0]!.first_plan).toEqual([{ root: "a", creates: ["terraform_data.x"], lookalikes: [{ address: "terraform_data.x", live_type: "aws_s3_bucket", live_id: "orders", matched_on: "name", adopt: "choudoufu live-import terraform_data.x orders" }] }]);
+      expect(report.waves[0]!.first_plan).toEqual([{ root: "a", creates: ["terraform_data.x"], lookalikes: [{ address: "terraform_data.x", live_type: "aws_s3_bucket", live_id: "orders", matched_on: "bucket=orders", adopt: "choudoufu live-import terraform_data.x orders" }] }]);
     });
   });
 

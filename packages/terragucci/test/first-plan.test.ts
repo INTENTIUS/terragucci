@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { acceptedRootsOf, adoptedRootsOf, appliedRootsOf, createsOf, firstPlanLines, firstPlanRoots, readLookalikes } from "../src/first-plan";
+import { acceptedRootsOf, adoptedRootsOf, appliedRootsOf, createsOf, firstPlanLines, firstPlanRoots, readLookalikes, splitComposedPlan, unreadableRoots } from "../src/first-plan";
 import { firstPlanBlock } from "../src/report/views";
 import type { Report } from "../src/report/schema";
 
@@ -19,16 +19,58 @@ describe("what a plan creates", () => {
 });
 
 describe("live_lookalikes", () => {
-  it("reads the planned address, the live object's type and id, what matched and the adoption command", () => {
-    const got = readLookalikes(plan([["create"]], { live_lookalikes: [{ address: "aws_s3_bucket.b0", live_type: "aws_s3_bucket", live_id: "orders", matched_on: "name", adopt: "choudoufu live-import aws_s3_bucket.b0 orders" }] }));
-    expect(got).toEqual([{ address: "aws_s3_bucket.b0", live_type: "aws_s3_bucket", live_id: "orders", matched_on: "name", adopt: "choudoufu live-import aws_s3_bucket.b0 orders" }]);
+  const entry = { address: "aws_vpc.main", type: "aws_vpc", live_id: "vpc-0abc", display_name: "", basis: "matched_attributes", matched_on: [{ attribute: "cidr_block", value: "10.0.0.0/16" }, { attribute: "region", value: "us-east-1" }], marker_estate: "demo", marker_address: "aws_vpc.main", adopt_command: "choudoufu live-import aws_vpc.main vpc-0abc", post_create_marker: false };
+  it("reads the engine's shape: address, type, live id, the matched attributes and the adoption command", () => {
+    expect(readLookalikes(plan([["create"]], { live_lookalikes: [entry] }))).toEqual([{ address: "aws_vpc.main", live_type: "aws_vpc", live_id: "vpc-0abc", matched_on: "cidr_block=10.0.0.0/16, region=us-east-1", adopt: "choudoufu live-import aws_vpc.main vpc-0abc" }]);
   });
-  it("tolerates other spellings, a missing field, a list of matches, and drops an entry with no address", () => {
-    const got = readLookalikes({ live_lookalikes: [{ address: "a.b", live: { type: "t", id: 7 }, matched_on: ["name", "region"] }, { address: "c.d" }, { id: "x" }, "junk"] });
-    expect(got).toEqual([{ address: "a.b", live_type: "t", live_id: "7", matched_on: "name, region" }, { address: "c.d" }]);
+  it("says what a single_unowned or controller_held basis means when no attribute matched", () => {
+    const got = readLookalikes({ live_lookalikes: [{ address: "a.b", basis: "single_unowned" }, { address: "c.d", basis: "controller_held", held_by: "eks" }, { address: "e.f", basis: "controller_held" }] });
+    expect(got.map((l) => l.matched_on)).toEqual(["the only unowned object of its type", "held by eks", "held by a controller"]);
+  });
+  it("tolerates missing fields and drops an entry with no address or that is not an object", () => {
+    const got = readLookalikes({ live_lookalikes: [{ address: "c.d" }, { live_id: "x" }, "junk", { address: "e.f", matched_on: "not-a-list" }] });
+    expect(got).toEqual([{ address: "c.d" }, { address: "e.f" }]);
   });
   it("is empty without the key", () => {
     expect(readLookalikes(plan([["create"]]))).toEqual([]);
+  });
+});
+
+describe("a composed wave's plan", () => {
+  const modules = new Map([["net", "net"], ["app", "app"]]);
+  const composed = {
+    resource_changes: [
+      { address: "module.net.aws_vpc.main", change: { actions: ["create"] } },
+      { address: "module.app.aws_instance.web[0]", change: { actions: ["no-op"] } },
+      { address: "module.app.module.inner.aws_s3_bucket.b", change: { actions: ["create"] } },
+    ],
+    live_lookalikes: [{ address: "module.net.aws_vpc.main", live_id: "vpc-1" }],
+  };
+  it("splits into each member root's own creates and lookalikes by module address", () => {
+    const parts = splitComposedPlan(composed, modules);
+    expect(parts.map((p) => [p.root, createsOf(p.plan), readLookalikes(p.plan).map((l) => l.live_id)])).toEqual([
+      ["net", ["module.net.aws_vpc.main"], ["vpc-1"]],
+      ["app", ["module.app.module.inner.aws_s3_bucket.b"], []],
+    ]);
+  });
+  it("holds a member with no accepted plan that creates, and lets one that has an accepted plan through", () => {
+    const parts = splitComposedPlan(composed, modules);
+    expect(firstPlanRoots(parts, new Set(["app"])).map((f) => f.root)).toEqual(["net"]);
+    expect(firstPlanRoots(parts, new Set()).map((f) => f.root)).toEqual(["app", "net"]);
+    expect(firstPlanRoots(parts, new Set(["app", "net"]))).toEqual([]);
+  });
+  it("gives a create under no member's module to every member, so it holds", () => {
+    const parts = splitComposedPlan({ resource_changes: [{ address: "aws_s3_bucket.loose", change: { actions: ["create"] } }] }, modules);
+    expect(firstPlanRoots(parts, new Set()).map((f) => f.root)).toEqual(["app", "net"]);
+  });
+  it("holds a member whose plan could not be read, and says so", () => {
+    const [f] = unreadableRoots(["net", "app"], new Set(["app"]));
+    expect(f).toEqual({ root: "net", creates: [] });
+    expect(firstPlanLines(f!)).toEqual(["net: no accepted plan yet, and what its plan creates could not be read"]);
+  });
+  it("reads a composed-apply record as an accepted plan", () => {
+    const line = JSON.stringify({ version: 1, kind: "accepted-plan", op: "tf-apply", root: "net", via: "composed-apply", migration: "compose:wave-1", timestamp: "t" });
+    expect([...acceptedRootsOf(line)]).toEqual(["net"]);
   });
 });
 
@@ -45,10 +87,10 @@ describe("firstPlanRoots", () => {
     expect(firstPlanRoots(plans, new Set(["net", "app"]))).toEqual([]);
   });
   it("carries the plan's lookalikes beside the creates, in the log lines", () => {
-    const [f] = firstPlanRoots([{ root: "net", plan: plan([["create"]], { live_lookalikes: [{ address: "aws_s3_bucket.b0", live_type: "aws_s3_bucket", live_id: "orders", matched_on: "name", adopt: "adopt-it" }] }) }], new Set());
+    const [f] = firstPlanRoots([{ root: "net", plan: plan([["create"]], { live_lookalikes: [{ address: "aws_s3_bucket.b0", type: "aws_s3_bucket", live_id: "orders", matched_on: [{ attribute: "bucket", value: "orders" }], adopt_command: "adopt-it" }] }) }], new Set());
     expect(firstPlanLines(f!)).toEqual([
       "net: no accepted plan yet, and its plan creates 1 resource: aws_s3_bucket.b0",
-      "net: aws_s3_bucket.b0 may duplicate the live aws_s3_bucket orders (matched on name); adopt it with adopt-it",
+      "net: aws_s3_bucket.b0 may duplicate the live aws_s3_bucket orders (matched on bucket=orders); adopt it with adopt-it",
     ]);
   });
 });

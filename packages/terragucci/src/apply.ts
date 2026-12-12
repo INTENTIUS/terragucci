@@ -182,7 +182,7 @@ import type { GateAnswerRef } from "@intentius/chant/point-decision";
 import { anyRootGate, environmentOf, strictestGate, topGate, waveGate as rootsGate } from "./environments";
 import { rootsByGroup } from "./cloud-identity";
 import { CHANT_EXIT } from "@intentius/chant/exit-codes";
-import { ACCEPTED_PATH, acceptedRootsOf, adoptedRootsOf, appliedRootsOf, firstPlanLines, firstPlanRoots, FIRST_PLAN_REASON, type AcceptedRecord, type FirstPlanRoot } from "./first-plan";
+import { ACCEPTED_PATH, acceptedRootsOf, adoptedRootsOf, appliedRootsOf, firstPlanLines, firstPlanRoots, FIRST_PLAN_REASON, splitComposedPlan, unreadableRoots, type AcceptedRecord, type FirstPlanRoot } from "./first-plan";
 import { committedSpecAt, WAVE_CLIENT, WAVES_SPEC, readCallFile, readWaveRecord, specAtBase, waveCallArgv, waveExit, waveRecordPath, wavesStepSpec, writeSpec, type WaveCall, type WaveRequest } from "./chant-waves";
 import { compositionFor, compositionLine, composeTarget, isComposeTarget, specWavesWithRun, stepWavesWithRun, wavesWithRun, type Composition } from "./compose";
 import { composeGroup } from "@intentius/chant-lexicon-terraform/components/compose-group";
@@ -582,7 +582,8 @@ export function acceptedRoots(repo: string): { accepted: Set<string>; adopted: M
     const show = git(repo, ["show", `${LEDGER_READ_REF}:${f}`]);
     if (show.status === 0) texts.push(show.stdout);
   }
-  const accepted = appliedRootsOf(texts);
+  // A composed run is one target in chant's ledger: it names no root, so it accepts none (composedAccepted records the members).
+  const accepted = new Set([...appliedRootsOf(texts)].filter((r) => !isComposeTarget(r)));
   for (const r of acceptedRootsOf(fetchedLedgerFile(repo, ACCEPTED_PATH) ?? "")) accepted.add(r);
   return { accepted, adopted: adoptedRootsOf(migrationHistory(repo)) };
 }
@@ -593,7 +594,7 @@ export function acceptedRoots(repo: string): { accepted: Set<string>; adopted: M
  * When the ledger cannot be read every root counts as having none, so the hold fails closed;
  * a plan note (`failOpen`) says nothing instead.
  */
-export async function firstPlanOf(repo: string, plans: readonly { root: string; plan: unknown; digest?: string }[], log: (line: string) => void, o: { record?: boolean; failOpen?: boolean } = {}): Promise<FirstPlanRoot[]> {
+export async function firstPlanOf(repo: string, plans: readonly { root: string; plan: unknown; digest?: string }[], log: (line: string) => void, o: { record?: boolean; failOpen?: boolean; unreadable?: readonly string[] } = {}): Promise<FirstPlanRoot[]> {
   let known: ReturnType<typeof acceptedRoots>;
   try {
     known = acceptedRoots(repo);
@@ -603,7 +604,7 @@ export async function firstPlanOf(repo: string, plans: readonly { root: string; 
       return [];
     }
     log(`the ledger could not be read (${(e as Error).message}), so no root counts as having an accepted plan`);
-    return firstPlanRoots(plans, new Set());
+    return [...firstPlanRoots(plans, new Set()), ...unreadableRoots(o.unreadable ?? [], new Set())].sort((a, b) => (a.root < b.root ? -1 : 1));
   }
   if (o.record) {
     const now = new Date().toISOString();
@@ -626,7 +627,26 @@ export async function firstPlanOf(repo: string, plans: readonly { root: string; 
       }
     }
   }
-  return firstPlanRoots(plans, known.accepted);
+  return [...firstPlanRoots(plans, known.accepted), ...unreadableRoots(o.unreadable ?? [], known.accepted)].sort((a, b) => (a.root < b.root ? -1 : 1));
+}
+
+/**
+ * The members of a composed run that applied, as accepted plans. chant's
+ * ledger keeps the composed run as one target, so a wave whose applied set
+ * names it writes one record per member root (`via: composed-apply`) and the
+ * next wave over any of those roots reads them as accepted. A member chant
+ * applied under its own name is in the ledger already.
+ */
+export async function composedAccepted(repo: string, c: Composition | undefined, applied: ReadonlySet<string> | undefined, wave: number, digest: string | undefined, log: (line: string) => void): Promise<void> {
+  if (!c || c.wave !== wave || !applied?.has(composeTarget(wave))) return;
+  const now = new Date().toISOString();
+  const commit = git(repo, ["rev-parse", "--verify", "-q", "HEAD"]).stdout.trim();
+  const rows: AcceptedRecord[] = c.order.map((root) => ({ version: 1, kind: "accepted-plan", op: "tf-apply", root, via: "composed-apply", migration: composeTarget(wave), ...(digest ? { planDigest: digest } : {}), ...(commit ? { commit } : {}), timestamp: now }));
+  try {
+    await writeLedger(repo, ACCEPTED_PATH, rows.map((r) => JSON.stringify(r)), {}, `Accepted plan: ${c.order.join(", ")}`);
+  } catch (e) {
+    log(`the accepted plan of ${c.order.join(", ")} was not recorded: ${(e as Error).message}`);
+  }
 }
 
 /** A file on origin's chant/lifecycle as readLedger last fetched it; undefined when there is none. */
@@ -1180,6 +1200,7 @@ async function runWaves(repo: string, given: ApplyWaveOptions): Promise<number> 
       w.state = waveState(c, w);
       w.ended = new Date().toISOString();
       if (options.after !== undefined && !options.terragrunt) w.outcomes = reportOutcomes(rootOutcomes(c, w), w);
+      await composedAccepted(repo, options.composition, w.applied, k, w.digest, (l) => console.log(`wave ${k}: ${l}`));
       // The report is written once the wave's roots planned, whatever came of the gate and the apply.
       if (w.planned) await writeWaveReport(repo, options, w as Required<WaveRun>, env).catch((e) => console.log(`wave ${k}: the report was not written: ${(e as Error).message}`));
       // terragucci#1161: each root's outcome, for the waves after this one to read.
@@ -1737,9 +1758,12 @@ function stepAfterPlan(s: StepContext): import("@intentius/chant/op").OpWaveAfte
       const costHeld = changes > 0 && w.costHold !== undefined && w.waveCost !== undefined;
       if (costHeld) console.log(`${label}: ${costReason(w.waveCost!, w.costSource)}, so chant's cost hold makes it wait for an approval`);
       // A root that has never had an accepted plan holds every wave that creates in it, under every gate and allow_unattended (./first-plan.ts).
-      // A composed run is one target in chant's ledger, so it has no per-root record to read.
-      if (!w.composed) {
-        const first = await firstPlanOf(repo, plans.filter((p) => !p.error).map((p) => ({ root: p.root, plan: p.plan, ...(p.member ? { digest: p.member.planDigest } : {}) })), (l) => console.log(`${label}: ${l}`), { record: true });
+      // A composed wave plans its roots as one, so its plan is split into its members' parts; a member whose plan cannot be read holds.
+      {
+        const c = stepComposition(options.composition);
+        const ok = plans.filter((p) => !p.error);
+        const parts = ok.flatMap((p) => (c && isComposeTarget(p.root) ? splitComposedPlan(p.plan, c.modules).map((x) => ({ ...x, ...(p.member ? { digest: p.member.planDigest } : {}) })) : [{ root: p.root, plan: p.plan, ...(p.member ? { digest: p.member.planDigest } : {}) }]));
+        const first = await firstPlanOf(repo, parts, (l) => console.log(`${label}: ${l}`), { record: true, ...(c && c.wave === planned.wave ? { unreadable: c.order.filter((r) => !parts.some((x) => x.root === r)) } : {}) });
         if (first.length > 0) {
           w.firstPlan = first;
           for (const f of first) for (const l of firstPlanLines(f)) console.log(`${label}: ${l}`);
