@@ -4,7 +4,13 @@ description: Every version a job runs, from terragucci and its image to the bina
 claims: [init/root-pins, init/terragrunt-root-pins, init/pinned-install, init/image, init/atmos-version, rollout/tofu, rollout/pins, modules/publish, modules/version-bump, modules/registry, tips/tofu, boot/tofu]
 ---
 
+import VersionFlow from '../../../components/VersionFlow.astro';
+
 Every version a job runs is pinned in the repo and moved by a reviewed pull request, terragucci's own included.
+
+<VersionFlow />
+
+The animation follows a provider version, then a module version, from upstream to twelve roots in three waves. Its names and version numbers are examples.
 
 | What | The pin lives in | Moved by | Checked before it runs | Tip for a missing pin |
 |---|---|---|---|---|

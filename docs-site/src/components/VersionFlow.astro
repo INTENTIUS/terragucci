@@ -1,0 +1,553 @@
+---
+// How a new version reaches every root, as a looping diagram: upstream, one
+// root's three files with the version in each, terragucci as a CLI the
+// organization's own CI runs, a gate on each wave, a person, and twelve roots
+// in three waves. A provider version goes first and is held at the prod gate
+// until it is approved; a module version follows and stops on a failed apply.
+// The script draws any moment of the loop from its time alone, so the scrubber
+// and the paused last frame under reduced motion show the same picture.
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+---
+<figure class="tg-vflow not-content">
+	<div class="scroll">
+		<svg id="vf-svg" viewBox="0 0 1000 592" role="img" aria-label="A provider version and a module version flow from upstream, through the files of one root and a pull request, to twelve roots in three waves.">
+		  <g id="vf-scene">
+		    <defs><clipPath id="vf-before-gate"><rect x="0" y="0" width="737" height="592"/></clipPath></defs>
+		
+		    <rect class="org" x="246" y="14" width="746" height="566" rx="18"/>
+		    <rect class="org-cut" x="262" y="4" width="132" height="20"/>
+		    <text class="org-name" x="270" y="18.5">Your organization</text>
+		
+		    <path class="glyph" transform="translate(58 41)" d="M0 3.5 L6 0.5 L12 3.5 V10 L6 13 L0 10 Z M0 3.5 L6 6.5 L12 3.5 M6 6.5 V13"/>
+		    <text class="zone" x="78" y="52">Upstream</text>
+		    <text class="sub" x="78" y="69">registries and module sources</text>
+		    <path class="glyph" transform="translate(270 40)" d="M1 0.5 h6.5 l3.5 3.5 V13 H1 Z M7.5 0.5 V4 H11"/>
+		    <text class="zone" x="290" y="52">One root, up close</text>
+		    <text class="sub" x="290" y="69">a folder of Terraform files in your repository</text>
+		    <path class="glyph" transform="translate(770 40)" d="M3.5 12 a3.2 3.2 0 0 1 -.4 -6.3 a4.2 4.2 0 0 1 8 -1 a3.6 3.6 0 0 1 .4 7.3 Z"/>
+		    <text class="zone" x="792" y="52">All twelve roots</text>
+		    <text class="sub" x="792" y="69">one dot each, in three waves</text>
+		    <text class="fkey" x="760" y="418">prod/network</text>
+		    <text class="sub" x="760" y="448">tofu or terraform applies each root</text>
+		
+		    <text class="zone" x="600" y="52">A CLI, run by your CI</text>
+		    <text class="sub" x="600" y="69">no server, no console</text>
+		
+		    <!-- terragucci: pipelines that run between the files and the roots -->
+		    <rect class="band" id="vf-band" x="596" y="84" width="150" height="422" rx="16"/>
+		    <rect class="taco-ground" x="639" y="96" width="64" height="40" rx="6"/>
+		    <image href={`${base}/brand/taco.svg`} x="645.5" y="100.5" width="51" height="31"/>
+		    <text class="band-name" x="671" y="154">terragucci</text>
+		    <text class="band-does" x="606" y="444">its commands</text>
+		    <g id="vf-pill-0"><rect class="pill" x="604" y="452" width="56" height="20" rx="10"/><rect class="pill-on" x="604" y="452" width="56" height="20" rx="10" opacity="0"/><text class="pill-t" x="632" y="466">pin</text></g>
+		    <g id="vf-pill-1"><rect class="pill" x="664" y="452" width="76" height="20" rx="10"/><rect class="pill-on" x="664" y="452" width="76" height="20" rx="10" opacity="0"/><text class="pill-t" x="702" y="466">tf-rollout</text></g>
+		    <g id="vf-pill-2"><rect class="pill" x="604" y="478" width="56" height="20" rx="10"/><rect class="pill-on" x="604" y="478" width="56" height="20" rx="10" opacity="0"/><text class="pill-t" x="632" y="492">tf-plan</text></g>
+		    <g id="vf-pill-3"><rect class="pill" x="664" y="478" width="76" height="20" rx="10"/><rect class="pill-on" x="664" y="478" width="76" height="20" rx="10" opacity="0"/><text class="pill-t" x="702" y="492">tf-apply</text></g>
+		
+		    <!-- upstream to the files -->
+		    <path class="route" id="vf-in-p" d="M146 170 C 215 170, 205 210, 270 210"/>
+		    <path class="route" id="vf-in-m" d="M146 350 C 200 350, 215 348, 270 348"/>
+		
+		    <!-- sources -->
+		    <circle class="p-stroke" id="vf-pulse-p" cx="112" cy="170" r="34" fill="none" stroke-width="2" opacity="0"/>
+		    <circle class="m-stroke" id="vf-pulse-m" cx="112" cy="350" r="34" fill="none" stroke-width="2" opacity="0"/>
+		    <g id="vf-src-p"><circle class="src-ring p-stroke" cx="112" cy="170" r="34"/><text class="src-ver" id="vf-ver-p" x="112" y="174.5">6.61.0</text></g>
+		    <text class="lbl" x="112" y="226" text-anchor="middle">hashicorp/aws</text>
+		    <text class="sub" x="112" y="242" text-anchor="middle">provider</text>
+		    <g id="vf-src-m"><circle class="src-ring m-stroke" cx="112" cy="350" r="34"/><text class="src-ver" id="vf-ver-m" x="112" y="354.5">1.4.2</text></g>
+		    <text class="lbl" x="112" y="406" text-anchor="middle">modules/network</text>
+		    <text class="sub" x="112" y="422" text-anchor="middle">module</text>
+		
+		    <!-- the files: one root's folder, three files, one value in each -->
+		    <rect class="folder" x="270" y="112" width="310" height="298" rx="12"/>
+		    <text class="fname" x="286" y="103">prod/network/</text>
+		    <text class="sub" x="392" y="103">this root, the first dot in wave 3</text>
+		    <path class="file" d="M282 124 h272 l14 14 v66 h-286 z"/>
+		    <path class="fold" d="M554 124 v14 h14"/>
+		    <line class="stripe p-stroke" x1="283.5" y1="133" x2="283.5" y2="195"/>
+		    <text class="fname" x="300" y="150">versions.tf</text>
+		    <text class="fkey" x="300" y="183">required_providers.aws</text>
+		    <text class="fver" x="508" y="154">version</text>
+		    <g id="vf-f1"><rect class="chip range" x="464" y="164" width="88" height="28" rx="6"/><text class="chip-t range" x="508" y="183.5">~&gt; 6.0</text></g>
+		    <path class="file" d="M282 216 h272 l14 14 v66 h-286 z"/>
+		    <path class="fold" d="M554 216 v14 h14"/>
+		    <line class="stripe p-stroke" x1="283.5" y1="225" x2="283.5" y2="287"/>
+		    <text class="fname" x="300" y="242">.terraform.lock.hcl</text>
+		    <text class="fkey" x="300" y="275">provider hashicorp/aws</text>
+		    <text class="fver" x="508" y="246">version</text>
+		    <g id="vf-f2"><rect class="chip" x="464" y="256" width="88" height="28" rx="6"/><text class="chip-t" x="508" y="275.5">6.61.0</text></g>
+		    <path class="file" d="M282 308 h272 l14 14 v66 h-286 z"/>
+		    <path class="fold" d="M554 308 v14 h14"/>
+		    <line class="stripe m-stroke" x1="283.5" y1="317" x2="283.5" y2="379"/>
+		    <text class="fname" x="300" y="334">main.tf</text>
+		    <text class="fkey" x="300" y="367">module "network"</text>
+		    <text class="fver" x="508" y="338">version</text>
+		    <g id="vf-f3"><rect class="chip range" x="464" y="348" width="88" height="28" rx="6"/><text class="chip-t range" x="508" y="367.5">~&gt; 1.4</text></g>
+		    <text class="sub" x="286" y="402">Each of the twelve roots has its own copy of these files.</text>
+		
+		    <!-- the files to the gate, the gate to each wave -->
+		    <path class="route" id="vf-r-trunk" d="M580 260 L 646 260"/>
+		    <path class="route" id="vf-r-0" d="M682 260 C 716 260, 700 130, 724 130 L 752 130"/>
+		    <path class="route" id="vf-r-1" d="M682 260 L 752 260"/>
+		    <path class="route" id="vf-r-2" d="M682 260 C 716 260, 700 390, 724 390 L 752 390"/>
+		    <g id="vf-flows"></g>
+		
+		    <circle class="gate" cx="664" cy="260" r="18"/>
+		    <circle class="gate-on" id="vf-gate-on" cx="664" cy="260" r="18" opacity="0"/>
+		    <path class="gate-mark" id="vf-gate-check" d="M656 260 l6 6 l11 -12" opacity="0"/>
+		    <path class="gate-mark gate-warn" id="vf-gate-bar" d="M656 260 h16" opacity="0"/>
+		    <text class="sub" x="664" y="298" text-anchor="middle">pull request</text>
+		    <text class="gate-stop" id="vf-gate-stop" x="664" y="232" opacity="0">stopped</text>
+		
+		    <g id="vf-waves"></g>
+		
+		    <!-- each wave's gate, just inside the band -->
+		    <g class="wgate" id="vf-wg-0"><line x1="738" y1="119" x2="738" y2="125"/><line x1="738" y1="135" x2="738" y2="141"/></g>
+		    <g class="wgate" id="vf-wg-1"><line x1="738" y1="249" x2="738" y2="255"/><line x1="738" y1="265" x2="738" y2="271"/></g>
+		    <g class="wgate" id="vf-wg-2"><line x1="738" y1="379" x2="738" y2="385"/><line x1="738" y1="395" x2="738" y2="401"/></g>
+		    <g id="vf-hold-tag" opacity="0">
+		      <text class="tag-a" x="728" y="407">replaces 1 resource</text>
+		      <text class="tag-b" x="728" y="420">plan a41f</text>
+		    </g>
+		
+		    <!-- a person, outside the band -->
+		    <path class="reach" id="vf-reach-a" d="M748 523 C 748 495, 738 440, 738 404" opacity="0"/>
+		    <path class="reach" id="vf-reach-f" d="M756 526 C 800 490, 838 380, 838 274" opacity="0"/>
+		    <g id="vf-person" opacity="0.45"><circle class="person" cx="748" cy="532" r="7"/><path class="person" d="M735 557 a13 13 0 0 1 26 0"/></g>
+		    <text class="verb" id="vf-verb" x="770" y="541" opacity="0">approves</text>
+		    <text class="sub" x="770" y="557">a person, with terragucci approve</text>
+		    <circle class="spark" id="vf-spark" r="4.5" opacity="0"/>
+		
+		    <circle class="held p-fill" id="vf-held-p" r="6" opacity="0"/>
+		    <circle class="held m-fill" id="vf-held-m" r="6" opacity="0"/>
+		  </g>
+		</svg>
+	</div>
+	<figcaption class="caption"><span id="vf-cap"></span></figcaption>
+	<div class="controls">
+		<button id="vf-play" type="button">Pause</button>
+		<input id="vf-scrub" type="range" min="0" max="35" step="0.01" value="0" aria-label="Position in the animation" />
+		<button type="button" data-at="2.4">Pin</button>
+		<button type="button" data-at="4.9">Provider</button>
+		<button type="button" data-at="12.2">Gate</button>
+		<button type="button" data-at="19.7">Module</button>
+	</div>
+	<p class="legend">
+		<span><i class="p"></i>the provider version</span>
+		<span><i class="m"></i>the module version</span>
+		<span><i class="r"></i>a version that is a range</span>
+		<span><i class="t"></i>terragucci</span>
+		<span>Each dot is one root: the ring is its provider, the centre is its module.</span>
+	</p>
+</figure>
+
+<style is:global>
+	.tg-vflow {
+		--bg: var(--sl-color-black);
+		--panel: var(--tg-panel);
+		--rule: var(--sl-color-gray-5);
+		--text: var(--sl-color-white);
+		--muted: var(--sl-color-gray-3);
+		--provider: var(--tg-accent);
+		--module: var(--tg-gold);
+		--warn: var(--tg-warn);
+		--tg: #09b6ba; /* the teal of the taco's diamond: the band only */
+		--display: var(--tg-display);
+		--mono: var(--sl-font-mono);
+		margin: 1.5rem 0;
+		background: var(--panel);
+		border: 1px solid var(--rule);
+		border-radius: 12px;
+		overflow: hidden;
+		color: var(--text);
+		font-family: var(--display);
+	}
+	.tg-vflow .scroll { overflow-x: auto; }
+	.tg-vflow svg { display: block; width: 100%; min-width: 720px; height: auto; }
+	.tg-vflow .org-cut { fill: var(--panel); }
+	/* Drawing */
+	.tg-vflow .zone { font: 500 12px var(--display); fill: var(--muted); letter-spacing: 0.02em; }
+	.tg-vflow .lbl { font: 500 13px var(--mono); fill: var(--text); }
+	.tg-vflow .sub { font: 400 11px var(--display); fill: var(--muted); }
+	.tg-vflow .src-ring { fill: var(--bg); stroke-width: 2; }
+	.tg-vflow .src-ver { font: 500 12.5px var(--mono); text-anchor: middle; fill: var(--text); font-variant-numeric: tabular-nums; }
+	.tg-vflow .p-stroke { stroke: var(--provider); }
+	.tg-vflow .m-stroke { stroke: var(--module); }
+	.tg-vflow .p-fill { fill: var(--provider); }
+	.tg-vflow .m-fill { fill: var(--module); }
+	.tg-vflow .folder { fill: none; stroke: var(--rule); stroke-width: 1.5; }
+	.tg-vflow .file { fill: var(--bg); stroke: var(--rule); stroke-width: 1.5; stroke-linejoin: round; }
+	.tg-vflow .fold { fill: none; stroke: var(--rule); stroke-width: 1.5; stroke-linejoin: round; }
+	.tg-vflow .stripe { stroke-width: 3; stroke-linecap: round; }
+	.tg-vflow .fname { font: 500 13px var(--mono); fill: var(--text); }
+	.tg-vflow .fkey { font: 400 11.5px var(--mono); fill: var(--muted); }
+	.tg-vflow .fver { font: 400 10.5px var(--display); fill: var(--muted); text-anchor: middle; }
+	.tg-vflow .chip { fill: var(--bg); stroke: var(--text); stroke-width: 1.5; }
+	.tg-vflow .chip.range { stroke: var(--muted); stroke-dasharray: 4 4; }
+	.tg-vflow .chip.new-p { stroke: var(--provider); fill: var(--provider); fill-opacity: 0.12; }
+	.tg-vflow .chip.new-m { stroke: var(--module); fill: var(--module); fill-opacity: 0.14; }
+	.tg-vflow .chip-t { font: 500 15px var(--mono); text-anchor: middle; font-variant-numeric: tabular-nums; fill: var(--text); }
+	.tg-vflow .chip-t.range { fill: var(--muted); }
+	.tg-vflow .chip-t.new-p { fill: var(--provider); }
+	.tg-vflow .chip-t.new-m { fill: var(--module); }
+	.tg-vflow .route { fill: none; stroke: var(--rule); stroke-width: 2; stroke-linecap: round; }
+	.tg-vflow .flow { fill: none; stroke-width: 2.5; stroke-linecap: round; stroke-dasharray: 0.14 0.2; }
+	.tg-vflow .glow { fill: none; stroke-width: 9; stroke-linecap: round; opacity: 0; }
+	.tg-vflow .gate { fill: var(--bg); stroke: var(--rule); stroke-width: 2; }
+	.tg-vflow .gate-on { fill: none; stroke-width: 2; }
+	.tg-vflow .gate-mark { fill: none; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+	.tg-vflow .gate-warn { stroke: var(--warn); }
+	.tg-vflow .gate-stop { font: 500 11px var(--display); fill: var(--warn); text-anchor: middle; }
+	.tg-vflow .wave-n { font: 600 12.5px var(--display); fill: var(--text); }
+	.tg-vflow .wave-s { font: 400 12px var(--display); fill: var(--muted); }
+	.tg-vflow .root-ring { fill: var(--bg); stroke: var(--muted); stroke-width: 2; }
+	.tg-vflow .root-on { fill: none; stroke-width: 2.5; }
+	.tg-vflow .root-warn { fill: none; stroke: var(--warn); stroke-width: 2.5; }
+	.tg-vflow .held { stroke: var(--bg); stroke-width: 2; }
+	.tg-vflow .org { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 2 6; stroke-linecap: round; }
+	.tg-vflow .org-cut { fill: var(--panel); }
+	.tg-vflow .org-name { font: 600 12.5px var(--display); fill: var(--text); }
+	.tg-vflow .pill { fill: var(--bg); stroke: var(--rule); stroke-width: 1.2; }
+	.tg-vflow .pill-on { fill: var(--tg); fill-opacity: 0.22; stroke: var(--tg); stroke-width: 1.5; }
+	.tg-vflow .pill-t { font: 500 10.5px var(--mono); fill: var(--muted); text-anchor: middle; }
+	.tg-vflow .pill-t.lit { fill: var(--text); }
+	.tg-vflow .wgate line { stroke: var(--muted); stroke-width: 2.5; stroke-linecap: round; }
+	.tg-vflow .wgate.closed line { stroke: var(--text); stroke-width: 3; }
+	.tg-vflow .tag-a { font: 500 11px var(--display); fill: var(--text); text-anchor: end; }
+	.tg-vflow .tag-b { font: 400 10.5px var(--mono); fill: var(--muted); text-anchor: end; }
+	.tg-vflow .person { fill: none; stroke: var(--text); stroke-width: 2; stroke-linecap: round; }
+	.tg-vflow .verb { font: 600 12.5px var(--display); fill: var(--text); }
+	.tg-vflow .reach { fill: none; stroke: var(--text); stroke-width: 1.5; stroke-dasharray: 2 5; stroke-linecap: round; }
+	.tg-vflow .spark { fill: var(--text); stroke: var(--bg); stroke-width: 1.5; }
+	.tg-vflow .band { fill: var(--tg); fill-opacity: 0.07; stroke: var(--tg); stroke-width: 1.5; }
+	.tg-vflow .band-name { font: 600 13.5px var(--display); fill: var(--text); text-anchor: middle; letter-spacing: 0.01em; }
+	.tg-vflow .band-does { font: 400 11px var(--display); fill: var(--muted); }
+	.tg-vflow .glyph { fill: none; stroke: var(--muted); stroke-width: 1.3; stroke-linejoin: round; stroke-linecap: round; }
+	.tg-vflow .taco-ground { fill: var(--bg); }
+
+	.tg-vflow .caption {
+	  border-top: 1px solid var(--rule);
+	  padding: 14px 20px 16px;
+	  font-size: 1.125rem; font-weight: 500; line-height: 1.35;
+	  min-height: 4.1rem;
+	  text-wrap: balance;
+	}
+	.tg-vflow .caption span { display: inline-block; max-width: 56ch; }
+	.tg-vflow .caption span.in { animation: vf-cap .45s ease-out; }
+	@keyframes vf-cap { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+	.tg-vflow .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+	.tg-vflow button {
+	  font: inherit; font-size: 13px; color: var(--text);
+	  background: var(--bg); border: 1px solid var(--rule); border-radius: 6px;
+	  padding: 5px 11px; cursor: pointer;
+	}
+	.tg-vflow button:hover { border-color: var(--muted); }
+	.tg-vflow button:focus-visible, .tg-vflow input:focus-visible { outline: 2px solid var(--provider); outline-offset: 2px; }
+	.tg-vflow #vf-play { min-width: 70px; background: var(--text); color: var(--bg); border-color: var(--text); }
+	.tg-vflow #vf-scrub { flex: 1 1 220px; accent-color: var(--muted); min-width: 0; }
+
+	.tg-vflow .legend { display: flex; flex-wrap: wrap; gap: 6px 20px; color: var(--muted); font-size: 13px; }
+	.tg-vflow .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
+	.tg-vflow .legend .p { background: var(--provider); }
+	.tg-vflow .legend .m { background: var(--module); }
+	.tg-vflow .legend .r { border: 2px dashed var(--muted); }
+	.tg-vflow .legend .t { background: var(--tg); border-radius: 3px; opacity: .55; }
+
+	@media (prefers-reduced-motion: reduce) { .tg-vflow .caption span.in { animation: none; } }
+	.tg-vflow .controls { padding: 0 16px 12px; }
+	.tg-vflow .legend { margin: 0; padding: 0 16px 14px; }
+</style>
+
+<script>
+	(function () {
+	  "use strict";
+	  var NS = "http://www.w3.org/2000/svg";
+	  var LOOP = 35;
+	  var $ = function (id) { return document.getElementById("vf-" + id); };
+	  if (!$("svg")) return;
+	  function svg(tag, attrs, parent) {
+	    var n = document.createElementNS(NS, tag);
+	    for (var k in attrs) n.setAttribute(k, attrs[k]);
+	    if (parent) parent.appendChild(n);
+	    return n;
+	  }
+	  function clamp(x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
+	  function ease(x) { x = clamp(x); return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; }
+	  function seg(t, a, b) { return ease((t - a) / (b - a)); }
+	  function win(t, a, b) { return seg(t, a, a + 0.2) * (1 - seg(t, b, b + 0.3)); }
+	  function bump(t, at, len) { var d = t - at; return d < 0 || d > len ? 0 : 1 - d / len; }
+
+	  // The schedule, in seconds.
+	  var PIN_P = 3.0, PIN_M = 3.4, SETTLE = [3.0, 4.4];
+	  var REL_P = 5.2, REL_M = 20.0;
+	  var PASS = [
+	    { key: "p", starts: [7.9, 10.1, 15.8], fail: null },
+	    { key: "m", starts: [22.2, 24.4, 28.8], fail: { wave: 1, dot: 2, at: 25.4, heal: 28.2 } }
+	  ];
+	  var FAIL = PASS[1].fail;
+	  // The prod wave of the provider pass: its pull request opens, its gate closes, a person approves, it goes on.
+	  var HOLD = { open: 12.3, close: 12.8, from: 14.8, at: 15.6, release: 15.8 };
+	  var GATE_Y = [130, 260, 390];
+	  var CAPTIONS = [
+	    [0, "Each root names its versions in three files. Two of them hold a range."],
+	    [2.6, "Pinning rewrites each range to the exact version the root already runs."],
+	    [5.0, "A new provider version ships. No root moves."],
+	    [7.7, "A rollout moves it one wave at a time, each through a pull request."],
+	    [12.6, "The prod plan replaces a resource, so the wave waits at its gate."],
+	    [14.6, "A person approves that plan, and the wave goes on."],
+	    [17.6, "Every root is on the new provider."],
+	    [19.8, "A new module version takes the same path."],
+	    [25.4, "An apply fails in dev. The prod wave does not open."],
+	    [28.2, "A person fixes the root, and the rollout goes on."],
+	    [31.4, "Every root runs the versions its files name."]
+	  ];
+
+	  // Roots.
+	  var WAVES = [
+	    { n: "Wave 1", s: "canary", y: 130, count: 2 },
+	    { n: "Wave 2", s: "dev", y: 260, count: 4 },
+	    { n: "Wave 3", s: "prod", y: 390, count: 6 }
+	  ];
+	  var roots = [];
+	  WAVES.forEach(function (w, wi) {
+	    var g = svg("g", {}, $("waves"));
+	    var t = svg("text", { x: 760, y: w.y - 26 }, g);
+	    var a = svg("tspan", { "class": "wave-n" }, t); a.textContent = w.n;
+	    var b = svg("tspan", { "class": "wave-s", dx: 7 }, t); b.textContent = w.s;
+	    for (var i = 0; i < w.count; i++) {
+	      var x = 770 + i * 34;
+	      var node = svg("g", {}, g);
+	      svg("circle", { "class": "root-ring", cx: x, cy: w.y, r: 10 }, node);
+	      var on = svg("circle", { "class": "root-on p-stroke", cx: x, cy: w.y, r: 10, opacity: 0 }, node);
+	      var core = svg("circle", { "class": "m-fill", cx: x, cy: w.y, r: 0 }, node);
+	      var warn = svg("circle", { "class": "root-warn", cx: x, cy: w.y, r: 10, opacity: 0 }, node);
+	      roots.push({ wave: wi, i: i, node: node, on: on, core: core, warn: warn, seed: roots.length });
+	    }
+	  });
+
+	  // Flowing lines: a soft wide stroke under a dashed one, for each route.
+	  var ROUTES = ["r-trunk", "r-0", "r-1", "r-2"];
+	  var flows = ROUTES.map(function (id) {
+	    var d = $(id).getAttribute("d");
+	    return {
+	      glow: svg("path", { "class": "glow", d: d, pathLength: 1 }, $("flows")),
+	      dash: svg("path", { "class": "flow", d: d, pathLength: 1, opacity: 0 }, $("flows"))
+	    };
+	  });
+	  var holdFlow = (function () {
+	    var d = $("r-2").getAttribute("d"), g = svg("g", { "clip-path": "url(#vf-before-gate)" }, $("flows"));
+	    return {
+	      glow: svg("path", { "class": "glow p-stroke", d: d, pathLength: 1 }, g),
+	      dash: svg("path", { "class": "flow p-stroke", d: d, pathLength: 1, opacity: 0 }, g)
+	    };
+	  })();
+	  var pills = [0, 1, 2, 3].map(function (k) { return $("pill-" + k); });
+	  var gates = [0, 1, 2].map(function (k) { return $("wg-" + k); });
+	  var inP = $("in-p"), inM = $("in-m");
+	  var lenP = inP.getTotalLength(), lenM = inM.getTotalLength();
+
+	  var el = {
+	    scene: $("scene"), cap: $("cap"), scrub: $("scrub"), play: $("play"),
+	    verP: $("ver-p"), verM: $("ver-m"), srcP: $("src-p"), srcM: $("src-m"),
+	    pulseP: $("pulse-p"), pulseM: $("pulse-m"),
+	    f1: $("f1"), f2: $("f2"), f3: $("f3"),
+	    gateOn: $("gate-on"), check: $("gate-check"), bar: $("gate-bar"), stop: $("gate-stop"),
+	    heldP: $("held-p"), heldM: $("held-m"), band: $("band"),
+	    tag: $("hold-tag"), person: $("person"), verb: $("verb"), reachA: $("reach-a"), reachF: $("reach-f"), spark: $("spark")
+	  };
+	  var capIndex = -1;
+
+	  function setText(node, v) { if (node.textContent !== v) node.textContent = v; }
+	  function pop(node, x, y, amount) {
+	    var s = 1 + 0.2 * amount;
+	    node.setAttribute("transform", amount ? "translate(" + x + " " + y + ") scale(" + s + ") translate(" + -x + " " + -y + ")" : "");
+	  }
+
+	  // One value in one file: the last state whose time has come, with a pop at each change.
+	  function chip(g, cx, cy, t, states) {
+	    var cur = states[0], amount = 0;
+	    states.forEach(function (st) { if (t >= st[0]) cur = st; if (st[0] > 0) amount = Math.max(amount, bump(t, st[0], 0.4)); });
+	    var rect = g.firstChild, text = g.lastChild;
+	    setText(text, cur[1]);
+	    rect.setAttribute("class", "chip" + (cur[2] ? " " + cur[2] : ""));
+	    text.setAttribute("class", "chip-t" + (cur[2] ? " " + cur[2] : ""));
+	    pop(g, cx, cy, amount);
+	  }
+
+	  function source(t, rel, ver, src, pulse, oldV, newV, cx, cy) {
+	    setText(ver, t >= rel + 0.2 ? newV : oldV);
+	    pop(src, cx, cy, bump(t, rel + 0.2, 0.5) * 0.6);
+	    var k = (t - rel) / 1.6;
+	    if (k > 0 && k < 1) {
+	      var phase = (k * 2) % 1;
+	      pulse.setAttribute("r", 34 + 30 * phase);
+	      pulse.setAttribute("opacity", (1 - phase) * 0.8);
+	    } else pulse.setAttribute("opacity", 0);
+	  }
+
+	  function held(t, rel, rollAt, dot, path, len) {
+	    var o = seg(t, rel + 0.2, rel + 0.5) * (1 - seg(t, rollAt, rollAt + 0.4));
+	    dot.setAttribute("opacity", o);
+	    if (o > 0) {
+	      var pt = path.getPointAtLength(len * seg(t, rel + 0.3, rel + 1.5));
+	      dot.setAttribute("cx", pt.x); dot.setAttribute("cy", pt.y);
+	      dot.setAttribute("r", 6 + Math.sin(t * 5) * 0.8);
+	    }
+	  }
+
+	  // A mark travelling from the person to what they act on.
+	  function reach(path, t, a, b) {
+	    var k = (t - a) / (b - a);
+	    if (k <= 0 || k >= 1) { path.setAttribute("opacity", 0); return false; }
+	    var pt = path.getPointAtLength(path.getTotalLength() * ease(k));
+	    path.setAttribute("opacity", 0.6);
+	    el.spark.setAttribute("cx", pt.x); el.spark.setAttribute("cy", pt.y);
+	    return true;
+	  }
+
+	  function render(t) {
+	    // The whole scene fades at the seam of the loop.
+	    el.scene.setAttribute("opacity", Math.min(seg(t, 0, 0.6), 1 - seg(t, LOOP - 0.8, LOOP)));
+
+	    // The values in the files.
+	    var P0 = PASS[0].starts[0] + 0.3, M0 = PASS[1].starts[0] + 0.3;
+	    chip(el.f1, 508, 178, t, [[0, "~> 6.0", "range"], [PIN_P, "6.61.0", ""], [P0, "6.68.0", "new-p"]]);
+	    chip(el.f2, 508, 270, t, [[0, "6.61.0", ""], [PIN_P - 0.45, "6.61.0", ""], [P0, "6.68.0", "new-p"]]);
+	    chip(el.f3, 508, 362, t, [[0, "~> 1.4", "range"], [PIN_M, "1.4.2", ""], [M0, "1.5.0", "new-m"]]);
+
+	    // Upstream releases, and the new version waiting at the files.
+	    source(t, REL_P, el.verP, el.srcP, el.pulseP, "6.61.0", "6.68.0", 112, 170);
+	    source(t, REL_M, el.verM, el.srcM, el.pulseM, "1.4.2", "1.5.0", 112, 350);
+	    held(t, REL_P, PASS[0].starts[0], el.heldP, inP, lenP);
+	    held(t, REL_M, PASS[1].starts[0], el.heldM, inM, lenM);
+
+	    // Which pass is flowing, and how strongly on each route.
+	    var active = [0, 0, 0], pass = t < 19.8 ? PASS[0] : PASS[1];
+	    pass.starts.forEach(function (s, w) { active[w] = seg(t, s, s + 0.3) * (1 - seg(t, s + 1.5, s + 1.9)); });
+	    var holdAmt = seg(t, HOLD.open, HOLD.open + 0.3) * (1 - seg(t, HOLD.release, HOLD.release + 0.2));
+	    var closed = seg(t, HOLD.close, HOLD.close + 0.25) * (1 - seg(t, HOLD.release, HOLD.release + 0.3));
+	    var trunk = Math.max(active[0], active[1], active[2], holdAmt);
+	    var cls = pass.key + "-stroke";
+	    [trunk, active[0], active[1], active[2]].forEach(function (a, i) {
+	      var f = flows[i];
+	      f.dash.setAttribute("class", "flow " + cls);
+	      f.glow.setAttribute("class", "glow " + cls);
+	      f.dash.setAttribute("opacity", a);
+	      f.glow.style.opacity = a * 0.16;
+	      f.dash.setAttribute("stroke-dashoffset", -(t * 0.55) % 0.34);
+	    });
+
+	    // The prod wave waiting at its gate: the line reaches the bar and stops there.
+	    holdFlow.dash.setAttribute("opacity", holdAmt * (closed > 0 ? 0.55 + 0.25 * Math.sin(t * 4) : 1));
+	    holdFlow.glow.style.opacity = holdAmt * 0.16;
+	    holdFlow.dash.setAttribute("stroke-dashoffset", -(Math.min(t, HOLD.close) * 0.55) % 0.34);
+	    gates.forEach(function (g, w) {
+	      var c = w === 2 ? closed : 0, gap = 5 * (1 - c);
+	      g.firstChild.setAttribute("y2", GATE_Y[w] - gap);
+	      g.lastChild.setAttribute("y1", GATE_Y[w] + gap);
+	      g.setAttribute("class", "wgate" + (c > 0.5 ? " closed" : ""));
+	    });
+	    el.tag.setAttribute("opacity", closed);
+
+	    // The person: dim until they approve the held plan or fix the failed root.
+	    var approving = seg(t, HOLD.from - 0.4, HOLD.from - 0.1) * (1 - seg(t, HOLD.release + 0.3, HOLD.release + 0.7));
+	    var fixing = seg(t, FAIL.heal - 1.2, FAIL.heal - 0.9) * (1 - seg(t, FAIL.heal + 0.5, FAIL.heal + 0.9));
+	    var act = Math.max(approving, fixing);
+	    el.person.setAttribute("opacity", (0.45 + 0.55 * act).toFixed(3));
+	    setText(el.verb, fixing > approving ? "fixes" : "approves");
+	    el.verb.setAttribute("opacity", act);
+	    var s1 = reach(el.reachA, t, HOLD.from, HOLD.at), s2 = reach(el.reachF, t, FAIL.heal - 0.8, FAIL.heal);
+	    el.spark.setAttribute("opacity", s1 || s2 ? 1 : 0);
+
+	    // The jobs: each lights while it runs.
+	    var first = pass === PASS[0];
+	    var jobs = [win(t, PIN_P - 0.2, PIN_M + 0.8), 0, 0, 0];
+	    pass.starts.forEach(function (s, w) {
+	      var opened = first && w === 2 ? HOLD.open : s;
+	      jobs[1] = Math.max(jobs[1], win(t, opened - 0.1, opened + 0.5));
+	      jobs[2] = Math.max(jobs[2], win(t, opened + 0.3, opened + 1.0));
+	      jobs[3] = Math.max(jobs[3], win(t, s + (first && w === 2 ? 0.2 : 0.8), s + 1.9));
+	    });
+	    jobs.forEach(function (a, i) {
+	      pills[i].children[1].setAttribute("opacity", a);
+	      pills[i].children[2].setAttribute("class", "pill-t" + (a > 0.5 ? " lit" : ""));
+	    });
+
+	    // The band lights when terragucci acts: a pin, or a wave in flight.
+	    var acting = Math.max(trunk, bump(t, PIN_P, 0.9), bump(t, PIN_M, 0.9));
+	    el.band.setAttribute("stroke-opacity", (0.3 + 0.7 * acting).toFixed(3));
+	    el.band.setAttribute("fill-opacity", (0.06 + 0.07 * acting).toFixed(3));
+
+	    // The gate.
+	    var fail = PASS[1].fail;
+	    var stopped = seg(t, fail.at, fail.at + 0.3) * (1 - seg(t, fail.heal, fail.heal + 0.4));
+	    el.gateOn.setAttribute("class", "gate-on " + cls);
+	    el.gateOn.setAttribute("opacity", trunk * (1 - stopped));
+	    el.check.setAttribute("class", "gate-mark " + cls);
+	    el.check.setAttribute("opacity", trunk * (1 - stopped));
+	    el.bar.setAttribute("opacity", stopped);
+	    el.stop.setAttribute("opacity", stopped);
+
+	    // The roots.
+	    var float = 1 - seg(t, SETTLE[0], SETTLE[1]);
+	    roots.forEach(function (r) {
+	      var dx = Math.sin(t * 1.7 + r.seed * 1.3) * 5 * float;
+	      var dy = Math.cos(t * 1.3 + r.seed * 2.1) * 5 * float;
+	      var failing = r.wave === fail.wave && r.i === fail.dot;
+	      var w = failing ? seg(t, fail.at, fail.at + 0.25) * (1 - seg(t, fail.heal, fail.heal + 0.4)) : 0;
+	      if (w) dx += Math.sin(t * 38) * 2.2 * bump(t, fail.at, 0.7);
+	      r.node.setAttribute("transform", "translate(" + dx.toFixed(2) + " " + dy.toFixed(2) + ")");
+	      var sp = PASS[0].starts[r.wave] + 0.9 + r.i * 0.12;
+	      r.on.setAttribute("opacity", seg(t, sp, sp + 0.4));
+	      var sm = failing ? fail.heal : PASS[1].starts[r.wave] + 0.9 + r.i * 0.12;
+	      var m = seg(t, sm, sm + 0.45);
+	      r.core.setAttribute("r", (5 * m + 1.2 * bump(t, sm + 0.2, 0.3)).toFixed(2));
+	      r.warn.setAttribute("opacity", w);
+	    });
+
+	    // Caption.
+	    var ci = 0;
+	    for (var i = 0; i < CAPTIONS.length; i++) if (t >= CAPTIONS[i][0]) ci = i;
+	    if (ci !== capIndex) {
+	      capIndex = ci;
+	      el.cap.textContent = CAPTIONS[ci][1];
+	      el.cap.classList.remove("in");
+	      void el.cap.offsetWidth;
+	      el.cap.classList.add("in");
+	    }
+	  }
+
+	  // Playback.
+	  var reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+	  var t = reduced ? 34 : 0.6, playing = !reduced, last = null;
+
+	  function frame(now) {
+	    if (playing) {
+	      if (last !== null) t += Math.min(0.1, (now - last) / 1000);
+	      if (t >= LOOP) t -= LOOP;
+	      last = now;
+	      el.scrub.value = t;
+	      render(t);
+	      requestAnimationFrame(frame);
+	    }
+	  }
+	  function setPlaying(on) {
+	    playing = on; last = null;
+	    el.play.textContent = on ? "Pause" : "Play";
+	    if (on) requestAnimationFrame(frame);
+	  }
+	  el.play.addEventListener("click", function () { setPlaying(!playing); });
+	  el.scrub.addEventListener("input", function () { t = +el.scrub.value; render(t); });
+	  Array.prototype.forEach.call(document.querySelectorAll(".tg-vflow button[data-at]"), function (b) {
+	    b.addEventListener("click", function () {
+	      t = +b.getAttribute("data-at"); el.scrub.value = t; render(t);
+	      if (!playing && !reduced) setPlaying(true);
+	    });
+	  });
+
+	  el.scrub.value = t;
+	  render(t);
+	  setPlaying(playing);
+	})();
+</script>
