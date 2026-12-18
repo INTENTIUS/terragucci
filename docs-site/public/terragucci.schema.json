@@ -1906,7 +1906,9 @@
         "engine": {
           "enum": [
             "conftest",
-            "opa"
+            "opa",
+            "chant",
+            "choudoufu"
           ]
         },
         "path": {
@@ -5515,7 +5517,9 @@
             "engine": {
               "enum": [
                 "conftest",
-                "opa"
+                "opa",
+                "chant",
+                "choudoufu"
               ]
             },
             "path": {

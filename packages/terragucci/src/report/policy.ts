@@ -34,6 +34,20 @@
  * `policy.source` and `policy.path` map onto chant's `ci.policy.source`
  * (`policySourceOf` in ../config.ts), and chant core fetches it
  * (`@intentius/chant/policy-source`, chant#4613).
+ *
+ * Two engines read no Rego of terragucci's (terragucci#1578): `chant` runs
+ * `chant plan policy <path>` (TypeScript plan policies, in chant's sandbox)
+ * with the chant installed with terragucci, and `choudoufu` runs
+ * `choudoufu policy-check -policies=<dir> -json` (`.policy.hcl` and Rego).
+ * Each reads the root's unredacted `show -json` on stdin and prints
+ * `{"denials":[...],"warnings":[...]}` (`planEngineFindings`). A denial fails
+ * the root as a conftest `deny` does; they give no holds and no
+ * `allow_unattended`. Anything else (the engine missing or too old, an exit
+ * the contract does not have, output that is not exactly the document, the
+ * time limit) fails the root with the engine's own words. The Rego-only
+ * checks (`rulesProblem`, `namespaceProblem`, the hard-mandatory annotation)
+ * are not theirs: each engine refuses a directory it reads no policy from,
+ * and a policy it cannot evaluate, itself.
  */
 import { fetchGatePolicySource } from "@intentius/chant/policy-source";
 import { isEmptyBase } from "@intentius/chant/gate-decision";
@@ -42,11 +56,12 @@ import type { PolicyCost as ChantPolicyCost } from "@intentius/chant/ci-product"
 import type { ChangeRisk } from "@intentius/chant/change-risk";
 import type { PolicyReview } from "../review-agent";
 import type { Actor } from "../actor";
-import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
-import { CONFIG_NAMES, loadConfig, policySourceOf, resolveProject, resolveRepo, type PolicyEngine, type PolicyInput, type PolicySettings, type TerragucciConfig } from "../config";
+import { basename, dirname, join, relative, resolve } from "node:path";
+import { CONFIG_NAMES, isRegoEngine, loadConfig, policySourceOf, resolveProject, resolveRepo, type PolicyEngine, type PolicyInput, type PolicySettings, type RegoEngine, type TerragucciConfig } from "../config";
 import {
   conftestFindings as chantConftestFindings,
   gatePolicyArgv,
@@ -83,6 +98,57 @@ export const defaultPolicyExec: PolicyExec = (file, args, cwd) =>
     child.on("close", (code) => done({ status: failed ? null : code, stdout: Buffer.concat(out).toString("utf-8"), stderr: `${Buffer.concat(err).toString("utf-8")}${failed ? failed.message : ""}` }));
   });
 
+/** What a run of a plan engine printed and how it exited, and whether its time limit stopped it. */
+export interface PolicyPipeRun extends PolicyRun {
+  timedOut?: boolean;
+}
+
+/** Runs a plan engine (`chant`, `choudoufu`) with `stdin` as its input, killed after `timeoutMs`. */
+export type PolicyPipe = (file: string, args: string[], cwd: string, stdin: string, timeoutMs: number) => Promise<PolicyPipeRun>;
+
+/** How long a plan engine may run on one root before terragucci kills it and fails the root. */
+export const PLAN_ENGINE_TIMEOUT_MS = 180_000;
+
+/** Kill a child and every process it started: it leads its own process group (detached), so chant's sandboxed child goes too. */
+function killTree(child: ChildProcess): void {
+  try {
+    if (child.pid !== undefined && process.platform !== "win32") process.kill(-child.pid, "SIGKILL");
+    else child.kill("SIGKILL");
+  } catch {
+    child.kill("SIGKILL");
+  }
+}
+
+/** Runs a plan engine with the job's environment less its forge tokens, the plan on stdin, and a time limit. */
+export const defaultPolicyPipe: PolicyPipe = (file, args, cwd, stdin, timeoutMs) =>
+  new Promise((done) => {
+    let child: ChildProcess;
+    try {
+      child = spawn(file, args, { cwd, stdio: ["pipe", "pipe", "pipe"], env: binaryEnv(process.env), detached: process.platform !== "win32" });
+    } catch (e) {
+      done({ status: null, stdout: "", stderr: (e as Error).message });
+      return;
+    }
+    const out: Buffer[] = [];
+    const err: Buffer[] = [];
+    let failed: Error | undefined;
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killTree(child);
+    }, timeoutMs);
+    child.stdout!.on("data", (d: Buffer) => out.push(d));
+    child.stderr!.on("data", (d: Buffer) => err.push(d));
+    // An engine that refuses before it reads its input closes stdin early; its exit says why.
+    child.stdin!.on("error", () => {});
+    child.on("error", (e) => (failed = e));
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      done({ status: failed ? null : code, stdout: Buffer.concat(out).toString("utf-8"), stderr: `${Buffer.concat(err).toString("utf-8")}${failed ? failed.message : ""}`, ...(timedOut ? { timedOut } : {}) });
+    });
+    child.stdin!.end(stdin);
+  });
+
 /** The one root's verdict: what the policy denied, or why it could not run. */
 export interface PolicyVerdict {
   violations: string[];
@@ -108,6 +174,21 @@ export interface PolicyOptions {
   cache?: string;
   /** The CPU of the Linux release to fetch. Default: this process's platform. */
   arch?: string;
+  /** Runs a plan engine (`chant`, `choudoufu`). Default: defaultPolicyPipe. */
+  pipe?: PolicyPipe;
+  /** A plan engine's time limit on one root. Default PLAN_ENGINE_TIMEOUT_MS. */
+  timeoutMs?: number;
+  /** The chant CLI script `engine: chant` runs with this Node. Default: the bin of the chant installed with terragucci. */
+  chant?: string;
+  /** The choudoufu `engine: choudoufu` runs: the job's binary when it is choudoufu, else `choudoufu` on the path. */
+  choudoufu?: string;
+}
+
+/** The Rego engine a policy names (unset: conftest). A plan engine here is a bug: they take another path (checkPlanEngine). */
+export function regoEngine(policy: PolicySettings): RegoEngine {
+  const engine = policy.engine;
+  if (!isRegoEngine(engine)) throw new Error(`engine: ${engine} reads no Rego through conftest or opa`);
+  return engine ?? "conftest";
 }
 
 /**
@@ -118,7 +199,7 @@ export interface PolicyOptions {
  */
 export async function engineBinary(policy: PolicySettings, repo: string, options: PolicyOptions = {}): Promise<string> {
   const exec = options.exec ?? defaultPolicyExec;
-  const name = policy.engine ?? "conftest";
+  const name = regoEngine(policy);
   const onPath = await exec(name, name === "opa" ? ["version"] : ["--version"], repo);
   if (onPath.status === 0) return name;
   return policyEngineBinary(name, {
@@ -338,7 +419,7 @@ export function policyInput(policy: PolicySettings, planJson: string, context?: 
 
 /** The engine's arguments for one input file: chant's argv (`gatePolicyArgv`), less the command, which is the binary terragucci installed. */
 export function policyArgs(policy: PolicySettings, path: string, file: string): string[] {
-  const engine = policy.engine ?? "conftest";
+  const engine = regoEngine(policy);
   const namespace = engine === "opa" ? opaNamespace(policy) : policy.namespace;
   const settings: GatePolicySettings = { engine, ...(namespace ? { namespace } : {}) };
   return gatePolicyArgv(settings, { policy: path, input: file }).slice(1);
@@ -426,7 +507,7 @@ function regoFilesUnder(dir: string): string[] {
  * (opa: the namespace and the packages one level under it; conftest: every
  * package, or the namespace when set).
  */
-export function rulesProblem(dir: string, engine: PolicyEngine, namespace: string | undefined): string | undefined {
+export function rulesProblem(dir: string, engine: RegoEngine, namespace: string | undefined): string | undefined {
   const problem = chantRulesProblem(dir, { engine, ...(namespace ? { namespace } : {}) });
   if (problem === undefined) return undefined;
   const reads = (pkg: string): boolean => namespace === undefined || pkg === namespace || (engine === "opa" && pkg.startsWith(`${namespace}.`) && !pkg.slice(namespace.length + 1).includes("."));
@@ -437,8 +518,216 @@ export function rulesProblem(dir: string, engine: PolicyEngine, namespace: strin
   return problem.replace("deny, violation, hold or warn,", "deny, violation, hold, warn or allow_unattended,");
 }
 
+/** The engines that read the plan on stdin and print chant's plan verdict: no Rego of terragucci's. */
+export type PlanEngine = "chant" | "choudoufu";
+
+/** Whether an engine is a plan engine (`chant`, `choudoufu`), not one terragucci runs Rego through. */
+export const isPlanEngine = (engine: PolicyEngine | undefined): engine is PlanEngine => !isRegoEngine(engine);
+
+/** The command a plan engine is, in messages. */
+const engineCommand = (engine: PlanEngine): string => (engine === "chant" ? "chant plan policy" : "choudoufu policy-check");
+
+/** One finding of a plan verdict. */
+interface PlanFinding {
+  rule: string;
+  resource: string;
+  message: string;
+}
+
+/** Why `v` is not one finding `{rule, resource, message}`, or undefined when it is. */
+function findingProblem(v: unknown, at: string): string | undefined {
+  if (v === null || typeof v !== "object" || Array.isArray(v)) return `${at} is not an object`;
+  const keys = Object.keys(v);
+  const extra = keys.filter((k) => k !== "rule" && k !== "resource" && k !== "message");
+  if (extra.length) return `${at} has ${extra.map((k) => JSON.stringify(k)).join(", ")}, which terragucci does not read`;
+  const f = v as Record<string, unknown>;
+  if (typeof f.rule !== "string" || f.rule.trim() === "") return `${at}.rule is not a rule name`;
+  if (typeof f.resource !== "string") return `${at}.resource is not a string`;
+  if (typeof f.message !== "string" || f.message.trim() === "") return `${at}.message is not a message`;
+  return undefined;
+}
+
+/**
+ * A plan verdict, `{"denials":[{rule,resource,message}],"warnings":[...]}`,
+ * exactly: one JSON document, both arrays, nothing else. Anything more or
+ * less is the reason it does not conform, which fails the root.
+ */
+export function planVerdict(stdout: string): { denials: PlanFinding[]; warnings: PlanFinding[] } | { problem: string } {
+  let doc: unknown;
+  try {
+    doc = JSON.parse(stdout);
+  } catch {
+    return { problem: stdout.trim() === "" ? "it printed nothing" : "what it printed is not one JSON document" };
+  }
+  if (doc === null || typeof doc !== "object" || Array.isArray(doc)) return { problem: "what it printed is not a JSON object" };
+  const extra = Object.keys(doc).filter((k) => k !== "denials" && k !== "warnings");
+  if (extra.length) return { problem: `its verdict has ${extra.map((k) => JSON.stringify(k)).join(", ")}, which terragucci does not read` };
+  const d = doc as { denials?: unknown; warnings?: unknown };
+  if (!Array.isArray(d.denials) || !Array.isArray(d.warnings)) return { problem: "its verdict lacks the denials and warnings arrays" };
+  for (const [name, list] of [["denials", d.denials], ["warnings", d.warnings]] as const) {
+    for (let i = 0; i < list.length; i++) {
+      const problem = findingProblem(list[i], `${name}[${i}]`);
+      if (problem) return { problem: `its verdict's ${problem}` };
+    }
+  }
+  return { denials: d.denials as PlanFinding[], warnings: d.warnings as PlanFinding[] };
+}
+
+/**
+ * A plan engine's rule as an override names it: the engine's rule, with
+ * quotes dropped, `: ` closed up and every other run of spaces or commas made
+ * one dot, since an override's rule id is one word (`--rule <id>`, a list
+ * split at commas). chant's rule is the policy's name (`file_permission`);
+ * choudoufu's `.policy.hcl` rule, `f.policy.hcl: resource_policy "t" "l"`,
+ * becomes `f.policy.hcl:resource_policy.t.l`.
+ */
+export const planRuleId = (rule: string): string => rule.trim().replace(/["']/g, "").replace(/:\s+/g, ":").split(/[\s,]+/).filter(Boolean).join(".");
+
+/** A finding as the report shows it: the resource it is about, then the engine's message. */
+const findingText = (f: PlanFinding): string => (f.resource.trim() ? `${f.resource}: ${f.message}` : f.message);
+
+/**
+ * What a plan engine wrote on stderr, without colour or box drawing: the text
+ * an error carries. choudoufu writes each diagnostic in a box (`╷ … ╵`), its
+ * experimental warning among them on every run; when a box holds an error,
+ * the error boxes alone are kept.
+ */
+export function planEngineSaid(stderr: string): string {
+  const plain = stderr.replace(/\u001b\[[0-9;]*m/g, "");
+  const boxes = plain.split(/^╷.*$/mu).map((b) => b.replace(/^╵.*$/mu, ""));
+  const errors = boxes.filter((b) => /^[│\s]*Error: /mu.test(b));
+  return (errors.length > 0 ? errors.join("\n") : plain)
+    .split("\n")
+    .map((l) => l.replace(/^[\s│╷╵]+/u, "").trimEnd())
+    .filter((l) => l !== "")
+    .join(" ")
+    .slice(0, 2000);
+}
+
+/** The chant CLI installed with terragucci, or why `chant plan policy` cannot run with it. */
+export function installedChant(from: string = import.meta.url): { cli: string } | { error: string } {
+  let dir: string;
+  try {
+    dir = dirname(createRequire(from).resolve("@intentius/chant"));
+  } catch (e) {
+    return { error: `chant is not installed beside terragucci: ${(e as Error).message.split("\n")[0]}` };
+  }
+  for (;;) {
+    const file = join(dir, "package.json");
+    if (existsSync(file)) {
+      const pkg = JSON.parse(readFileSync(file, "utf-8")) as { name?: string; version?: string; bin?: string | Record<string, string> };
+      if (pkg.name === "@intentius/chant") {
+        const bin = typeof pkg.bin === "string" ? pkg.bin : pkg.bin?.chant;
+        const cli = bin ? join(dir, bin) : undefined;
+        if (!cli || !existsSync(cli)) return { error: `the chant installed with terragucci (${pkg.version}) has no chant command` };
+        if (!existsSync(join(dir, "dist", "plan-policy", "command.js")) && !existsSync(join(dir, "src", "plan-policy", "command.ts"))) return { error: `the chant installed with terragucci (${pkg.version}) has no \`chant plan policy\`` };
+        return { cli };
+      }
+    }
+    const up = dirname(dir);
+    if (up === dir) return { error: "chant is not installed beside terragucci: no @intentius/chant package.json above its entry" };
+    dir = up;
+  }
+}
+
+/**
+ * The command a plan engine runs for one root: for chant, this Node and the
+ * chant CLI installed with terragucci; for choudoufu, the job's choudoufu
+ * (`options.choudoufu`) or `choudoufu` on the path, asked first whether it
+ * has `policy-check`. Nothing is downloaded. Throws with the reason, which
+ * fails every root.
+ */
+export async function planEngineBinary(engine: PlanEngine, repo: string, options: PolicyOptions = {}): Promise<string> {
+  if (engine === "chant") {
+    if (options.chant) return options.chant;
+    const found = installedChant();
+    if ("error" in found) throw new Error(`engine: chant cannot run: ${found.error}`);
+    return found.cli;
+  }
+  const bin = options.choudoufu ?? "choudoufu";
+  const pipe = options.pipe ?? defaultPolicyPipe;
+  const limit = options.timeoutMs ?? PLAN_ENGINE_TIMEOUT_MS;
+  const help = await pipe(bin, ["policy-check", "-help"], repo, "", limit);
+  if (help.timedOut) throw new Error(`engine: choudoufu cannot run: \`${bin} policy-check -help\` did not finish within ${Math.round(limit / 1000)}s`);
+  if (help.status === null) throw new Error(`engine: choudoufu cannot run: ${bin} is not installed or cannot be started (${planEngineSaid(help.stderr) || "no message"}); terragucci runs the root's choudoufu or the one on the path, and downloads none for policy`);
+  if (!/-policies\b/.test(`${help.stdout}\n${help.stderr}`)) {
+    const version = await pipe(bin, ["version"], repo, "", limit);
+    const shown = planEngineSaid(version.stdout).split(" on ")[0] || "an unknown version";
+    throw new Error(`engine: choudoufu cannot run: ${bin} (${shown}) has no policy-check command, so it is older than engine: choudoufu needs; install a choudoufu release with policy-check`);
+  }
+  return bin;
+}
+
+/**
+ * Run a plan engine over one plan and read its verdict. chant exits 0 when
+ * the policies ran, denying or not; choudoufu exits 0 with no denial and 1
+ * with a document that denies. Every other case (an exit with no document, a
+ * document that does not conform or disagrees with the exit, the time limit)
+ * is an error naming the engine and carrying what it said.
+ */
+async function checkPlanEngine(engine: PlanEngine, binary: string, policy: PolicySettings, repo: string, planJson: string, options: PolicyOptions): Promise<PolicyVerdict> {
+  const path = resolve(repo, policy.path ?? "policy");
+  const pipe = options.pipe ?? defaultPolicyPipe;
+  const limit = options.timeoutMs ?? PLAN_ENGINE_TIMEOUT_MS;
+  const [file, args] = engine === "chant"
+    ? [process.execPath, [binary, "plan", "policy", path]]
+    : [binary, ["policy-check", `-policies=${path}`, ...(policy.namespace ? [`-policy-package=${policy.namespace}`] : []), "-json"]];
+  const r = await pipe(file, args, repo, planJson, limit);
+  const command = engineCommand(engine);
+  const said = planEngineSaid(r.stderr);
+  if (r.timedOut) return { violations: [], error: `${command} did not finish within ${Math.round(limit / 1000)}s, so terragucci stopped it${said ? `: ${said}` : ""}` };
+  if (r.status === null) return { violations: [], error: `${command} could not be started: ${said || "no message"}` };
+  const failed = (why: string): PolicyVerdict => ({ violations: [], error: `${command} ${why}${said ? `: ${said}` : ""}` });
+  // No document: the engine could not run the policy (a missing file, a load or parse error, a policy that threw).
+  if (r.stdout.trim() === "") return failed(r.status === 0 ? "exited 0 and printed no verdict" : `could not run the policy (exit ${r.status})`);
+  const verdict = planVerdict(r.stdout);
+  if ("problem" in verdict) return failed(`exited ${r.status}, and ${verdict.problem}`);
+  const denies = verdict.denials.length > 0;
+  const agrees = engine === "chant" ? r.status === 0 : r.status === (denies ? 1 : 0);
+  if (!agrees) return failed(`exited ${r.status} with ${verdict.denials.length} denial${verdict.denials.length === 1 ? "" : "s"}, which its contract does not have`);
+  return {
+    violations: verdict.denials.map(findingText),
+    ...ruleList(verdict.denials.map((d) => planRuleId(d.rule))),
+    ...(verdict.warnings.length > 0 ? { warnings: verdict.warnings.map(findingText) } : {}),
+  };
+}
+
+/**
+ * Why settings `terragucci config check` refuses with a plan engine reached
+ * the check all the same, or undefined: `input: hcp`, and a `namespace` with
+ * engine `chant`. A check that met them fails closed.
+ */
+export function planEngineSettingsProblem(policy: PolicySettings): string | undefined {
+  if (!isPlanEngine(policy.engine)) return undefined;
+  if (policy.input === "hcp") return `engine: ${policy.engine} reads the bare plan, and input: hcp builds HCP Terraform's {plan, run} for Rego; leave input out`;
+  if (policy.engine === "chant" && policy.namespace !== undefined) return "engine: chant runs TypeScript plan policies, which have no Rego package; leave namespace out";
+  return undefined;
+}
+
+/**
+ * A copy of the policy outside the repo (the base's, a shared source's) gets
+ * a `node_modules` link to the repo's nearest one above the policy path, so
+ * a TypeScript policy's imports (`@intentius/chant-lexicon-terraform/plan-policy`)
+ * resolve from the user's repo there as they do in the checkout. Nothing is
+ * linked when the repo has none: chant's own error then names the import.
+ */
+export function linkRepoModules(repo: string, path: string, copyRoot: string): void {
+  const top = resolve(repo);
+  for (let dir = resolve(repo, path); ; dir = dirname(dir)) {
+    const modules = join(dir, "node_modules");
+    if (existsSync(modules)) {
+      const link = join(copyRoot, "node_modules");
+      if (!existsSync(link)) symlinkSync(modules, link, "dir");
+      return;
+    }
+    if (dir === top || dirname(dir) === dir || !dir.startsWith(top)) return;
+  }
+}
+
 /** Check one plan. `planJson` is the unredacted `show -json` text; `context` fills `input.run` with `input: hcp`. */
 export async function checkPlan(binary: string, policy: PolicySettings, repo: string, planJson: string, options: PolicyOptions = {}, context?: PolicyRunContext): Promise<PolicyVerdict> {
+  // chant and choudoufu read the bare plan, and give denials and warnings alone: no input.run, cost, review, actor or risk, no holds, no allow_unattended.
+  if (isPlanEngine(policy.engine)) return checkPlanEngine(policy.engine, binary, policy, repo, planJson, options);
   const exec = options.exec ?? defaultPolicyExec;
   const dir = mkdtempSync(join(tmpdir(), "terragucci-policy-"));
   const file = join(dir, "plan.json");
@@ -670,7 +959,7 @@ export function shownUrl(url: string): string {
  * pointing at it, and the commit read. A source that cannot be fetched, or
  * has no such directory at that ref, is an error that fails every root.
  */
-export function fetchPolicySource(policy: PolicySettings, from: TrustedPolicy["from"]): TrustedPolicy {
+export function fetchPolicySource(policy: PolicySettings, from: TrustedPolicy["from"], repoOf?: string): TrustedPolicy {
   const own: TrustedPolicy = { policy, from, cleanup: () => {} };
   const ci = policySourceOf(policy);
   if (!ci) return { ...own, error: `policy.source ${policy.source} is not git+https://<host>/<path>@<ref>` };
@@ -688,6 +977,7 @@ export function fetchPolicySource(policy: PolicySettings, from: TrustedPolicy["f
   } finally {
     got.cleanup();
   }
+  if (policy.engine === "chant") linkRepoModules(repoOf ?? process.cwd(), path, dest);
   return { policy: { ...policy, path: join(dest, path) }, from, sourceCommit: got.source.commit, cleanup: () => rmSync(dest, { recursive: true, force: true }) };
 }
 
@@ -879,7 +1169,7 @@ export async function governingPolicy(repo: string, checkout: PolicySettings | u
 export async function trustedPolicy(repo: string, checkout: PolicySettings, base: string | undefined, options: TrustedOptions = {}): Promise<TrustedPolicy> {
   // A shared source is fetched whichever side the key came from; the key, and so the repo and ref, is the trusted one.
   const own: TrustedPolicy = { policy: checkout, from: "checkout", cleanup: () => {} };
-  const ownOrSource = (): TrustedPolicy => (checkout.source ? fetchPolicySource(checkout, "checkout") : own);
+  const ownOrSource = (): TrustedPolicy => (checkout.source ? fetchPolicySource(checkout, "checkout", repo) : own);
   if (!base) return ownOrSource();
   let atBase: PolicySettings | undefined = checkout;
   if (options.config) {
@@ -890,7 +1180,7 @@ export async function trustedPolicy(repo: string, checkout: PolicySettings, base
     atBase = read.policy;
   }
   if (!atBase) return ownOrSource();
-  if (atBase.source) return fetchPolicySource(atBase, "base");
+  if (atBase.source) return fetchPolicySource(atBase, "base", repo);
   const path = atBase.path ?? "policy";
   const dest = mkdtempSync(join(tmpdir(), "terragucci-basepolicy-"));
   const cleanup = () => rmSync(dest, { recursive: true, force: true });
@@ -899,6 +1189,7 @@ export async function trustedPolicy(repo: string, checkout: PolicySettings, base
     cleanup();
     return { ...own, error: typeof n === "string" ? `could not read the policy at ${base}: ${n}` : `the policy directory ${path} does not exist at ${base}` };
   }
+  if (atBase.engine === "chant") linkRepoModules(repo, path, dest);
   return { policy: { ...atBase, path: join(dest, path.replace(/^\.\//, "")) }, from: "base", cleanup };
 }
 
@@ -991,13 +1282,14 @@ export async function checkPlans(
     if (resolved.settings.source && resolved.sourceCommit) log(`policy: read from ${shownUrl(resolved.settings.source)} at commit ${resolved.sourceCommit.slice(0, 12)}${resolved.from === "base" ? `, as the policy key at ${base} names it` : ""}`);
     else if (resolved.from === "base") log(`policy: read from ${base}, not from this checkout`);
     let binary: string | undefined;
-    let setup: string | undefined = resolved.error ?? namespaceProblem(resolved.settings, resolved.dir, policy.path ?? "policy");
+    const planEngine = isPlanEngine(resolved.engine) ? resolved.engine : undefined;
+    let setup: string | undefined = resolved.error ?? (planEngine ? planEngineSettingsProblem(resolved.settings) : namespaceProblem(resolved.settings, resolved.dir, policy.path ?? "policy"));
     if (setup === undefined && resolved.engine === "conftest" && resolved.input === "hcp" && existsSync(join(resolved.dir, HCP_POLICY_FILE))) {
       log(`policy: conftest does not read ${HCP_POLICY_FILE}, so every policy is mandatory; set engine: opa for its enforcement levels`);
     }
     if (setup === undefined) {
       try {
-        binary = await engineBinary(resolved.settings, repo, options);
+        binary = planEngine ? await planEngineBinary(planEngine, repo, options) : await engineBinary(resolved.settings, repo, options);
       } catch (e) {
         setup = (e as Error).message;
       }

@@ -312,6 +312,11 @@ export async function checkPolicyTests(repo: string, options: PolicyCheckOptions
     const from = trusted.sourceCommit && trusted.policy.source
       ? ` (read from ${shownUrl(trusted.policy.source)} at commit ${trusted.sourceCommit.slice(0, 12)})`
       : trusted.from === "base" ? ` (read from ${base}, not from this checkout)` : "";
+    // chant and choudoufu policies have no test runner terragucci starts: tf-check skips them, and tf-plan still checks each plan.
+    if (engine === "chant" || engine === "choudoufu") {
+      const note = `policy tests skipped: engine ${engine} has no policy tests that tf-check runs${from}`;
+      return { ok: true, log: [note], report: ["### Policy tests", "", `- ${note}`, ""] };
+    }
     if (!hasPolicyTests(dir)) {
       const note = `policy tests skipped: ${policy.path ?? "policy"} has no *_test.rego files${from}`;
       return { ok: true, log: [note], report: ["### Policy tests", "", `- ${note}`, ""] };

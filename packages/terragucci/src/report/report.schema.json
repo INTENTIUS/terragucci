@@ -602,7 +602,7 @@
       "type": "object",
       "required": ["engine", "input", "from", "denied", "warnings"],
       "properties": {
-        "engine": { "enum": ["conftest", "opa"] },
+        "engine": { "enum": ["conftest", "opa", "chant", "choudoufu"], "description": "The engine; chant and choudoufu from minor 53." },
         "input": { "enum": ["plan", "hcp"] },
         "namespace": { "type": "string" },
         "from": { "enum": ["checkout", "base"] },

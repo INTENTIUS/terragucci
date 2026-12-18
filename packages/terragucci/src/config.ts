@@ -120,7 +120,17 @@ export const RUNTIMES = ["forge", "prow"] as const;
 export const DEPENDENTS = ["follow", "plan"] as const;
 /** What a pull request does with the dependents of a changed unit when terragrunt.dependents is unset. */
 export const DEFAULT_DEPENDENTS: Dependents = "plan";
-export const POLICY_ENGINES = ["conftest", "opa"] as const;
+/**
+ * The policy engines. `conftest` and `opa` read Rego (REGO_ENGINES); `chant`
+ * runs TypeScript plan policies through `chant plan policy`, and `choudoufu`
+ * reads `.policy.hcl` files (and Rego) through `choudoufu policy-check`
+ * (./report/policy.ts, terragucci#1578).
+ */
+export const POLICY_ENGINES = ["conftest", "opa", "chant", "choudoufu"] as const;
+/** The engines terragucci runs Rego through itself: every Rego-only setting and check is theirs alone. */
+export const REGO_ENGINES = ["conftest", "opa"] as const;
+/** Whether an engine (unset: conftest) is one terragucci runs Rego through itself. */
+export const isRegoEngine = (engine: PolicyEngine | undefined): engine is RegoEngine | undefined => (REGO_ENGINES as readonly string[]).includes(engine ?? "conftest");
 /**
  * What a policy rule can do to a root's wave (./report/policy.ts): `deny`
  * fails the root, `hold` makes its wave wait for an approval whatever `gate`
@@ -182,6 +192,7 @@ export type GitLabToken = (typeof TOKEN_PROTECTIONS)[number];
 export type Runtime = (typeof RUNTIMES)[number];
 export type Dependents = (typeof DEPENDENTS)[number];
 export type PolicyEngine = (typeof POLICY_ENGINES)[number];
+export type RegoEngine = (typeof REGO_ENGINES)[number];
 export type PolicyInput = (typeof POLICY_INPUTS)[number];
 export type ApplyWhen = (typeof APPLY_WHEN)[number];
 export type Locks = (typeof LOCKS)[number];
@@ -239,9 +250,15 @@ export interface ApplySettings {
  * comment can waive it.
  */
 export interface PolicySettings {
-  /** The engine. Default `conftest`, which terragucci installs on demand when it is not on the path. */
+  /**
+   * The engine. Default `conftest`, which terragucci installs on demand when
+   * it is not on the path, as it does `opa`. `chant` runs TypeScript plan
+   * policies with the chant installed with terragucci; `choudoufu` reads
+   * `.policy.hcl` and Rego files through `choudoufu policy-check`, with the
+   * root's choudoufu or the one on the path. Neither is downloaded.
+   */
   engine?: PolicyEngine;
-  /** The directory of Rego policy, relative to the repo root, or to the root of `source` when that is set. Default `policy`. */
+  /** The policy directory (with `engine: chant`, a file or a directory), relative to the repo root, or to the root of `source` when that is set. Default `policy`. */
   path?: string;
   /**
    * A shared policy repo, `git+https://<host>/<path>@<ref>`, read at that ref
@@ -249,9 +266,9 @@ export interface PolicySettings {
    * commit. Like the rest of the key, it is read at the base.
    */
   source?: string;
-  /** The Rego package whose `deny`, `violation`, `deny_*` and `warn` rules count. conftest default: every namespace. opa default: `main`, or every package under `terraform.policies` with `input: hcp`. */
+  /** The Rego package whose `deny`, `violation`, `deny_*` and `warn` rules count. conftest default: every namespace. opa default: `main`, or every package under `terraform.policies` with `input: hcp`. choudoufu: its `-policy-package`, the package of the `*.rego` files it reads. Not with engine `chant`. */
   namespace?: string;
-  /** What `input` holds: `plan`, the bare plan JSON (default); `hcp`, `{plan, run}` as HCP Terraform's OPA policies read it. */
+  /** What `input` holds: `plan`, the bare plan JSON (default); `hcp`, `{plan, run}` as HCP Terraform's OPA policies read it (engines `conftest` and `opa` only). */
   input?: PolicyInput;
   /**
    * Who may override a denial: the forge identities or signers whose recorded
@@ -2619,7 +2636,14 @@ function checkPolicy(p: unknown, where: string, problems: string[], mode?: unkno
     if (!Array.isArray(o) || o.length === 0 || !o.every((x) => (POLICY_OUTCOMES as readonly unknown[]).includes(x))) problems.push(`${where}.outcomes must be a list of ${POLICY_OUTCOMES.join(", ")}`);
     else if (new Set(o).size !== o.length) problems.push(`${where}.outcomes names an outcome twice`);
     else if (!o.includes("deny")) problems.push(`${where}.outcomes leaves out deny, and a deny rule always fails its root; list deny first, such as [deny, hold]`);
-    else if (o.some((x) => x !== "deny") && p.engine !== "opa") problems.push(`${where}.outcomes names ${o.filter((x) => x !== "deny").join(" and ")}, which only engine: opa reads (conftest reports deny, violation and warn rules alone); set engine to opa`);
+    else if (o.some((x) => x !== "deny") && p.engine !== "opa") problems.push(`${where}.outcomes names ${o.filter((x) => x !== "deny").join(" and ")}, which only engine: opa reads (${p.engine === "chant" || p.engine === "choudoufu" ? `${p.engine} reports denials and warnings alone` : "conftest reports deny, violation and warn rules alone"}); set engine to opa`);
+  }
+  // The plan engines read the bare plan, and chant reads no Rego package (terragucci#1578).
+  if ((p.engine === "chant" || p.engine === "choudoufu") && p.input === "hcp") {
+    problems.push(`${where}.input is hcp, the {plan, run} input of HCP Terraform's Rego, which only engines conftest and opa build; engine: ${p.engine} reads the bare plan, so leave input out or set it to plan`);
+  }
+  if (p.engine === "chant" && p.namespace !== undefined) {
+    problems.push(`${where}.namespace names a Rego package, and engine: chant runs TypeScript plan policies, which have none; leave namespace out`);
   }
   if (p.path !== undefined && (typeof p.path !== "string" || p.path === "" || p.path.startsWith("/") || p.path.split("/").includes(".."))) {
     problems.push(`${where}.path must be a directory inside the repo, such as policy`);

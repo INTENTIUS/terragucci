@@ -1,0 +1,398 @@
+// The plan engines (terragucci#1578): `engine: chant` runs `chant plan policy`
+// over the root's `show -json`, `engine: choudoufu` runs `choudoufu
+// policy-check`. A denial fails the root as a conftest deny does, and every
+// other outcome fails it closed with the engine's own words.
+//
+// The chant tests run the chant installed in node_modules. The choudoufu
+// contract tests run test/fixtures/policy-three-ways/fake-choudoufu, and the
+// real binary too when TG_TEST_CHOUDOUFU names one. The guide's check through
+// conftest and opa runs when TG_TEST_CONFTEST and TG_TEST_OPA name them (or
+// they are on the path).
+import { spawnSync } from "node:child_process";
+import { readFileSync, symlinkSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { checkPolicyTests } from "../src/check";
+import { validateConfig } from "../src/config";
+import { buildReport } from "../src/report/build";
+import {
+  checkPlan,
+  checkPlans,
+  installedChant,
+  planEngineBinary,
+  planRuleId,
+  planVerdict,
+  trustedPolicy,
+  type PolicyOptions,
+  type PolicyPipe,
+  type PolicyPipeRun,
+} from "../src/report/policy";
+import { tmp, write } from "./helpers";
+
+const FIXTURES = join(import.meta.dirname, "fixtures/policy-three-ways");
+const MODULES = join(import.meta.dirname, "../../../node_modules");
+const FAKE = join(FIXTURES, "fake-choudoufu");
+const fixture = (rel: string): string => readFileSync(join(FIXTURES, rel), "utf-8");
+const DENIED_PLAN = fixture("plan-0644.json");
+const PASSING_PLAN = fixture("plan-0600.json");
+const HCL = fixture("hcl/file_permission.policy.hcl");
+const TS = fixture("ts/file_permission.ts");
+const REGO = fixture("rego/file_permission.rego");
+const MESSAGE = 'local_file must have file_permission "0600"';
+
+const found = (name: string, env: string | undefined, args: string[]): string | undefined => {
+  const bin = env || name;
+  return spawnSync(bin, args, { encoding: "utf-8" }).status === 0 ? bin : undefined;
+};
+const OPA = found("opa", process.env.TG_TEST_OPA, ["version"]);
+const CONFTEST = found("conftest", process.env.TG_TEST_CONFTEST, ["--version"]);
+const REAL_CHOUDOUFU = process.env.TG_TEST_CHOUDOUFU || undefined;
+const CHANT = "cli" in installedChant();
+
+/** A pipe that answers every run with `run`, and keeps what it was asked. */
+function answering(run: PolicyPipeRun | ((args: string[]) => PolicyPipeRun)): { pipe: PolicyPipe; calls: { file: string; args: string[]; stdin: string; timeoutMs: number }[] } {
+  const calls: { file: string; args: string[]; stdin: string; timeoutMs: number }[] = [];
+  const pipe: PolicyPipe = async (file, args, _cwd, stdin, timeoutMs) => {
+    calls.push({ file, args, stdin, timeoutMs });
+    return typeof run === "function" ? run(args) : run;
+  };
+  return { pipe, calls };
+}
+
+const doc = (denials: object[] = [], warnings: object[] = []) => `${JSON.stringify({ denials, warnings })}\n`;
+const D = { rule: "file_permission", resource: "local_file.key", message: MESSAGE };
+const EXPERIMENTAL = "Warning: policy-check is experimental\n";
+
+/** A repo whose node_modules is this checkout's, as a user's repo with chant's terraform lexicon installed has it. */
+function tsRepo(files: Record<string, string>): string {
+  const repo = write(tmp(), files);
+  symlinkSync(MODULES, join(repo, "node_modules"), "dir");
+  return repo;
+}
+
+describe("the plan verdict", () => {
+  it("reads exactly {denials, warnings} of {rule, resource, message}", () => {
+    expect(planVerdict(doc([D], [{ ...D, message: "advice" }]))).toEqual({ denials: [D], warnings: [{ ...D, message: "advice" }] });
+    expect(planVerdict(doc())).toEqual({ denials: [], warnings: [] });
+  });
+
+  it("refuses anything else, naming what is wrong", () => {
+    const problem = (s: string) => (planVerdict(s) as { problem: string }).problem;
+    expect(problem("")).toMatch(/printed nothing/);
+    expect(problem(`${doc()}${doc()}`)).toMatch(/not one JSON document/);
+    expect(problem("[]")).toMatch(/not a JSON object/);
+    expect(problem(JSON.stringify({ denials: [] }))).toMatch(/lacks the denials and warnings/);
+    expect(problem(JSON.stringify({ denials: [], warnings: [], holds: [] }))).toMatch(/"holds", which terragucci does not read/);
+    expect(problem(doc([{ ...D, level: "deny" }]))).toMatch(/denials\[0\] has "level"/);
+    expect(problem(doc([{ rule: "r", message: "m" }]))).toMatch(/denials\[0\]\.resource/);
+    expect(problem(doc([], [{ ...D, message: "" }]))).toMatch(/warnings\[0\]\.message/);
+    expect(problem(doc([{ ...D, rule: " " }]))).toMatch(/denials\[0\]\.rule/);
+  });
+
+  it("makes each engine's rule one word an override can name", () => {
+    expect(planRuleId("file_permission")).toBe("file_permission");
+    expect(planRuleId('file_permission.policy.hcl: resource_policy "local_file" "file_permission"')).toBe("file_permission.policy.hcl:resource_policy.local_file.file_permission");
+    expect(planRuleId("a, b")).toBe("a.b");
+  });
+});
+
+describe("engine: choudoufu, the contract", () => {
+  const settings = { engine: "choudoufu" as const, path: "hcl" };
+  const run = (r: PolicyPipeRun, extra: object = {}) => {
+    const a = answering(r);
+    return { a, verdict: checkPlan("choudoufu", { ...settings, ...extra }, "/repo", DENIED_PLAN, { pipe: a.pipe, timeoutMs: 1234 }) };
+  };
+
+  it("hands policy-check the directory and the plan on stdin, with -json and nothing else", async () => {
+    const { a, verdict } = run({ status: 0, stdout: doc(), stderr: EXPERIMENTAL });
+    expect(await verdict).toEqual({ violations: [] });
+    expect(a.calls).toEqual([{ file: "choudoufu", args: ["policy-check", "-policies=/repo/hcl", "-json"], stdin: DENIED_PLAN, timeoutMs: 1234 }]);
+  });
+
+  it("maps namespace to -policy-package", async () => {
+    const { a, verdict } = run({ status: 0, stdout: doc(), stderr: "" }, { namespace: "terraform.plan" });
+    await verdict;
+    expect(a.calls[0].args).toEqual(["policy-check", "-policies=/repo/hcl", "-policy-package=terraform.plan", "-json"]);
+  });
+
+  it("reads exit 1 with a document as a denial, the experimental warning on stderr no failure", async () => {
+    const rule = 'file_permission.policy.hcl: resource_policy "local_file" "file_permission"';
+    const { verdict } = run({ status: 1, stdout: doc([{ ...D, rule }], [{ rule: "advice", resource: "", message: "tag it" }]), stderr: EXPERIMENTAL });
+    expect(await verdict).toEqual({ violations: [`local_file.key: ${MESSAGE}`], rules: ["file_permission.policy.hcl:resource_policy.local_file.file_permission"], warnings: ["tag it"] });
+  });
+
+  it("reads exit 0 with warnings as a pass that warns", async () => {
+    const { verdict } = run({ status: 0, stdout: doc([], [D]), stderr: EXPERIMENTAL });
+    expect(await verdict).toEqual({ violations: [], warnings: [`local_file.key: ${MESSAGE}`] });
+  });
+
+  it("fails closed on every other outcome, naming the engine and carrying its error", async () => {
+    const error = async (r: PolicyPipeRun) => (await run(r).verdict).error;
+    // choudoufu's own stderr: the experimental warning, then the error, each in a box, in colour.
+    const boxed = [
+      "\u001b[33m╷\u001b[0m\u001b[0m",
+      "\u001b[33m│\u001b[0m \u001b[0m\u001b[1m\u001b[33mWarning: \u001b[0m\u001b[0m\u001b[1mPolicy checks are experimental\u001b[0m",
+      "\u001b[33m│\u001b[0m \u001b[0m\u001b[0mpolicy-check is experimental: what it reads and prints may change in a",
+      "\u001b[33m│\u001b[0m \u001b[0mlater release.",
+      "\u001b[33m╵\u001b[0m\u001b[0m",
+      "\u001b[31m╷\u001b[0m\u001b[0m",
+      "\u001b[31m│\u001b[0m \u001b[0m\u001b[1m\u001b[31mError: \u001b[0m\u001b[0m\u001b[1mPolicy check failed\u001b[0m",
+      "\u001b[31m│\u001b[0m \u001b[0m",
+      "\u001b[31m│\u001b[0m \u001b[0m\u001b[0mthe policy directory /repo/hcl holds no policy files (*.rego, *.policy.hcl)",
+      "\u001b[31m╵\u001b[0m\u001b[0m",
+      "",
+    ].join("\n");
+    expect(await error({ status: 1, stdout: "", stderr: boxed })).toBe(
+      "choudoufu policy-check could not run the policy (exit 1): Error: Policy check failed the policy directory /repo/hcl holds no policy files (*.rego, *.policy.hcl)",
+    );
+    expect(await error({ status: 1, stdout: "", stderr: `${EXPERIMENTAL}plain text error\n` })).toBe("choudoufu policy-check could not run the policy (exit 1): Warning: policy-check is experimental plain text error");
+    expect(await error({ status: 0, stdout: doc([D]), stderr: "" })).toMatch(/^choudoufu policy-check exited 0 with 1 denial, which its contract does not have/);
+    expect(await error({ status: 1, stdout: doc(), stderr: "" })).toMatch(/exited 1 with 0 denials/);
+    expect(await error({ status: 2, stdout: doc([D]), stderr: "" })).toMatch(/exited 2 with 1 denial/);
+    expect(await error({ status: 0, stdout: "Policy check passed.\n", stderr: "" })).toMatch(/not one JSON document/);
+    expect(await error({ status: 1, stdout: JSON.stringify({ denials: [D], warnings: [], allow_unattended: true }), stderr: "" })).toMatch(/"allow_unattended", which terragucci does not read/);
+    expect(await error({ status: null, stdout: "", stderr: "spawn choudoufu ENOENT" })).toBe("choudoufu policy-check could not be started: spawn choudoufu ENOENT");
+    expect(await error({ status: null, stdout: "", stderr: "", timedOut: true })).toBe("choudoufu policy-check did not finish within 1s, so terragucci stopped it");
+  });
+});
+
+describe("engine: chant, the contract", () => {
+  const run = (r: PolicyPipeRun) => {
+    const a = answering(r);
+    return { a, verdict: checkPlan("/chant/bin/chant", { engine: "chant", path: "ts" }, "/repo", DENIED_PLAN, { pipe: a.pipe }) };
+  };
+
+  it("runs chant's CLI with this Node, the path and the plan on stdin", async () => {
+    const { a, verdict } = run({ status: 0, stdout: doc([D]), stderr: "" });
+    expect(await verdict).toEqual({ violations: [`local_file.key: ${MESSAGE}`], rules: ["file_permission"] });
+    expect(a.calls[0]).toMatchObject({ file: process.execPath, args: ["/chant/bin/chant", "plan", "policy", "/repo/ts"], stdin: DENIED_PLAN, timeoutMs: 180_000 });
+  });
+
+  it("fails closed when it could not run, or its exit and document disagree", async () => {
+    expect((await run({ status: 1, stdout: "", stderr: "chant plan policy: ts holds no policy files (.ts, .mts, .js or .mjs)\nusage: x\n" }).verdict).error).toBe(
+      "chant plan policy could not run the policy (exit 1): chant plan policy: ts holds no policy files (.ts, .mts, .js or .mjs) usage: x",
+    );
+    expect((await run({ status: 1, stdout: doc([D]), stderr: "" }).verdict).error).toMatch(/exited 1 with 1 denial/);
+    expect((await run({ status: 0, stdout: "", stderr: "" }).verdict).error).toMatch(/exited 0 and printed no verdict/);
+  });
+
+  it("kills a run that outlives its time limit, and fails the root", async () => {
+    const dir = write(tmp(), { "slow.mjs": "setInterval(() => {}, 1000);\n" });
+    const started = Date.now();
+    const v = await checkPlan(join(dir, "slow.mjs"), { engine: "chant", path: "." }, dir, "{}", { timeoutMs: 500 });
+    expect(v.error).toBe("chant plan policy did not finish within 1s, so terragucci stopped it");
+    expect(Date.now() - started).toBeLessThan(10_000);
+  });
+});
+
+describe("finding the plan engines", () => {
+  it("refuses a choudoufu that is not there, or too old for policy-check, and downloads nothing", async () => {
+    const missing = join(tmp(), "choudoufu");
+    await expect(planEngineBinary("choudoufu", tmp(), { choudoufu: missing })).rejects.toThrow(/engine: choudoufu cannot run: .*choudoufu is not installed or cannot be started .*downloads none for policy/);
+    const old = write(tmp(), { choudoufu: "#!/bin/sh\nif [ \"$1\" = version ]; then echo 'OpenTofu v1.14.0-dev'; echo 'on darwin_arm64'; exit 0; fi\necho \"Error executing CLI: No help topic for 'policy-check'\" >&2\nexit 1\n" });
+    spawnSync("chmod", ["+x", join(old, "choudoufu")]);
+    await expect(planEngineBinary("choudoufu", tmp(), { choudoufu: join(old, "choudoufu") })).rejects.toThrow(/\(OpenTofu v1\.14\.0-dev\) has no policy-check command, so it is older than engine: choudoufu needs/);
+    expect(await planEngineBinary("choudoufu", tmp(), { choudoufu: FAKE })).toBe(FAKE);
+  });
+
+  it.skipIf(!CHANT)("finds chant's CLI in the chant installed with terragucci", async () => {
+    expect(await planEngineBinary("chant", tmp())).toMatch(/@intentius\/chant\/bin\/chant$/);
+  });
+});
+
+describe("the plan engines in checkPlans", () => {
+  const passOrDeny = (args: string[]): PolicyPipeRun => (args.includes("-help") ? { status: 0, stdout: "  -policies=<dir>\n", stderr: "" } : { status: 1, stdout: doc([D]), stderr: EXPERIMENTAL });
+
+  it("fails a denied root as a conftest deny does: same counting, report shape and message", async () => {
+    const repo = write(tmp(), { "hcl/file_permission.policy.hcl": HCL });
+    const lines: string[] = [];
+    const { pipe } = answering(passOrDeny);
+    const out = await checkPlans(repo, { engine: "choudoufu", path: "hcl" }, [{ path: "files", plan: JSON.parse(DENIED_PLAN) }], undefined, {}, { pipe }, (l) => lines.push(l));
+    expect(out.roots.get("files")).toEqual({ result: "denied", denials: [`local_file.key: ${MESSAGE}`], rules: ["file_permission"], warnings: [] });
+    expect(out.failed.get("files")).toBe(`policy violation (choudoufu):\n- local_file.key: ${MESSAGE}`);
+    expect(out.policy).toEqual({ engine: "choudoufu", input: "plan", from: "checkout", denied: ["files"], warnings: 0 });
+    expect(lines).toEqual(["files: policy denied 1 (file_permission)", `  local_file.key: ${MESSAGE}`, "policy: 1 root failed, 1 violation"]);
+  });
+
+  it("gives no hold and no allow_unattended, even with every outcome on, so nothing applies unattended because of them", async () => {
+    const repo = write(tmp(), { "hcl/file_permission.policy.hcl": HCL });
+    const { pipe } = answering((args) => (args.includes("-help") ? { status: 0, stdout: "-policies", stderr: "" } : { status: 0, stdout: doc(), stderr: "" }));
+    const out = await checkPlans(repo, { engine: "choudoufu", path: "hcl", outcomes: ["deny", "hold", "allow_unattended"] }, [{ path: "files", plan: JSON.parse(PASSING_PLAN) }], undefined, {}, { pipe }, () => {});
+    const verdict = out.roots.get("files")!;
+    expect(verdict).toEqual({ result: "passed", denials: [], warnings: [] });
+    const report = buildReport({ run: { project: "p", commit: "c", stage: "tf-plan", binary: "tofu", runtime: "forge", started: "s", finished: "f" } as never, roots: [{ path: "files", plan: JSON.parse(PASSING_PLAN), policy: verdict }], waves: [{ number: 1, roots: ["files"] }] });
+    expect(report.roots[0].policy?.allowed_by).toBeUndefined();
+    expect(report.roots[0].policy?.held_by).toBeUndefined();
+  });
+
+  it("fails every root with the engine's reason when it cannot be found", async () => {
+    const repo = write(tmp(), { "hcl/file_permission.policy.hcl": HCL });
+    const out = await checkPlans(repo, { engine: "choudoufu", path: "hcl" }, [{ path: "a", plan: {} }, { path: "b", plan: {} }], undefined, {}, { choudoufu: join(tmp(), "nothing") }, () => {});
+    expect([...out.failed.keys()]).toEqual(["a", "b"]);
+    expect(out.failed.get("a")).toMatch(/^policy could not be checked, so the root fails: engine: choudoufu cannot run: /);
+    expect(out.roots.get("a")?.result).toBe("error");
+  });
+
+  it("refuses at the check, too, the settings config check refuses", async () => {
+    const repo = write(tmp(), { "ts/p.ts": "" });
+    const out = await checkPlans(repo, { engine: "chant", path: "ts", namespace: "main" }, [{ path: "a", plan: {} }], undefined, {}, { chant: "/nowhere" }, () => {});
+    expect(out.failed.get("a")).toMatch(/engine: chant runs TypeScript plan policies, which have no Rego package/);
+    const hcp = await checkPlans(repo, { engine: "choudoufu", path: "ts", input: "hcp" }, [{ path: "a", plan: {} }], undefined, {}, { choudoufu: FAKE }, () => {});
+    expect(hcp.failed.get("a")).toMatch(/engine: choudoufu reads the bare plan, and input: hcp/);
+  });
+
+  it("replaces sensitive values in what the engine printed", async () => {
+    const plan = JSON.parse(DENIED_PLAN);
+    plan.resource_changes[0].change.after.content = "hunter2-secret";
+    plan.resource_changes[0].change.after_sensitive = { content: true };
+    const repo = write(tmp(), { "hcl/x.policy.hcl": HCL });
+    const { pipe } = answering((args) => (args.includes("-help") ? { status: 0, stdout: "-policies", stderr: "" } : { status: 1, stdout: doc([{ ...D, message: "content hunter2-secret is wrong" }]), stderr: "" }));
+    const out = await checkPlans(repo, { engine: "choudoufu", path: "hcl" }, [{ path: "a", plan }], undefined, {}, { pipe }, () => {});
+    expect(out.roots.get("a")?.denials).toEqual(["local_file.key: content (sensitive, redacted by terragucci) is wrong"]);
+  });
+});
+
+describe("tf-check", () => {
+  it("runs no policy tests for either engine, and says so", async () => {
+    for (const engine of ["chant", "choudoufu"]) {
+      const repo = write(tmp(), { "terragucci.yml": `policy:\n  engine: ${engine}\n  path: policy\n`, "policy/p_test.rego": "package main\n" });
+      const r = await checkPolicyTests(repo, { env: {}, exec: async () => ({ status: 1, stdout: "", stderr: "ran" }) });
+      expect(r).toEqual({ ok: true, log: [`policy tests skipped: engine ${engine} has no policy tests that tf-check runs`], report: ["### Policy tests", "", `- policy tests skipped: engine ${engine} has no policy tests that tf-check runs`, ""] });
+    }
+  });
+});
+
+describe("config check", () => {
+  const problems = (policy: object): string[] => {
+    try {
+      validateConfig({ policy }, "terragucci.yml");
+      return [];
+    } catch (e) {
+      return (e as { problems?: string[] }).problems ?? [(e as Error).message];
+    }
+  };
+
+  it("accepts both engines with the settings that apply to them", () => {
+    expect(problems({ engine: "chant", path: "policy/ts", source: "git+https://github.com/acme/policy.git@v1", override: ["github:alice"], outcomes: ["deny"], agents: ["bot[bot]"], input: "plan" })).toEqual([]);
+    expect(problems({ engine: "choudoufu", path: "policy", namespace: "terraform.plan", override: [{ roots: ["envs/**"], who: ["github:alice"] }] })).toEqual([]);
+  });
+
+  it("refuses input: hcp with either, a namespace with chant, and hold or allow_unattended with either", () => {
+    expect(problems({ engine: "chant", input: "hcp" })).toEqual(["config.policy.input is hcp, the {plan, run} input of HCP Terraform's Rego, which only engines conftest and opa build; engine: chant reads the bare plan, so leave input out or set it to plan"]);
+    expect(problems({ engine: "choudoufu", input: "hcp" })[0]).toMatch(/policy\.input is hcp.*engine: choudoufu reads the bare plan/);
+    expect(problems({ engine: "chant", namespace: "main" })[0]).toMatch(/policy\.namespace names a Rego package, and engine: chant runs TypeScript plan policies/);
+    expect(problems({ engine: "choudoufu", outcomes: ["deny", "hold"] })[0]).toMatch(/policy\.outcomes names hold, which only engine: opa reads \(choudoufu reports denials and warnings alone\)/);
+    expect(problems({ engine: "chant", outcomes: ["deny", "allow_unattended"] })[0]).toMatch(/only engine: opa reads \(chant reports denials and warnings alone\)/);
+  });
+});
+
+describe.skipIf(!CHANT)("engine: chant, the real chant", () => {
+  const check = (repo: string, plan: string, path = "ts") => checkPlans(repo, { engine: "chant", path }, [{ path: "files", plan: JSON.parse(plan) }], undefined, {}, {}, () => {});
+
+  it("denies the guide's plan and passes the one with 0600", async () => {
+    const repo = tsRepo({ "ts/file_permission.ts": TS });
+    const denied = await check(repo, DENIED_PLAN);
+    expect(denied.roots.get("files")).toEqual({ result: "denied", denials: [`local_file.key: ${MESSAGE}`], rules: ["file_permission"], warnings: [] });
+    expect((await check(repo, PASSING_PLAN)).roots.get("files")).toEqual({ result: "passed", denials: [], warnings: [] });
+  });
+
+  it("fails a root when no policy is read: no files, or a file that exports none", async () => {
+    const none = await check(tsRepo({ "ts/README.md": "nothing here\n" }), DENIED_PLAN);
+    expect(none.failed.get("files")).toMatch(/chant plan policy could not run the policy \(exit 1\): chant plan policy: .*holds no policy files/);
+    const helper = await check(tsRepo({ "ts/helper.ts": "export const x = 1;\n" }), DENIED_PLAN);
+    expect(helper.failed.get("files")).toMatch(/exports no plan policy/);
+  });
+
+  it("fails a root when a policy cannot be evaluated: it throws, or reads a value known only after apply", async () => {
+    const throws = 'import { policy } from "@intentius/chant-lexicon-terraform/plan-policy";\nexport default policy(() => { throw new Error("boom in the policy"); });\n';
+    expect((await check(tsRepo({ "ts/p.ts": throws }), DENIED_PLAN)).failed.get("files")).toMatch(/chant plan policy could not run the policy \(exit 1\):.*boom in the policy/);
+    const unknown = 'import { deny, policy } from "@intentius/chant-lexicon-terraform/plan-policy";\nexport default policy((plan) => plan.creates("local_file").filter((r) => r.after.id === "x").map((r) => deny("never", r)));\n';
+    expect((await check(tsRepo({ "ts/p.ts": unknown }), DENIED_PLAN)).failed.get("files")).toMatch(/chant plan policy could not run the policy \(exit 1\):.*id/);
+  });
+
+  it("carries chant's own error when the lexicon does not resolve from the repo", async () => {
+    const repo = write(tmp(), { "ts/file_permission.ts": TS });
+    expect((await check(repo, DENIED_PLAN)).failed.get("files")).toMatch(/chant plan policy could not run the policy \(exit 1\):.*@intentius\/chant-lexicon-terraform\/plan-policy/);
+  });
+
+  it("resolves the lexicon from the repo for the base's copy of the policy", async () => {
+    const repo = tsRepo({ "ts/file_permission.ts": TS, ".gitignore": "node_modules\n" });
+    const git = (...args: string[]) => expect(spawnSync("git", ["-C", repo, ...args], { encoding: "utf-8" }).status).toBe(0);
+    git("init", "-q", "-b", "main");
+    git("add", "ts", ".gitignore");
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base");
+    const trusted = await trustedPolicy(repo, { engine: "chant", path: "ts" }, "main");
+    try {
+      expect(trusted.from).toBe("base");
+      const v = await checkPlan((installedChant() as { cli: string }).cli, trusted.policy, repo, DENIED_PLAN);
+      expect(v).toEqual({ violations: [`local_file.key: ${MESSAGE}`], rules: ["file_permission"] });
+    } finally {
+      trusted.cleanup();
+    }
+    // The cleanup takes the link away, not what it points at.
+    expect(spawnSync("ls", [join(MODULES, "@intentius/chant")]).status).toBe(0);
+  });
+});
+
+/** The choudoufu contract against a binary: the fake always, the real one when TG_TEST_CHOUDOUFU names it. */
+for (const [name, bin] of [["the fake", FAKE], ["the real binary", REAL_CHOUDOUFU]] as const) {
+  describe.skipIf(!bin)(`engine: choudoufu, ${name}`, () => {
+    const options: PolicyOptions = { choudoufu: bin };
+    const check = (files: Record<string, string>, plan: string, path = "hcl") => checkPlans(write(tmp(), files), { engine: "choudoufu", path }, [{ path: "files", plan: JSON.parse(plan) }], undefined, {}, options, () => {});
+
+    it("denies the guide's plan with the .policy.hcl file and passes the one with 0600", async () => {
+      const denied = await check({ "hcl/file_permission.policy.hcl": HCL }, DENIED_PLAN);
+      expect(denied.roots.get("files")).toEqual({ result: "denied", denials: [`local_file.key: ${MESSAGE}`], rules: ["file_permission.policy.hcl:resource_policy.local_file.file_permission"], warnings: [] });
+      expect(denied.failed.get("files")).toBe(`policy violation (choudoufu):\n- local_file.key: ${MESSAGE}`);
+      expect((await check({ "hcl/file_permission.policy.hcl": HCL }, PASSING_PLAN)).roots.get("files")).toEqual({ result: "passed", denials: [], warnings: [] });
+    });
+
+    it("fails a root when no policy is read: a directory with no policy file, or none at all", async () => {
+      const empty = await check({ "hcl/README.md": "nothing\n" }, DENIED_PLAN);
+      expect(empty.failed.get("files")).toMatch(/^policy could not be checked, so the root fails: choudoufu policy-check could not run the policy \(exit 1\): /);
+      const missing = await check({ "README.md": "nothing\n" }, DENIED_PLAN);
+      expect(missing.failed.get("files")).toMatch(/policy could not be checked/);
+    });
+
+    it("fails a root when a policy cannot be evaluated", async () => {
+      const broken = await check({ "hcl/file_permission.policy.hcl": HCL.replace("enforce {", "enforce {{") }, DENIED_PLAN);
+      expect(broken.failed.get("files")).toMatch(/^policy could not be checked, so the root fails: choudoufu policy-check could not run the policy \(exit 1\): .*file_permission\.policy\.hcl/);
+      const unsupported = await check({ "hcl/file_permission.policy.hcl": HCL.replace('attrs.file_permission == "0600"', 'nosuchfn(attrs.file_permission) == "0600"') }, DENIED_PLAN);
+      expect(unsupported.failed.get("files")).toMatch(/^policy could not be checked, so the root fails: choudoufu policy-check could not run the policy \(exit 1\): .*nosuchfn/);
+    });
+  });
+}
+
+describe("the guide's check, every engine", () => {
+  const plan = JSON.parse(DENIED_PLAN);
+  const run = (settings: object, files: Record<string, string>, options: PolicyOptions = {}, repo = write(tmp(), files)) => checkPlans(repo, settings, [{ path: "files", plan }], undefined, {}, options, () => {});
+
+  // conftest and opa by their paths: checkPlans would look for them on the path, and download them when absent.
+  it.skipIf(!CONFTEST)("conftest denies it", async () => {
+    const v = await checkPlan(CONFTEST!, { engine: "conftest", path: "rego" }, write(tmp(), { "rego/file_permission.rego": REGO }), DENIED_PLAN);
+    expect(v).toEqual({ violations: [MESSAGE], rules: ["main.deny"] });
+  });
+
+  it.skipIf(!OPA)("opa denies it", async () => {
+    const v = await checkPlan(OPA!, { engine: "opa", path: "rego" }, write(tmp(), { "rego/file_permission.rego": REGO }), DENIED_PLAN);
+    expect(v).toEqual({ violations: [MESSAGE], rules: ["main.deny"] });
+  });
+
+  it.skipIf(!CHANT)("chant denies it", async () => {
+    const out = await run({ engine: "chant", path: "ts" }, {}, {}, tsRepo({ "ts/file_permission.ts": TS }));
+    expect(out.roots.get("files")?.denials).toEqual([`local_file.key: ${MESSAGE}`]);
+  });
+
+  it("choudoufu denies it", async () => {
+    const out = await run({ engine: "choudoufu", path: "hcl" }, { "hcl/file_permission.policy.hcl": HCL }, { choudoufu: REAL_CHOUDOUFU ?? FAKE });
+    expect(out.roots.get("files")?.denials).toEqual([`local_file.key: ${MESSAGE}`]);
+  });
+});
+
+// Keep the fixtures' plans what the root plans: a create of local_file.key with 0644, and with 0600.
+describe("the fixtures", () => {
+  it("hold the guide's plans", () => {
+    const after = (p: string) => JSON.parse(p).resource_changes[0].change.after.file_permission;
+    expect([after(DENIED_PLAN), after(PASSING_PLAN)]).toEqual(["0644", "0600"]);
+  });
+});
