@@ -154,6 +154,17 @@ export const APPLY_REQUIRES = ["approved", "mergeable", "undiverged", "checks"] 
 
 export type Binary = (typeof BINARIES)[number];
 export type ForgeName = (typeof FORGES)[number];
+
+/**
+ * The forge terragucci runs on, from a forge kind chant hands it. chant
+ * knows more forges than terragucci does; any other kind is refused here, the
+ * one place terragucci takes chant's kind, so the rest of the code keeps
+ * `ForgeName`.
+ */
+export function supportedForge(kind: string): ForgeName {
+  if ((FORGES as readonly string[]).includes(kind)) return kind as ForgeName;
+  throw new ConfigError(`terragucci does not run on ${kind}; it supports ${FORGES.join(", ")}`);
+}
 export type Gate = (typeof GATES)[number];
 /** A gate as terragucci.yml or --gate may spell it: a policy, or an older name for one. */
 export type GateName = Gate | keyof typeof GATE_ALIASES;

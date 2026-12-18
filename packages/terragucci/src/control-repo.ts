@@ -21,7 +21,7 @@ import * as chant from "@intentius/chant/ci-control";
 import { generateControlPipeline as githubControlPipeline } from "@intentius/chant-lexicon-github/components/control-pipeline";
 import { generateControlPipeline as gitlabControlPipeline } from "@intentius/chant-lexicon-gitlab/components/control-pipeline";
 import { generateControlPipeline as forgejoControlPipeline } from "@intentius/chant-lexicon-forgejo/components/control-pipeline";
-import { CONTROL_NAME, CONTROL_READ_TOKEN_ENV, CONTROL_TOKEN_ENV, ConfigError, forgeFromHost, parseProjectKey, type ControlSettings, type ForgeName } from "./config";
+import { CONTROL_NAME, CONTROL_READ_TOKEN_ENV, CONTROL_TOKEN_ENV, ConfigError, forgeFromHost, parseProjectKey, supportedForge, type ControlSettings, type ForgeName } from "./config";
 import { MARKER } from "./render";
 import type { ChantControlTarget } from "./chant-next";
 import { TERRAGUCCI_WORDS } from "./ci-words";
@@ -58,7 +58,8 @@ export function resolveControl(control: ControlSettings, fallbackMember: string)
 
 /** terragucci's `control` settings as chant's control target (chant#4568): `token_env` is chant's `tokenSecret`, `read_token_env` its `readTokenSecret`. */
 export function chantControlTarget(c: ResolvedControl): ChantControlTarget {
-  return chant.resolveControlTarget({ repo: c.repo, forge: c.forge, op: c.op, member: c.member, tokenSecret: c.tokenEnv, readTokenSecret: c.readTokenEnv, ref: c.ref }, c.member);
+  const target = chant.resolveControlTarget({ repo: c.repo, forge: c.forge, op: c.op, member: c.member, tokenSecret: c.tokenEnv, readTokenSecret: c.readTokenEnv, ref: c.ref }, c.member);
+  return { ...target, forge: supportedForge(target.forge) };
 }
 
 export interface ControlPipeline {

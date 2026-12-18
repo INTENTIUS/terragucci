@@ -35,8 +35,8 @@ import * as templateRenderLib from "@intentius/chant-lexicon-terraform/template"
 import { type ChantTemplateRequests, type ChantCatalogComponent, type ChantCatalogVersion, type ChantReleaseCatalogDoc, type ChantTemplateInput, type ChantTemplateRender, type ChantTemplateRequest, type ChantTemplateRequestRefusal, type ChantTemplateSpec } from "./chant-next";
 import { productWords } from "./ci-words";
 import { globMatch } from "./detect";
-import { forgeClient, type ForgeTarget } from "@intentius/chant/pr-forge";
-import { defaultBranch, DEFAULT_TOKEN_ENV, openPullRequest, type Fetch } from "./forge";
+import { forgeClient } from "@intentius/chant/pr-forge";
+import { defaultBranch, DEFAULT_TOKEN_ENV, openPullRequest, type Fetch, type ForgeTarget } from "./forge";
 import { GENERATED_FILES, renderRoot, rootSettings } from "./generate";
 import { findComponent, readCatalog } from "./publish/catalog";
 import { IDENTITY } from "./reconcile";

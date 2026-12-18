@@ -53,7 +53,7 @@ import { dirOf, groupUnits, planWaveGroups, UnitBinaries, type PlanWave, type Un
 import { backendStrings, DIRS_FILE, missingOutput, NO_FETCH_FROM_STATE, PHASE_ENV, previewReads, readRecord, readServed, SERVED_FILE, servedOutputs, servingWrapper, unitTexts, type PreviewBlock, type RunUpstream, type ServedUnit } from "../tg-preview";
 import { jobForgeTarget } from "@intentius/chant/forge-flags";
 import { ForgeApiError, forgeClient } from "@intentius/chant/pr-forge";
-import type { Fetch } from "../forge";
+import { supportedTarget, type Fetch } from "../forge";
 import { buildReport, planFiles, withEnvironment, type RootInput, type WaveInput } from "./build";
 import { loadHclParser } from "../rollout/parser";
 import { pinChecker } from "../publish/require";
@@ -2218,7 +2218,8 @@ async function finish(
   if (!drift && typeof settings.drift === "string") {
     const token = options.token ?? env.TG_TOKEN;
     const forge = options.forge ?? settings.forge;
-    const reader = jobForgeTarget({ forge, token, tokenEnv: "TG_TOKEN" }, env, { tokenOptional: true });
+    const chantReader = jobForgeTarget({ forge, token, tokenEnv: "TG_TOKEN" }, env, { tokenOptional: true });
+    const reader = chantReader && supportedTarget(chantReader);
     const late = reader ? await checkDriftSchedule(repo, settings.drift, reader, options.forgeFetch ?? (globalThis.fetch as unknown as Fetch), options.now ?? new Date(), log) : undefined;
     if (late) report.overdue = [late];
   }

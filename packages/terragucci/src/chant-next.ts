@@ -403,6 +403,9 @@ export interface ChantControlTarget {
   readTokenSecret: string;
 }
 
+/** What chant's `resolveControlTarget` returns: its forge may be one terragucci does not run on, which `chantControlTarget` (./control-repo.ts) refuses. */
+export type ChantControlTargetAny = Omit<ChantControlTarget, "forge"> & { forge: string };
+
 export type ChantControlEntryKind = "project" | "defaults";
 
 /** An entry's current version on the control repo's ledger (`ControlEntry`). */
@@ -458,7 +461,7 @@ export interface ChantCiControl {
   resolveControlTarget(
     input: { repo: string; forge?: "github" | "gitlab" | "forgejo"; op: string; member?: string; tokenSecret?: string; readTokenSecret?: string; ref?: string; apiBase?: string },
     fallbackMember: string,
-  ): ChantControlTarget;
+  ): ChantControlTargetAny;
   controlDispatchScript(target: ChantControlTarget, opts?: { words?: object; sentCheck?: string; markSent?: string }): string;
   controlStatusContext(words?: object): string;
   gitControlLedger(opts?: { cwd?: string }): ChantControlLedgerPort;
@@ -479,7 +482,7 @@ export interface ChantCiControl {
       mode: "dry-run" | "apply";
       project?: string;
       words?: object;
-      generate: (dir: string, target: { key: string; name: string; forge: "github" | "gitlab" | "forgejo"; settings: Record<string, unknown>; dryRun: boolean }) => Promise<ChantControlFileChange[]>;
+      generate: (dir: string, target: { key: string; name: string; forge: string; settings: Record<string, unknown>; dryRun: boolean }) => Promise<ChantControlFileChange[]>;
       env?: Record<string, string | undefined>;
       fetch?: (url: string, init?: RequestInit) => Promise<Response>;
     },

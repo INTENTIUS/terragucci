@@ -16,9 +16,9 @@
  * `TERRAGUCCI_SCHEDULE` names none of terragucci's other schedules.
  */
 import { checkOverdueOps, type OverdueOp, type ScheduledWatch } from "@intentius/chant/op/schedule-overdue";
-import { forgeClient, type ForgeTarget, type ScheduledRuns } from "@intentius/chant/pr-forge";
+import { forgeClient, type ScheduledRuns } from "@intentius/chant/pr-forge";
 import type { ForgeName } from "../config";
-import type { Fetch } from "../forge";
+import type { Fetch, ForgeTarget } from "../forge";
 import { OTHER_SCHEDULES, PIPELINE_PATHS, SCHEDULE_VAR } from "../render";
 import { CHANT_DRIFT_PATHS } from "../render-chant-drift";
 

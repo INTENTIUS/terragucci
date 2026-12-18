@@ -10,8 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ConfigError, type ResolvedSettings } from "../config";
 import { detectForge } from "../detect";
-import type { ForgeTarget } from "@intentius/chant/pr-forge";
-import { DEFAULT_TOKEN_ENV, defaultBranch, openPullRequest, targetAt, type Fetch } from "../forge";
+import { DEFAULT_TOKEN_ENV, defaultBranch, openPullRequest, targetAt, type Fetch, type ForgeTarget } from "../forge";
 import { IDENTITY } from "../reconcile";
 import { targetOfRemote } from "../rollout";
 

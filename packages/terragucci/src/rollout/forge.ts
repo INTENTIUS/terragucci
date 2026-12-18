@@ -4,9 +4,9 @@
  * merge made, through chant's forge client and reads, with the same `fetch`
  * the rest of terragucci uses.
  */
-import { forgeClient, type ForgeTarget } from "@intentius/chant/pr-forge";
+import { forgeClient } from "@intentius/chant/pr-forge";
 import { forgeReadsFor } from "@intentius/chant/pr-forge-reads";
-import { commitStatuses, defaultBranch, openPullRequest, type Fetch } from "../forge";
+import { commitStatuses, defaultBranch, openPullRequest, type Fetch, type ForgeTarget } from "../forge";
 import { DRIFT_MARKER } from "../report/drift";
 import { mayRun, teamReads, type CommentAllow, type TeamReads } from "../comment-allow";
 
