@@ -42,8 +42,10 @@ export const bundleOptions = (pkgDir, plugins = []) => ({
   minifyIdentifiers: true,
   keepNames: false,
   logLevel: "warning",
-  // chant core, the package's one chant dependency, stays external where the
-  // installed chant serves it as compiled JS (chant's chantExternalPlugin,
-  // chant issue 4922); the lexicons, devDependencies, are bundled.
-  plugins: [...plugins, chantExternalPlugin(pkgDir), gzippedJson],
+  // chant core stays external where the installed chant serves it as compiled
+  // JS (chant's chantExternalPlugin, chant issue 4922); the lexicons are
+  // bundled. The terraform lexicon is a runtime dependency too, for the
+  // TypeScript plan policies `chant plan policy` bundles (terragucci#1580),
+  // and stays bundled here all the same.
+  plugins: [...plugins, chantExternalPlugin(pkgDir, { packages: ["@intentius/chant"] }), gzippedJson],
 });

@@ -34,8 +34,15 @@ export const ciStages = (name: string, description: string, tools: CiImageTool[]
     tools,
     // What the bundle imports at run time from /usr/local/node_modules, which is on its module
     // path: the installed chant it is built against (the release the package pins, whose core
-    // subpaths the bundle leaves external) and the HCL parser the tips and rollouts read with.
-    npm: [`@intentius/chant@${pkg.dependencies["@intentius/chant"]}`, `@cdktn/hcl2json@${pkg.devDependencies["@cdktn/hcl2json"]}`],
+    // subpaths the bundle leaves external) and the HCL parser the tips and rollouts read with;
+    // and what `chant plan policy` needs for `policy.engine: chant` (terragucci#1580): the
+    // terraform lexicon a TypeScript policy imports, and esbuild, which bundles it.
+    npm: [
+      `@intentius/chant@${pkg.dependencies["@intentius/chant"]}`,
+      `@intentius/chant-lexicon-terraform@${pkg.dependencies["@intentius/chant-lexicon-terraform"]}`,
+      `esbuild@${pkg.dependencies.esbuild}`,
+      `@cdktn/hcl2json@${pkg.devDependencies["@cdktn/hcl2json"]}`,
+    ],
     // chant's bin, which a wave job runs (`chant run wave`) and approve and the relay record
     // through, as the release the package pins.
     chant: pkg.dependencies["@intentius/chant"],
