@@ -9,7 +9,28 @@ prompt: |
 
 import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
 
-With `policy` in `terragucci.yml`, `tf-plan` fails each planned root whose plan JSON your Rego denies.
+With `policy` in `terragucci.yml`, `tf-plan` fails each planned root whose plan JSON your Rego denies, and `tf-apply` refuses its wave.
+
+## Policy guarantees
+
+The rules are ordinary Rego, run by conftest or OPA. terragucci decides what a denial does to the apply:
+
+| You get | How it works |
+|---|---|
+| A denied plan does not apply | `tf-apply` checks each wave's own plans again before its gate; one denied root stops the wave ([`tf-apply`](#tf-apply)) |
+| A pull request cannot loosen the policy it is checked against | the `policy` key and the rules are read at the base branch ([The base branch decides](#the-base-branch-decides)) |
+| Approvals of one exact plan | an approval binds the wave's set digest, and a plan that changed needs a new one ([Waves and approvals](/terragucci/concepts/waves-and-approvals/)) |
+| Exceptions by name | a person you list lets one denied plan through, for the rules that denied it, with a reason the audit trail keeps ([Overriding a denial](#overriding-a-denial)) |
+| Rules with no exceptions | no override passes a `hard-mandatory` rule ([Hard-mandatory rules](#hard-mandatory-rules)) |
+| Rules that decide who approves | with `engine: opa`, a rule can hold a wave for a person or let a routine one apply without an approval ([Holding or releasing a wave](#holding-or-releasing-a-wave)) |
+| Different rules for agents | `input.actor` says whether a person or an agent proposed the change ([Actor](#actor)) |
+| One rule set for many repos | `source` reads a shared policy repo at a pinned ref ([A shared policy source](#a-shared-policy-source)) |
+
+It runs in your CI with Terraform, OpenTofu, Terragrunt or [choudoufu](/terragucci/concepts/glossary/#choudoufu). It needs no policy server or HCP Terraform account, and there is no limit on the number of policies.
+
+These checks cover applies that go through the pipeline. Anyone who holds credentials that can apply can run the binary without them, so give the apply role to the pipeline alone ([threat model](/terragucci/reference/threat-model/#job-access)).
+
+## Settings
 
 ```yaml
 policy:
