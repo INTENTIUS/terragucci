@@ -505,6 +505,8 @@ terragucci downloads a missing engine once per job, at the release chant pins, a
 
 Offline jobs need the engine installed; drift runs and provisional Terragrunt previews skip the check.
 
+Every engine has the same time limit: 3 minutes for one root's check. A conftest or opa run past it is killed with every process it started, and the root fails with a message that names the engine, as in "conftest did not finish within 180s, so terragucci stopped it". A conftest or opa on the path that does not answer its version probe within the limit fails every root. A run that prints more than 64 MiB on stdout or on stderr is stopped the same way.
+
 ## HCP Terraform policy sets
 
 With `input: hcp`, terragucci wraps each plan as HCP Terraform does, so the Rego of an HCP Terraform OPA policy set reads the paths it reads there:

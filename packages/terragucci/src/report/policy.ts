@@ -148,10 +148,14 @@ export interface PolicyPipeRun extends PolicyRun {
   lingered?: boolean;
 }
 
-/** Runs a plan engine (`chant`, `choudoufu`) with `stdin` as its input, killed after `timeoutMs`. */
-export type PolicyPipe = (file: string, args: string[], cwd: string, stdin: string, timeoutMs: number) => Promise<PolicyPipeRun>;
+/**
+ * Runs a policy engine with `stdin` as its input, killed after `timeoutMs`,
+ * or once it prints more than `outputLimit` (default PLAN_ENGINE_OUTPUT_LIMIT)
+ * on stdout or on stderr.
+ */
+export type PolicyPipe = (file: string, args: string[], cwd: string, stdin: string, timeoutMs: number, outputLimit?: number) => Promise<PolicyPipeRun>;
 
-/** How long a plan engine may run on one root before terragucci kills it and fails the root. */
+/** How long any policy engine (conftest, opa, chant, choudoufu) may run on one root before terragucci kills it and fails the root. */
 export const PLAN_ENGINE_TIMEOUT_MS = 180_000;
 
 /** The most a plan engine may print on stdout, or on stderr, before terragucci stops it and fails the root. */
@@ -178,7 +182,7 @@ function killTree(child: ChildProcess): void {
  * outside that group keeps its output open. In the last two cases terragucci
  * waits PLAN_ENGINE_GRACE_MS for the output, then reads no more.
  */
-export const defaultPolicyPipe: PolicyPipe = (file, args, cwd, stdin, timeoutMs) =>
+export const defaultPolicyPipe: PolicyPipe = (file, args, cwd, stdin, timeoutMs, outputLimit = PLAN_ENGINE_OUTPUT_LIMIT) =>
   new Promise((done) => {
     let child: ChildProcess;
     try {
@@ -199,8 +203,8 @@ export const defaultPolicyPipe: PolicyPipe = (file, args, cwd, stdin, timeoutMs)
       killTree(child);
       grace ??= setTimeout(() => finish(exited?.code ?? null, exited?.signal ?? null), PLAN_ENGINE_GRACE_MS);
     };
-    const out = capped(PLAN_ENGINE_OUTPUT_LIMIT, () => stopping(() => (overflow ??= "stdout")));
-    const err = capped(PLAN_ENGINE_OUTPUT_LIMIT, () => stopping(() => (overflow ??= "stderr")));
+    const out = capped(outputLimit, () => stopping(() => (overflow ??= "stdout")));
+    const err = capped(outputLimit, () => stopping(() => (overflow ??= "stderr")));
     const timer = setTimeout(() => stopping(() => (timedOut = true)), timeoutMs);
     function finish(code: number | null, signal: NodeJS.Signals | null): void {
       if (finished) return;
@@ -269,7 +273,7 @@ export interface PolicyOptions {
   arch?: string;
   /** Runs a plan engine (`chant`, `choudoufu`). Default: defaultPolicyPipe. */
   pipe?: PolicyPipe;
-  /** A plan engine's time limit on one root. Default PLAN_ENGINE_TIMEOUT_MS. */
+  /** Every engine's time limit on one root. Default PLAN_ENGINE_TIMEOUT_MS. */
   timeoutMs?: number;
   /** The chant CLI script `engine: chant` runs with this Node. Default: the bin of the chant installed with terragucci. */
   chant?: string;
@@ -291,9 +295,12 @@ export function regoEngine(policy: PolicySettings): RegoEngine {
  * `exec`, so the probe runs as the engine does.
  */
 export async function engineBinary(policy: PolicySettings, repo: string, options: PolicyOptions = {}): Promise<string> {
-  const exec = options.exec ?? defaultPolicyExec;
   const name = regoEngine(policy);
-  const onPath = await exec(name, name === "opa" ? ["version"] : ["--version"], repo);
+  const limit = options.timeoutMs ?? PLAN_ENGINE_TIMEOUT_MS;
+  const probe = [name, name === "opa" ? "version" : "--version"];
+  const onPath = await runRego(name, probe.slice(1), repo, options, Date.now() + limit);
+  const stopped = stoppedWhy(`\`${probe.join(" ")}\``, onPath, limit, EXEC_OUTPUT_LIMIT);
+  if (stopped) throw new Error(`engine: ${name} cannot run: ${stopped}`);
   if (onPath.status === 0) return name;
   return policyEngineBinary(name, {
     pinnedOnly: true,
@@ -301,6 +308,26 @@ export async function engineBinary(policy: PolicySettings, repo: string, options
     ...(options.cache ? { cache: options.cache } : {}),
     ...(options.arch ? { platform: options.arch === "arm64" ? "linux-arm64" : "linux-x64" } : {}),
   });
+}
+
+/**
+ * Runs a Rego engine (conftest, opa) with the time left before `deadline` and
+ * EXEC_OUTPUT_LIMIT on what it prints, in its own process group, which the
+ * limit kills whole. `options.exec`, when given, runs it instead.
+ */
+function runRego(file: string, args: string[], cwd: string, options: PolicyOptions, deadline: number): Promise<PolicyPipeRun> {
+  if (options.exec) return options.exec(file, args, cwd);
+  return defaultPolicyPipe(file, args, cwd, "", Math.max(1, deadline - Date.now()), EXEC_OUTPUT_LIMIT);
+}
+
+/** Why terragucci stopped an engine's run, or what signal ended it, naming the command; undefined when it ended on its own. */
+function stoppedWhy(command: string, r: PolicyPipeRun, limit: number, cap: number): string | undefined {
+  const said = planEngineSaid(r.stderr);
+  if (r.timedOut) return `${command} did not finish within ${Math.round(limit / 1000)}s, so terragucci stopped it${said ? `: ${said}` : ""}`;
+  if (r.overflow) return `${command} printed more than ${sizeText(cap)} on ${r.overflow}, so terragucci stopped it`;
+  if (r.lingered) return `${command} exited, and a process it started kept its output open, so terragucci read no verdict from it`;
+  if (r.signal) return `${command} was killed by ${r.signal}${said ? `: ${said}` : ""}`;
+  return undefined;
 }
 
 export { DENY_RULE, HOLD_RULE, WARN_RULE } from "@intentius/chant/gate-policy";
@@ -564,13 +591,15 @@ function hcpPoliciesToRun(set: HcpPolicy[], namespace: string | undefined): HcpP
 }
 
 /** Run each policy of a `policies.hcl` by its own query: a mandatory policy's messages deny, an advisory one's warn. */
-async function checkHcpSet(binary: string, set: HcpPolicy[], policy: PolicySettings, path: string, file: string, cwd: string, exec: PolicyExec): Promise<PolicyVerdict> {
+async function checkHcpSet(binary: string, set: HcpPolicy[], policy: PolicySettings, path: string, file: string, cwd: string, options: PolicyOptions, deadline: number, limit: number): Promise<PolicyVerdict> {
   const run = hcpPoliciesToRun(set, policy.namespace);
   if (run.length === 0) return { violations: [], error: `no policy in ${HCP_POLICY_FILE} has a query under data.${policy.namespace}` };
   const out: PolicyFindings = { violations: [], warnings: [], rules: [] };
   const hard: string[] = [];
   for (const p of run) {
-    const r = await exec(binary, ["eval", "--format", "json", "--strict-builtin-errors", "--data", path, "--input", file, p.query], cwd);
+    const r = await runRego(binary, ["eval", "--format", "json", "--strict-builtin-errors", "--data", path, "--input", file, p.query], cwd, options, deadline);
+    const stopped = stoppedWhy(`opa (policy ${p.name})`, r, limit, EXEC_OUTPUT_LIMIT);
+    if (stopped) return { violations: [], error: stopped };
     const answer = opaAnswer(r.stdout);
     if (answer === undefined) return { violations: [], error: `opa gave no verdict for policy ${p.name} (exit ${r.status}): ${engineSaid(r)}` };
     if (answer.value === undefined) return { violations: [], error: `policy ${p.name}: its query ${p.query} matches no rule` };
@@ -887,10 +916,8 @@ async function checkPlanEngine(engine: PlanEngine, binary: string, policy: Polic
   }
   const command = engineCommand(engine);
   const said = planEngineSaid(r.stderr);
-  if (r.timedOut) return { violations: [], error: `${command} did not finish within ${Math.round(limit / 1000)}s, so terragucci stopped it${said ? `: ${said}` : ""}` };
-  if (r.overflow) return { violations: [], error: `${command} printed more than ${sizeText(PLAN_ENGINE_OUTPUT_LIMIT)} on ${r.overflow}, so terragucci stopped it` };
-  if (r.lingered) return { violations: [], error: `${command} exited, and a process it started kept its output open, so terragucci read no verdict from it` };
-  if (r.signal) return { violations: [], error: `${command} was killed by ${r.signal}${said ? `: ${said}` : ""}` };
+  const stopped = stoppedWhy(command, r, limit, PLAN_ENGINE_OUTPUT_LIMIT);
+  if (stopped) return { violations: [], error: stopped };
   if (r.status === null) return { violations: [], error: `${command} could not be started: ${said || "no message"}` };
   const failed = (why: string): PolicyVerdict => ({ violations: [], error: `${command} ${why}${said ? `: ${said}` : ""}` });
   // No document: the engine could not run the policy (a missing file, a load or parse error, a policy that threw).
@@ -1029,7 +1056,9 @@ export function stageChantPolicy(repo: string, policy: PolicySettings, shownPath
 export async function checkPlan(binary: string, policy: PolicySettings, repo: string, planJson: string, options: PolicyOptions = {}, context?: PolicyRunContext): Promise<PolicyVerdict> {
   // chant and choudoufu read the bare plan, and give denials and warnings alone: no input.run, cost, review, actor or risk, no holds, no allow_unattended.
   if (isPlanEngine(policy.engine)) return checkPlanEngine(policy.engine, binary, policy, repo, planJson, options);
-  const exec = options.exec ?? defaultPolicyExec;
+  // conftest and opa have the time limit chant and choudoufu have, across every run for this root.
+  const limit = options.timeoutMs ?? PLAN_ENGINE_TIMEOUT_MS;
+  const deadline = Date.now() + limit;
   const dir = mkdtempSync(join(tmpdir(), "terragucci-policy-"));
   const file = join(dir, "plan.json");
   const path = resolve(repo, policy.path ?? "policy");
@@ -1042,11 +1071,13 @@ export async function checkPlan(binary: string, policy: PolicySettings, repo: st
       const set = hcpPolicySet(path);
       if (typeof set === "string") return { violations: [], error: set };
       if (set && outcomesBeyondDeny(policy)) return { violations: [], error: `policy.outcomes names ${outcomesBeyondDeny(policy)}, read from the namespace's package, and ${HCP_POLICY_FILE} runs each policy's own query; keep hold and allow_unattended rules out of a policy set, or drop them from outcomes` };
-      if (set) return await checkHcpSet(binary, set, policy, path, file, dir, exec);
+      if (set) return await checkHcpSet(binary, set, policy, path, file, dir, options, deadline, limit);
     }
     // The engine runs in the temporary directory, not the checkout: conftest reads a conftest.toml in its working
     // directory (data, parser, ignore), and a pull request must not be able to add one that changes the verdict.
-    const r = await exec(binary, policyArgs(policy, path, file), dir);
+    const r = await runRego(binary, policyArgs(policy, path, file), dir, options, deadline);
+    const stopped = stoppedWhy(engine, r, limit, EXEC_OUTPUT_LIMIT);
+    if (stopped) return { violations: [], error: stopped };
     // chant reads the namespace's package and the packages one level under it: with input: hcp and no namespace, each package under terraform.policies is one policy of the set.
     const found = opa ? opaFindings(r.stdout, opaNamespace(policy)) : conftestFindings(r.stdout);
     if (found === undefined) return { violations: [], error: `${engine} gave no verdict (exit ${r.status}): ${engineSaid(r)}` };
