@@ -227,7 +227,16 @@ The same actor is on the report's `run.actor` and on each `apply` and `refused` 
 | `hold`, `hold_<name>` | with `hold` in [`outcomes`](#holding-or-releasing-a-wave): the root's wave waits for an approval |
 | `allow_unattended`, `allow_unattended_<name>` | with `allow_unattended` in [`outcomes`](#holding-or-releasing-a-wave): the root's plan may apply without an approval |
 
-A message is the rule's string or its object's `msg`. conftest and opa give the same verdict.
+A message is the rule's string or its object's `msg`. conftest and opa give the same verdict. A rule terragucci cannot read fails the root rather than pass it:
+
+| Rule | Engine | Result |
+|---|---|---|
+| a `deny`, `violation` or `hold` rule whose value is an object, such as `deny[k] := msg` or `deny.x := msg` | opa | the root fails, matched or not, and the message names the rule, its file and line |
+| a `deny` or `violation` rule that is not a set: an object, a complete rule such as `deny := msg`, or `default deny := false` | conftest | the same: conftest passes such a rule even when it matches |
+| any `hold` rule | conftest | the same: conftest never runs it |
+| a set item that is not a non-empty string or an object with a non-empty `msg`, such as `deny contains 1`, when it matches | conftest | the root fails: conftest skips such an item, so terragucci runs a check of its own beside the policy that reads each `deny` and `violation` item again |
+
+Write each as `deny contains msg if { ... }` with `msg` a string. These checks run whatever else matched, an `allow_unattended` rule included.
 
 Each denial carries its rule's id, which the log and the report show and an [override](#overriding-a-denial) names:
 
@@ -245,7 +254,9 @@ The job's log and `roots[].policy.rules` in the report list them.
 
 If no Rego file outside the tests declares the namespace and has a `deny`, `violation` or `warn` rule (or, under opa with it in [`outcomes`](#holding-or-releasing-a-wave), a `hold` or `allow_unattended` rule), every planned root is refused and the message lists the packages found.
 
-A directory with no rule terragucci reads fails every root the same way, with either engine. That covers a `deny` in a package other than the namespace, a misspelled rule name, a directory with no Rego, and a function named like a rule, such as `deny(x)`. The rules that count are `deny`, `violation` and `warn`, each also with a `_<name>` suffix. Under opa, a `hold` rule counts when `outcomes` names `hold`, and an `allow_unattended` rule when it names `allow_unattended`; conftest reads neither, so a directory of only such rules fails every root. The message names the packages it looked at and the rule names that count. A policy whose rules exist and do not match the plan still passes.
+A directory with no rule terragucci reads fails every root the same way, with either engine. That covers a `deny` in a package other than the namespace, a misspelled rule name, a directory with no Rego, a function named like a rule, such as `deny(x)`, and a rule whose only head is `default`, which never matches. The rules that count are `deny`, `violation` and `warn`, each also with a `_<name>` suffix. Under opa, a `hold` rule counts when `outcomes` names `hold`, and an `allow_unattended` rule when it names `allow_unattended`; conftest reads neither, so a directory of only such rules fails every root. opa counts set and complete rules; conftest counts set rules and rules whose value is written as an array or a set. The message names the packages it looked at and the rule names that count. A policy whose rules exist and do not match the plan still passes.
+
+terragucci reads the Rego files the engines read: every `.rego` file under `path`, in dot directories and through links too, or the one file `path` names.
 
 ## Denials
 
@@ -255,6 +266,7 @@ A directory with no rule terragucci reads fails every root the same way, with ei
 | the policy cannot run (no engine, Rego that does not compile) | the root fails |
 | a builtin fails inside a rule, such as `to_number` on a value that is not a number | the root fails, and the message names the builtin; the rule does not quietly fall silent |
 | the directory holds no rule terragucci reads | the root fails, and the message names the packages looked at and the rule names that count |
+| a rule the engine would pass even when it matches, such as an object `deny` rule ([above](#counted-rules)) | the root fails, and the message names the rule |
 | a warning | never blocks |
 
 A denial clears when the code changes until the policy passes, or when the policy changes in a pull request your reviewers approve and merge. Under conftest and opa, a listed approver can also override one plan. Responses, agents and comments cannot waive it.

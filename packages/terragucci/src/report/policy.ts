@@ -58,7 +58,7 @@ import type { ChangeRisk } from "@intentius/chant/change-risk";
 import type { PolicyReview } from "../review-agent";
 import type { Actor } from "../actor";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, posix, relative, resolve } from "node:path";
@@ -67,12 +67,15 @@ import {
   conftestFindings as chantConftestFindings,
   DENY_RULE,
   gatePolicyArgv,
+  gatePolicyUnreadRulesProblem,
   HOLD_RULE,
   regoRules,
   WARN_RULE,
   opaFindings as chantOpaFindings,
   type GatePolicyFindings,
   type GatePolicySettings,
+  type RegoHead,
+  type RegoRules,
 } from "@intentius/chant/gate-policy";
 import { policyEngineBinary } from "@intentius/chant/policy-engine";
 import { binaryEnv } from "../binary-env";
@@ -344,6 +347,8 @@ export interface PolicyFindings {
   holds?: { rule: string; message: string }[];
   /** The id of each `allow_unattended` rule that holds (opa only). */
   allows?: string[];
+  /** The deny and hold rules whose value is a shape no check reads, such as an object, each `<rule> is <what it is>` (chant's). The root then fails. */
+  problems?: string[];
 }
 
 /**
@@ -360,6 +365,7 @@ function fromChant(found: GatePolicyFindings): PolicyFindings {
     warnings: [...found.warnings],
     rules: found.denials.map((d) => d.rule),
     ...(found.holds.length ? { holds: found.holds.map((h) => ({ ...h })) } : {}),
+    ...(found.problems?.length ? { problems: [...found.problems] } : {}),
   };
 }
 
@@ -380,12 +386,16 @@ export function conftestFindings(stdout: string): PolicyFindings | undefined {
  * and `hold_*` hold its wave, `warn` and `warn_*` are advice, in the package
  * and the packages one level under it. An array value is a deny set. No
  * result means no rule holds. terragucci adds `allow_unattended` rules
- * (unattendedRules), which chant reads as no rule.
+ * (unattendedRules), which chant reads as no rule. A deny or hold rule whose
+ * value is another shape, such as the object `deny[k] := msg` gives, is in
+ * `problems`. `options.rule`: the namespace names a rule, not a package
+ * (`namespaceIsRule`), and its value is read as one deny rule's.
  */
-export function opaFindings(stdout: string, namespace = "main"): PolicyFindings | undefined {
-  const found = chantOpaFindings(stdout, namespace);
+export function opaFindings(stdout: string, namespace = "main", options: { rule?: boolean } = {}): PolicyFindings | undefined {
+  const found = chantOpaFindings(stdout, namespace, options);
   if (!found) return undefined;
-  const allows = unattendedRules(opaAnswer(stdout)?.value, namespace);
+  // A namespace that names a rule gives that rule's value, which is no package of allow_unattended rules.
+  const allows = options.rule ? [] : unattendedRules(opaAnswer(stdout)?.value, namespace);
   return { ...fromChant(found), ...(allows.length ? { allows } : {}) };
 }
 
@@ -537,12 +547,60 @@ export function policyInput(policy: PolicySettings, planJson: string, context?: 
   return `{"plan":${planJson},"run":${JSON.stringify(run)}${cost ? `,"cost":${JSON.stringify(cost)}` : ""}${review ? `,"review":${JSON.stringify(review)}` : ""}${actor ? `,"actor":${JSON.stringify(actor)}` : ""}${risk ? `,"risk":${JSON.stringify(risk)}` : ""}}`;
 }
 
-/** The engine's arguments for one input file: chant's argv (`gatePolicyArgv`), less the command, which is the binary terragucci installed. */
-export function policyArgs(policy: PolicySettings, path: string, file: string): string[] {
+/**
+ * The engine's arguments for one input file: chant's argv (`gatePolicyArgv`), less the command, which is the binary
+ * terragucci installed. `checks` is the directory of `conftestItemChecks`, which conftest reads beside the policy.
+ */
+export function policyArgs(policy: PolicySettings, path: string, file: string, checks?: string): string[] {
   const engine = regoEngine(policy);
   const namespace = engine === "opa" ? opaNamespace(policy) : policy.namespace;
   const settings: GatePolicySettings = { engine, ...(namespace ? { namespace } : {}) };
-  return gatePolicyArgv(settings, { policy: path, input: file }).slice(1);
+  return gatePolicyArgv(settings, { policy: path, input: file, ...(checks && engine === "conftest" ? { checks } : {}) }).slice(1);
+}
+
+/**
+ * The deny rule chant's own conftest run adds beside a policy (chant's `checkGatePolicy`), which terragucci adds to
+ * its run too: conftest skips a set item that is not a message (a number, `true`, `null`, an array, `""`, an object
+ * whose `msg` is `""`), so a rule whose items are all such passes even when it matches. It gives one message for
+ * each such item, and the root then fails.
+ */
+export const CONFTEST_ITEM_CHECK = "deny_chant_unread_item";
+
+/**
+ * The Rego of CONFTEST_ITEM_CHECK for each deny and violation rule conftest reads under `namespace` (every package
+ * when unset), by package, as chant writes it; undefined when there is none or the source cannot be read. The rules
+ * are named from the source (chant's `regoRules`), so the rule list is chant's.
+ */
+export function conftestItemChecks(path: string, namespace: string | undefined): Map<string, string> | undefined {
+  const files = declaredRules(path);
+  if (files === undefined) return undefined;
+  const byPackage = new Map<string, Set<string>>();
+  for (const { declared } of files) {
+    for (const head of declared.heads) {
+      const name = ruleName(head.rule);
+      const pkg = head.rule.slice(0, head.rule.lastIndexOf("."));
+      if ((namespace !== undefined && pkg !== namespace) || !DENY_RULE.test(name) || name === CONFTEST_ITEM_CHECK) continue;
+      if (head.kind !== "set" && head.kind !== "collection") continue;
+      (byPackage.get(pkg) ?? byPackage.set(pkg, new Set()).get(pkg)!).add(name);
+    }
+  }
+  if (byPackage.size === 0) return undefined;
+  const lit = (s: string): string => JSON.stringify(s);
+  const out = new Map<string, string>();
+  for (const [pkg, names] of [...byPackage].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    // The item goes through JSON so the type checker, which knows the rule's item type, refuses none of the tests.
+    const each = (name: string): string => `some x in data.${pkg}[${lit(name)}]\n\titem := json.unmarshal(json.marshal(x))`;
+    const bodies = [...names].sort().flatMap((name) => {
+      const id = `${pkg}.${name}`;
+      return [
+        `${CONFTEST_ITEM_CHECK} contains sprintf("%s gives %s, an item that is not a message", [${lit(id)}, json.marshal(item)]) if {\n\t${each(name)}\n\tnot is_string(item)\n\tnot is_object(item)\n}`,
+        `${CONFTEST_ITEM_CHECK} contains ${lit(`${id} gives "", an empty message`)} if {\n\t${each(name)}\n\titem == ""\n}`,
+        `${CONFTEST_ITEM_CHECK} contains ${lit(`${id} gives an object whose msg is ""`)} if {\n\t${each(name)}\n\tis_object(item)\n\titem.msg == ""\n}`,
+      ];
+    });
+    out.set(pkg, `package ${pkg}\n\nimport rego.v1\n\n${bodies.join("\n\n")}\n`);
+  }
+  return out;
 }
 
 /** The package the opa engine queries: the namespace, else `main`, else (with `input: hcp`) HCP's `terraform.policies`. */
@@ -605,6 +663,7 @@ async function checkHcpSet(binary: string, set: HcpPolicy[], policy: PolicySetti
     if (answer.value === undefined) return { violations: [], error: `policy ${p.name}: its query ${p.query} matches no rule` };
     const found = opaFindings(r.stdout, ruleId(p.query));
     if (found === undefined) return { violations: [], error: `policy ${p.name}: its query ${p.query} gives ${JSON.stringify(answer.value)}, not a set of messages` };
+    if (found.problems?.length) return { violations: [], error: `policy ${p.name}: ${unreadValues("opa", found.problems)}` };
     // HCP reads the query's messages as the policy's result, whatever the rule is named; the level decides what they do.
     const messages = [...found.violations, ...found.warnings].map((m) => `${p.name}: ${m}`);
     (p.level === "advisory" ? out.warnings : out.violations).push(...messages);
@@ -614,22 +673,46 @@ async function checkHcpSet(binary: string, set: HcpPolicy[], policy: PolicySetti
   return { violations: out.violations, ...ruleList(out.rules), ...hardList(hard), ...(out.warnings.length > 0 ? { warnings: out.warnings } : {}) };
 }
 
-function regoFilesUnder(dir: string): string[] {
+/**
+ * The Rego files the engines read under `path`, as chant's scanner reads them: every `.rego` file in it and its
+ * subdirectories, dot entries and `_test.rego` files included, through links, each directory once. A path that is a
+ * file is that file. Throws when the path cannot be read.
+ */
+export function policyRegoFiles(path: string, seen = new Set<string>()): string[] {
+  if (!statSync(path).isDirectory()) return [path];
+  const real = realpathSync(path);
+  if (seen.has(real)) return [];
+  seen.add(real);
+  const out: string[] = [];
+  for (const name of readdirSync(path).sort()) {
+    const full = join(path, name);
+    let dir: boolean;
+    try {
+      dir = statSync(full).isDirectory();
+    } catch {
+      continue;
+    }
+    if (dir) out.push(...policyRegoFiles(full, seen));
+    else if (name.endsWith(".rego")) out.push(full);
+  }
+  return out;
+}
+
+/** Each Rego file under `path` (policyRegoFiles) with what chant's `regoRules` reads it to declare, or undefined when the path cannot be read. */
+function declaredRules(path: string): { file: string; declared: RegoRules }[] | undefined {
   try {
-    return readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.name.startsWith(".") ? [] : e.isDirectory() ? regoFilesUnder(join(dir, e.name)) : e.name.endsWith(".rego") ? [join(dir, e.name)] : []));
+    return policyRegoFiles(path).map((f) => ({ file: f, declared: regoRules(readFileSync(f, "utf-8")) }));
   } catch {
-    return [];
+    return undefined;
   }
 }
 
-/**
- * A Rego source with every function's name blanked from its head, so chant's
- * `regoRules` does not read `deny(x) := ...` as a rule: a function never
- * appears in the package's value, so it denies nothing. The brackets stay, so
- * the depth `regoRules` keeps is unchanged.
- */
-function withoutFunctionHeads(source: string): string {
-  return source.replace(/^(\s*(?:default\s+)?)([A-Za-z_]\w*)(\s*\()/gm, (_m, lead: string, name: string, open: string) => `${lead}${" ".repeat(name.length)}${open}`);
+const ruleName = (rule: string): string => rule.slice(rule.lastIndexOf(".") + 1);
+
+/** Whether an opa namespace names a rule the policy's source declares, not a package: opa then gives that rule's value, read as one deny rule's. */
+export function namespaceIsRule(path: string, namespace: string | undefined): boolean {
+  if (namespace === undefined) return false;
+  return (declaredRules(path) ?? []).some((f) => f.declared.heads.some((h) => h.rule === namespace && h.kind !== "function"));
 }
 
 /**
@@ -643,50 +726,61 @@ export function countedRuleNames(engine: RegoEngine, outcomes: readonly PolicyOu
 }
 
 /**
- * Why `dir` holds no rule the engine reads, or undefined when it holds one or
- * cannot be listed (the engine then says why). A rule counts when its name is
- * one of `countedRuleNames`, or one of them with a `_<name>` suffix, in a
- * package the engine reads (opa: the namespace and the packages one level
- * under it; conftest: every package, or the namespace when set). The rules are
- * read from the `.rego` source with chant's `regoRules`, as chant's own check
- * does, so a rule that exists and does not match is no problem; a function
- * named like a rule is not a rule.
+ * Why a deny or hold rule in a package the engine reads would pass even when it matches, as chant's
+ * `gatePolicyUnreadRulesProblem` finds it: under opa an object rule; under conftest a deny or violation rule whose
+ * value is not a set or an array, and any hold rule. Undefined when there is none or the path cannot be read.
  */
-export function rulesProblem(dir: string, engine: RegoEngine, namespace: string | undefined, outcomes?: readonly PolicyOutcome[]): string | undefined {
-  let files: string[];
-  try {
-    files = statSync(dir).isFile() ? [dir] : regoFilesUnder(dir);
-  } catch {
-    return undefined;
-  }
+export function unreadRulesProblem(dir: string, engine: RegoEngine, namespace: string | undefined): string | undefined {
+  const problem = gatePolicyUnreadRulesProblem(dir, { engine, ...(namespace !== undefined ? { namespace } : {}) });
+  return problem?.replace(/^ci\.policy cannot read/, "terragucci cannot read");
+}
+
+/**
+ * Why `dir` holds no rule the engine reads, or a rule it would pass even when it matches (`unreadRulesProblem`, which
+ * is checked first), or undefined when neither, or when it cannot be read (the engine then says why). A rule counts
+ * when its name is one of `countedRuleNames`, or one of them with a `_<name>` suffix, in a package the engine reads
+ * (opa: the namespace and the packages one level under it, or the rule the namespace names; conftest: every package,
+ * or the namespace when set), and the engine reads its kind: conftest a set rule, or a rule whose value is written as
+ * an array or a set; opa any rule but a function or an object rule. A `default` head alone never matches, so it does
+ * not count. The rules are read from the `.rego` source with chant's `regoRules`, over the files the engines read
+ * (`policyRegoFiles`), so a rule that exists and does not match is no problem.
+ *
+ * `matched`: a hold or allow_unattended rule the settings read matched, so only the unread-rule check applies.
+ */
+export function rulesProblem(dir: string, engine: RegoEngine, namespace: string | undefined, outcomes?: readonly PolicyOutcome[], matched = false): string | undefined {
+  const unread = unreadRulesProblem(dir, engine, namespace);
+  if (unread || matched) return unread;
+  const files = declaredRules(dir);
+  if (files === undefined) return undefined;
   const names = countedRuleNames(engine, outcomes);
-  const counted = (name: string): boolean =>
+  const named = (name: string): boolean =>
     DENY_RULE.test(name) || WARN_RULE.test(name) || (names.includes("hold") && HOLD_RULE.test(name)) || (names.includes("allow_unattended") && ALLOW_RULE.test(name));
-  const reads = (pkg: string): boolean => namespace === undefined || pkg === namespace || (engine === "opa" && pkg.startsWith(`${namespace}.`) && !pkg.slice(namespace.length + 1).includes("."));
+  const reads = (rule: string): boolean => {
+    const pkg = rule.slice(0, rule.lastIndexOf("."));
+    if (namespace === undefined || pkg === namespace) return true;
+    return engine === "opa" && ((pkg.startsWith(`${namespace}.`) && !pkg.slice(namespace.length + 1).includes(".")) || rule === namespace);
+  };
+  const kindRead = (head: RegoHead): boolean => (engine === "conftest" ? head.kind === "set" || head.kind === "collection" : head.kind !== "function" && head.kind !== "object");
   const packages = new Set<string>();
-  const unread = new Set<string>();
-  for (const f of files) {
-    let text: string;
-    try {
-      text = readFileSync(f, "utf-8");
-    } catch {
-      return undefined;
-    }
-    const declared = regoRules(withoutFunctionHeads(text));
+  const unreadOutcomes = new Set<string>();
+  for (const { declared } of files) {
     for (const p of declared.packages) packages.add(p);
-    for (const rule of declared.rules) {
-      const at = rule.lastIndexOf(".");
-      const name = rule.slice(at + 1);
-      const read = reads(rule.slice(0, at)) || (engine === "opa" && namespace !== undefined && rule === namespace);
-      if (read && counted(name)) return undefined;
-      if (read && (HOLD_RULE.test(name) || ALLOW_RULE.test(name))) unread.add(name);
+    for (const head of declared.heads) {
+      const name = ruleName(head.rule);
+      if (!reads(head.rule) || head.kind === "function") continue;
+      if (!head.default && named(name) && kindRead(head)) return undefined;
+      if (HOLD_RULE.test(name) || ALLOW_RULE.test(name)) unreadOutcomes.add(name);
     }
   }
   const where = namespace === undefined ? "every package" : `package ${namespace}`;
   const listed = `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}`;
+  const kinds =
+    engine === "conftest"
+      ? "; conftest reads only set rules (deny contains msg if { ... }) and rules whose value is an array or a set"
+      : "; opa reads set and complete rules, and no function or object rule";
   const has = packages.size === 0 ? "the policy directory holds no Rego package" : `the policy directory defines package${packages.size === 1 ? "" : "s"} ${[...packages].sort().join(", ")}`;
-  const why = unread.size === 0 ? "" : `; a hold or allow_unattended rule (here ${[...unread].sort().join(", ")}) counts only with engine: opa and that outcome in policy.outcomes`;
-  return `${has}, and none has a rule terragucci reads: ${engine} reads ${where}, and counts rules named ${listed}, or one of them with a _<name> suffix such as deny_public_bucket${why}`;
+  const why = unreadOutcomes.size === 0 ? "" : `; a hold or allow_unattended rule (here ${[...unreadOutcomes].sort().join(", ")}) counts only with engine: opa and that outcome in policy.outcomes`;
+  return `${has}, and none has a rule terragucci reads: ${engine} reads ${where}, and counts rules named ${listed}, or one of them with a _<name> suffix such as deny_public_bucket, other than a default alone${kinds}${why}`;
 }
 
 /** The engines that read the plan on stdin and print chant's plan verdict: no Rego of terragucci's. */
@@ -1075,23 +1169,40 @@ export async function checkPlan(binary: string, policy: PolicySettings, repo: st
       if (set && outcomesBeyondDeny(policy)) return { violations: [], error: `policy.outcomes names ${outcomesBeyondDeny(policy)}, read from the namespace's package, and ${HCP_POLICY_FILE} runs each policy's own query; keep hold and allow_unattended rules out of a policy set, or drop them from outcomes` };
       if (set) return await checkHcpSet(binary, set, policy, path, file, dir, options, deadline, limit);
     }
+    // Under conftest, the check chant's own conftest run adds, of the set items conftest would skip, runs beside the policy.
+    const itemChecks = opa ? undefined : conftestItemChecks(path, policy.namespace);
+    let checks: string | undefined;
+    if (itemChecks) {
+      checks = join(dir, "item-checks");
+      mkdirSync(checks);
+      [...itemChecks.values()].forEach((rego, i) => writeFileSync(join(checks!, `items_${i}.rego`), rego));
+    }
     // The engine runs in the temporary directory, not the checkout: conftest reads a conftest.toml in its working
     // directory (data, parser, ignore), and a pull request must not be able to add one that changes the verdict.
-    const r = await runRego(binary, policyArgs(policy, path, file), dir, options, deadline);
+    const r = await runRego(binary, policyArgs(policy, path, file, checks), dir, options, deadline);
     const stopped = stoppedWhy(engine, r, limit, EXEC_OUTPUT_LIMIT);
     if (stopped) return { violations: [], error: stopped };
     // chant reads the namespace's package and the packages one level under it: with input: hcp and no namespace, each package under terraform.policies is one policy of the set.
-    const found = opa ? opaFindings(r.stdout, opaNamespace(policy)) : conftestFindings(r.stdout);
+    const found = opa ? opaFindings(r.stdout, opaNamespace(policy), { rule: namespaceIsRule(path, opaNamespace(policy)) }) : conftestFindings(r.stdout);
     if (found === undefined) return { violations: [], error: `${engine} gave no verdict (exit ${r.status}): ${engineSaid(r)}` };
+    const skipped = found.violations.filter((_m, i) => ruleName(found.rules[i] ?? "") === CONFTEST_ITEM_CHECK);
+    if (checks && skipped.length > 0) {
+      return {
+        violations: [],
+        error: `conftest skips ${skipped.length === 1 ? "a set item" : "set items"} that ${skipped.length === 1 ? "is" : "are"} not a message, and passes the rule even when it matches: ${skipped.join("; ")}. A deny or violation item is read when it is a non-empty string or an object with a non-empty string msg; write it as deny contains msg if { ... } with msg a string`,
+      };
+    }
+    if (found.problems?.length) return { violations: [], error: unreadValues(engine, found.problems) };
     // conftest exits 1 on a denial and 2 or more when it could not run; opa exits 0 or 1 on a query it ran.
     if (found.violations.length === 0 && r.status !== 0) return { violations: [], error: `${engine} exited ${r.status}: ${r.stderr.trim().split("\n").slice(-3).join(" ")}` };
     // hold and allow_unattended count only when policy.outcomes, read at base, names them.
     const holds = policy.outcomes?.includes("hold") && found.holds?.length ? { holds: found.holds } : {};
     const allows = policy.outcomes?.includes("allow_unattended") && found.allows?.length ? { allows: [...new Set(found.allows)].sort() } : {};
     // A policy that passes only because no rule exists for the engine to read is not a pass (#1577); a hold or
-    // allow_unattended rule counts only where the settings read it (#1584).
-    if (found.violations.length === 0 && !holds.holds && !allows.allows) {
-      const problem = rulesProblem(path, engine, opa ? opaNamespace(policy) : policy.namespace, policy.outcomes);
+    // allow_unattended rule counts only where the settings read it (#1584); and a deny or hold rule the engine would
+    // pass even when it matches is no pass either, whatever else matched (#1591).
+    if (found.violations.length === 0) {
+      const problem = rulesProblem(path, engine, opa ? opaNamespace(policy) : policy.namespace, policy.outcomes, Boolean(holds.holds || allows.allows));
       if (problem) return { violations: [], error: problem };
     }
     // A rule annotated hard-mandatory in the Rego denies like any other, and no override can pass it.
@@ -1102,6 +1213,10 @@ export async function checkPlan(binary: string, policy: PolicySettings, repo: st
     rmSync(dir, { recursive: true, force: true });
   }
 }
+
+/** The error for deny or hold rules whose value is a shape no check reads (chant's `problems`), such as an object. */
+const unreadValues = (engine: string, problems: string[]): string =>
+  `${engine} gave ${problems.length === 1 ? "a rule value" : "rule values"} terragucci does not read: ${problems.join("; ")}. A deny, violation or hold rule is read when its value is a set or an array of messages, true, or a message; write it as deny contains msg if { ... }`;
 
 /** The outcomes besides deny that `policy.outcomes` names, in words, or undefined when it names none. */
 const outcomesBeyondDeny = (policy: PolicySettings): string | undefined => {
@@ -1175,18 +1290,15 @@ export function rootPolicy(v: PolicyVerdict): ReportRootPolicy {
   };
 }
 
-/** Every `.rego` file under `dir` that is not a test, with its text. */
-function regoFiles(dir: string): { file: string; text: string }[] {
-  const out: { file: string; text: string }[] = [];
-  const walk = (d: string) => {
-    for (const name of readdirSync(d).sort()) {
-      const p = join(d, name);
-      if (statSync(p).isDirectory()) walk(p);
-      else if (name.endsWith(".rego") && !name.endsWith("_test.rego")) out.push({ file: p, text: readFileSync(p, "utf-8") });
-    }
-  };
-  if (existsSync(dir) && statSync(dir).isDirectory()) walk(dir);
-  return out;
+/** Every `.rego` file the engines read under `path` (policyRegoFiles: a file path is that file) that is not a test, with its text; none when it cannot be read. */
+function regoFiles(path: string): { file: string; text: string }[] {
+  try {
+    return policyRegoFiles(path)
+      .filter((f) => !f.endsWith("_test.rego"))
+      .map((file) => ({ file, text: readFileSync(file, "utf-8") }));
+  } catch {
+    return [];
+  }
 }
 
 /** A rule head that counts: `deny`, `violation`, `warn` and their `_<name>` forms, at the start of a line. */

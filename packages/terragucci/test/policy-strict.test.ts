@@ -4,7 +4,7 @@
 // paths, or put them on the PATH; a missing engine skips its tests.
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { checkPlan, namespaceProblem, type PolicyExec } from "../src/report/policy";
+import { checkPlan, checkPlans, namespaceProblem, type PolicyExec } from "../src/report/policy";
 import { tmp, write } from "./helpers";
 
 const found = (name: string, env: string | undefined): string | undefined => {
@@ -80,7 +80,7 @@ describe.skipIf(!OPA)("opa, real engine", () => {
   });
 
   it("counts hold and allow_unattended only when outcomes names them (#1584)", async () => {
-    const reads = "opa reads package main, and counts rules named deny, violation or warn, or one of them with a _<name> suffix such as deny_public_bucket";
+    const reads = "opa reads package main, and counts rules named deny, violation or warn, or one of them with a _<name> suffix such as deny_public_bucket, other than a default alone; opa reads set and complete rules, and no function or object rule";
     expect((await run({ "p.rego": ALLOW("main") }, {}, "5")).error).toBe(`the policy directory defines package main, and none has a rule terragucci reads: ${reads}; a hold or allow_unattended rule (here allow_unattended) counts only with engine: opa and that outcome in policy.outcomes`);
     expect((await run({ "p.rego": HOLD }, { outcomes: ["deny"] }, "5")).error).toMatch(/^the policy directory defines package main, and none has a rule terragucci reads: .*here hold\)/);
     expect((await run({ "p.rego": HOLD }, { outcomes: ["deny", "allow_unattended"] }, "5")).error).toMatch(/counts rules named deny, violation, warn or allow_unattended, .*here hold\)/);
@@ -123,14 +123,88 @@ describe.skipIf(!CONFTEST)("conftest, real engine", () => {
   it("counts neither hold nor allow_unattended, which conftest does not read (#1584)", async () => {
     const allow = `package main\n\nallow_unattended if {\n  input.size == "never"\n}\n`;
     const hold = 'package main\n\nhold contains msg if {\n  input.size == "never"\n  msg := "x"\n}\n';
-    const reads = "conftest reads every package, and counts rules named deny, violation or warn, or one of them with a _<name> suffix such as deny_public_bucket";
+    const reads = "conftest reads every package, and counts rules named deny, violation or warn, or one of them with a _<name> suffix such as deny_public_bucket, other than a default alone; conftest reads only set rules (deny contains msg if { ... }) and rules whose value is an array or a set";
     expect((await run({ "p.rego": allow }, {}, "5")).error).toBe(`the policy directory defines package main, and none has a rule terragucci reads: ${reads}; a hold or allow_unattended rule (here allow_unattended) counts only with engine: opa and that outcome in policy.outcomes`);
-    expect((await run({ "p.rego": hold }, {}, "5")).error).toMatch(/counts rules named deny, violation or warn, .*here hold\)/);
+    expect((await run({ "p.rego": hold }, {}, "5")).error).toBe("terragucci cannot read a rule: main.hold (p.rego:3) is a hold rule, and conftest never runs hold rules; a hold needs engine opa");
     const wrong = await run({ "p.rego": allow.replace("main", "other") }, { namespace: "main" }, "5");
     expect(wrong.error).toMatch(/^the policy directory defines package other, and none has a rule terragucci reads: conftest reads package main/);
   });
 
   it("still passes a policy whose rules exist and do not match", async () => {
     expect((await run({ "p.rego": RULE("main") }, {}, "5")).violations).toEqual([]);
+  });
+});
+
+// terragucci runs conftest and opa itself, so its run gets the checks chant's own run has: a rule the engine would
+// pass even when it matches, read from every file the engines read (dot entries, a file path), fails the root (#1591).
+describe("rules an engine does not read fail the root, whatever else matches (#1591)", () => {
+  const MAIN = (body: string) => `package main\n\n${body}\n`;
+  const OBJECT = (name: string, size: string) => `${name}[k] := "too big" if {\n  input.size == "${size}"\n  k := "a"\n}`;
+  const run = (bin: string, engine: "opa" | "conftest", policy: Record<string, string>, settings: object = {}, size = "20") =>
+    checkPlan(bin, { engine, path: ".", ...settings }, write(tmp(), policy), sized(size), {}, { root: "a" });
+  const runs = async (engine: "opa" | "conftest", policy: Record<string, string>, settings: object = {}) => {
+    const out = await checkPlans(write(tmp(), policy), { engine, path: "policy", ...settings }, [{ path: "a", plan: JSON.parse(sized("20")) }], undefined, {}, {}, () => {});
+    return out.roots.get("a")!;
+  };
+
+  describe.skipIf(!OPA)("opa", () => {
+    it("fails an object-valued deny rule that matched, as chant does", async () => {
+      expect((await run(OPA!, "opa", { "p.rego": MAIN(OBJECT("deny", "20")) })).error).toBe(
+        'opa gave a rule value terragucci does not read: main.deny is an object {"a":"too big"}. A deny, violation or hold rule is read when its value is a set or an array of messages, true, or a message; write it as deny contains msg if { ... }',
+      );
+    });
+
+    it("fails an object deny rule beside an allow_unattended rule that matched", async () => {
+      const files = { "p.rego": MAIN(`allow_unattended if { input.size == "20" }\n\n${OBJECT("deny", "99")}`) };
+      const v = await run(OPA!, "opa", files, { outcomes: ["deny", "allow_unattended"] });
+      expect(v.allows).toBeUndefined();
+      expect(v.error).toMatch(/^terragucci cannot read a rule: main\.deny \(p\.rego:5\) is an object rule/);
+    });
+
+    it("fails a default-only deny rule, which never matches", async () => {
+      expect((await run(OPA!, "opa", { "p.rego": MAIN("default deny := false") })).error).toMatch(/^the policy directory defines package main, and none has a rule terragucci reads: .*other than a default alone/);
+    });
+
+    it("reads a rule in a dot directory as the engine does: it counts, and an object rule there fails", async () => {
+      expect(await run(OPA!, "opa", { ".rules/p.rego": MAIN('deny contains "big" if { input.size == "99" }') })).toEqual({ violations: [] });
+      const v = await run(OPA!, "opa", { "p.rego": MAIN('deny contains "no" if { input.size == "99" }'), ".rules/q.rego": MAIN(OBJECT("deny_x", "99")) });
+      expect(v.error).toMatch(/^terragucci cannot read a rule: main\.deny_x \(\.rules\/q\.rego:3\) is an object rule/);
+    });
+
+    it("reads a policy path that is one file: its namespace and its hard-mandatory annotation", async () => {
+      const r = await runs("opa", { "policy/p.rego": MAIN('# terragucci: hard-mandatory\ndeny contains "big" if { input.size == "20" }') }, { path: "policy/p.rego" });
+      expect(r).toMatchObject({ result: "denied", denials: ["big"], rules: ["main.deny"], hard_mandatory: ["main.deny"] });
+    });
+  });
+
+  describe.skipIf(!CONFTEST)("conftest", () => {
+    it("fails a matched set item that is not a message, which conftest skips", async () => {
+      expect((await run(CONFTEST!, "conftest", { "p.rego": MAIN('deny contains 1 if { input.size == "20" }') })).error).toBe(
+        "conftest skips a set item that is not a message, and passes the rule even when it matches: main.deny gives 1, an item that is not a message. A deny or violation item is read when it is a non-empty string or an object with a non-empty string msg; write it as deny contains msg if { ... } with msg a string",
+      );
+      expect((await run(CONFTEST!, "conftest", { "p.rego": MAIN('deny contains "" if { input.size == "20" }') })).error).toMatch(/main\.deny gives "", an empty message/);
+      // Its rule does not reach the verdict when nothing is skipped.
+      expect((await run(CONFTEST!, "conftest", { "p.rego": MAIN('deny contains "big" if { input.size == "20" }') })).rules).toEqual(["main.deny"]);
+    });
+
+    it("fails an object or a complete deny rule, and a default alone, which conftest passes", async () => {
+      expect((await run(CONFTEST!, "conftest", { "p.rego": MAIN(OBJECT("deny", "20")) })).error).toBe(
+        "terragucci cannot read a rule: main.deny (p.rego:3) is an object rule, and conftest reads only set rules, so it passes even when it matches; write it as deny contains msg if { ... }",
+      );
+      const complete = await run(CONFTEST!, "conftest", { "p.rego": MAIN('deny contains "no" if { input.size == "99" }\n\ndeny_x := "big" if { input.size == "20" }') });
+      expect(complete.error).toMatch(/^terragucci cannot read a rule: main\.deny_x \(p\.rego:5\) is a complete rule, .*or set engine opa$/);
+      expect((await run(CONFTEST!, "conftest", { "p.rego": MAIN("default deny := false") })).error).toMatch(/main\.deny \(p\.rego:3\) is a complete rule/);
+    });
+
+    it("reads a rule in a dot directory as the engine does", async () => {
+      expect(await run(CONFTEST!, "conftest", { ".rules/p.rego": MAIN('deny contains "big" if { input.size == "99" }') })).toEqual({ violations: [] });
+      const v = await run(CONFTEST!, "conftest", { "p.rego": MAIN('deny contains "no" if { input.size == "99" }'), ".rules/q.rego": MAIN(OBJECT("deny_x", "20")) });
+      expect(v.error).toMatch(/^terragucci cannot read a rule: main\.deny_x \(\.rules\/q\.rego:3\) is an object rule/);
+    });
+
+    it("reads the hard-mandatory annotation of a policy path that is one file", async () => {
+      const r = await runs("conftest", { "policy/p.rego": MAIN('# terragucci: hard-mandatory\ndeny contains "big" if { input.size == "20" }') }, { path: "policy/p.rego" });
+      expect(r).toMatchObject({ result: "denied", hard_mandatory: ["main.deny"] });
+    });
   });
 });
