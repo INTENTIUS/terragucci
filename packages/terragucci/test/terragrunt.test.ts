@@ -647,7 +647,7 @@ const { existsSync, readFileSync } = require("node:fs");
   });
 
   it("runs the policy over each unit's plan JSON and fails only the unit it denies", async () => {
-    const repo = liveRepo({ "terragucci.yml": "policy:\n  path: policy\n", "policy/p.rego": "package main\n" });
+    const repo = liveRepo({ "terragucci.yml": "policy:\n  path: policy\n", "policy/p.rego": "package main\n\ndeny contains msg if {\n  false\n  msg := \"never\"\n}\n" });
     const seen: string[] = [];
     const exec: PolicyExec = async (_f, args) => {
       if (args[0] === "--version") return { status: 0, stdout: "", stderr: "" };

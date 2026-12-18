@@ -246,7 +246,7 @@ describe("a wave behind its gate", () => {
   });
 
   it("refuses a wave the policy denies, before any gate fact or apply, and leaves the wave alone when policy is not set", async () => {
-    const { work, origin, bin, log } = setup({ "terragucci.yml": "policy:\n  path: policy\n", "policy/p.rego": "package main\n" });
+    const { work, origin, bin, log } = setup({ "terragucci.yml": "policy:\n  path: policy\n", "policy/p.rego": "package main\n\ndeny contains msg if {\n  false\n  msg := \"never\"\n}\n" });
     const out = vi.spyOn(console, "log").mockImplementation(() => {});
     const opts = { wave: 1, layers: [["a"]], binary: bin, gate: "always" as const, env: {} };
     const deny: PolicyExec = async (_f, args) => (args[0] === "--version" ? { status: 0, stdout: "", stderr: "" } : { status: 1, stdout: JSON.stringify([{ failures: [{ msg: "terraform_data.x is not allowed" }] }]), stderr: "" });
