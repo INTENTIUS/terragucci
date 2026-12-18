@@ -556,7 +556,7 @@ policy "owner_tags" {
 }
 ```
 
-Mandatory messages fail the root, as does a missing or unmatched `query` or an unknown level; advisory ones, the default, warn. A `hard-mandatory` policy fails the root too, and no [override](#hard-mandatory-rules) can pass it.
+Mandatory messages fail the root, as does a missing or unmatched `query`, an unknown level or a builtin that fails inside a policy's rule; advisory ones, the default, warn. A `hard-mandatory` policy fails the root too, and no [override](#hard-mandatory-rules) can pass it.
 
 `namespace` keeps only the policies whose query is in that package.
 
