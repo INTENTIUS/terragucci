@@ -20,7 +20,7 @@ policy:
 | Key | Default | Meaning |
 |---|---|---|
 | `engine` | `conftest` | `conftest` or `opa` for Rego; [`choudoufu`](/terragucci/concepts/glossary/#choudoufu) for `.policy.hcl` files and [`chant`](/terragucci/concepts/glossary/#chant) for TypeScript ([below](#typescript-and-policyhcl)) |
-| `path` | `policy` | the policy directory, inside the repo, with no colon in it; with `engine: chant`, a file or a directory |
+| `path` | `policy` | the policy directory, inside the repo, with no colon in it. With `engine: chant`, a file or a directory: a file is read with its directory, so its relative imports come along, and it cannot sit at the repository root. With `source`, a directory |
 | `namespace` | every namespace for conftest; for opa, `main`, or `terraform.policies` with `input: hcp` | the Rego package whose rules count; opa also counts the packages one level under it. With `engine: choudoufu`, the package of its `*.rego` files |
 | `input` | `plan` | what `input` holds: `plan`, the bare plan JSON; `hcp`, `{plan, run}` as HCP Terraform's OPA policies read it (conftest and opa only) |
 | `source` | none: the repo's own `path` | a shared policy repo at a pinned ref, `git+https://<host>/<path>@<ref>`; see [below](#a-shared-policy-source) |

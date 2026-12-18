@@ -60,7 +60,7 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, join, posix, relative, resolve } from "node:path";
 import { CONFIG_NAMES, isRegoEngine, loadConfig, policySourceOf, resolveProject, resolveRepo, type PolicyEngine, type PolicyInput, type PolicySettings, type RegoEngine, type TerragucciConfig } from "../config";
 import {
   conftestFindings as chantConftestFindings,
@@ -752,6 +752,11 @@ export function ownModules(from: string = import.meta.url): string | undefined {
   return dirname(dirname(dirname(dirname(found.cli))));
 }
 
+/** Why a TypeScript policy given as one file at the repository root is refused, by `config check` too. */
+export function rootPolicyFileProblem(path: string): string {
+  return `policy.path ${path} is a file at the repository root, and terragucci copies a policy file's directory with it, which would be the whole repository; put the policy in a directory, such as policy/${basename(path)}`;
+}
+
 /** Where a staged TypeScript policy's imports resolve from (stageChantPolicy). */
 export interface StagedChantPolicy {
   /** The settings to run, `path` pointing into the staged copy. */
@@ -790,6 +795,8 @@ export function stageChantPolicy(repo: string, policy: PolicySettings, shownPath
   const isFile = existsSync(source) && statSync(source).isFile();
   const from = isFile ? dirname(source) : source;
   const top = resolve(repo);
+  // A file's directory is copied with it: at the repository root that is the whole repository (terragucci#1582).
+  if (isFile && from === top) throw new Error(rootPolicyFileProblem(shownPath));
   const repoModules = options.repoModules ? (lexiconModulesAbove(resolve(repo, shownPath), top) ?? lexiconModulesAbove(top, top)) : undefined;
   const modules = repoModules ?? own;
   const dest = mkdtempSync(join(tmpdir(), "terragucci-chantpolicy-"));
@@ -1269,14 +1276,21 @@ export async function trustedPolicy(repo: string, checkout: PolicySettings, base
   if (!atBase) return ownOrSource();
   if (atBase.source) return fetchPolicySource(atBase, "base");
   const path = atBase.path ?? "policy";
+  const rel = path.replace(/^\.\//, "").replace(/\/+$/, "");
+  // A TypeScript policy given as one file brings its directory, so its relative imports come along (terragucci#1582).
+  let exported = path;
+  if (atBase.engine === "chant" && gitOut(repo, ["cat-file", "-t", `${base}:./${rel}`]).stdout.trim() === "blob") {
+    if (!rel.includes("/")) return { ...own, error: rootPolicyFileProblem(path) };
+    exported = posix.dirname(rel);
+  }
   const dest = mkdtempSync(join(tmpdir(), "terragucci-basepolicy-"));
   const cleanup = () => rmSync(dest, { recursive: true, force: true });
-  const n = exportTree(repo, base, path, dest);
+  const n = exportTree(repo, base, exported, dest);
   if (typeof n === "string" || n === 0) {
     cleanup();
     return { ...own, error: typeof n === "string" ? `could not read the policy at ${base}: ${n}` : `the policy directory ${path} does not exist at ${base}` };
   }
-  return { policy: { ...atBase, path: join(dest, path.replace(/^\.\//, "")) }, from: "base", cleanup };
+  return { policy: { ...atBase, path: join(dest, rel) }, from: "base", cleanup };
 }
 
 /**

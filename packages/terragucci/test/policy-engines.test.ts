@@ -288,6 +288,14 @@ describe("config check", () => {
     expect(problems({ engine: "choudoufu", path: "policy", namespace: "terraform.plan", override: [{ roots: ["envs/**"], who: ["github:alice"] }] })).toEqual([]);
   });
 
+  it("refuses a policy file at the repository root with chant, and a file path with source (#1582)", () => {
+    expect(problems({ engine: "chant", path: "main.ts" })).toEqual(["config.policy.path names a file at the repository root, and terragucci copies a policy file's directory with it, which would be the whole repository; put the policy in a directory, such as policy/main.ts"]);
+    expect(problems({ engine: "chant", path: "./main.mts" })[0]).toMatch(/names a file at the repository root/);
+    expect(problems({ engine: "chant", path: "policy/main.ts" })).toEqual([]);
+    expect(problems({ engine: "chant", path: "policy/main.ts", source: "git+https://github.com/acme/policy.git@v1" })).toEqual(["config.policy.path names a file, and with source it names the policy directory inside the shared repo; give that directory"]);
+    expect(problems({ engine: "conftest", path: "policy/main.rego", source: "git+https://github.com/acme/policy.git@v1" })[0]).toMatch(/names a file, and with source/);
+  });
+
   it("refuses input: hcp with either, a namespace with chant, and hold or allow_unattended with either", () => {
     expect(problems({ engine: "chant", input: "hcp" })).toEqual(["config.policy.input is hcp, the {plan, run} input of HCP Terraform's Rego, which only engines conftest and opa build; engine: chant reads the bare plan, so leave input out or set it to plan"]);
     expect(problems({ engine: "choudoufu", input: "hcp" })[0]).toMatch(/policy\.input is hcp.*engine: choudoufu reads the bare plan/);
@@ -378,6 +386,37 @@ describe.skipIf(!CHANT)("engine: chant, where the policy's imports resolve", () 
     });
     const out = await check(repo, { engine: "chant", path: "policy/main.ts" });
     expect(out.roots.get("files")?.denials).toEqual(["local_file.key: not 0600"]);
+  });
+
+  const ONE_FILE = {
+    "policy/main.ts": 'import { deny, policy } from "@intentius/chant-lexicon-terraform/plan-policy";\nimport { wanted } from "./lib/wanted";\nexport default policy((plan) => plan.creates("local_file").filter((r) => r.after.file_permission !== wanted).map((r) => deny("not " + wanted, r)));\n',
+    "policy/lib/wanted.ts": 'export const wanted = "0600";\n',
+  };
+
+  it("runs a policy given as one file on a pull request, read from base with its relative imports (#1582)", async () => {
+    const repo = write(tmp(), { ...ONE_FILE, "terragucci.yml": "policy:\n  engine: chant\n  path: policy/main.ts\n", README: "base\n" });
+    gitIn(repo)("init", "-q", "-b", "main");
+    commitAll(repo, "base");
+    gitIn(repo)("checkout", "-q", "-b", "pr");
+    write(repo, { README: "pr\n", "policy/lib/wanted.ts": 'export const wanted = "0644";\n' });
+    commitAll(repo, "pr loosens the helper");
+    const lines: string[] = [];
+    const out = await checkPlans(repo, { engine: "chant", path: "policy/main.ts" }, [{ path: "files", plan: JSON.parse(DENIED_PLAN) }], "main", { config: join(repo, "terragucci.yml") }, {}, (l) => lines.push(l));
+    expect(lines).toContain("policy: read from main, not from this checkout");
+    expect(out.roots.get("files")?.denials).toEqual(["local_file.key: not 0600"]);
+  });
+
+  it("refuses a policy file at the repository root, from the checkout and from base, saying to put it in a directory (#1582)", async () => {
+    const repo = write(tmp(), { "main.ts": TS, "terragucci.yml": "policy:\n  engine: chant\n  path: main.ts\n" });
+    const want = "policy could not be checked, so the root fails: could not stage the TypeScript policy: policy.path main.ts is a file at the repository root, and terragucci copies a policy file's directory with it, which would be the whole repository; put the policy in a directory, such as policy/main.ts";
+    expect((await check(repo, { engine: "chant", path: "main.ts" })).failed.get("files")).toBe(want);
+    gitIn(repo)("init", "-q", "-b", "main");
+    commitAll(repo, "base");
+    // The base's config is refused by its own check; read without it, the base's export refuses the file.
+    const configured = await checkPlans(repo, { engine: "chant", path: "main.ts" }, [{ path: "files", plan: JSON.parse(DENIED_PLAN) }], "main", { config: join(repo, "terragucci.yml") }, {}, () => {});
+    expect(configured.failed.get("files")).toMatch(/could not read the config at main: .*config\.policy\.path names a file at the repository root/s);
+    const based = await checkPlans(repo, { engine: "chant", path: "main.ts" }, [{ path: "files", plan: JSON.parse(DENIED_PLAN) }], "main", {}, {}, () => {});
+    expect(based.failed.get("files")).toBe("policy could not be checked, so the root fails: policy.path main.ts is a file at the repository root, and terragucci copies a policy file's directory with it, which would be the whole repository; put the policy in a directory, such as policy/main.ts");
   });
 
   it("keeps using a repo's own installed lexicon", async () => {

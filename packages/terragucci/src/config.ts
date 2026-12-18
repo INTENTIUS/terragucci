@@ -2649,6 +2649,12 @@ function checkPolicy(p: unknown, where: string, problems: string[], mode?: unkno
     problems.push(`${where}.path must be a directory inside the repo, such as policy`);
   } else if (typeof p.path === "string" && p.path.includes(":") && p.engine !== "chant") {
     problems.push(`${where}.path holds a colon, which ${typeof p.engine === "string" ? p.engine : "conftest"} reads as a prefix and not as part of the directory's name; rename it without one`);
+  } else if (typeof p.path === "string") {
+    // A file path (terragucci#1582): chant's policy files end in .ts, .mts, .js or .mjs.
+    const rel = p.path.replace(/^\.\//, "").replace(/\/+$/, "");
+    const file = /\.(m|c)?[jt]s$|\.rego$|\.hcl$/.test(rel.split("/").pop() ?? "");
+    if (file && p.source !== undefined) problems.push(`${where}.path names a file, and with source it names the policy directory inside the shared repo; give that directory`);
+    else if (file && p.engine === "chant" && !rel.includes("/")) problems.push(`${where}.path names a file at the repository root, and terragucci copies a policy file's directory with it, which would be the whole repository; put the policy in a directory, such as policy/${rel}`);
   }
   if (p.source !== undefined && !(typeof p.source === "string" && policySourceOf({ source: p.source }))) {
     problems.push(`${where}.source must be a git repo and a ref, git+https://<host>/<path>@<ref>, such as git+https://github.com/acme/policy.git@v1`);
