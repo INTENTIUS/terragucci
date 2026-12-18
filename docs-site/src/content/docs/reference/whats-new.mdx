@@ -14,6 +14,8 @@ Release `0.4.67` is on npm as `@intentius/terragucci@0.4.67`, and its [GitHub re
 
 The package and the images now run chant `0.124.129` and its Terraform lexicon `0.124.106`. Both are now runtime dependencies of the package, as is `esbuild`. Each image grows by about 15 MB.
 
+The Debian images now carry npm `11.21.3`. The npm 10 in their base bundles cross-spawn 7.0.6, which GHSA-ghv9-86vm-4v8m reports, and npm 11 does not carry it. The package's lockfile resolves cross-spawn 7.1.2.
+
 **Two more policy engines.** `policy.engine` takes `chant` and `choudoufu` beside `conftest` and `opa`. The [policy reference](/terragucci/reference/policy/) describes them, and [one check in three languages](/terragucci/guides/policy-three-ways/) shows each. Both are experimental.
 
 - `chant` runs TypeScript policies over each root's plan with `chant plan policy`.
