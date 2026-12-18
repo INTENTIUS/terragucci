@@ -12,7 +12,35 @@ prompt: |
 
 ## Result
 
-A `terragucci.yml` that matches your Atlantis or OpenTaco setup, and jobs `init` writes for your forge's CI., where the jobs write to your git and bucket.
+A `terragucci.yml` that matches your Atlantis or OpenTaco setup, and jobs `init` writes for your forge's CI. The jobs write to your git and bucket.
+
+## Additions
+
+terragucci covers the plan, comment and apply workflow with jobs in your CI and no server to run. These come with it:
+
+| You get | Where |
+|---|---|
+| Roots applied in dependency order, canary roots first when you name them | [Waves and approvals](/terragucci/concepts/waves-and-approvals/) |
+| Approvals that bind the exact plans they were shown; a plan that changed needs a new one | [Approve a waiting wave](/terragucci/guides/approve-a-wave/) |
+| Policy overrides by a listed person, for one plan and the rules that denied it, with a recorded reason | [Overriding a denial](/terragucci/reference/policy/#overriding-a-denial) |
+| Scheduled drift checks that open and close an issue | [Turn on drift checks](/terragucci/guides/turn-on-drift-checks/) |
+| Cost in the plan note, in the policy input and as a threshold that holds a wave | [Estimate cost](/terragucci/guides/estimate-cost/) |
+| With [reports in a bucket](/terragucci/guides/keep-reports-in-a-bucket/), a record of every apply, approval, override and refusal | [Read the audit trail](/terragucci/guides/read-the-audit-trail/) |
+| One grouped plan note for a change that reaches many roots | [Why plans are grouped](/terragucci/concepts/why-plans-are-grouped/) |
+
+## Gaps
+
+Check these before you move:
+
+| Not in terragucci | Instead |
+|---|---|
+| Bitbucket and Azure DevOps pipelines | none; `init` writes pipelines for GitHub, GitLab and Forgejo |
+| Applying one root of a change | `/terragucci apply wave-<n>` applies whole waves; split the change to apply less |
+| Flags for the binary in a comment | a key in `terragucci.yml` |
+| CLI workspaces | each root is one directory with one state; [`instances`](/terragucci/reference/config/#backend-config-var-files-and-instances) runs a directory as several roots |
+| An immediate answer to a comment on GitLab | a scheduled job answers on its next run |
+| `import`, `state rm`, approval or a policy override from a comment | refused by design; see [Left out on purpose](#left-out-on-purpose) |
+| A web UI served by a running service | the plan note, the reports in your bucket and the estate page |
 
 ## Import the settings
 
