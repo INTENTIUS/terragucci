@@ -90,11 +90,7 @@ policy: 1 root failed, 1 violation
 
 ## TypeScript
 
-[chant](/terragucci/concepts/glossary/#chant) runs the TypeScript, in its sandbox. Install the terraform lexicon in the repo, and have the plan job run `npm ci` before `tf-plan`:
-
-```
-npm install -D @intentius/chant-lexicon-terraform
-```
+[chant](/terragucci/concepts/glossary/#chant) runs the TypeScript, in its sandbox. The import resolves from terragucci's own install, which carries the terraform lexicon, so the repo needs no `package.json`.
 
 ```ts
 // ts/file_permission.ts
@@ -115,6 +111,7 @@ policy:
 ```
 
 ```text
+policy: the TypeScript policy imports @intentius/chant-lexicon-terraform from terragucci's own install, as the repo has none
 files: policy denied 1 (file_permission)
   local_file.key: local_file must have file_permission "0600"
 policy: 1 root failed, 1 violation
@@ -126,6 +123,6 @@ policy: 1 root failed, 1 violation
 |---|---|---|
 | Rego | `conftest` (the default) or `opa` | nothing: the job downloads the engine |
 | `.policy.hcl` | `choudoufu` | choudoufu with `policy-check`, as the root's binary or on the path |
-| TypeScript | `chant` | `@intentius/chant-lexicon-terraform` in the repo's `node_modules` |
+| TypeScript | `chant` | nothing: terragucci brings chant and the terraform lexicon |
 
 In every case `tf-plan` fails the denied root and exits 1. The [policy reference](/terragucci/reference/policy/) covers `engine: opa`, HCP Terraform policy sets and every other setting.

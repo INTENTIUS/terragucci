@@ -588,9 +588,9 @@ Each engine reads the root's unredacted `show -json` on stdin, whichever binary 
 | Engine | Needs | Downloaded |
 |---|---|---|
 | `choudoufu` | a choudoufu with `policy-check`: the job's own when the roots plan with choudoufu, else `choudoufu` on the path; `opa` 1.0 or later on the path for `*.rego` files | nothing |
-| `chant` | `@intentius/chant-lexicon-terraform` in the repo's `node_modules`, so the job must run `npm ci` before `tf-plan` and each `tf-apply` wave; terragucci runs it with the chant it installs with itself | nothing |
+| `chant` | nothing more: terragucci runs the chant it installs with itself, and the terraform lexicon and esbuild come with it, in the CI images too | nothing |
 
-terragucci's CI image does not install the repo's packages. The policy imports resolve from the repo for the base branch's copy of the policy and for a shared `source` too.
+terragucci runs a TypeScript policy from a temporary copy, so nothing is written into the checkout. Its imports resolve from the repo's `node_modules` when one at or above the policy path holds `@intentius/chant-lexicon-terraform`, so a repo that installs its own copy keeps it. Otherwise they resolve from terragucci's own install, where the lexicon matches the chant that runs it, and the repo needs no `package.json`. The same holds for the base branch's copy of the policy and for a shared `source`. The job's log names the install it used. A policy that imports a package neither has fails the root with chant's `Could not resolve` error.
 
 ### Settings
 
@@ -622,7 +622,7 @@ These engines give no `hold` and no `allow_unattended`, so a wave never applies 
 The root fails, and its message names the engine and carries the engine's own error:
 
 ```text
-policy could not be checked, so the root fails: chant plan policy could not run the policy (exit 1): chant plan policy: Build failed with 1 error: ../fail-nmUzy3/ts/file_permission.ts:2:29: ERROR: Could not resolve "@intentius/chant-lexicon-terraform/plan-policy"
+policy could not be checked, so the root fails: choudoufu policy-check could not run the policy (exit 1): Error: Policy check failed the policy directory /var/folders/jz/jz_28g4x5r7_8qgbd7k3p2740000gn/T/fail-nmUzy3/hcl holds no policy files (*.rego, *.policy.hcl)
 ```
 
 | Case | Result |
