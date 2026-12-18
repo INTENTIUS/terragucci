@@ -9,8 +9,8 @@
 // conftest and opa runs when TG_TEST_CONFTEST and TG_TEST_OPA name them (or
 // they are on the path).
 import { spawnSync } from "node:child_process";
-import { readFileSync, symlinkSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync, readlinkSync, symlinkSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { checkPolicyTests } from "../src/check";
 import { validateConfig } from "../src/config";
@@ -22,7 +22,7 @@ import {
   planEngineBinary,
   planRuleId,
   planVerdict,
-  trustedPolicy,
+  stageChantPolicy,
   type PolicyOptions,
   type PolicyPipe,
   type PolicyPipeRun,
@@ -310,27 +310,95 @@ describe.skipIf(!CHANT)("engine: chant, the real chant", () => {
     expect((await check(tsRepo({ "ts/p.ts": unknown }), DENIED_PLAN)).failed.get("files")).toMatch(/chant plan policy could not run the policy \(exit 1\):.*id/);
   });
 
-  it("carries chant's own error when the lexicon does not resolve from the repo", async () => {
-    const repo = write(tmp(), { "ts/file_permission.ts": TS });
-    expect((await check(repo, DENIED_PLAN)).failed.get("files")).toMatch(/chant plan policy could not run the policy \(exit 1\):.*@intentius\/chant-lexicon-terraform\/plan-policy/);
+});
+
+/** Run git in a temp repo, failing the test on an error. */
+const gitIn = (repo: string) => (...args: string[]): string => {
+  const r = spawnSync("git", ["-C", repo, ...args], { encoding: "utf-8" });
+  expect(r.status, r.stderr).toBe(0);
+  return r.stdout;
+};
+const commitAll = (repo: string, message: string) => {
+  const git = gitIn(repo);
+  git("add", "-A");
+  git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", message);
+};
+
+// terragucci#1580: the lexicon import resolves from the repo's own node_modules when it holds the lexicon, else from terragucci's.
+describe.skipIf(!CHANT)("engine: chant, where the policy's imports resolve", () => {
+  const check = (repo: string, settings: object = { engine: "chant", path: "ts" }, base?: string, lines: string[] = []) =>
+    checkPlans(repo, settings, [{ path: "files", plan: JSON.parse(DENIED_PLAN) }], base, {}, {}, (l) => lines.push(l));
+
+  it("denies the plan in a repo with no package.json and no node_modules, as a stock pipeline checks it out, and writes nothing into it", async () => {
+    const repo = write(tmp(), { "ts/file_permission.ts": TS, "files/main.tf": fixture("main.tf") });
+    gitIn(repo)("init", "-q", "-b", "main");
+    commitAll(repo, "root");
+    const lines: string[] = [];
+    const out = await check(repo, undefined, undefined, lines);
+    expect(out.roots.get("files")).toEqual({ result: "denied", denials: [`local_file.key: ${MESSAGE}`], rules: ["file_permission"], warnings: [] });
+    expect(lines[0]).toBe("policy: the TypeScript policy imports @intentius/chant-lexicon-terraform from terragucci's own install, as the repo has none");
+    expect(gitIn(repo)("status", "--porcelain", "--ignored")).toBe("");
   });
 
-  it("resolves the lexicon from the repo for the base's copy of the policy", async () => {
-    const repo = tsRepo({ "ts/file_permission.ts": TS, ".gitignore": "node_modules\n" });
-    const git = (...args: string[]) => expect(spawnSync("git", ["-C", repo, ...args], { encoding: "utf-8" }).status).toBe(0);
-    git("init", "-q", "-b", "main");
-    git("add", "ts", ".gitignore");
-    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base");
-    const trusted = await trustedPolicy(repo, { engine: "chant", path: "ts" }, "main");
-    try {
-      expect(trusted.from).toBe("base");
-      const v = await checkPlan((installedChant() as { cli: string }).cli, trusted.policy, repo, DENIED_PLAN);
-      expect(v).toEqual({ violations: [`local_file.key: ${MESSAGE}`], rules: ["file_permission"] });
-    } finally {
-      trusted.cleanup();
-    }
-    // The cleanup takes the link away, not what it points at.
-    expect(spawnSync("ls", [join(MODULES, "@intentius/chant")]).status).toBe(0);
+  it("denies it from the base's copy and from a shared source, in repos with no node_modules", async () => {
+    const repo = write(tmp(), { "ts/file_permission.ts": TS, "terragucci.yml": "policy:\n  engine: chant\n  path: ts\n" });
+    gitIn(repo)("init", "-q", "-b", "main");
+    commitAll(repo, "base");
+    gitIn(repo)("checkout", "-q", "-b", "pr");
+    write(repo, { "ts/file_permission.ts": 'import { policy } from "@intentius/chant-lexicon-terraform/plan-policy";\nexport default policy(() => []);\n' });
+    commitAll(repo, "pr weakens the policy");
+    const lines: string[] = [];
+    const based = await checkPlans(repo, { engine: "chant", path: "ts" }, [{ path: "files", plan: JSON.parse(DENIED_PLAN) }], "main", { config: join(repo, "terragucci.yml") }, {}, (l) => lines.push(l));
+    expect(lines).toContain("policy: read from main, not from this checkout");
+    expect(based.roots.get("files")?.denials).toEqual([`local_file.key: ${MESSAGE}`]);
+
+    const shared = write(tmp(), { "policy/ts/file_permission.ts": TS });
+    gitIn(shared)("init", "-q", "-b", "main");
+    commitAll(shared, "shared");
+    const user = write(tmp(), { "README.md": "no policy here\n" });
+    const sourced = await check(user, { engine: "chant", source: `git+file://${shared}@main`, path: "policy/ts" });
+    expect(sourced.roots.get("files")?.denials).toEqual([`local_file.key: ${MESSAGE}`]);
+  });
+
+  it("runs a policy given as one file, with its relative imports", async () => {
+    const repo = write(tmp(), {
+      "policy/main.ts": 'import { deny, policy } from "@intentius/chant-lexicon-terraform/plan-policy";\nimport { wanted } from "./lib/wanted";\nexport default policy((plan) => plan.creates("local_file").filter((r) => r.after.file_permission !== wanted).map((r) => deny("not " + wanted, r)));\n',
+      "policy/lib/wanted.ts": 'export const wanted = "0600";\n',
+    });
+    const out = await check(repo, { engine: "chant", path: "policy/main.ts" });
+    expect(out.roots.get("files")?.denials).toEqual(["local_file.key: not 0600"]);
+  });
+
+  it("keeps using a repo's own installed lexicon", async () => {
+    // The repo's copy wraps the real lexicon and marks every message, so the verdict says which copy ran.
+    const real = join(MODULES, "@intentius/chant-lexicon-terraform/dist/plan-policy.js");
+    const repo = write(tmp(), {
+      "ts/file_permission.ts": TS,
+      "node_modules/@intentius/chant-lexicon-terraform/package.json": JSON.stringify({ name: "@intentius/chant-lexicon-terraform", version: "0.0.0-own", type: "module", exports: { "./plan-policy": "./plan-policy.js" } }),
+      "node_modules/@intentius/chant-lexicon-terraform/plan-policy.js": `import { deny as realDeny } from ${JSON.stringify(real)};\nexport { policy, warn } from ${JSON.stringify(real)};\nexport const deny = (message, at) => realDeny("the repo's own copy: " + message, at);\n`,
+    });
+    const lines: string[] = [];
+    const out = await check(repo, undefined, undefined, lines);
+    expect(out.roots.get("files")?.denials).toEqual([`local_file.key: the repo's own copy: ${MESSAGE}`]);
+    expect(lines[0]).toBe("policy: the TypeScript policy imports from the repo's node_modules (node_modules)");
+  });
+
+  it("fails the root with chant's error when the policy imports a package neither side has", async () => {
+    const repo = write(tmp(), { "ts/p.ts": 'import { policy } from "@intentius/chant-lexicon-terraform/plan-policy";\nimport pad from "terragucci-test-no-such-package";\nexport default policy(() => pad);\n' });
+    expect((await check(repo)).failed.get("files")).toMatch(/^policy could not be checked, so the root fails: chant plan policy could not run the policy \(exit 1\):.*Could not resolve "terragucci-test-no-such-package"/);
+  });
+
+  it("stages the copy outside the repo and takes it away, leaving what the link points at", () => {
+    const repo = write(tmp(), { "ts/file_permission.ts": TS, "ts/node_modules/x/index.js": "", "ts/.hidden": "" });
+    const staged = stageChantPolicy(repo, { engine: "chant", path: "ts" }, "ts");
+    expect(staged.from).toBe("terragucci");
+    expect(staged.policy.path!.startsWith(repo)).toBe(false);
+    expect(readdirSync(staged.policy.path!)).toEqual(["file_permission.ts"]);
+    const root = dirname(staged.policy.path!);
+    expect(readlinkSync(join(root, "node_modules"))).toBe(staged.modules);
+    staged.cleanup();
+    expect(existsSync(root)).toBe(false);
+    expect(existsSync(join(MODULES, "@intentius/chant-lexicon-terraform/package.json"))).toBe(true);
   });
 });
 

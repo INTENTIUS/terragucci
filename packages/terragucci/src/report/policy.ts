@@ -57,7 +57,7 @@ import type { ChangeRisk } from "@intentius/chant/change-risk";
 import type { PolicyReview } from "../review-agent";
 import type { Actor } from "../actor";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
@@ -704,23 +704,62 @@ export function planEngineSettingsProblem(policy: PolicySettings): string | unde
   return undefined;
 }
 
+/** The directory under `dir`, or above it up to `top`, whose `node_modules` holds the terraform lexicon, if any. */
+function lexiconModulesAbove(dir: string, top: string): string | undefined {
+  for (let d = dir; ; d = dirname(d)) {
+    const modules = join(d, "node_modules");
+    if (existsSync(join(modules, "@intentius", "chant-lexicon-terraform", "package.json"))) return modules;
+    if (d === top || dirname(d) === d || !d.startsWith(top)) return undefined;
+  }
+}
+
+/** The `node_modules` terragucci's own chant is installed in, where the terraform lexicon and esbuild sit beside it. */
+export function ownModules(from: string = import.meta.url): string | undefined {
+  const found = installedChant(from);
+  if ("error" in found) return undefined;
+  // <modules>/@intentius/chant/bin/chant
+  return dirname(dirname(dirname(dirname(found.cli))));
+}
+
+/** Where a staged TypeScript policy's imports resolve from (stageChantPolicy). */
+export interface StagedChantPolicy {
+  /** The settings to run, `path` pointing into the staged copy. */
+  policy: PolicySettings;
+  /** The `node_modules` the copy links to: the repo's when it holds the lexicon, else terragucci's own; undefined when neither was found. */
+  modules?: string;
+  /** `repo` or `terragucci`, for the log. */
+  from?: "repo" | "terragucci";
+  cleanup: () => void;
+}
+
 /**
- * A copy of the policy outside the repo (the base's, a shared source's) gets
- * a `node_modules` link to the repo's nearest one above the policy path, so
- * a TypeScript policy's imports (`@intentius/chant-lexicon-terraform/plan-policy`)
- * resolve from the user's repo there as they do in the checkout. Nothing is
- * linked when the repo has none: chant's own error then names the import.
+ * Copy a TypeScript policy into a temporary directory beside a `node_modules`
+ * link, so its `@intentius/chant-lexicon-terraform/plan-policy` import
+ * resolves wherever the policy came from (the checkout, the base's copy, a
+ * shared `source`) and nothing is written into the repo. The link is the
+ * repo's `node_modules` when one at or above the policy path holds the
+ * lexicon (the repo's own copy wins), else terragucci's own, where the
+ * lexicon sits at the version of the chant that runs it (terragucci#1580).
+ * A directory is copied whole, less `node_modules` and dot entries; a file
+ * with its directory, so its relative imports come along.
  */
-export function linkRepoModules(repo: string, path: string, copyRoot: string): void {
+export function stageChantPolicy(repo: string, policy: PolicySettings, shownPath: string, own: string | undefined = ownModules()): StagedChantPolicy {
+  const source = resolve(repo, policy.path ?? "policy");
+  const isFile = existsSync(source) && statSync(source).isFile();
+  const from = isFile ? dirname(source) : source;
   const top = resolve(repo);
-  for (let dir = resolve(repo, path); ; dir = dirname(dir)) {
-    const modules = join(dir, "node_modules");
-    if (existsSync(modules)) {
-      const link = join(copyRoot, "node_modules");
-      if (!existsSync(link)) symlinkSync(modules, link, "dir");
-      return;
-    }
-    if (dir === top || dirname(dir) === dir || !dir.startsWith(top)) return;
+  const repoModules = lexiconModulesAbove(resolve(repo, shownPath), top) ?? lexiconModulesAbove(top, top);
+  const modules = repoModules ?? own;
+  const dest = mkdtempSync(join(tmpdir(), "terragucci-chantpolicy-"));
+  const cleanup = () => rmSync(dest, { recursive: true, force: true });
+  try {
+    const copy = join(dest, "policy");
+    cpSync(from, copy, { recursive: true, filter: (src) => src === from || (basename(src) !== "node_modules" && !basename(src).startsWith(".")) });
+    if (modules) symlinkSync(modules, join(dest, "node_modules"), "dir");
+    return { policy: { ...policy, path: isFile ? join(copy, basename(source)) : copy }, ...(modules ? { modules, from: repoModules ? "repo" : "terragucci" } : {}), cleanup };
+  } catch (e) {
+    cleanup();
+    throw e;
   }
 }
 
@@ -959,7 +998,7 @@ export function shownUrl(url: string): string {
  * pointing at it, and the commit read. A source that cannot be fetched, or
  * has no such directory at that ref, is an error that fails every root.
  */
-export function fetchPolicySource(policy: PolicySettings, from: TrustedPolicy["from"], repoOf?: string): TrustedPolicy {
+export function fetchPolicySource(policy: PolicySettings, from: TrustedPolicy["from"]): TrustedPolicy {
   const own: TrustedPolicy = { policy, from, cleanup: () => {} };
   const ci = policySourceOf(policy);
   if (!ci) return { ...own, error: `policy.source ${policy.source} is not git+https://<host>/<path>@<ref>` };
@@ -977,7 +1016,6 @@ export function fetchPolicySource(policy: PolicySettings, from: TrustedPolicy["f
   } finally {
     got.cleanup();
   }
-  if (policy.engine === "chant") linkRepoModules(repoOf ?? process.cwd(), path, dest);
   return { policy: { ...policy, path: join(dest, path) }, from, sourceCommit: got.source.commit, cleanup: () => rmSync(dest, { recursive: true, force: true }) };
 }
 
@@ -1169,7 +1207,7 @@ export async function governingPolicy(repo: string, checkout: PolicySettings | u
 export async function trustedPolicy(repo: string, checkout: PolicySettings, base: string | undefined, options: TrustedOptions = {}): Promise<TrustedPolicy> {
   // A shared source is fetched whichever side the key came from; the key, and so the repo and ref, is the trusted one.
   const own: TrustedPolicy = { policy: checkout, from: "checkout", cleanup: () => {} };
-  const ownOrSource = (): TrustedPolicy => (checkout.source ? fetchPolicySource(checkout, "checkout", repo) : own);
+  const ownOrSource = (): TrustedPolicy => (checkout.source ? fetchPolicySource(checkout, "checkout") : own);
   if (!base) return ownOrSource();
   let atBase: PolicySettings | undefined = checkout;
   if (options.config) {
@@ -1180,7 +1218,7 @@ export async function trustedPolicy(repo: string, checkout: PolicySettings, base
     atBase = read.policy;
   }
   if (!atBase) return ownOrSource();
-  if (atBase.source) return fetchPolicySource(atBase, "base", repo);
+  if (atBase.source) return fetchPolicySource(atBase, "base");
   const path = atBase.path ?? "policy";
   const dest = mkdtempSync(join(tmpdir(), "terragucci-basepolicy-"));
   const cleanup = () => rmSync(dest, { recursive: true, force: true });
@@ -1189,7 +1227,6 @@ export async function trustedPolicy(repo: string, checkout: PolicySettings, base
     cleanup();
     return { ...own, error: typeof n === "string" ? `could not read the policy at ${base}: ${n}` : `the policy directory ${path} does not exist at ${base}` };
   }
-  if (atBase.engine === "chant") linkRepoModules(repo, path, dest);
   return { policy: { ...atBase, path: join(dest, path.replace(/^\.\//, "")) }, from: "base", cleanup };
 }
 
@@ -1278,6 +1315,7 @@ export async function checkPlans(
   });
   if (items.length === 0) return { policy: summary("checkout", policy), roots, failed };
   const resolved = await resolvePolicySettings(repo, policy, base, trust);
+  const cleanups: (() => void)[] = [];
   try {
     if (resolved.settings.source && resolved.sourceCommit) log(`policy: read from ${shownUrl(resolved.settings.source)} at commit ${resolved.sourceCommit.slice(0, 12)}${resolved.from === "base" ? `, as the policy key at ${base} names it` : ""}`);
     else if (resolved.from === "base") log(`policy: read from ${base}, not from this checkout`);
@@ -1286,6 +1324,18 @@ export async function checkPlans(
     let setup: string | undefined = resolved.error ?? (planEngine ? planEngineSettingsProblem(resolved.settings) : namespaceProblem(resolved.settings, resolved.dir, policy.path ?? "policy"));
     if (setup === undefined && resolved.engine === "conftest" && resolved.input === "hcp" && existsSync(join(resolved.dir, HCP_POLICY_FILE))) {
       log(`policy: conftest does not read ${HCP_POLICY_FILE}, so every policy is mandatory; set engine: opa for its enforcement levels`);
+    }
+    // A TypeScript policy runs from a staged copy whose imports resolve from the repo's node_modules, else terragucci's own.
+    let settings = resolved.settings;
+    if (setup === undefined && planEngine === "chant") {
+      try {
+        const staged = stageChantPolicy(repo, resolved.settings, policy.path ?? "policy");
+        cleanups.push(staged.cleanup);
+        settings = staged.policy;
+        log(staged.from === "repo" ? `policy: the TypeScript policy imports from the repo's node_modules (${relative(repo, staged.modules!) || "."})` : staged.from === "terragucci" ? "policy: the TypeScript policy imports @intentius/chant-lexicon-terraform from terragucci's own install, as the repo has none" : "policy: neither the repo nor terragucci's install has @intentius/chant-lexicon-terraform");
+      } catch (e) {
+        setup = `could not stage the TypeScript policy: ${(e as Error).message}`;
+      }
     }
     if (setup === undefined) {
       try {
@@ -1299,11 +1349,11 @@ export async function checkPlans(
       // The engine reads the unredacted plan; what it prints back is redacted as the stored plan is.
       let verdict: PolicyVerdict = setup !== undefined || binary === undefined
         ? { violations: [], error: setup ?? "no engine" }
-        : redactVerdict(await checkPlan(binary, resolved.settings, repo, JSON.stringify(item.plan), options, { ...run, root: item.path, ...(item.cost ? { cost: item.cost } : {}) }), item.plan);
+        : redactVerdict(await checkPlan(binary, settings, repo, JSON.stringify(item.plan), options, { ...run, root: item.path, ...(item.cost ? { cost: item.cost } : {}) }), item.plan);
       // Risk only adds approvals (chant#5325): allow_unattended is read from the input without input.risk, so a low score lets nothing through.
       if (run.risk && verdict.allows?.length && binary !== undefined) {
         const { risk: _risk, ...bare } = run;
-        const without = await checkPlan(binary, resolved.settings, repo, JSON.stringify(item.plan), options, { ...bare, root: item.path, ...(item.cost ? { cost: item.cost } : {}) });
+        const without = await checkPlan(binary, settings, repo, JSON.stringify(item.plan), options, { ...bare, root: item.path, ...(item.cost ? { cost: item.cost } : {}) });
         const { allows: _allows, ...rest } = verdict;
         verdict = { ...rest, ...(without.allows?.length ? { allows: without.allows } : {}) };
       }
@@ -1323,6 +1373,7 @@ export async function checkPlans(
     if (failed.size > 0) log(`policy: ${failed.size} root${failed.size === 1 ? "" : "s"} failed${denied ? `, ${denied} violation${denied === 1 ? "" : "s"}` : ""}`);
     return { policy: summary(resolved.from, resolved.settings), roots, failed };
   } finally {
+    for (const c of cleanups) c();
     resolved.cleanup();
   }
 }
