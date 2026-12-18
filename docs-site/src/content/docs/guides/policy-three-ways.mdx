@@ -1,0 +1,119 @@
+---
+title: One policy check, three ways
+description: The same Rego rule run by conftest, by opa and as an HCP Terraform policy set, each denying the same plan.
+prompt: |
+  Read https://intentius.io/terragucci/guides/policy-three-ways/.
+  Write the check I describe in the way I name, add the matching `policy:` key to terragucci.yml, run `npx terragucci config check`, and open a pull request.
+  Never apply, approve (a pull request review or `terragucci approve`), override a policy denial (`terragucci override`), use `--mode apply`, or merge; never touch `.chant/allowed_signers` or `chant/lifecycle`.
+---
+
+`tf-plan` fails each planned root whose plan the policy in `terragucci.yml` denies. The check below says every `local_file` the plan creates must have `file_permission` set to `"0600"`. The rule is Rego, and each section below runs it a different way; all three deny the same plan.
+
+The root, with a file the check refuses:
+
+```hcl
+# files/main.tf
+resource "local_file" "key" {
+  filename        = "${path.module}/key.txt"
+  content         = "not a secret"
+  file_permission = "0644"
+}
+```
+
+No cloud account is needed.
+
+## conftest
+
+```rego
+# policy/file_permission.rego
+package main
+
+deny contains msg if {
+	some rc in input.resource_changes
+	rc.type == "local_file"
+	"create" in rc.change.actions
+	rc.change.after.file_permission != "0600"
+	msg := sprintf("%s must have file_permission \"0600\"", [rc.address])
+}
+```
+
+```yaml
+# terragucci.yml
+policy:
+  engine: conftest
+  path: policy
+```
+
+With this key, `tf-plan` hands conftest the root's `show -json` as `input`, runs the Rego 1.0 rule and logs the denial:
+
+```text
+files: policy denied 1 (main.deny)
+  local_file.key must have file_permission "0600"
+policy: 1 root failed, 1 violation
+```
+
+## opa
+
+The same file, with one line changed in `terragucci.yml`. opa reads the `main` package and the packages one level under it.
+
+```yaml
+# terragucci.yml
+policy:
+  engine: opa
+  path: policy
+```
+
+```text
+files: policy denied 1 (main.deny)
+  local_file.key must have file_permission "0600"
+policy: 1 root failed, 1 violation
+```
+
+## HCP Terraform policy set
+
+With `input: hcp` the rule reads the plan at `input.plan`, as an HCP Terraform OPA policy set does. `policies.hcl` names each policy's query and its enforcement level.
+
+```rego
+# policies/file_permission.rego
+package terraform.policies.file_permission
+
+deny contains msg if {
+	some rc in input.plan.resource_changes
+	rc.type == "local_file"
+	"create" in rc.change.actions
+	rc.change.after.file_permission != "0600"
+	msg := sprintf("%s must have file_permission \"0600\"", [rc.address])
+}
+```
+
+```hcl
+# policies/policies.hcl
+policy "file_permission" {
+  query             = "data.terraform.policies.file_permission.deny"
+  enforcement_level = "mandatory"
+}
+```
+
+```yaml
+# terragucci.yml
+policy:
+  engine: opa
+  path: policies
+  input: hcp
+```
+
+```text
+files: policy denied 1 (file_permission)
+  file_permission: local_file.key must have file_permission "0600"
+policy: 1 root failed, 1 violation
+```
+
+## Requirements
+
+| Way | Setting | Installed |
+|---|---|---|
+| conftest | `engine: conftest`, the default | nothing: the job downloads conftest 0.71.1 |
+| opa | `engine: opa` | nothing: the job downloads opa 1.21.4 |
+| HCP Terraform policy set | `engine: opa`, `input: hcp`, and `policies.hcl` beside the Rego | the same opa |
+
+An offline job needs the engine installed. In every case `tf-plan` fails the denied root and exits 1. A `tf-apply` wave that holds the root applies nothing, whichever [binary](/terragucci/guides/use-a-binary/) plans it. [Policy](/terragucci/reference/policy/) has the rest of the settings.
