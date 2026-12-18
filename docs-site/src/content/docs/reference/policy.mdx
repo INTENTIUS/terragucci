@@ -243,12 +243,16 @@ The job's log and `roots[].policy.rules` in the report list them.
 
 If no Rego file outside the tests declares the namespace and has a `deny`, `violation` or `warn` rule (or, with them in [`outcomes`](#holding-or-releasing-a-wave), a `hold` or `allow_unattended` rule), every planned root is refused and the message lists the packages found.
 
+A directory with no rule terragucci reads fails every root the same way, with either engine. That covers a `deny` in a package other than the namespace, a misspelled rule name and a directory with no Rego. The message names the packages it looked at and the rule names that count (`deny`, `violation`, `warn`, and `hold` or `allow_unattended` when `outcomes` names them). A policy whose rules exist and do not match the plan still passes.
+
 ## Denials
 
 | Case | Result |
 |---|---|
 | a root's policy denies it | the root fails and the job exits 1; the denials and their rule ids go to `roots[].policy` in the report |
 | the policy cannot run (no engine, Rego that does not compile) | the root fails |
+| a builtin fails inside a rule, such as `to_number` on a value that is not a number | the root fails, and the message names the builtin; the rule does not quietly fall silent |
+| the directory holds no rule terragucci reads | the root fails, and the message names the packages looked at and the rule names that count |
 | a warning | never blocks |
 
 A denial clears when the code changes until the policy passes, or when the policy changes in a pull request your reviewers approve and merge. A listed approver can also override one plan. Responses, agents and comments cannot waive it.
