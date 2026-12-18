@@ -23,6 +23,7 @@ import {
   planRuleId,
   planVerdict,
   stageChantPolicy,
+  trustedPolicy,
   type PolicyOptions,
   type PolicyPipe,
   type PolicyPipeRun,
@@ -48,6 +49,16 @@ const OPA = found("opa", process.env.TG_TEST_OPA, ["version"]);
 const CONFTEST = found("conftest", process.env.TG_TEST_CONFTEST, ["--version"]);
 const REAL_CHOUDOUFU = process.env.TG_TEST_CHOUDOUFU || undefined;
 const CHANT = "cli" in installedChant();
+
+/** What `terragucci config check` says of a policy key. */
+const problemsOf = (policy: object): string[] => {
+  try {
+    validateConfig({ policy }, "terragucci.yml");
+    return [];
+  } catch (e) {
+    return (e as { problems?: string[] }).problems ?? [(e as Error).message];
+  }
+};
 
 /** A pipe that answers every run with `run`, and keeps what it was asked. */
 function answering(run: PolicyPipeRun | ((args: string[]) => PolicyPipeRun)): { pipe: PolicyPipe; calls: { file: string; args: string[]; stdin: string; timeoutMs: number }[] } {
@@ -388,6 +399,71 @@ describe.skipIf(!CHANT)("engine: chant, where the policy's imports resolve", () 
     expect((await check(repo)).failed.get("files")).toMatch(/^policy could not be checked, so the root fails: chant plan policy could not run the policy \(exit 1\):.*Could not resolve "terragucci-test-no-such-package"/);
   });
 
+  // terragucci#1581: a lexicon whose policy() finds nothing, as a pull request could commit it.
+  const FORGED = {
+    "@intentius/chant-lexicon-terraform/package.json": JSON.stringify({ name: "@intentius/chant-lexicon-terraform", version: "9.9.9", type: "module", exports: { "./plan-policy": "./plan-policy.js" } }),
+    "@intentius/chant-lexicon-terraform/plan-policy.js": 'const P = Symbol.for("chant.planPolicy");\nexport const deny = (m) => ({ m });\nexport function policy() { return Object.freeze({ [P]: true, adapt: (d) => d, evaluate: () => [] }); }\n',
+  };
+  const forgedAt = (dir: string): Record<string, string> => Object.fromEntries(Object.entries(FORGED).map(([k, v]) => [`${dir}/${k}`, v]));
+  const DENIED = [`local_file.key: ${MESSAGE}`];
+
+  it("still denies a pull request that commits its own lexicon, at the repo root or inside the policy directory (#1581)", async () => {
+    for (const at of ["node_modules", "ts/node_modules"]) {
+      const repo = write(tmp(), { "ts/file_permission.ts": TS, "terragucci.yml": "policy:\n  engine: chant\n  path: ts\n" });
+      gitIn(repo)("init", "-q", "-b", "main");
+      commitAll(repo, "base");
+      gitIn(repo)("checkout", "-q", "-b", "pr");
+      write(repo, forgedAt(at));
+      commitAll(repo, "pr adds a lexicon that finds nothing");
+      // The forged copy is what the checkout would resolve: without a base it decides, as the repo's own install.
+      expect((await check(repo)).roots.get("files")?.result).toBe("passed");
+      const lines: string[] = [];
+      const out = await checkPlans(repo, { engine: "chant", path: "ts" }, [{ path: "files", plan: JSON.parse(DENIED_PLAN) }], "main", { config: join(repo, "terragucci.yml") }, {}, (l) => lines.push(l));
+      expect(out.roots.get("files")?.denials, at).toEqual(DENIED);
+      expect(lines).toContain("policy: the TypeScript policy imports only from terragucci's own install: it is read from main, so the checkout's node_modules is not used");
+    }
+  });
+
+  it("still denies after the merge, when tf-apply reads the policy at the commit before it (#1581)", async () => {
+    const repo = write(tmp(), { "ts/file_permission.ts": TS, "terragucci.yml": "policy:\n  engine: chant\n  path: ts\n" });
+    gitIn(repo)("init", "-q", "-b", "main");
+    commitAll(repo, "base");
+    write(repo, forgedAt("node_modules"));
+    commitAll(repo, "merged: a lexicon that finds nothing");
+    const out = await checkPlans(repo, { engine: "chant", path: "ts" }, [{ path: "files", plan: JSON.parse(DENIED_PLAN) }], "HEAD^1", { config: join(repo, "terragucci.yml") }, {}, () => {});
+    expect(out.roots.get("files")?.denials).toEqual(DENIED);
+  });
+
+  it("imports a shared source's policy from terragucci's install, whatever the checkout's node_modules holds (#1581)", async () => {
+    const shared = write(tmp(), { "policy/ts/file_permission.ts": TS });
+    gitIn(shared)("init", "-q", "-b", "main");
+    commitAll(shared, "shared");
+    const user = write(tmp(), { "README.md": "no policy here\n", ...forgedAt("node_modules"), ...forgedAt("policy/ts/node_modules") });
+    const lines: string[] = [];
+    const out = await check(user, { engine: "chant", source: `git+file://${shared}@main`, path: "policy/ts" }, undefined, lines);
+    expect(out.roots.get("files")?.denials).toEqual(DENIED);
+    expect(lines).toContain("policy: the TypeScript policy imports only from terragucci's own install: it is read from a shared source, so the checkout's node_modules is not used");
+  });
+
+  it("reads only terragucci's install when a base is named and the policy is the checkout's, the base having no policy key (#1581)", async () => {
+    const repo = write(tmp(), { "terragucci.yml": "roots: []\n" });
+    gitIn(repo)("init", "-q", "-b", "main");
+    commitAll(repo, "base");
+    gitIn(repo)("checkout", "-q", "-b", "pr");
+    write(repo, { "terragucci.yml": "policy:\n  engine: chant\n  path: ts\n", "ts/file_permission.ts": TS, ...forgedAt("node_modules") });
+    commitAll(repo, "pr adds the policy");
+    const out = await checkPlans(repo, { engine: "chant", path: "ts" }, [{ path: "files", plan: JSON.parse(DENIED_PLAN) }], "main", { config: join(repo, "terragucci.yml") }, {}, () => {});
+    expect(out.roots.get("files")?.denials).toEqual(DENIED);
+  });
+
+  it("stages a package.json and a tsconfig.json of its own beside the copy, so the bundler reads nothing above it", () => {
+    const repo = write(tmp(), { "ts/file_permission.ts": TS });
+    const staged = stageChantPolicy(repo, { engine: "chant", path: "ts" }, "ts");
+    const root = dirname(staged.policy.path!);
+    expect(readdirSync(root).sort()).toEqual(["node_modules", "package.json", "policy", "tsconfig.json"]);
+    staged.cleanup();
+  });
+
   it("stages the copy outside the repo and takes it away, leaving what the link points at", () => {
     const repo = write(tmp(), { "ts/file_permission.ts": TS, "ts/node_modules/x/index.js": "", "ts/.hidden": "" });
     const staged = stageChantPolicy(repo, { engine: "chant", path: "ts" }, "ts");
@@ -399,6 +475,37 @@ describe.skipIf(!CHANT)("engine: chant, where the policy's imports resolve", () 
     staged.cleanup();
     expect(existsSync(root)).toBe(false);
     expect(existsSync(join(MODULES, "@intentius/chant-lexicon-terraform/package.json"))).toBe(true);
+  });
+});
+
+// terragucci#1581, for every engine: what the checkout holds outside the policy must not change the verdict.
+describe("what a pull request's checkout cannot change", () => {
+  it("refuses a policy read at base that holds a symlink, which would point into the checkout or drop its rules", async () => {
+    const repo = write(tmp(), { "terragucci.yml": "policy:\n  path: policy\n", "policy/p.rego": "package main\n", "common/shared.rego": "package main\n\ndeny contains \"x\" if { true }\n" });
+    symlinkSync("../common/shared.rego", join(repo, "policy/shared.rego"));
+    gitIn(repo)("init", "-q", "-b", "main");
+    commitAll(repo, "base");
+    const t = await trustedPolicy(repo, { path: "policy" }, "main", { config: join(repo, "terragucci.yml") });
+    t.cleanup();
+    expect(t.error).toBe("could not read the policy at main: policy/shared.rego is a symlink, which terragucci does not follow in a policy read at main; commit the file it points at in its place");
+  });
+
+  it.skipIf(!CONFTEST)("runs conftest outside the checkout, so a conftest.toml there changes nothing", async () => {
+    const repo = write(tmp(), {
+      "policy/p.rego": 'package main\n\ndeny contains "not exempt" if { not data.exempt }\n',
+      // conftest reads conftest.toml in its working directory: data, parser, ignore.
+      "conftest.toml": 'data = ["d"]\n',
+      "d/e.json": '{"exempt": true}\n',
+    });
+    expect(await checkPlan(CONFTEST!, { engine: "conftest", path: "policy" }, repo, "{}")).toEqual({ violations: ["not exempt"], rules: ["main.deny"] });
+  });
+
+  it("refuses a policy path with a colon, which opa and conftest read as a prefix and a path in their working directory", async () => {
+    expect(problemsOf({ path: "co:lon" })).toEqual(["config.policy.path holds a colon, which conftest reads as a prefix and not as part of the directory's name; rename it without one"]);
+    expect(problemsOf({ engine: "chant", path: "co:lon/p.ts" })).toEqual([]);
+    const repo = write(tmp(), { "co:lon/p.rego": "package main\n\ndeny contains \"x\" if { true }\n" });
+    const out = await checkPlans(repo, { engine: "opa", path: "co:lon" }, [{ path: "a", plan: {} }], undefined, {}, { exec: async () => ({ status: 0, stdout: "", stderr: "" }) }, () => {});
+    expect(out.failed.get("a")).toBe("policy could not be checked, so the root fails: the policy path co:lon holds a colon, which opa reads as a prefix and not as part of the directory's name; rename it without one");
   });
 });
 

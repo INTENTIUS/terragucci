@@ -471,13 +471,13 @@ function hcpPoliciesToRun(set: HcpPolicy[], namespace: string | undefined): HcpP
 }
 
 /** Run each policy of a `policies.hcl` by its own query: a mandatory policy's messages deny, an advisory one's warn. */
-async function checkHcpSet(binary: string, set: HcpPolicy[], policy: PolicySettings, path: string, file: string, repo: string, exec: PolicyExec): Promise<PolicyVerdict> {
+async function checkHcpSet(binary: string, set: HcpPolicy[], policy: PolicySettings, path: string, file: string, cwd: string, exec: PolicyExec): Promise<PolicyVerdict> {
   const run = hcpPoliciesToRun(set, policy.namespace);
   if (run.length === 0) return { violations: [], error: `no policy in ${HCP_POLICY_FILE} has a query under data.${policy.namespace}` };
   const out: PolicyFindings = { violations: [], warnings: [], rules: [] };
   const hard: string[] = [];
   for (const p of run) {
-    const r = await exec(binary, ["eval", "--format", "json", "--strict-builtin-errors", "--data", path, "--input", file, p.query], repo);
+    const r = await exec(binary, ["eval", "--format", "json", "--strict-builtin-errors", "--data", path, "--input", file, p.query], cwd);
     const answer = opaAnswer(r.stdout);
     if (answer === undefined) return { violations: [], error: `opa gave no verdict for policy ${p.name} (exit ${r.status}): ${engineSaid(r)}` };
     if (answer.value === undefined) return { violations: [], error: `policy ${p.name}: its query ${p.query} matches no rule` };
@@ -672,7 +672,14 @@ async function checkPlanEngine(engine: PlanEngine, binary: string, policy: Polic
   const [file, args] = engine === "chant"
     ? [process.execPath, [binary, "plan", "policy", path]]
     : [binary, ["policy-check", `-policies=${path}`, ...(policy.namespace ? [`-policy-package=${policy.namespace}`] : []), "-json"]];
-  const r = await pipe(file, args, repo, planJson, limit);
+  // The engine runs in an empty temporary directory, so nothing in the checkout is read as its working directory's.
+  const cwd = mkdtempSync(join(tmpdir(), "terragucci-planengine-"));
+  let r: PolicyPipeRun;
+  try {
+    r = await pipe(file, args, cwd, planJson, limit);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
   const command = engineCommand(engine);
   const said = planEngineSaid(r.stderr);
   if (r.timedOut) return { violations: [], error: `${command} did not finish within ${Math.round(limit / 1000)}s, so terragucci stopped it${said ? `: ${said}` : ""}` };
@@ -704,6 +711,30 @@ export function planEngineSettingsProblem(policy: PolicySettings): string | unde
   return undefined;
 }
 
+/**
+ * Whether a TypeScript policy may import from the repo's `node_modules`: only
+ * when the policy itself is read from the checkout because there is no base
+ * (a push, a schedule, a repository's first commit). A policy read from the
+ * base or from a shared `source` imports from terragucci's own install alone,
+ * so a pull request cannot commit a lexicon that decides the base policy's
+ * verdict (terragucci#1581). A base that is named and cannot be read is not
+ * "no base": `trustedPolicy` fails every root on it before this is asked.
+ */
+export function repoModulesTrusted(base: string | undefined, resolved: { from: "checkout" | "base"; settings: PolicySettings }): boolean {
+  return (base === undefined || isEmptyBase(base)) && resolved.from === "checkout" && !resolved.settings.source;
+}
+
+/**
+ * Why a policy path the engine would read holds a colon, or undefined. opa
+ * (and conftest, and choudoufu's Rego through opa) reads the text before a
+ * colon in a data path as a prefix, and loads the rest from its working
+ * directory, not the policy directory. `config check` refuses it too.
+ */
+export function colonProblem(engine: PolicyEngine | undefined, dir: string, shown: string): string | undefined {
+  if (engine === "chant" || !dir.includes(":")) return undefined;
+  return `the policy path ${shown} holds a colon, which ${engine ?? "conftest"} reads as a prefix and not as part of the directory's name; rename it without one`;
+}
+
 /** The directory under `dir`, or above it up to `top`, whose `node_modules` holds the terraform lexicon, if any. */
 function lexiconModulesAbove(dir: string, top: string): string | undefined {
   for (let d = dir; ; d = dirname(d)) {
@@ -725,36 +756,49 @@ export function ownModules(from: string = import.meta.url): string | undefined {
 export interface StagedChantPolicy {
   /** The settings to run, `path` pointing into the staged copy. */
   policy: PolicySettings;
-  /** The `node_modules` the copy links to: the repo's when it holds the lexicon, else terragucci's own; undefined when neither was found. */
+  /** The `node_modules` the copy links to: terragucci's own, or the repo's when that may be read and holds the lexicon; undefined when none was found. */
   modules?: string;
   /** `repo` or `terragucci`, for the log. */
   from?: "repo" | "terragucci";
   cleanup: () => void;
 }
 
+/** What `stageChantPolicy` may read besides the policy. */
+export interface ChantStageOptions {
+  /** Whether the repo's `node_modules` may be linked (repoModulesTrusted). Default false: terragucci's own install only. */
+  repoModules?: boolean;
+}
+
 /**
  * Copy a TypeScript policy into a temporary directory beside a `node_modules`
  * link, so its `@intentius/chant-lexicon-terraform/plan-policy` import
  * resolves wherever the policy came from (the checkout, the base's copy, a
- * shared `source`) and nothing is written into the repo. The link is the
- * repo's `node_modules` when one at or above the policy path holds the
- * lexicon (the repo's own copy wins), else terragucci's own, where the
- * lexicon sits at the version of the chant that runs it (terragucci#1580).
+ * shared `source`) and nothing is written into the repo. The link is
+ * terragucci's own install, where the lexicon sits at the version of the
+ * chant that runs it (terragucci#1580). With `repoModules` (a policy read
+ * from the checkout because there is no base, repoModulesTrusted), the repo's
+ * `node_modules` wins when one at or above the policy path holds the lexicon;
+ * otherwise the checkout's `node_modules` is never read (terragucci#1581).
  * A directory is copied whole, less `node_modules` and dot entries; a file
- * with its directory, so its relative imports come along.
+ * with its directory, so its relative imports come along. A `package.json`
+ * and a `tsconfig.json` of terragucci's sit beside the copy, so the bundler's
+ * walk up from the policy stops there and reads nothing above the temporary
+ * directory.
  */
-export function stageChantPolicy(repo: string, policy: PolicySettings, shownPath: string, own: string | undefined = ownModules()): StagedChantPolicy {
+export function stageChantPolicy(repo: string, policy: PolicySettings, shownPath: string, own: string | undefined = ownModules(), options: ChantStageOptions = {}): StagedChantPolicy {
   const source = resolve(repo, policy.path ?? "policy");
   const isFile = existsSync(source) && statSync(source).isFile();
   const from = isFile ? dirname(source) : source;
   const top = resolve(repo);
-  const repoModules = lexiconModulesAbove(resolve(repo, shownPath), top) ?? lexiconModulesAbove(top, top);
+  const repoModules = options.repoModules ? (lexiconModulesAbove(resolve(repo, shownPath), top) ?? lexiconModulesAbove(top, top)) : undefined;
   const modules = repoModules ?? own;
   const dest = mkdtempSync(join(tmpdir(), "terragucci-chantpolicy-"));
   const cleanup = () => rmSync(dest, { recursive: true, force: true });
   try {
     const copy = join(dest, "policy");
     cpSync(from, copy, { recursive: true, filter: (src) => src === from || (basename(src) !== "node_modules" && !basename(src).startsWith(".")) });
+    writeFileSync(join(dest, "package.json"), `${JSON.stringify({ private: true, description: "terragucci's staged copy of a TypeScript plan policy" })}\n`);
+    writeFileSync(join(dest, "tsconfig.json"), "{}\n");
     if (modules) symlinkSync(modules, join(dest, "node_modules"), "dir");
     return { policy: { ...policy, path: isFile ? join(copy, basename(source)) : copy }, ...(modules ? { modules, from: repoModules ? "repo" : "terragucci" } : {}), cleanup };
   } catch (e) {
@@ -780,9 +824,11 @@ export async function checkPlan(binary: string, policy: PolicySettings, repo: st
       const set = hcpPolicySet(path);
       if (typeof set === "string") return { violations: [], error: set };
       if (set && outcomesBeyondDeny(policy)) return { violations: [], error: `policy.outcomes names ${outcomesBeyondDeny(policy)}, read from the namespace's package, and ${HCP_POLICY_FILE} runs each policy's own query; keep hold and allow_unattended rules out of a policy set, or drop them from outcomes` };
-      if (set) return await checkHcpSet(binary, set, policy, path, file, repo, exec);
+      if (set) return await checkHcpSet(binary, set, policy, path, file, dir, exec);
     }
-    const r = await exec(binary, policyArgs(policy, path, file), repo);
+    // The engine runs in the temporary directory, not the checkout: conftest reads a conftest.toml in its working
+    // directory (data, parser, ignore), and a pull request must not be able to add one that changes the verdict.
+    const r = await exec(binary, policyArgs(policy, path, file), dir);
     // chant reads the namespace's package and the packages one level under it: with input: hcp and no namespace, each package under terraform.policies is one policy of the set.
     const found = opa ? opaFindings(r.stdout, opaNamespace(policy)) : conftestFindings(r.stdout);
     if (found === undefined) return { violations: [], error: `${engine} gave no verdict (exit ${r.status}): ${engineSaid(r)}` };
@@ -1051,8 +1097,11 @@ function exportTree(repo: string, ref: string, path: string, dest: string): numb
   for (const entry of ls.stdout.split("\0").filter(Boolean)) {
     const tab = entry.indexOf("\t");
     const [mode] = entry.slice(0, tab).split(" ");
-    if (mode === "120000" || mode === "160000") continue;
     const file = entry.slice(tab + 1);
+    // A symlink would point into the checkout, the pull request's own files, and leaving it out would drop rules
+    // silently: either changes the verdict, so the policy is refused.
+    if (mode === "120000") return `${file} is a symlink, which terragucci does not follow in a policy read at ${ref}; commit the file it points at in its place`;
+    if (mode === "160000") return `${file} is a submodule, which terragucci does not read in a policy read at ${ref}; commit its files in the policy directory`;
     const shown = gitOut(repo, ["show", `${ref}:./${file}`]);
     if (shown.status !== 0) return `git show ${ref}:./${file}: ${shown.stderr.trim().split("\n")[0]}`;
     const out = join(dest, file);
@@ -1321,18 +1370,29 @@ export async function checkPlans(
     else if (resolved.from === "base") log(`policy: read from ${base}, not from this checkout`);
     let binary: string | undefined;
     const planEngine = isPlanEngine(resolved.engine) ? resolved.engine : undefined;
-    let setup: string | undefined = resolved.error ?? (planEngine ? planEngineSettingsProblem(resolved.settings) : namespaceProblem(resolved.settings, resolved.dir, policy.path ?? "policy"));
+    let setup: string | undefined = resolved.error ?? colonProblem(resolved.engine, resolved.dir, policy.path ?? "policy") ?? (planEngine ? planEngineSettingsProblem(resolved.settings) : namespaceProblem(resolved.settings, resolved.dir, policy.path ?? "policy"));
     if (setup === undefined && resolved.engine === "conftest" && resolved.input === "hcp" && existsSync(join(resolved.dir, HCP_POLICY_FILE))) {
       log(`policy: conftest does not read ${HCP_POLICY_FILE}, so every policy is mandatory; set engine: opa for its enforcement levels`);
     }
-    // A TypeScript policy runs from a staged copy whose imports resolve from the repo's node_modules, else terragucci's own.
+    // A TypeScript policy runs from a staged copy whose imports resolve from terragucci's own install, and from the repo's
+    // node_modules only when the policy itself is read from the checkout because there is no base (terragucci#1581).
     let settings = resolved.settings;
     if (setup === undefined && planEngine === "chant") {
       try {
-        const staged = stageChantPolicy(repo, resolved.settings, policy.path ?? "policy");
+        const repoModules = repoModulesTrusted(base, resolved);
+        const staged = stageChantPolicy(repo, resolved.settings, policy.path ?? "policy", undefined, { repoModules });
         cleanups.push(staged.cleanup);
         settings = staged.policy;
-        log(staged.from === "repo" ? `policy: the TypeScript policy imports from the repo's node_modules (${relative(repo, staged.modules!) || "."})` : staged.from === "terragucci" ? "policy: the TypeScript policy imports @intentius/chant-lexicon-terraform from terragucci's own install, as the repo has none" : "policy: neither the repo nor terragucci's install has @intentius/chant-lexicon-terraform");
+        const readFrom = resolved.settings.source ? "a shared source" : resolved.from === "base" ? base : "this checkout of a pull request";
+        log(
+          staged.from === "repo"
+            ? `policy: the TypeScript policy imports from the repo's node_modules (${relative(repo, staged.modules!) || "."})`
+            : staged.from === "terragucci"
+              ? repoModules
+                ? "policy: the TypeScript policy imports @intentius/chant-lexicon-terraform from terragucci's own install, as the repo has none"
+                : `policy: the TypeScript policy imports only from terragucci's own install: it is read from ${readFrom}, so the checkout's node_modules is not used`
+              : "policy: terragucci's install has no @intentius/chant-lexicon-terraform",
+        );
       } catch (e) {
         setup = `could not stage the TypeScript policy: ${(e as Error).message}`;
       }

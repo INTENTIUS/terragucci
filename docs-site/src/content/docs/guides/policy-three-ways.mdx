@@ -90,7 +90,7 @@ policy: 1 root failed, 1 violation
 
 ## TypeScript
 
-[chant](/terragucci/concepts/glossary/#chant) runs the TypeScript, in its sandbox. The import resolves from terragucci's own install, which carries the terraform lexicon, so the repo needs no `package.json`.
+[chant](/terragucci/concepts/glossary/#chant) runs the TypeScript, in its sandbox. In a repo with no `node_modules`, the import resolves from terragucci's own install, which carries the terraform lexicon, so the repo needs no `package.json`. A pull request's plan is checked against the base branch's policy, which always imports from terragucci's install ([where imports resolve](/terragucci/reference/policy/#installed-tools)).
 
 ```ts
 // ts/file_permission.ts

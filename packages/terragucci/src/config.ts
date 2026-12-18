@@ -2647,6 +2647,8 @@ function checkPolicy(p: unknown, where: string, problems: string[], mode?: unkno
   }
   if (p.path !== undefined && (typeof p.path !== "string" || p.path === "" || p.path.startsWith("/") || p.path.split("/").includes(".."))) {
     problems.push(`${where}.path must be a directory inside the repo, such as policy`);
+  } else if (typeof p.path === "string" && p.path.includes(":") && p.engine !== "chant") {
+    problems.push(`${where}.path holds a colon, which ${typeof p.engine === "string" ? p.engine : "conftest"} reads as a prefix and not as part of the directory's name; rename it without one`);
   }
   if (p.source !== undefined && !(typeof p.source === "string" && policySourceOf({ source: p.source }))) {
     problems.push(`${where}.source must be a git repo and a ref, git+https://<host>/<path>@<ref>, such as git+https://github.com/acme/policy.git@v1`);
