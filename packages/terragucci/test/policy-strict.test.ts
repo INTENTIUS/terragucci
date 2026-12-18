@@ -4,7 +4,7 @@
 // paths, or put them on the PATH; a missing engine skips its tests.
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { checkPlan, type PolicyExec } from "../src/report/policy";
+import { checkPlan, namespaceProblem, type PolicyExec } from "../src/report/policy";
 import { tmp, write } from "./helpers";
 
 const found = (name: string, env: string | undefined): string | undefined => {
@@ -25,6 +25,14 @@ describe("checkHcpSet asks opa for strict builtin errors", () => {
     const exec: PolicyExec = async (_f, a) => ((args = a), { status: 0, stdout: JSON.stringify({ result: [{ expressions: [{ value: [] }] }] }), stderr: "" });
     await checkPlan("opa", { engine: "opa", input: "hcp", path: dir }, tmp(), "{}", { exec }, { root: "a" });
     expect(args).toContain("--strict-builtin-errors");
+  });
+});
+
+describe("the namespace check counts an outcome's rules only where it is read (#1584)", () => {
+  it("counts allow_unattended only with it in outcomes, and hold only with hold, under opa", () => {
+    const dir = write(tmp(), { "p.rego": 'package main\n\nallow_unattended if { input.size == "never" }\n' });
+    expect(namespaceProblem({ engine: "opa", outcomes: ["deny", "hold"] }, dir, "policy")).toBe("the namespace main matches no rule: package main in policy has no deny, violation or warn rule");
+    expect(namespaceProblem({ engine: "opa", outcomes: ["deny", "allow_unattended"] }, dir, "policy")).toBeUndefined();
   });
 });
 
@@ -61,12 +69,28 @@ describe.skipIf(!OPA)("opa, real engine", () => {
   });
 
   const ALLOW = (pkg: string) => `package ${pkg}\n\nallow_unattended if {\n  input.size == "never"\n}\n`;
+  const HOLD = 'package main\n\nhold contains msg if {\n  input.size == "never"\n  msg := "x"\n}\n';
 
-  it("counts allow_unattended as a rule: it passes when it does not match, fails in a package opa does not read", async () => {
-    expect(await run({ "p.rego": ALLOW("main") }, {}, "5")).toEqual({ violations: [] });
-    const wrong = await run({ "p.rego": ALLOW("other") }, {}, "5");
+  it("counts allow_unattended as a rule with it in outcomes: it passes when it does not match, fails in a package opa does not read", async () => {
+    const outcomes = { outcomes: ["deny", "allow_unattended"] };
+    expect(await run({ "p.rego": ALLOW("main") }, outcomes, "5")).toEqual({ violations: [] });
+    const wrong = await run({ "p.rego": ALLOW("other") }, outcomes, "5");
     expect(wrong.error).toMatch(/other/);
     expect(wrong.error).toMatch(/allow_unattended/);
+  });
+
+  it("counts hold and allow_unattended only when outcomes names them (#1584)", async () => {
+    const reads = "opa reads package main, and counts rules named deny, violation or warn, or one of them with a _<name> suffix such as deny_public_bucket";
+    expect((await run({ "p.rego": ALLOW("main") }, {}, "5")).error).toBe(`the policy directory defines package main, and none has a rule terragucci reads: ${reads}; a hold or allow_unattended rule (here allow_unattended) counts only with engine: opa and that outcome in policy.outcomes`);
+    expect((await run({ "p.rego": HOLD }, { outcomes: ["deny"] }, "5")).error).toMatch(/^the policy directory defines package main, and none has a rule terragucci reads: .*here hold\)/);
+    expect((await run({ "p.rego": HOLD }, { outcomes: ["deny", "allow_unattended"] }, "5")).error).toMatch(/counts rules named deny, violation, warn or allow_unattended, .*here hold\)/);
+    expect((await run({ "p.rego": ALLOW("main") }, { outcomes: ["deny", "hold"] }, "5")).error).toMatch(/counts rules named deny, violation, warn or hold, .*here allow_unattended\)/);
+    expect(await run({ "p.rego": HOLD }, { outcomes: ["deny", "hold"] }, "5")).toEqual({ violations: [] });
+  });
+
+  it("does not count a function named like a rule, which never appears in the package's value", async () => {
+    const fn = await run({ "p.rego": "package main\n\ndeny(x) := msg if { msg := x }\n" }, {}, "5");
+    expect(fn.error).toMatch(/^the policy directory defines package main, and none has a rule terragucci reads/);
   });
 
   it("still passes a policy whose rules exist and do not match", async () => {
@@ -96,11 +120,14 @@ describe.skipIf(!CONFTEST)("conftest, real engine", () => {
     expect(empty.error).toBeDefined();
   });
 
-  it("counts allow_unattended as a rule: it passes when it does not match, fails in a namespace conftest does not read", async () => {
+  it("counts neither hold nor allow_unattended, which conftest does not read (#1584)", async () => {
     const allow = `package main\n\nallow_unattended if {\n  input.size == "never"\n}\n`;
-    expect((await run({ "p.rego": allow }, {}, "5")).error).toBeUndefined();
+    const hold = 'package main\n\nhold contains msg if {\n  input.size == "never"\n  msg := "x"\n}\n';
+    const reads = "conftest reads every package, and counts rules named deny, violation or warn, or one of them with a _<name> suffix such as deny_public_bucket";
+    expect((await run({ "p.rego": allow }, {}, "5")).error).toBe(`the policy directory defines package main, and none has a rule terragucci reads: ${reads}; a hold or allow_unattended rule (here allow_unattended) counts only with engine: opa and that outcome in policy.outcomes`);
+    expect((await run({ "p.rego": hold }, {}, "5")).error).toMatch(/counts rules named deny, violation or warn, .*here hold\)/);
     const wrong = await run({ "p.rego": allow.replace("main", "other") }, { namespace: "main" }, "5");
-    expect(wrong.error).toMatch(/allow_unattended/);
+    expect(wrong.error).toMatch(/^the policy directory defines package other, and none has a rule terragucci reads: conftest reads package main/);
   });
 
   it("still passes a policy whose rules exist and do not match", async () => {

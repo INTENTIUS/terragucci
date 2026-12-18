@@ -243,9 +243,9 @@ The job's log and `roots[].policy.rules` in the report list them.
 
 ### Namespace matching
 
-If no Rego file outside the tests declares the namespace and has a `deny`, `violation` or `warn` rule (or, with them in [`outcomes`](#holding-or-releasing-a-wave), a `hold` or `allow_unattended` rule), every planned root is refused and the message lists the packages found.
+If no Rego file outside the tests declares the namespace and has a `deny`, `violation` or `warn` rule (or, under opa with it in [`outcomes`](#holding-or-releasing-a-wave), a `hold` or `allow_unattended` rule), every planned root is refused and the message lists the packages found.
 
-A directory with no rule terragucci reads fails every root the same way, with either engine. That covers a `deny` in a package other than the namespace, a misspelled rule name and a directory with no Rego. The message names the packages it looked at and the rule names that count (`deny`, `violation`, `warn`, `hold` and `allow_unattended`, each also with a `_<name>` suffix). A policy whose rules exist and do not match the plan still passes.
+A directory with no rule terragucci reads fails every root the same way, with either engine. That covers a `deny` in a package other than the namespace, a misspelled rule name, a directory with no Rego, and a function named like a rule, such as `deny(x)`. The rules that count are `deny`, `violation` and `warn`, each also with a `_<name>` suffix. Under opa, a `hold` rule counts when `outcomes` names `hold`, and an `allow_unattended` rule when it names `allow_unattended`; conftest reads neither, so a directory of only such rules fails every root. The message names the packages it looked at and the rule names that count. A policy whose rules exist and do not match the plan still passes.
 
 ## Denials
 
