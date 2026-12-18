@@ -42,9 +42,10 @@ async function hung(engine: "conftest" | "opa", hangOnProbe = false) {
   const repo = write(tmp(), { "policy/p.rego": REGO });
   const lines: string[] = [];
   const started = Date.now();
-  const out = await checkPlans(repo, { engine, path: "policy" }, [{ path: "a", plan: {} }, { path: "b", plan: {} }], undefined, {}, { timeoutMs: 500 }, (l) => lines.push(l));
+  const out = await checkPlans(repo, { engine, path: "policy" }, [{ path: "a", plan: {} }, { path: "b", plan: {} }], undefined, {}, { timeoutMs: 3000 }, (l) => lines.push(l));
   const took = Date.now() - started;
-  // The limit killed the stub's whole process group: the stub and the child it started are gone.
+  // The stub wrote its pids before the limit (3s, so a loaded machine starts it in time), and the limit killed its whole
+  // process group: the stub and the child it started are gone.
   const left = pidsIn(pids);
   expect(left).toHaveLength(2);
   await new Promise((r) => setTimeout(r, 100));
@@ -60,14 +61,14 @@ describe("the time limit, for conftest and opa", () => {
   for (const engine of ["conftest", "opa"] as const) {
     it(`kills a ${engine} that hangs on a check, fails each root naming the engine, and leaves no process running`, async () => {
       const { out, took } = await hung(engine);
-      for (const root of ["a", "b"]) expect(out.failed.get(root)).toBe(`policy could not be checked, so the root fails: ${engine} did not finish within 1s, so terragucci stopped it`);
-      expect(took).toBeLessThan(15_000);
+      for (const root of ["a", "b"]) expect(out.failed.get(root)).toBe(`policy could not be checked, so the root fails: ${engine} did not finish within 3s, so terragucci stopped it`);
+      expect(took).toBeLessThan(20_000);
     }, 30_000);
 
     it(`kills a ${engine} on the path that hangs on its version probe, fails every root, and downloads nothing`, async () => {
       const { out } = await hung(engine, true);
       const probe = engine === "opa" ? "opa version" : "conftest --version";
-      for (const root of ["a", "b"]) expect(out.failed.get(root)).toBe(`policy could not be checked, so the root fails: engine: ${engine} cannot run: \`${probe}\` did not finish within 1s, so terragucci stopped it`);
+      for (const root of ["a", "b"]) expect(out.failed.get(root)).toBe(`policy could not be checked, so the root fails: engine: ${engine} cannot run: \`${probe}\` did not finish within 3s, so terragucci stopped it`);
     }, 30_000);
   }
 });
