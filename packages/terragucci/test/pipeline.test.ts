@@ -104,11 +104,12 @@ describe("the check job", () => {
     const withPolicy = body(renderPipeline({ forge, binary: "tofu", version: "1.13.1", image: "img:1", layers, env: {}, policy: true }).content).jobs.check;
     expect(check.env.TG_BRANCH).toBe("${{ github.event.repository.default_branch }}");
     {
-      // A script checks out, with the token in its own step alone; the check step is the job's last. Without `policy:`
-      // the clone is shallow; with it the policy tests have the history.
+      // A script checks out, with the token in its own step alone; the check step is the job's last. With `policy:` or
+      // without, the clone has the history and every branch: check-policy reads the base's policy key (terragucci#1586).
       expect(check.steps[0].name).toBe("Check out the change");
       expect(check.steps[0].env).toEqual({ TG_TOKEN: "${{ github.token }}" });
-      expect(check.steps[0].run).toContain("--depth=1");
+      expect(check.steps[0].run).not.toContain("--depth=1");
+      expect(check.steps[0].run).toContain("+refs/heads/*:refs/remotes/origin/*");
       expect(withPolicy.steps[0].run).not.toContain("--depth=1");
       expect(withPolicy.steps[0].run).toContain("+refs/heads/*:refs/remotes/origin/*");
       expect(check.steps.filter((s: { env?: Record<string, string> }) => s.env?.TG_TOKEN)).toHaveLength(1);
@@ -132,7 +133,8 @@ describe("the check job", () => {
     // With respond.fmt on (the default), the check also keeps the finding dotenv that starts chant's commit job (chant#4749).
     expect(doc.check.artifacts).toEqual({ name: "terragucci-check", when: "always", paths: ["terragucci-check/", ".chant/commit/finding.env"], reports: { dotenv: ".chant/commit/finding.env" } });
     expect(doc.check.variables).toMatchObject({ TG_BRANCH: "$CI_DEFAULT_BRANCH" });
-    expect(doc.check.variables.GIT_DEPTH).toBeUndefined();
+    // check-policy reads the base's policy key with policy: or without, so the clone has the history (terragucci#1586).
+    expect(doc.check.variables.GIT_DEPTH).toBe("0");
     const withPolicy = body(renderPipeline({ forge: "gitlab", binary: "tofu", version: "1.13.1", image: "img:1", layers, env: {}, policy: true }).content);
     expect(withPolicy.check.variables.GIT_DEPTH).toBe("0");
   });
@@ -150,6 +152,28 @@ describe("the check job", () => {
     expect(text).toContain('terragucci check-root "$dir" --binary choudoufu\n');
     expect(text).toContain('tg_init choudoufu -chdir="$dir" init -backend=false');
   });
+});
+
+// terragucci#1586: a named base the checkout lacks fails every root, with policy: or without, so every job that names one fetches it.
+describe("the base each job names", () => {
+  /** The commands that read the base: the policy tests, the plan of a pull request, and a wave's apply. */
+  const READS_BASE = /terragucci (check-policy|stage tf-plan|run wave)\b/;
+  /** Whether a job's clone has the history and every branch, so origin/<branch> and a base commit are there. */
+  const fetchesBase = (forge: ForgeName, job: Record<string, any>): boolean => {
+    if (forge === "gitlab") return job.variables?.GIT_DEPTH === "0";
+    const steps: Record<string, any>[] = job.steps ?? [];
+    return steps.some((s) => (typeof s.uses === "string" && s.uses.includes("actions/checkout") && s.with?.["fetch-depth"] === 0) || (typeof s.run === "string" && s.run.includes("'+refs/heads/*:refs/remotes/origin/*'") && !s.run.includes("--depth=1")));
+  };
+  for (const forge of FORGES) {
+    for (const policy of [false, true]) {
+      it(`${forge} ${policy ? "with" : "without"} policy: every job that reads a base clones with the history`, () => {
+        const doc = body(renderPipeline({ forge, binary: "tofu", version: "1.13.1", image: "img:1", layers, env: {}, ...(policy ? { policy } : {}) }).content);
+        const jobs = Object.entries((forge === "gitlab" ? doc : doc.jobs) as Record<string, any>).filter(([, j]) => j && typeof j === "object" && READS_BASE.test(JSON.stringify(j)));
+        expect(jobs.map(([n]) => n)).toEqual(expect.arrayContaining(["check", "plan"]));
+        expect(jobs.filter(([, j]) => !fetchesBase(forge, j)).map(([n]) => n)).toEqual([]);
+      });
+    }
+  }
 });
 
 describe("apply concurrency", () => {

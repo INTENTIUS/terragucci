@@ -455,7 +455,7 @@ A pull request's plan is checked against the `policy` key and directory at the b
 |---|---|
 | no `policy` key | the pull request's own policy applies |
 | the key, but no directory, or an unreadable config | every planned root fails |
-| commit missing from the checkout | the checkout's key: every root fails if it has one, else no policy runs |
+| commit missing from the checkout | every planned root fails, whether or not the checkout has a `policy` key, and the message says to fetch the base |
 | a symlink or a submodule in the policy directory | every planned root fails, and the message names it |
 
 A base `terragucci.ts` is folded to a value without running it.
@@ -464,7 +464,13 @@ Nothing else in the pull request's checkout changes the verdict. Every engine ru
 
 ### Finding the base branch
 
-terragucci reads `origin/<branch>`, and the checkout needs that ref fetched. `TG_BASE` wins on every forge.
+terragucci reads `origin/<branch>`, and the checkout needs that ref fetched. `TG_BASE` wins on every forge. A job that names a base it has not fetched fails every root it plans or checks, even in a repository with no `policy`:
+
+```text
+policy could not be checked, so the root fails: could not read the policy at origin/main: origin/main is not a commit in this checkout; fetch the base before the run (a checkout with the full history, or git fetch origin main)
+```
+
+The pipeline `terragucci init` writes fetches it: the check, plan and apply jobs clone with the full history and every branch. A repository's first commit has no base, and its own `policy` key decides.
 
 <Tabs syncKey="forge">
   <TabItem label="GitHub">

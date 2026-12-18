@@ -1412,11 +1412,24 @@ function baseConfigPath(repo: string, base: string, options: TrustedOptions): st
   return candidates.find((c) => gitOut(repo, ["cat-file", "-e", `${base}:./${c}`]).status === 0);
 }
 
+/**
+ * Why `base` cannot be read in this checkout, naming the fetch it needs, or
+ * undefined when it can. The empty tree (a first commit's base) is no base,
+ * and reads as one that holds nothing.
+ */
+export function unreadableBase(repo: string, base: string): string | undefined {
+  if (isEmptyBase(base)) return undefined;
+  if (gitOut(repo, ["rev-parse", "--verify", "--quiet", `${base}^{commit}`]).status === 0) return undefined;
+  const branch = /^origin\/(.+)$/.exec(base)?.[1];
+  return `${base} is not a commit in this checkout; fetch the base before the run (a checkout with the full history${branch ? `, or git fetch origin ${branch}` : ""})`;
+}
+
 /** Read the config at `base` and take its `policy:` key, folding a `.ts` config from the base's own files. */
 async function readBaseConfig(repo: string, base: string, options: TrustedOptions): Promise<BaseConfig> {
   // A repository's first commit has the empty tree as its base (chant's baseCommit): no config was in force before it.
   if (isEmptyBase(base)) return { kind: "none" };
-  if (gitOut(repo, ["rev-parse", "--verify", "--quiet", `${base}^{commit}`]).status !== 0) return { kind: "none", missing: `${base} is not a commit in this checkout` };
+  const missing = unreadableBase(repo, base);
+  if (missing) return { kind: "none", missing };
   const rel = baseConfigPath(repo, base, options);
   if (rel === undefined) return { kind: "none" };
   const shown = gitOut(repo, ["show", `${base}:./${rel}`]);
@@ -1480,9 +1493,12 @@ export interface GoverningPolicy {
  * key leaves the checkout's in force, since there is nothing to waive. A base
  * whose config cannot be read keeps the check on (and `trustedPolicy` then
  * fails every root), unless the checkout has no key and the base's config
- * never names `policy`. A base ref the checkout does not have leaves the
- * checkout's key, as affected-root selection does; with a key there,
- * `trustedPolicy` fails closed on it.
+ * never names `policy`. A base that is named and that the checkout does not
+ * have keeps the check on whether or not the checkout has a key, and
+ * `trustedPolicy` then fails every root, saying to fetch the base: a pull
+ * request that deletes `policy:` is never checked by nothing because its job
+ * did not fetch the base (terragucci#1586). The empty tree, a first commit's
+ * base, is no base: the checkout's key governs.
  */
 export async function governingPolicy(repo: string, checkout: PolicySettings | undefined, base: string | undefined, options: TrustedOptions = {}): Promise<GoverningPolicy> {
   if (!base) return { ...(checkout ? { policy: checkout } : {}), from: "checkout", trust: options };
@@ -1490,7 +1506,7 @@ export async function governingPolicy(repo: string, checkout: PolicySettings | u
   const trust = rel ? { ...options, config: join(repo, rel) } : options;
   const read = await readBaseConfig(repo, base, trust);
   const own = { ...(checkout ? { policy: checkout } : {}), from: "checkout" as const, trust };
-  if (read.kind === "none") return read.missing && !checkout ? { ...own, note: `policy: ${read.missing}, so the policy key is read from this checkout` } : own;
+  if (read.kind === "none") return read.missing ? { policy: checkout ?? {}, from: "checkout", trust, note: `policy: ${read.missing}; the policy in force there cannot be read, so every root fails` } : own;
   if (read.kind === "read") return read.policy ? { policy: read.policy, from: "base", trust } : own;
   if (checkout || read.mentions) return { policy: checkout ?? {}, from: "checkout", trust };
   return { ...own, note: `policy: ${read.error}; it never names policy, so no policy was in force there` };
@@ -1510,6 +1526,9 @@ export async function trustedPolicy(repo: string, checkout: PolicySettings, base
   const own: TrustedPolicy = { policy: checkout, from: "checkout", cleanup: () => {} };
   const ownOrSource = (): TrustedPolicy => (checkout.source ? fetchPolicySource(checkout, "checkout") : own);
   if (!base) return ownOrSource();
+  // A named base the checkout lacks fails closed, whichever config path the run was given (terragucci#1586).
+  const missing = unreadableBase(repo, base);
+  if (missing) return { ...own, error: `could not read the policy at ${base}: ${missing}` };
   let atBase: PolicySettings | undefined = checkout;
   if (options.config) {
     const read = await readBaseConfig(repo, base, options);

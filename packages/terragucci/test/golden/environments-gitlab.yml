@@ -20,6 +20,7 @@ check:
     TF_IN_AUTOMATION: '1'
     TF_INPUT: '0'
     TG_BRANCH: '$CI_DEFAULT_BRANCH'
+    GIT_DEPTH: '0'
   rules:
     - if: '$CI_PIPELINE_SOURCE != "schedule" && $CHANT_PLAN_NOTES == null'
   script:
