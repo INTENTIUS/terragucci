@@ -2642,6 +2642,10 @@ function checkPolicy(p: unknown, where: string, problems: string[], mode?: unkno
   if ((p.engine === "chant" || p.engine === "choudoufu") && p.input === "hcp") {
     problems.push(`${where}.input is hcp, the {plan, run} input of HCP Terraform's Rego, which only engines conftest and opa build; engine: ${p.engine} reads the bare plan, so leave input out or set it to plan`);
   }
+  // Their verdict carries no enforcement level, so every denial is hard-mandatory and none can be overridden (terragucci#1583).
+  if ((p.engine === "chant" || p.engine === "choudoufu") && p.override !== undefined) {
+    problems.push(`${where}.override names who may override a denial, and engine: ${p.engine} reports no enforcement level, so terragucci reads every denial it gives as hard-mandatory and none can be overridden; leave override out`);
+  }
   if (p.engine === "chant" && p.namespace !== undefined) {
     problems.push(`${where}.namespace names a Rego package, and engine: chant runs TypeScript plan policies, which have none; leave namespace out`);
   }

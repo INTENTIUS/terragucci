@@ -40,8 +40,9 @@
  * with the chant installed with terragucci, and `choudoufu` runs
  * `choudoufu policy-check -policies=<dir> -json` (`.policy.hcl` and Rego).
  * Each reads the root's unredacted `show -json` on stdin and prints
- * `{"denials":[...],"warnings":[...]}` (`planEngineFindings`). A denial fails
- * the root as a conftest `deny` does; they give no holds and no
+ * `{"denials":[...],"warnings":[...]}` (`planVerdict`). A denial fails the
+ * root, and is hard-mandatory, since the verdict carries no enforcement level
+ * (`planEngineHardWhy`, terragucci#1583); they give no holds and no
  * `allow_unattended`. Anything else (the engine missing or too old, an exit
  * the contract does not have, output that is not exactly the document, the
  * time limit) fails the root with the engine's own words. The Rego-only
@@ -573,15 +574,32 @@ export function planVerdict(stdout: string): { denials: PlanFinding[]; warnings:
   return { denials: d.denials as PlanFinding[], warnings: d.warnings as PlanFinding[] };
 }
 
+/** The characters a plan engine's rule id keeps as they are; every other one is escaped. */
+const RULE_ID_SAFE = /^[A-Za-z0-9_.:/-]$/u;
+
 /**
- * A plan engine's rule as an override names it: the engine's rule, with
- * quotes dropped, `: ` closed up and every other run of spaces or commas made
- * one dot, since an override's rule id is one word (`--rule <id>`, a list
- * split at commas). chant's rule is the policy's name (`file_permission`);
+ * A plan engine's rule as the report and the ledger name it: one word (no
+ * space or comma, since a rule id is split at commas and given as
+ * `--rule <id>`), and one id for one rule. Every character outside letters,
+ * digits and `_ . : / -` is written as `%` and its UTF-8 bytes in hex, `%`
+ * itself among them, so two distinct rules never share an id
+ * (terragucci#1583). chant's rule is the policy's name (`file_permission`);
  * choudoufu's `.policy.hcl` rule, `f.policy.hcl: resource_policy "t" "l"`,
- * becomes `f.policy.hcl:resource_policy.t.l`.
+ * becomes `f.policy.hcl:%20resource_policy%20%22t%22%20%22l%22`.
  */
-export const planRuleId = (rule: string): string => rule.trim().replace(/["']/g, "").replace(/:\s+/g, ":").split(/[\s,]+/).filter(Boolean).join(".");
+export const planRuleId = (rule: string): string =>
+  [...rule].map((c) => (RULE_ID_SAFE.test(c) ? c : [...Buffer.from(c, "utf-8")].map((b) => `%${b.toString(16).toUpperCase().padStart(2, "0")}`).join(""))).join("");
+
+/**
+ * Why a plan engine's denials are hard-mandatory, or undefined for a Rego
+ * engine: the verdict `chant plan policy` and `choudoufu policy-check` print
+ * carries no enforcement level, so terragucci cannot tell a denial its author
+ * meant to be overridable from one that is not, and treats every one as not
+ * (terragucci#1583).
+ */
+export function planEngineHardWhy(engine: string | undefined): string | undefined {
+  return engine === "chant" || engine === "choudoufu" ? `engine ${engine} reports no enforcement level, so terragucci reads every denial it gives as hard-mandatory` : undefined;
+}
 
 /** A finding as the report shows it: the resource it is about, then the engine's message. */
 const findingText = (f: PlanFinding): string => (f.resource.trim() ? `${f.resource}: ${f.message}` : f.message);
@@ -692,9 +710,12 @@ async function checkPlanEngine(engine: PlanEngine, binary: string, policy: Polic
   const denies = verdict.denials.length > 0;
   const agrees = engine === "chant" ? r.status === 0 : r.status === (denies ? 1 : 0);
   if (!agrees) return failed(`exited ${r.status} with ${verdict.denials.length} denial${verdict.denials.length === 1 ? "" : "s"}, which its contract does not have`);
+  // Every denial is hard: the verdict has no enforcement level to say otherwise (planEngineHardWhy).
+  const rules = verdict.denials.map((d) => planRuleId(d.rule));
   return {
     violations: verdict.denials.map(findingText),
-    ...ruleList(verdict.denials.map((d) => planRuleId(d.rule))),
+    ...ruleList(rules),
+    ...hardList(rules),
     ...(verdict.warnings.length > 0 ? { warnings: verdict.warnings.map(findingText) } : {}),
   };
 }
@@ -909,7 +930,8 @@ export function declaredHardMandatory(dir: string): Set<string> {
 /** The error a failed root carries, which the report and the note show as the reason. */
 export function describeVerdict(engine: string, v: PolicyVerdict): string {
   if (v.error) return `policy could not be checked, so the root fails: ${v.error}`;
-  const hard = v.hard?.length ? `\n${v.hard.join(", ")} ${v.hard.length === 1 ? "is" : "are"} hard-mandatory: no override, approval or agent action can pass ${v.hard.length === 1 ? "it" : "them"}` : "";
+  const why = planEngineHardWhy(engine);
+  const hard = v.hard?.length ? `\n${v.hard.join(", ")} ${v.hard.length === 1 ? "is" : "are"} hard-mandatory${why ? ` (${why})` : ""}: no override, approval or agent action can pass ${v.hard.length === 1 ? "it" : "them"}` : "";
   return `policy violation (${engine}):\n${v.violations.map((m) => `- ${m}`).join("\n")}${hard}`;
 }
 

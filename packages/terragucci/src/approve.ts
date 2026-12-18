@@ -57,7 +57,7 @@ import { samePlanDigest } from "@intentius/chant/lifecycle/plan-digest";
 import { APPLY_OP, LEDGER_READ_REF, readLedger, runOf, storedReport, waveGate, type GateLedger } from "./apply";
 import { PIPELINE_FILE } from "@intentius/chant/pipeline";
 import { OVERRIDE_LEDGER, OVERRIDE_OP, recordedDenials, sortedRules } from "./override";
-import { declaredHardMandatory } from "./report/policy";
+import { declaredHardMandatory, planEngineHardWhy } from "./report/policy";
 import { checkoutApproval } from "./approval";
 import { reportRuleLine } from "./approval";
 import type { ReportApprovalRule } from "./report/schema";
@@ -337,7 +337,13 @@ export async function overrideDenial(repo: string, o: OverrideOptions): Promise<
   if (!o.reason.trim()) throw new ConfigError("override needs --reason <text>: why this plan goes out although the policy denies it");
   // A hard-mandatory rule is not overridable by anyone, so it is refused before the ledger is read.
   const configFile = findConfig(repo);
-  const policyDir = resolve(repo, (configFile ? (await loadConfig(configFile)).policy?.path : undefined) ?? "policy");
+  const policySettings = configFile ? (await loadConfig(configFile)).policy : undefined;
+  // engine chant and choudoufu report no enforcement level, so every denial they give is hard (terragucci#1583).
+  const why = planEngineHardWhy(policySettings?.engine);
+  if (why) {
+    throw new ConfigError(`${rules.join(", ")} ${rules.length === 1 ? "is" : "are"} hard-mandatory: ${why}, and no override, whoever policy.override lists, can pass a denial by ${rules.length === 1 ? "it" : "them"}. Change the plan until the policy passes, or change the policy in a reviewed pull request`);
+  }
+  const policyDir = resolve(repo, policySettings?.path ?? "policy");
   const hardMandatory = declaredHardMandatory(policyDir);
   const hardAsked = rules.filter((r) => hardMandatory.has(r));
   if (hardAsked.length > 0) {

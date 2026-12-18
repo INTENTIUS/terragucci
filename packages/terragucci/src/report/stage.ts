@@ -1971,7 +1971,8 @@ async function applyPolicy(repo: string, policy: PolicySettings, inputs: RootInp
  * as they are.
  */
 export async function planOverrides(repo: string, options: StageOptions, env: NodeJS.ProcessEnv, inputs: RootInput[], policy: ReportPolicy, log: (line: string) => void): Promise<RootInput[]> {
-  const denied = inputs.filter((i) => i.plan !== undefined && i.policy?.result === "denied");
+  // A hard-mandatory denial is never overridable, so no override is shown for it, whatever the ledger holds.
+  const denied = inputs.filter((i) => i.plan !== undefined && i.policy?.result === "denied" && !i.policy.hard_mandatory?.length);
   if (denied.length === 0 || options.project) return inputs;
   const base = options.base ?? baseRef(env);
   const configPath = options.config ?? findConfig(repo);

@@ -40,6 +40,10 @@ const HCL = fixture("hcl/file_permission.policy.hcl");
 const TS = fixture("ts/file_permission.ts");
 const REGO = fixture("rego/file_permission.rego");
 const MESSAGE = 'local_file must have file_permission "0600"';
+/** choudoufu's id for the guide's .policy.hcl rule, escaped (planRuleId). */
+const HCL_ID = "file_permission.policy.hcl:%20resource_policy%20%22local_file%22%20%22file_permission%22";
+/** The line a plan engine's denial ends with: it is hard-mandatory, and why (#1583). */
+const HARD = (engine: string, rule: string) => `${rule} is hard-mandatory (engine ${engine} reports no enforcement level, so terragucci reads every denial it gives as hard-mandatory): no override, approval or agent action can pass it`;
 
 const found = (name: string, env: string | undefined, args: string[]): string | undefined => {
   const bin = env || name;
@@ -100,10 +104,16 @@ describe("the plan verdict", () => {
     expect(problem(doc([{ ...D, rule: " " }]))).toMatch(/denials\[0\]\.rule/);
   });
 
-  it("makes each engine's rule one word an override can name", () => {
+  it("makes each engine's rule one word, and keeps distinct rules distinct (#1583)", () => {
     expect(planRuleId("file_permission")).toBe("file_permission");
-    expect(planRuleId('file_permission.policy.hcl: resource_policy "local_file" "file_permission"')).toBe("file_permission.policy.hcl:resource_policy.local_file.file_permission");
-    expect(planRuleId("a, b")).toBe("a.b");
+    expect(planRuleId('file_permission.policy.hcl: resource_policy "local_file" "file_permission"')).toBe("file_permission.policy.hcl:%20resource_policy%20%22local_file%22%20%22file_permission%22");
+    expect(planRuleId("a, b")).toBe("a%2C%20b");
+    // Rules the old id collapsed into one: f.policy.hcl:resource_policy.a.b.c.
+    const rules = ['f.policy.hcl: resource_policy "a b" "c"', 'f.policy.hcl: resource_policy "a" "b c"', 'f.policy.hcl: resource_policy "a.b" "c"', "f.policy.hcl:resource_policy.a.b.c", "a%20b", "a b", "é"];
+    const ids = rules.map(planRuleId);
+    expect(new Set(ids).size).toBe(rules.length);
+    for (const id of ids) expect(id).toMatch(/^[^\s,]+$/);
+    expect(planRuleId("é")).toBe("%C3%A9");
   });
 });
 
@@ -129,7 +139,7 @@ describe("engine: choudoufu, the contract", () => {
   it("reads exit 1 with a document as a denial, the experimental warning on stderr no failure", async () => {
     const rule = 'file_permission.policy.hcl: resource_policy "local_file" "file_permission"';
     const { verdict } = run({ status: 1, stdout: doc([{ ...D, rule }], [{ rule: "advice", resource: "", message: "tag it" }]), stderr: EXPERIMENTAL });
-    expect(await verdict).toEqual({ violations: [`local_file.key: ${MESSAGE}`], rules: ["file_permission.policy.hcl:resource_policy.local_file.file_permission"], warnings: ["tag it"] });
+    expect(await verdict).toEqual({ violations: [`local_file.key: ${MESSAGE}`], rules: [HCL_ID], hard: [HCL_ID], warnings: ["tag it"] });
   });
 
   it("reads exit 0 with warnings as a pass that warns", async () => {
@@ -175,7 +185,7 @@ describe("engine: chant, the contract", () => {
 
   it("runs chant's CLI with this Node, the path and the plan on stdin", async () => {
     const { a, verdict } = run({ status: 0, stdout: doc([D]), stderr: "" });
-    expect(await verdict).toEqual({ violations: [`local_file.key: ${MESSAGE}`], rules: ["file_permission"] });
+    expect(await verdict).toEqual({ violations: [`local_file.key: ${MESSAGE}`], rules: ["file_permission"], hard: ["file_permission"] });
     expect(a.calls[0]).toMatchObject({ file: process.execPath, args: ["/chant/bin/chant", "plan", "policy", "/repo/ts"], stdin: DENIED_PLAN, timeoutMs: 180_000 });
   });
 
@@ -219,8 +229,8 @@ describe("the plan engines in checkPlans", () => {
     const lines: string[] = [];
     const { pipe } = answering(passOrDeny);
     const out = await checkPlans(repo, { engine: "choudoufu", path: "hcl" }, [{ path: "files", plan: JSON.parse(DENIED_PLAN) }], undefined, {}, { pipe }, (l) => lines.push(l));
-    expect(out.roots.get("files")).toEqual({ result: "denied", denials: [`local_file.key: ${MESSAGE}`], rules: ["file_permission"], warnings: [] });
-    expect(out.failed.get("files")).toBe(`policy violation (choudoufu):\n- local_file.key: ${MESSAGE}`);
+    expect(out.roots.get("files")).toEqual({ result: "denied", denials: [`local_file.key: ${MESSAGE}`], rules: ["file_permission"], hard_mandatory: ["file_permission"], warnings: [] });
+    expect(out.failed.get("files")).toBe(`policy violation (choudoufu):\n- local_file.key: ${MESSAGE}\n${HARD("choudoufu", "file_permission")}`);
     expect(out.policy).toEqual({ engine: "choudoufu", input: "plan", from: "checkout", denied: ["files"], warnings: 0 });
     expect(lines).toEqual(["files: policy denied 1 (file_permission)", `  local_file.key: ${MESSAGE}`, "policy: 1 root failed, 1 violation"]);
   });
@@ -284,8 +294,13 @@ describe("config check", () => {
   };
 
   it("accepts both engines with the settings that apply to them", () => {
-    expect(problems({ engine: "chant", path: "policy/ts", source: "git+https://github.com/acme/policy.git@v1", override: ["github:alice"], outcomes: ["deny"], agents: ["bot[bot]"], input: "plan" })).toEqual([]);
-    expect(problems({ engine: "choudoufu", path: "policy", namespace: "terraform.plan", override: [{ roots: ["envs/**"], who: ["github:alice"] }] })).toEqual([]);
+    expect(problems({ engine: "chant", path: "policy/ts", source: "git+https://github.com/acme/policy.git@v1", outcomes: ["deny"], agents: ["bot[bot]"], input: "plan" })).toEqual([]);
+    expect(problems({ engine: "choudoufu", path: "policy", namespace: "terraform.plan" })).toEqual([]);
+  });
+
+  it("refuses override with either: their denials are hard-mandatory (#1583)", () => {
+    expect(problems({ engine: "chant", path: "policy/ts", override: ["github:alice"] })).toEqual(["config.policy.override names who may override a denial, and engine: chant reports no enforcement level, so terragucci reads every denial it gives as hard-mandatory and none can be overridden; leave override out"]);
+    expect(problems({ engine: "choudoufu", path: "policy", override: [{ roots: ["envs/**"], who: ["github:alice"] }] })[0]).toMatch(/^config\.policy\.override names who may override a denial, and engine: choudoufu reports no enforcement level/);
   });
 
   it("refuses a policy file at the repository root with chant, and a file path with source (#1582)", () => {
@@ -311,7 +326,7 @@ describe.skipIf(!CHANT)("engine: chant, the real chant", () => {
   it("denies the guide's plan and passes the one with 0600", async () => {
     const repo = tsRepo({ "ts/file_permission.ts": TS });
     const denied = await check(repo, DENIED_PLAN);
-    expect(denied.roots.get("files")).toEqual({ result: "denied", denials: [`local_file.key: ${MESSAGE}`], rules: ["file_permission"], warnings: [] });
+    expect(denied.roots.get("files")).toEqual({ result: "denied", denials: [`local_file.key: ${MESSAGE}`], rules: ["file_permission"], hard_mandatory: ["file_permission"], warnings: [] });
     expect((await check(repo, PASSING_PLAN)).roots.get("files")).toEqual({ result: "passed", denials: [], warnings: [] });
   });
 
@@ -354,7 +369,7 @@ describe.skipIf(!CHANT)("engine: chant, where the policy's imports resolve", () 
     commitAll(repo, "root");
     const lines: string[] = [];
     const out = await check(repo, undefined, undefined, lines);
-    expect(out.roots.get("files")).toEqual({ result: "denied", denials: [`local_file.key: ${MESSAGE}`], rules: ["file_permission"], warnings: [] });
+    expect(out.roots.get("files")).toEqual({ result: "denied", denials: [`local_file.key: ${MESSAGE}`], rules: ["file_permission"], hard_mandatory: ["file_permission"], warnings: [] });
     expect(lines[0]).toBe("policy: the TypeScript policy imports @intentius/chant-lexicon-terraform from terragucci's own install, as the repo has none");
     expect(gitIn(repo)("status", "--porcelain", "--ignored")).toBe("");
   });
@@ -556,8 +571,8 @@ for (const [name, bin] of [["the fake", FAKE], ["the real binary", REAL_CHOUDOUF
 
     it("denies the guide's plan with the .policy.hcl file and passes the one with 0600", async () => {
       const denied = await check({ "hcl/file_permission.policy.hcl": HCL }, DENIED_PLAN);
-      expect(denied.roots.get("files")).toEqual({ result: "denied", denials: [`local_file.key: ${MESSAGE}`], rules: ["file_permission.policy.hcl:resource_policy.local_file.file_permission"], warnings: [] });
-      expect(denied.failed.get("files")).toBe(`policy violation (choudoufu):\n- local_file.key: ${MESSAGE}`);
+      expect(denied.roots.get("files")).toEqual({ result: "denied", denials: [`local_file.key: ${MESSAGE}`], rules: [HCL_ID], hard_mandatory: [HCL_ID], warnings: [] });
+      expect(denied.failed.get("files")).toBe(`policy violation (choudoufu):\n- local_file.key: ${MESSAGE}\n${HARD("choudoufu", HCL_ID)}`);
       expect((await check({ "hcl/file_permission.policy.hcl": HCL }, PASSING_PLAN)).roots.get("files")).toEqual({ result: "passed", denials: [], warnings: [] });
     });
 

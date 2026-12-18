@@ -486,6 +486,11 @@ describe("checkPlans and the report", () => {
     expect(out[0].policy?.override).toMatchObject({ by: "alice", reason: "why", plan_digest: planDigest });
     expect(out[0].error).toBe(input.error);
     expect(policy).toMatchObject({ overridden: ["a"], overriders: ["alice"] });
+    // A hard-mandatory denial is never shown as overridden, whatever the ledger holds (#1583).
+    const hardPolicy = { engine: "choudoufu" as const, input: "plan" as const, from: "checkout" as const, denied: ["a"], warnings: 0 };
+    const hard = await planOverrides(repo, {}, {}, [{ ...input, policy: { ...input.policy, hard_mandatory: ["main.deny"] } }], hardPolicy, () => {});
+    expect(hard[0].policy?.override).toBeUndefined();
+    expect(hardPolicy).not.toHaveProperty("overridden");
   });
 
   it("still fails a root whose plan never came, with no changes", () => {

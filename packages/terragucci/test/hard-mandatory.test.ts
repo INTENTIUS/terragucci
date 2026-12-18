@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseLedger, applyWave } from "../src/apply";
 import { overrideDenial } from "../src/approve";
 import { OVERRIDE_LEDGER, OVERRIDE_OP, overrideDigest } from "../src/override";
-import { checkPlan, declaredHardMandatory, describeVerdict, hardMandatoryRules, rootPolicy, type PolicyExec } from "../src/report/policy";
+import { checkPlan, declaredHardMandatory, describeVerdict, hardMandatoryRules, rootPolicy, type PolicyExec, type PolicyPipe } from "../src/report/policy";
 import { git, tmp, write } from "./helpers";
 import { T, setup } from "./apply-helpers";
 
@@ -140,5 +140,51 @@ describe("a wave denied by a hard-mandatory rule", () => {
     expect(lines.join("\n")).toContain('terragucci override a --rule main.deny_data --reason "<why>"');
     expect(ledger(origin).pending[0]).toMatchObject({ op: OVERRIDE_OP, gate: "a", rules: ["main.deny_data"] });
     expect(existsSync(log)).toBe(false);
+  });
+});
+
+// terragucci#1583: engine chant and choudoufu report no enforcement level, so every denial they give is hard.
+describe("a plan engine's denial", () => {
+  afterEach(() => vi.restoreAllMocks());
+  const HCL_ID = "file_permission.policy.hcl:%20resource_policy%20%22local_file%22%20%22file_permission%22";
+  const WHY = "engine choudoufu reports no enforcement level, so terragucci reads every denial it gives as hard-mandatory";
+  /** choudoufu policy-check as the contract has it: -help names -policies, a check denies with exit 1. */
+  const denying: PolicyPipe = async (_file, args) =>
+    args.includes("-help")
+      ? { status: 0, stdout: "  -policies=<dir>\n", stderr: "" }
+      : { status: 1, stdout: JSON.stringify({ denials: [{ rule: 'file_permission.policy.hcl: resource_policy "local_file" "file_permission"', resource: "local_file.key", message: "no" }], warnings: [] }), stderr: "" };
+
+  it("is hard-mandatory in the verdict, the report and the message, which says why", async () => {
+    const v = await checkPlan("choudoufu", { engine: "choudoufu", path: "hcl" }, tmp(), "{}", { pipe: denying });
+    expect(v).toEqual({ violations: ["local_file.key: no"], rules: [HCL_ID], hard: [HCL_ID] });
+    expect(rootPolicy(v)).toMatchObject({ result: "denied", hard_mandatory: [HCL_ID] });
+    expect(describeVerdict("choudoufu", v)).toBe(`policy violation (choudoufu):\n- local_file.key: no\n${HCL_ID} is hard-mandatory (${WHY}): no override, approval or agent action can pass it`);
+    const chant = await checkPlan("/chant", { engine: "chant", path: "ts" }, tmp(), "{}", { pipe: async () => ({ status: 0, stdout: JSON.stringify({ denials: [{ rule: "file_permission", resource: "", message: "no" }], warnings: [] }), stderr: "" }) });
+    expect(chant.hard).toEqual(["file_permission"]);
+  });
+
+  it("cannot be overridden: terragucci override refuses it and says why", async () => {
+    for (const engine of ["chant", "choudoufu"]) {
+      const work = write(tmp("tg-hard-"), { "terragucci.yml": `policy:\n  engine: ${engine}\n  path: policy/p\n` });
+      git(work, "init", "-q", "-b", "main");
+      await expect(overrideDenial(work, { root: "a", rules: ["file_permission"], reason: "the incident needs it", dryRun: true, log: () => {} })).rejects.toThrow(
+        `file_permission is hard-mandatory: engine ${engine} reports no enforcement level, so terragucci reads every denial it gives as hard-mandatory, and no override, whoever policy.override lists, can pass a denial by it`,
+      );
+    }
+  });
+
+  it("refuses its wave naming the rule and why, and records no denial to override", async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((l: string) => void lines.push(l));
+    const { work, origin, bin, log } = setup({ "terragucci.yml": "policy:\n  engine: choudoufu\n  path: hcl\n", "hcl/file_permission.policy.hcl": "# the fake engine reads nothing\n" });
+    expect(await applyWave(work, { wave: 1, layers: [["a"]], binary: bin, gate: "never" as const, env: {}, policy: { pipe: denying }, now: T(1) })).toBe(1);
+    expect(lines.join("\n")).toContain(`a: ${HCL_ID} is hard-mandatory (${WHY}), so no override, approval or agent action can pass this denial`);
+    expect(existsSync(log)).toBe(false);
+    const report = JSON.parse(readFileSync(join(work, "terragucci-report", "report.json"), "utf-8"));
+    expect(report.waves[0].refused).toMatchObject({ reason: "policy", roots: ["a"], hard_mandatory: [HCL_ID] });
+    expect(report.roots[0].policy).toMatchObject({ rules: [HCL_ID], hard_mandatory: [HCL_ID] });
+    let pendingFacts: ReturnType<typeof parseLedger>["pending"] = [];
+    try { pendingFacts = parseLedger(git(origin, "show", `chant/lifecycle:${OVERRIDE_LEDGER}`)).pending; } catch { /* no ledger at all */ }
+    expect(pendingFacts).toHaveLength(0);
   });
 });
