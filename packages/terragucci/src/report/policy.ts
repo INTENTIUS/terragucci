@@ -212,6 +212,18 @@ function unattendedRules(value: unknown, pkg: string, nested = true): string[] {
   return out;
 }
 
+/** What an engine said it could not do: the `errors` messages of `opa eval` JSON output (a failing builtin among them), else the last lines of stderr or stdout. */
+export function engineSaid(r: PolicyRun): string {
+  try {
+    const errors = (JSON.parse(r.stdout) as { errors?: { message?: unknown }[] }).errors;
+    const messages = (Array.isArray(errors) ? errors : []).map((e) => e?.message).filter((m): m is string => typeof m === "string");
+    if (messages.length > 0) return [...new Set(messages)].join("; ");
+  } catch {
+    // not JSON: fall through to the raw text
+  }
+  return (r.stderr || r.stdout).trim().split("\n").slice(-3).join(" ");
+}
+
 /** Every message an `opa eval` JSON result denies with. */
 export function opaViolations(stdout: string): string[] | undefined {
   return opaFindings(stdout)?.violations;
@@ -381,9 +393,9 @@ async function checkHcpSet(binary: string, set: HcpPolicy[], policy: PolicySetti
   const out: PolicyFindings = { violations: [], warnings: [], rules: [] };
   const hard: string[] = [];
   for (const p of run) {
-    const r = await exec(binary, ["eval", "--format", "json", "--data", path, "--input", file, p.query], repo);
+    const r = await exec(binary, ["eval", "--format", "json", "--strict-builtin-errors", "--data", path, "--input", file, p.query], repo);
     const answer = opaAnswer(r.stdout);
-    if (answer === undefined) return { violations: [], error: `opa gave no verdict for policy ${p.name} (exit ${r.status}): ${(r.stderr || r.stdout).trim().split("\n").slice(-3).join(" ")}` };
+    if (answer === undefined) return { violations: [], error: `opa gave no verdict for policy ${p.name} (exit ${r.status}): ${engineSaid(r)}` };
     if (answer.value === undefined) return { violations: [], error: `policy ${p.name}: its query ${p.query} matches no rule` };
     const found = opaFindings(r.stdout, ruleId(p.query));
     if (found === undefined) return { violations: [], error: `policy ${p.name}: its query ${p.query} gives ${JSON.stringify(answer.value)}, not a set of messages` };
@@ -416,7 +428,7 @@ export async function checkPlan(binary: string, policy: PolicySettings, repo: st
     const r = await exec(binary, policyArgs(policy, path, file), repo);
     // chant reads the namespace's package and the packages one level under it: with input: hcp and no namespace, each package under terraform.policies is one policy of the set.
     const found = opa ? opaFindings(r.stdout, opaNamespace(policy)) : conftestFindings(r.stdout);
-    if (found === undefined) return { violations: [], error: `${engine} gave no verdict (exit ${r.status}): ${(r.stderr || r.stdout).trim().split("\n").slice(-3).join(" ")}` };
+    if (found === undefined) return { violations: [], error: `${engine} gave no verdict (exit ${r.status}): ${engineSaid(r)}` };
     // conftest exits 1 on a denial and 2 or more when it could not run; opa exits 0 or 1 on a query it ran.
     if (found.violations.length === 0 && r.status !== 0) return { violations: [], error: `${engine} exited ${r.status}: ${r.stderr.trim().split("\n").slice(-3).join(" ")}` };
     // hold and allow_unattended count only when policy.outcomes, read at base, names them.
