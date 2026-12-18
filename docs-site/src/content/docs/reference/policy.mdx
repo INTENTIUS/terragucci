@@ -470,7 +470,7 @@ terragucci reads `origin/<branch>`, and the checkout needs that ref fetched. `TG
 policy could not be checked, so the root fails: could not read the policy at origin/main: origin/main is not a commit in this checkout; fetch the base before the run (a checkout with the full history, or git fetch origin main)
 ```
 
-The pipeline `terragucci init` writes fetches it: the check, plan and apply jobs clone with the full history and every branch. A repository's first commit has no base, and its own `policy` key decides.
+The pipeline `terragucci init` writes fetches it: the check, plan and apply jobs clone with the full history. A repository's first commit has no base, and its own `policy` key decides.
 
 <Tabs syncKey="forge">
   <TabItem label="GitHub">
