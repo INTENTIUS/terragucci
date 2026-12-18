@@ -60,6 +60,15 @@ describe.skipIf(!OPA)("opa, real engine", () => {
     expect(empty.error).toBeDefined();
   });
 
+  const ALLOW = (pkg: string) => `package ${pkg}\n\nallow_unattended if {\n  input.size == "never"\n}\n`;
+
+  it("counts allow_unattended as a rule: it passes when it does not match, fails in a package opa does not read", async () => {
+    expect(await run({ "p.rego": ALLOW("main") }, {}, "5")).toEqual({ violations: [] });
+    const wrong = await run({ "p.rego": ALLOW("other") }, {}, "5");
+    expect(wrong.error).toMatch(/other/);
+    expect(wrong.error).toMatch(/allow_unattended/);
+  });
+
   it("still passes a policy whose rules exist and do not match", async () => {
     const v = await run({ "p.rego": RULE("main") }, {}, "5");
     expect(v).toEqual({ violations: [] });
@@ -85,6 +94,13 @@ describe.skipIf(!CONFTEST)("conftest, real engine", () => {
     expect(noRule.error).toMatch(/deny/);
     const empty = await run({ "README.md": "no rego here\n" }, {});
     expect(empty.error).toBeDefined();
+  });
+
+  it("counts allow_unattended as a rule: it passes when it does not match, fails in a namespace conftest does not read", async () => {
+    const allow = `package main\n\nallow_unattended if {\n  input.size == "never"\n}\n`;
+    expect((await run({ "p.rego": allow }, {}, "5")).error).toBeUndefined();
+    const wrong = await run({ "p.rego": allow.replace("main", "other") }, { namespace: "main" }, "5");
+    expect(wrong.error).toMatch(/allow_unattended/);
   });
 
   it("still passes a policy whose rules exist and do not match", async () => {

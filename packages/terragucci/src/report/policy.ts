@@ -49,7 +49,8 @@ import { CONFIG_NAMES, loadConfig, policySourceOf, resolveProject, resolveRepo, 
 import {
   conftestFindings as chantConftestFindings,
   gatePolicyArgv,
-  gatePolicyRulesProblem,
+  gatePolicyRulesProblem as chantRulesProblem,
+  regoRules,
   opaFindings as chantOpaFindings,
   type GatePolicyFindings,
   type GatePolicySettings,
@@ -409,6 +410,32 @@ async function checkHcpSet(binary: string, set: HcpPolicy[], policy: PolicySetti
   return { violations: out.violations, ...ruleList(out.rules), ...hardList(hard), ...(out.warnings.length > 0 ? { warnings: out.warnings } : {}) };
 }
 
+function regoFilesUnder(dir: string): string[] {
+  try {
+    return readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.name.startsWith(".") ? [] : e.isDirectory() ? regoFilesUnder(join(dir, e.name)) : e.name.endsWith(".rego") ? [join(dir, e.name)] : []));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Why `dir` holds no rule the engine reads, or undefined when it holds one.
+ * chant's check counts deny, violation, hold and warn; terragucci also counts
+ * `allow_unattended` and its `_<name>` forms, in the packages the engine reads
+ * (opa: the namespace and the packages one level under it; conftest: every
+ * package, or the namespace when set).
+ */
+export function rulesProblem(dir: string, engine: PolicyEngine, namespace: string | undefined): string | undefined {
+  const problem = chantRulesProblem(dir, { engine, ...(namespace ? { namespace } : {}) });
+  if (problem === undefined) return undefined;
+  const reads = (pkg: string): boolean => namespace === undefined || pkg === namespace || (engine === "opa" && pkg.startsWith(`${namespace}.`) && !pkg.slice(namespace.length + 1).includes("."));
+  for (const f of regoFilesUnder(dir)) {
+    const declared = regoRules(readFileSync(f, "utf-8"));
+    if (declared.rules.some((r) => ALLOW_RULE.test(r.slice(r.lastIndexOf(".") + 1)) && reads(r.slice(0, r.lastIndexOf("."))))) return undefined;
+  }
+  return problem.replace("deny, violation, hold or warn,", "deny, violation, hold, warn or allow_unattended,");
+}
+
 /** Check one plan. `planJson` is the unredacted `show -json` text; `context` fills `input.run` with `input: hcp`. */
 export async function checkPlan(binary: string, policy: PolicySettings, repo: string, planJson: string, options: PolicyOptions = {}, context?: PolicyRunContext): Promise<PolicyVerdict> {
   const exec = options.exec ?? defaultPolicyExec;
@@ -434,7 +461,7 @@ export async function checkPlan(binary: string, policy: PolicySettings, repo: st
     if (found.violations.length === 0 && r.status !== 0) return { violations: [], error: `${engine} exited ${r.status}: ${r.stderr.trim().split("\n").slice(-3).join(" ")}` };
     // A policy that passes only because no rule exists for the engine to read is not a pass (#1577); chant's check keeps the gate and terragucci the same.
     if (found.violations.length === 0 && !found.holds?.length && !found.allows?.length) {
-      const problem = gatePolicyRulesProblem(path, { engine, ...(opa ? { namespace: opaNamespace(policy) } : policy.namespace ? { namespace: policy.namespace } : {}) });
+      const problem = rulesProblem(path, engine, opa ? opaNamespace(policy) : policy.namespace);
       if (problem) return { violations: [], error: problem };
     }
     // hold and allow_unattended count only when policy.outcomes, read at base, names them.
