@@ -1,14 +1,57 @@
 ---
-title: Changes in 0.4.66
-description: "terragucci 0.4.66, released 2026-11-23."
+title: Changes in 0.4.67
+description: "terragucci 0.4.67, released 2026-12-18."
 ---
 
-Release `0.4.66` is on npm as `@intentius/terragucci@0.4.66`, and its [GitHub release](https://github.com/INTENTIUS/terragucci/releases/tag/v0.4.66) lists every change.
+Release `0.4.67` is on npm as `@intentius/terragucci@0.4.67`, and its [GitHub release](https://github.com/INTENTIUS/terragucci/releases/tag/v0.4.67) lists every change.
 
 | To upgrade | Run |
 |---|---|
-| Each repo | `npx @intentius/terragucci@0.4.66 init`, then merge the pipeline it writes, with `chant.config.ts` in a repo of plain roots |
+| Each repo | `npx @intentius/terragucci@0.4.67 init`, then merge the pipeline it writes, with `chant.config.ts` in a repo of plain roots |
 | Each approver | `terragucci approve` where you ran [`chant approve`](/terragucci/concepts/glossary/#chant); installing terragucci is enough ([approve](/terragucci/reference/cli/#approve)) |
+
+## In 0.4.67
+
+The package and the images now run chant `0.124.129` and its Terraform lexicon `0.124.106`. Both are now runtime dependencies of the package, as is `esbuild`. Each image grows by about 15 MB.
+
+**Two more policy engines.** `policy.engine` takes `chant` and `choudoufu` beside `conftest` and `opa`. The [policy reference](/terragucci/reference/policy/) describes them, and [one check in three languages](/terragucci/guides/policy-three-ways/) shows each. Both are experimental.
+
+- `chant` runs TypeScript policies over each root's plan with `chant plan policy`.
+- `choudoufu` runs `.policy.hcl` and Rego files with `choudoufu policy-check`. It needs `binary: choudoufu`, so the choudoufu that plans the roots also checks them.
+
+A denial from either engine is hard-mandatory, because their result carries no enforcement level. No override or approval passes it. `terragucci override` refuses every rule for these engines. `config check` refuses `override` beside them.
+
+Their rule ids escape every character outside letters, digits and `_ . : / -`. A `.policy.hcl` rule reads `file_permission.policy.hcl:%20resource_policy%20%22local_file%22%20%22file_permission%22`.
+
+A TypeScript policy read from the base branch or a shared `source` imports from terragucci's install only. The repo's own `node_modules` is read only when the policy comes from the checkout with no base. A policy given as one file brings its directory with it. It cannot sit at the repository root.
+
+Each policy file runs in its own sandboxed process, with imports limited to its own directory and installed packages. A `.cts` or `.cjs` file is refused.
+
+The engine is stopped and the root fails in four cases:
+
+- the result holds a key twice
+- the output passes 16 MiB
+- a signal kills the engine
+- the engine exits and leaves a process that holds its output
+
+**Checks that fail a root where it passed before.** Each of these let a plan through a policy that did not judge it.
+
+- A Rego builtin that fails inside a rule fails the root and names the builtin. `to_number` on a value that is not a number is one. An HCP policy set behaves the same way.
+- A policy directory with no rule terragucci reads fails every root. A `hold` or `allow_unattended` rule counts only under opa with that outcome in `outcomes`. A function named `deny` does not count.
+- A rule the engine would pass even when it matches fails the root. Under opa that is an object-valued `deny`, `violation` or `hold`. Under conftest it is a complete or object `deny`, or any `hold`. A rule with only a `default` and a matched set item that is not a message fail it too.
+- A base the job names and did not fetch fails every root, with or without `policy`. The message says to fetch it. The generated check job now clones with the full history, so run `init` and merge the pipeline it writes.
+- A policy at base that holds a symlink or a submodule fails every root. It was dropped without a word before.
+- `policy.path` may not hold a colon, except with `chant`.
+
+**Other policy changes.**
+
+- Every engine runs in a temporary directory, so a `conftest.toml` in the checkout is no longer read.
+- conftest and opa have the three-minute limit the other engines have. A run past it fails the root and names the engine, and terragucci stops every process the engine started. A version probe that hangs does the same.
+- Rego in dot directories is read. So is a `policy.path` that names one file, with its hard-mandatory annotation.
+- `terragucci override` reads the policy the apply checks with: at `TG_BASE` when set, and from `source` at its pinned ref. It refuses when it cannot read that policy.
+- The Scalr import turns a `hard-mandatory` policy into a `deny` rule annotated `# terragucci: hard-mandatory`.
+
+A repository's first commit plans and applies. The empty base under it is read as nothing there, where the approval rule used to fail on it.
 
 ## In 0.4.66
 

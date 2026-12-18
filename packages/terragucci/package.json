@@ -37,8 +37,8 @@
     "build": "node ../../scripts/build-cli.mjs"
   },
   "dependencies": {
-    "@intentius/chant": "0.124.116",
-    "@intentius/chant-lexicon-terraform": "0.124.104",
+    "@intentius/chant": "0.124.129",
+    "@intentius/chant-lexicon-terraform": "0.124.106",
     "esbuild": "0.28.2"
   },
   "peerDependencies": {
