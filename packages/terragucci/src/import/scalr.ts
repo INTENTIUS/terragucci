@@ -35,7 +35,7 @@ const relIds = (r: ApiResource, name: string): string[] => {
 
 /** What a Scalr enforcement level becomes. */
 const LEVELS: Record<string, string> = {
-  "hard-mandatory": "a deny rule",
+  "hard-mandatory": "a deny rule with `# terragucci: hard-mandatory` on the line above its head, which no override passes",
   "soft-mandatory": "a deny rule that a person in policy.override can let through",
   advisory: "a warn rule",
 };
