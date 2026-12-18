@@ -589,18 +589,19 @@ Two more engines read the plan without Rego of terragucci's. Both are experiment
 | `chant` | `chant plan policy <path>`, in chant's sandbox | TypeScript or JavaScript plan policies: the file, or the files directly in the directory |
 
 ```yaml
+binary: choudoufu
 policy:
   engine: choudoufu
   path: policy
 ```
 
-Each engine reads the root's unredacted `show -json` on stdin, whichever binary planned the root. [One policy check, three languages](/terragucci/guides/policy-three-ways/) writes one check for each.
+Each engine reads the root's unredacted `show -json` on stdin. chant checks the plan whichever binary made it; choudoufu checks only plans choudoufu made, with the same choudoufu. [One policy check, three languages](/terragucci/guides/policy-three-ways/) writes one check for each.
 
 ### Installed tools
 
 | Engine | Needs | Downloaded |
 |---|---|---|
-| `choudoufu` | a choudoufu with `policy-check`: the job's binary when it is choudoufu (`binary` in `terragucci.yml`), else `choudoufu` on the path. A root that plans with a choudoufu of its own does not change which one checks the policy. `opa` 1.0 or later on the path for `*.rego` files | nothing |
+| `choudoufu` | `binary: choudoufu`: the choudoufu that plans the roots checks their plans, so the release that checks is the one that plans. With another binary, or none set, `terragucci config check` refuses the config, and a run fails every root. The release needs `policy-check`. `opa` 1.0 or later on the path for `*.rego` files | nothing |
 | `chant` | nothing more: terragucci runs the chant it installs with itself, and the terraform lexicon and esbuild come with it, in the CI images too | nothing |
 
 terragucci runs a TypeScript policy from a temporary copy, so nothing is written into the checkout. Where its imports resolve from depends on where the policy is read from:
@@ -619,6 +620,7 @@ So a pull request cannot commit a lexicon, at the repo root or inside the policy
 | Setting | `chant` | `choudoufu` |
 |---|---|---|
 | `engine`, `path`, `source` | yes | yes |
+| `binary` (top level) | any | `choudoufu` only |
 | `override` | refused: every denial is hard-mandatory | refused: the same |
 | `agents` | yes: it sets the actor on the report and the audit trail; the policy does not read it | the same |
 | `namespace` | refused: TypeScript has no package | yes: `-policy-package`, the package of the `*.rego` files; choudoufu reads `main` when it is unset |
@@ -649,7 +651,7 @@ policy could not be checked, so the root fails: choudoufu policy-check could not
 
 | Case | Result |
 |---|---|
-| choudoufu is not there, or has no `policy-check` | every root fails, and the message says which |
+| the roots do not plan with choudoufu, or the choudoufu has no `policy-check` | every root fails, and the message says which |
 | a directory with no policy the engine reads, a file that exports no policy | the engine refuses it, and the root fails |
 | a policy that does not parse, throws, or reads a value known only after apply | the root fails |
 | the engine prints anything but exactly `{"denials":[...],"warnings":[...]}`, a key terragucci does not read, or one key twice in an object | the root fails |

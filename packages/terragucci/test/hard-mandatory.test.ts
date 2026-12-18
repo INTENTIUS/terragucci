@@ -219,7 +219,7 @@ describe("a plan engine's denial", () => {
 
   it("cannot be overridden: terragucci override refuses it and says why", async () => {
     for (const engine of ["chant", "choudoufu"]) {
-      const work = write(tmp("tg-hard-"), { "terragucci.yml": `policy:\n  engine: ${engine}\n  path: policy/p\n` });
+      const work = write(tmp("tg-hard-"), { "terragucci.yml": `${engine === "choudoufu" ? "binary: choudoufu\n" : ""}policy:\n  engine: ${engine}\n  path: policy/p\n` });
       git(work, "init", "-q", "-b", "main");
       await expect(overrideDenial(work, { root: "a", rules: ["file_permission"], reason: "the incident needs it", dryRun: true, log: () => {} })).rejects.toThrow(
         `file_permission is hard-mandatory: engine ${engine} reports no enforcement level, so terragucci reads every denial it gives as hard-mandatory, and no override, whoever policy.override lists, can pass a denial by it`,
@@ -230,8 +230,8 @@ describe("a plan engine's denial", () => {
   it("refuses its wave naming the rule and why, and records no denial to override", async () => {
     const lines: string[] = [];
     vi.spyOn(console, "log").mockImplementation((l: string) => void lines.push(l));
-    const { work, origin, bin, log } = setup({ "terragucci.yml": "policy:\n  engine: choudoufu\n  path: hcl\n", "hcl/file_permission.policy.hcl": "# the fake engine reads nothing\n" });
-    expect(await applyWave(work, { wave: 1, layers: [["a"]], binary: bin, gate: "never" as const, env: {}, policy: { pipe: denying }, now: T(1) })).toBe(1);
+    const { work, origin, bin, log } = setup({ "terragucci.yml": "binary: choudoufu\npolicy:\n  engine: choudoufu\n  path: hcl\n", "hcl/file_permission.policy.hcl": "# the fake engine reads nothing\n" });
+    expect(await applyWave(work, { wave: 1, layers: [["a"]], binary: bin, gate: "never" as const, env: {}, policy: { pipe: denying, choudoufu: "choudoufu" }, now: T(1) })).toBe(1);
     expect(lines.join("\n")).toContain(`a: ${HCL_ID} is hard-mandatory (${WHY}), so no override, approval or agent action can pass this denial`);
     expect(existsSync(log)).toBe(false);
     const report = JSON.parse(readFileSync(join(work, "terragucci-report", "report.json"), "utf-8"));

@@ -3452,7 +3452,7 @@ async function policyCheck(
   const cost = (root: string) => (w.estimate ? { cost: policyCostOf(w.estimate, root, { number: wave, roots: planned.map((p) => p.root) }, w.approveAbove) } : {});
   // With review.agent on, the policy reads the review of the merged pull request's head as input.review.
   const review = settings.review?.agent ? await waveReview(repo, policyEnv, options, label, settings.forge) : undefined;
-  // engine: choudoufu runs the job's choudoufu when the roots apply with it, else the one on the path.
+  // engine: choudoufu runs the choudoufu the roots apply with, the job's binary; with another binary it fails every root (terragucci#1590).
   const policyOptions = basename(options.binary) === "choudoufu" && !options.policy?.choudoufu ? { ...options.policy, choudoufu: options.binary } : options.policy ?? {};
   const found = await checkPlans(repo, governing.policy, planned.map((p) => ({ path: p.root, plan: p.plan, ...cost(p.root) })), policyBaseRef, governing.trust, policyOptions, (l) => console.log(l), { stage: "tf-apply", project: runAt.project, commit: runAt.commit, actor: detectActor(repo, policyEnv, governing.policy.agents), ...(review ? { review } : {}), ...(w.risk ? { risk: w.risk } : {}) });
   w.policy = found.policy;

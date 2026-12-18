@@ -277,7 +277,7 @@ export interface PolicyOptions {
   timeoutMs?: number;
   /** The chant CLI script `engine: chant` runs with this Node. Default: the bin of the chant installed with terragucci. */
   chant?: string;
-  /** The choudoufu `engine: choudoufu` runs: the job's binary when it is choudoufu, else `choudoufu` on the path. */
+  /** The choudoufu `engine: choudoufu` runs: the job's binary, which the roots plan with, when it is choudoufu. Unset, engine: choudoufu fails every root. */
   choudoufu?: string;
 }
 
@@ -865,10 +865,10 @@ export function installedChant(from: string = import.meta.url): { cli: string } 
 
 /**
  * The command a plan engine runs for one root: for chant, this Node and the
- * chant CLI installed with terragucci; for choudoufu, the job's choudoufu
- * (`options.choudoufu`) or `choudoufu` on the path, asked first whether it
- * has `policy-check`. Nothing is downloaded. Throws with the reason, which
- * fails every root.
+ * chant CLI installed with terragucci; for choudoufu, the choudoufu the
+ * roots plan with (`options.choudoufu`, the job's binary), asked first
+ * whether it has `policy-check`, and none when they plan with another.
+ * Nothing is downloaded. Throws with the reason, which fails every root.
  */
 export async function planEngineBinary(engine: PlanEngine, repo: string, options: PolicyOptions = {}): Promise<string> {
   if (engine === "chant") {
@@ -877,13 +877,15 @@ export async function planEngineBinary(engine: PlanEngine, repo: string, options
     if ("error" in found) throw new Error(`engine: chant cannot run: ${found.error}`);
     return found.cli;
   }
-  const bin = options.choudoufu ?? "choudoufu";
+  // The roots' own choudoufu checks their plans; with none, terragucci cannot tell which release would (terragucci#1590).
+  const bin = options.choudoufu;
+  if (!bin) throw new Error("engine: choudoufu cannot run: it checks each plan with the choudoufu that plans the roots, and they do not plan with choudoufu, so terragucci cannot tell which release would check; set binary: choudoufu");
   const pipe = options.pipe ?? defaultPolicyPipe;
   const limit = options.timeoutMs ?? PLAN_ENGINE_TIMEOUT_MS;
   const help = await pipe(bin, ["policy-check", "-help"], repo, "", limit);
   if (help.timedOut) throw new Error(`engine: choudoufu cannot run: \`${bin} policy-check -help\` did not finish within ${Math.round(limit / 1000)}s`);
   if (help.signal) throw new Error(`engine: choudoufu cannot run: \`${bin} policy-check -help\` was killed by ${help.signal}`);
-  if (help.status === null) throw new Error(`engine: choudoufu cannot run: ${bin} is not installed or cannot be started (${planEngineSaid(help.stderr) || "no message"}); terragucci runs the root's choudoufu or the one on the path, and downloads none for policy`);
+  if (help.status === null) throw new Error(`engine: choudoufu cannot run: ${bin} is not installed or cannot be started (${planEngineSaid(help.stderr) || "no message"}); terragucci runs the choudoufu the roots plan with, and downloads none for policy`);
   if (!/-policies\b/.test(`${help.stdout}\n${help.stderr}`)) {
     const version = await pipe(bin, ["version"], repo, "", limit);
     const shown = planEngineSaid(version.stdout).split(" on ")[0] || "an unknown version";

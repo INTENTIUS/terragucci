@@ -52,7 +52,7 @@ policy: 1 root failed, 1 violation
 
 ## `.policy.hcl`
 
-terragucci reads `.policy.hcl` files through [choudoufu](/terragucci/concepts/glossary/#choudoufu): `choudoufu policy-check` reads the root's plan, whichever binary planned it.
+terragucci reads `.policy.hcl` files through [choudoufu](/terragucci/concepts/glossary/#choudoufu): the roots plan with choudoufu, and `choudoufu policy-check` from the same release reads each root's plan.
 
 ```hcl
 # hcl/file_permission.policy.hcl
@@ -77,6 +77,7 @@ resource_policy "local_file" "file_permission" {
 
 ```yaml
 # terragucci.yml
+binary: choudoufu
 policy:
   engine: choudoufu
   path: hcl
@@ -122,7 +123,7 @@ policy: 1 root failed, 1 violation
 | Language | `engine` | Installed |
 |---|---|---|
 | Rego | `conftest` (the default) or `opa` | nothing: the job downloads the engine |
-| `.policy.hcl` | `choudoufu` | choudoufu with `policy-check`, as the root's binary or on the path |
+| `.policy.hcl` | `choudoufu` | `binary: choudoufu`, at a release with `policy-check`: the choudoufu that plans the roots checks them |
 | TypeScript | `chant` | nothing: terragucci brings chant and the terraform lexicon |
 
 In every case `tf-plan` fails the denied root and exits 1. The [policy reference](/terragucci/reference/policy/) covers `engine: opa`, HCP Terraform policy sets and every other setting.

@@ -255,7 +255,8 @@ export interface PolicySettings {
    * it is not on the path, as it does `opa`. `chant` runs TypeScript plan
    * policies with the chant installed with terragucci; `choudoufu` reads
    * `.policy.hcl` and Rego files through `choudoufu policy-check`, with the
-   * root's choudoufu or the one on the path. Neither is downloaded.
+   * choudoufu that plans the roots, so it needs `binary: choudoufu`.
+   * Neither is downloaded.
    */
   engine?: PolicyEngine;
   /** The policy directory (with `engine: chant`, a file or a directory), relative to the repo root, or to the root of `source` when that is set. Default `policy`. */
@@ -1937,6 +1938,11 @@ function checkSettings(s: unknown, where: string, problems: string[]): void {
   if (s.atmos !== undefined) checkAtmos(s.atmos, `${where}.atmos`, problems);
   if (s.atmos !== undefined && s.terragrunt !== undefined) problems.push(`${where}.atmos: ${ATMOS_NOT_TERRAGRUNT}`);
   if (s.policy !== undefined) checkPolicy(s.policy, `${where}.policy`, problems, mode);
+  // A repo's own file holds both keys; a control repo's project is checked once its defaults are merged in (resolveProject).
+  if (where === "config") {
+    const choudoufu = choudoufuEngineProblem(s, where);
+    if (choudoufu) problems.push(choudoufu);
+  }
   if (s.sources !== undefined) checkSources(s.sources, `${where}.sources`, problems);
   if (s.check !== undefined) {
     if (!isObject(s.check)) problems.push(`${where}.check must be a map (settings: ${CHECK_KEYS.join(", ")})`);
@@ -2617,6 +2623,19 @@ function checkOverride(o: unknown, where: string, problems: string[], mode: unkn
     if (e.who === undefined && e.roles === undefined) problems.push(`${at} names nobody; give who, roles or both`);
     if (e.roles !== undefined && mode !== "sealed") problems.push(`${at}.roles: ${OVERRIDE_ROLE_NEEDS_SEALED}`);
   });
+}
+
+/**
+ * `engine: choudoufu` checks each plan with the choudoufu that plans the
+ * roots: the job's binary, which `binary: choudoufu` names (a root pins no
+ * choudoufu of its own). With any other binary, or none, terragucci cannot
+ * tell which choudoufu release would check, so the config is refused
+ * (terragucci#1590). `where` names the settings that hold `policy`.
+ */
+export function choudoufuEngineProblem(settings: { binary?: unknown; policy?: unknown }, where: string): string | undefined {
+  const engine = isObject(settings.policy) ? settings.policy.engine : undefined;
+  if (engine !== "choudoufu" || settings.binary === "choudoufu") return undefined;
+  return `${where}.policy.engine is choudoufu, which checks each plan with the choudoufu that plans the roots, and ${settings.binary === undefined ? "binary is not set" : `binary is ${String(settings.binary)}`}, so terragucci cannot tell which choudoufu release would check; set binary: choudoufu, or another engine`;
 }
 
 function checkPolicy(p: unknown, where: string, problems: string[], mode?: unknown): void {
@@ -3452,6 +3471,8 @@ export function resolveProject(config: TerragucciConfig, key: string): ResolvedS
     needs.push(...environmentNeeds(out, `projects["${key}"]`));
   }
   if (out.promotion !== undefined) needs.push(...promotionNeeds(out, `projects["${key}"]`));
+  const choudoufu = choudoufuEngineProblem(out, `projects["${key}"]`);
+  if (choudoufu) needs.push(choudoufu);
   if (needs.length) throw new ConfigError(`projects["${key}"] has ${needs.length} problem(s) once the defaults are merged in:\n  ${needs.join("\n  ")}`, needs);
   return out;
 }

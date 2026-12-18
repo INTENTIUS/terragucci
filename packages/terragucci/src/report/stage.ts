@@ -2136,7 +2136,7 @@ async function finish(
     const run = { stage: "tf-plan" as const, project: facts.project, commit: facts.commit, actor: detectActor(repo, env, governing.policy.agents), ...(facts.pull_request ? { pullRequest: facts.pull_request } : {}) };
     // hold and allow_unattended come from the base's policy key alone: a pull request's own outcomes key turns nothing on.
     const settled = governing.from === "base" || !(options.base ?? baseRef(env)) ? governing.policy : { ...governing.policy, outcomes: undefined };
-    // engine: choudoufu runs the job's choudoufu when the roots plan with it, else the one on the path.
+    // engine: choudoufu runs the choudoufu the roots plan with, the job's binary; with another binary it fails every root (terragucci#1590).
     const policyOptions = basename(binary) === "choudoufu" && !options.policy?.choudoufu ? { ...options.policy, choudoufu: binary } : options.policy;
     ({ inputs, policy } = await applyPolicy(repo, settled, inputs, options.base ?? baseRef(env), governing.trust, policyOptions, log, run, costOf));
     if (governing.policy.override?.length) inputs = await planOverrides(repo, options, env, inputs, policy, log);

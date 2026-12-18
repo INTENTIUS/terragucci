@@ -13,7 +13,7 @@ import { existsSync, readdirSync, readFileSync, readlinkSync, symlinkSync } from
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { checkPolicyTests } from "../src/check";
-import { validateConfig } from "../src/config";
+import { resolveProject, validateConfig } from "../src/config";
 import { buildReport } from "../src/report/build";
 import {
   checkPlan,
@@ -296,7 +296,7 @@ describe("the plan engines in checkPlans", () => {
     const repo = write(tmp(), { "hcl/file_permission.policy.hcl": HCL });
     const lines: string[] = [];
     const { pipe } = answering(passOrDeny);
-    const out = await checkPlans(repo, { engine: "choudoufu", path: "hcl" }, [{ path: "files", plan: JSON.parse(DENIED_PLAN) }], undefined, {}, { pipe }, (l) => lines.push(l));
+    const out = await checkPlans(repo, { engine: "choudoufu", path: "hcl" }, [{ path: "files", plan: JSON.parse(DENIED_PLAN) }], undefined, {}, { pipe, choudoufu: "choudoufu" }, (l) => lines.push(l));
     expect(out.roots.get("files")).toEqual({ result: "denied", denials: [`local_file.key: ${MESSAGE}`], rules: ["file_permission"], hard_mandatory: ["file_permission"], warnings: [] });
     expect(out.failed.get("files")).toBe(`policy violation (choudoufu):\n- local_file.key: ${MESSAGE}\n${HARD("choudoufu", "file_permission")}`);
     expect(out.policy).toEqual({ engine: "choudoufu", input: "plan", from: "checkout", denied: ["files"], warnings: 0 });
@@ -306,12 +306,23 @@ describe("the plan engines in checkPlans", () => {
   it("gives no hold and no allow_unattended, even with every outcome on, so nothing applies unattended because of them", async () => {
     const repo = write(tmp(), { "hcl/file_permission.policy.hcl": HCL });
     const { pipe } = answering((args) => (args.includes("-help") ? { status: 0, stdout: "-policies", stderr: "" } : { status: 0, stdout: doc(), stderr: "" }));
-    const out = await checkPlans(repo, { engine: "choudoufu", path: "hcl", outcomes: ["deny", "hold", "allow_unattended"] }, [{ path: "files", plan: JSON.parse(PASSING_PLAN) }], undefined, {}, { pipe }, () => {});
+    const out = await checkPlans(repo, { engine: "choudoufu", path: "hcl", outcomes: ["deny", "hold", "allow_unattended"] }, [{ path: "files", plan: JSON.parse(PASSING_PLAN) }], undefined, {}, { pipe, choudoufu: "choudoufu" }, () => {});
     const verdict = out.roots.get("files")!;
     expect(verdict).toEqual({ result: "passed", denials: [], warnings: [] });
     const report = buildReport({ run: { project: "p", commit: "c", stage: "tf-plan", binary: "tofu", runtime: "forge", started: "s", finished: "f" } as never, roots: [{ path: "files", plan: JSON.parse(PASSING_PLAN), policy: verdict }], waves: [{ number: 1, roots: ["files"] }] });
     expect(report.roots[0].policy?.allowed_by).toBeUndefined();
     expect(report.roots[0].policy?.held_by).toBeUndefined();
+  });
+
+  // terragucci#1590: the choudoufu that plans the roots checks them; when they plan with another binary, none does.
+  it("fails every root when the roots do not plan with choudoufu, rather than run a choudoufu found on the path", async () => {
+    const repo = write(tmp(), { "hcl/file_permission.policy.hcl": HCL });
+    const { pipe, calls } = answering(passOrDeny);
+    const out = await checkPlans(repo, { engine: "choudoufu", path: "hcl" }, [{ path: "a", plan: {} }, { path: "b", plan: {} }], undefined, {}, { pipe }, () => {});
+    for (const root of ["a", "b"]) {
+      expect(out.failed.get(root)).toBe("policy could not be checked, so the root fails: engine: choudoufu cannot run: it checks each plan with the choudoufu that plans the roots, and they do not plan with choudoufu, so terragucci cannot tell which release would check; set binary: choudoufu");
+    }
+    expect(calls).toEqual([]);
   });
 
   it("fails every root with the engine's reason when it cannot be found", async () => {
@@ -336,7 +347,7 @@ describe("the plan engines in checkPlans", () => {
     plan.resource_changes[0].change.after_sensitive = { content: true };
     const repo = write(tmp(), { "hcl/x.policy.hcl": HCL });
     const { pipe } = answering((args) => (args.includes("-help") ? { status: 0, stdout: "-policies", stderr: "" } : { status: 1, stdout: doc([{ ...D, message: "content hunter2-secret is wrong" }]), stderr: "" }));
-    const out = await checkPlans(repo, { engine: "choudoufu", path: "hcl" }, [{ path: "a", plan }], undefined, {}, { pipe }, () => {});
+    const out = await checkPlans(repo, { engine: "choudoufu", path: "hcl" }, [{ path: "a", plan }], undefined, {}, { pipe, choudoufu: "choudoufu" }, () => {});
     expect(out.roots.get("a")?.denials).toEqual(["local_file.key: content (sensitive, redacted by terragucci) is wrong"]);
   });
 });
@@ -344,7 +355,7 @@ describe("the plan engines in checkPlans", () => {
 describe("tf-check", () => {
   it("runs no policy tests for either engine, and says so", async () => {
     for (const engine of ["chant", "choudoufu"]) {
-      const repo = write(tmp(), { "terragucci.yml": `policy:\n  engine: ${engine}\n  path: policy\n`, "policy/p_test.rego": "package main\n" });
+      const repo = write(tmp(), { "terragucci.yml": `${engine === "choudoufu" ? "binary: choudoufu\n" : ""}policy:\n  engine: ${engine}\n  path: policy\n`, "policy/p_test.rego": "package main\n" });
       const r = await checkPolicyTests(repo, { env: {}, exec: async () => ({ status: 1, stdout: "", stderr: "ran" }) });
       expect(r).toEqual({ ok: true, log: [`policy tests skipped: engine ${engine} has no policy tests that tf-check runs`], report: ["### Policy tests", "", `- policy tests skipped: engine ${engine} has no policy tests that tf-check runs`, ""] });
     }
@@ -352,9 +363,9 @@ describe("tf-check", () => {
 });
 
 describe("config check", () => {
-  const problems = (policy: object): string[] => {
+  const problems = (policy: object, binary?: string): string[] => {
     try {
-      validateConfig({ policy }, "terragucci.yml");
+      validateConfig({ ...(binary ? { binary } : {}), policy }, "terragucci.yml");
       return [];
     } catch (e) {
       return (e as { problems?: string[] }).problems ?? [(e as Error).message];
@@ -363,7 +374,19 @@ describe("config check", () => {
 
   it("accepts both engines with the settings that apply to them", () => {
     expect(problems({ engine: "chant", path: "policy/ts", source: "git+https://github.com/acme/policy.git@v1", outcomes: ["deny"], agents: ["bot[bot]"], input: "plan" })).toEqual([]);
-    expect(problems({ engine: "choudoufu", path: "policy", namespace: "terraform.plan" })).toEqual([]);
+    expect(problems({ engine: "choudoufu", path: "policy", namespace: "terraform.plan" }, "choudoufu")).toEqual([]);
+  });
+
+  // terragucci#1590: the choudoufu that plans the roots checks them, so another binary leaves no release to tell.
+  it("refuses engine: choudoufu unless binary is choudoufu, in a repo's file and in a control repo's merged project", () => {
+    const why = (binary: string) => `config.policy.engine is choudoufu, which checks each plan with the choudoufu that plans the roots, and ${binary}, so terragucci cannot tell which choudoufu release would check; set binary: choudoufu, or another engine`;
+    expect(problems({ engine: "choudoufu", path: "policy" }, "tofu")).toEqual([why("binary is tofu")]);
+    expect(problems({ engine: "choudoufu", path: "policy" })).toEqual([why("binary is not set")]);
+    expect(problems({ engine: "conftest", path: "policy" }, "tofu")).toEqual([]);
+    const control = { defaults: { binary: "tofu" }, projects: { "github.com/acme/a": { policy: { engine: "choudoufu", path: "policy" } }, "github.com/acme/b": { binary: "choudoufu", policy: { engine: "choudoufu", path: "policy" } } } };
+    const config = validateConfig(control, "terragucci.yml");
+    expect(() => resolveProject(config, "github.com/acme/a")).toThrow(/projects\["github\.com\/acme\/a"\]\.policy\.engine is choudoufu, .* and binary is tofu/);
+    expect(resolveProject(config, "github.com/acme/b").binary).toBe("choudoufu");
   });
 
   it("refuses override with either: their denials are hard-mandatory (#1583)", () => {
