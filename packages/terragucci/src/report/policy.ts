@@ -49,6 +49,7 @@ import { CONFIG_NAMES, loadConfig, policySourceOf, resolveProject, resolveRepo, 
 import {
   conftestFindings as chantConftestFindings,
   gatePolicyArgv,
+  gatePolicyRulesProblem,
   opaFindings as chantOpaFindings,
   type GatePolicyFindings,
   type GatePolicySettings,
@@ -431,6 +432,11 @@ export async function checkPlan(binary: string, policy: PolicySettings, repo: st
     if (found === undefined) return { violations: [], error: `${engine} gave no verdict (exit ${r.status}): ${engineSaid(r)}` };
     // conftest exits 1 on a denial and 2 or more when it could not run; opa exits 0 or 1 on a query it ran.
     if (found.violations.length === 0 && r.status !== 0) return { violations: [], error: `${engine} exited ${r.status}: ${r.stderr.trim().split("\n").slice(-3).join(" ")}` };
+    // A policy that passes only because no rule exists for the engine to read is not a pass (#1577); chant's check keeps the gate and terragucci the same.
+    if (found.violations.length === 0 && !found.holds?.length && !found.allows?.length) {
+      const problem = gatePolicyRulesProblem(path, { engine, ...(opa ? { namespace: opaNamespace(policy) } : policy.namespace ? { namespace: policy.namespace } : {}) });
+      if (problem) return { violations: [], error: problem };
+    }
     // hold and allow_unattended count only when policy.outcomes, read at base, names them.
     const holds = policy.outcomes?.includes("hold") && found.holds?.length ? { holds: found.holds } : {};
     const allows = policy.outcomes?.includes("allow_unattended") && found.allows?.length ? { allows: [...new Set(found.allows)].sort() } : {};

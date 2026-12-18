@@ -398,7 +398,7 @@ describe("checkPlans and the report", () => {
   const onPath = (stdout: string, status = 1): PolicyExec => async (_f, args) => (args[0] === "--version" ? { status: 0, stdout: "", stderr: "" } : { status, stdout, stderr: "" });
 
   it("gives each root its verdict and warnings, and the run's settings", async () => {
-    const repo = write(tmp(), { "policy/p.rego": "package main\n" });
+    const repo = write(tmp(), { "policy/p.rego": "package main\ndeny contains 1\n" });
     const found = await checkPlans(repo, { path: "policy" }, [{ path: "a", plan: {} }], undefined, {}, { exec: onPath(deny("no")) }, () => {});
     expect(found.roots.get("a")).toEqual({ result: "denied", denials: ["no"], rules: ["main.deny"], warnings: ["advice only"] });
     expect(found.failed.get("a")).toMatch(/policy violation \(conftest\)/);
