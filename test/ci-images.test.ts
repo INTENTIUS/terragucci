@@ -27,3 +27,23 @@ describe.each(["tofu", "terraform", "terragrunt", "choudoufu"])("images/Dockerfi
     expect(dockerfile).toContain(`npm pack --silent @intentius/chant@${chant}`);
   });
 });
+
+// GHSA-ghv9-86vm-4v8m: cross-spawn before 7.1.0. The release scan blocks it in an image and in the package's SBOM.
+describe("cross-spawn before 7.1.0 (GHSA-ghv9-86vm-4v8m)", () => {
+  it.each(["tofu", "terraform", "terragrunt", "choudoufu"])("the Debian %s image moves its npm past the one that bundles it", (name) => {
+    const lines = readFileSync(join(root, "images", `Dockerfile.${name}`), "utf8").split("\n");
+    const at = lines.findIndex((l) => /^RUN npm install -g .*npm@1[1-9]\./.test(l));
+    expect(at, "no step moves npm to 11 or later").toBeGreaterThan(-1);
+    // After every step that installs with the image's npm, so nothing later brings the old one back.
+    expect(at).toBeGreaterThan(lines.findIndex((l) => l.includes("npm pack --silent")));
+  });
+
+  it("is not in the lockfile", () => {
+    const lock = JSON.parse(readFileSync(join(root, "package-lock.json"), "utf8")) as { packages: Record<string, { version?: string }> };
+    const old = Object.entries(lock.packages)
+      .filter(([path]) => path.endsWith("node_modules/cross-spawn"))
+      .filter(([, p]) => { const [major, minor] = (p.version ?? "0.0").split(".").map(Number); return major < 7 || (major === 7 && minor < 1); })
+      .map(([path, p]) => `${path}@${p.version}`);
+    expect(old).toEqual([]);
+  });
+});
