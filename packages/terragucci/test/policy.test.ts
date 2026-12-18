@@ -468,6 +468,8 @@ describe("checkPlans and the report", () => {
     write(repo, { "terragucci.yml": "policy:\n  path: policy\n  override: [alice]\n" });
     git(repo, "add", "-A");
     git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base");
+    // The commit planned: policy.override is read at its base, the commit before.
+    git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "head");
     git(repo, "remote", "add", "origin", origin);
     const p = plan([rc("aws_s3_bucket.logs", ["create"], null, { bucket: "logs" })]);
     const planDigest = terraformChangeSetPart({ member: "a", plan: p, planner: "terraform" }).member.planDigest!;

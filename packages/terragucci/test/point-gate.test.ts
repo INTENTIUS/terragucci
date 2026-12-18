@@ -93,6 +93,8 @@ function repo(): { dir: string; origin: string; job: string } {
   });
   git(job, "add", "-A");
   git(job, ...ID, "commit", "-q", "-m", "main");
+  // The commit applied: its base, the commit before, holds the files. A first commit's base is the empty tree.
+  git(job, ...ID, "commit", "-q", "--allow-empty", "-m", "head");
   git(job, "remote", "add", "origin", origin);
   git(job, "push", "-q", "origin", "main");
   return { dir, origin, job };

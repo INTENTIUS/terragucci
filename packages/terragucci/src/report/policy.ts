@@ -36,6 +36,7 @@
  * (`@intentius/chant/policy-source`, chant#4613).
  */
 import { fetchGatePolicySource } from "@intentius/chant/policy-source";
+import { isEmptyBase } from "@intentius/chant/gate-decision";
 import type { WorkspaceTree } from "@intentius/chant/workspace/tree";
 import type { PolicyCost as ChantPolicyCost } from "@intentius/chant/ci-product";
 import type { ChangeRisk } from "@intentius/chant/change-risk";
@@ -784,6 +785,8 @@ function baseConfigPath(repo: string, base: string, options: TrustedOptions): st
 
 /** Read the config at `base` and take its `policy:` key, folding a `.ts` config from the base's own files. */
 async function readBaseConfig(repo: string, base: string, options: TrustedOptions): Promise<BaseConfig> {
+  // A repository's first commit has the empty tree as its base (chant's baseCommit): no config was in force before it.
+  if (isEmptyBase(base)) return { kind: "none" };
   if (gitOut(repo, ["rev-parse", "--verify", "--quiet", `${base}^{commit}`]).status !== 0) return { kind: "none", missing: `${base} is not a commit in this checkout` };
   const rel = baseConfigPath(repo, base, options);
   if (rel === undefined) return { kind: "none" };

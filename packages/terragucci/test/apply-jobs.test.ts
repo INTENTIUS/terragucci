@@ -97,8 +97,9 @@ exit 0
       for (const r of both.slice(0, 2)) writeFileSync(join(work, r, ".opentofu-version"), "1.9.9\n");
       writeFileSync(join(work, "chant.workspace.json"), `${JSON.stringify({ name: "t", schema: 1, minReader: "0.102.0", members: [], ci: { hooks: { before: { plan: [{ name: "mark", command: ["sh", "-c", mark], perRun: true }] } } } }, null, 2)}\n`);
       git(work, "add", "-A");
-      // ci.hooks are read at base: the wave's one commit.
-      git(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--amend", "-m", "one");
+      // ci.hooks are read at base: the commit before the one the wave applies.
+      git(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "hooks");
+      git(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "applied");
       git(work, "push", "-q", "-f", "origin", "main");
       let installs = 0;
       const installer = async (_tool: string, version: string): Promise<string> => {
