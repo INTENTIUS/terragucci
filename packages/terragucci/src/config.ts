@@ -120,7 +120,17 @@ export const RUNTIMES = ["forge", "prow"] as const;
 export const DEPENDENTS = ["follow", "plan"] as const;
 /** What a pull request does with the dependents of a changed unit when terragrunt.dependents is unset. */
 export const DEFAULT_DEPENDENTS: Dependents = "plan";
-export const POLICY_ENGINES = ["conftest", "opa"] as const;
+/**
+ * The policy engines. `conftest` and `opa` read Rego (REGO_ENGINES); `chant`
+ * runs TypeScript plan policies through `chant plan policy`, and `choudoufu`
+ * reads `.policy.hcl` files (and Rego) through `choudoufu policy-check`
+ * (./report/policy.ts, terragucci#1578).
+ */
+export const POLICY_ENGINES = ["conftest", "opa", "chant", "choudoufu"] as const;
+/** The engines terragucci runs Rego through itself: every Rego-only setting and check is theirs alone. */
+export const REGO_ENGINES = ["conftest", "opa"] as const;
+/** Whether an engine (unset: conftest) is one terragucci runs Rego through itself. */
+export const isRegoEngine = (engine: PolicyEngine | undefined): engine is RegoEngine | undefined => (REGO_ENGINES as readonly string[]).includes(engine ?? "conftest");
 /**
  * What a policy rule can do to a root's wave (./report/policy.ts): `deny`
  * fails the root, `hold` makes its wave wait for an approval whatever `gate`
@@ -154,6 +164,17 @@ export const APPLY_REQUIRES = ["approved", "mergeable", "undiverged", "checks"] 
 
 export type Binary = (typeof BINARIES)[number];
 export type ForgeName = (typeof FORGES)[number];
+
+/**
+ * The forge terragucci runs on, from a forge kind chant hands it. chant
+ * knows more forges than terragucci does; any other kind is refused here, the
+ * one place terragucci takes chant's kind, so the rest of the code keeps
+ * `ForgeName`.
+ */
+export function supportedForge(kind: string): ForgeName {
+  if ((FORGES as readonly string[]).includes(kind)) return kind as ForgeName;
+  throw new ConfigError(`terragucci does not run on ${kind}; it supports ${FORGES.join(", ")}`);
+}
 export type Gate = (typeof GATES)[number];
 /** A gate as terragucci.yml or --gate may spell it: a policy, or an older name for one. */
 export type GateName = Gate | keyof typeof GATE_ALIASES;
@@ -171,6 +192,7 @@ export type GitLabToken = (typeof TOKEN_PROTECTIONS)[number];
 export type Runtime = (typeof RUNTIMES)[number];
 export type Dependents = (typeof DEPENDENTS)[number];
 export type PolicyEngine = (typeof POLICY_ENGINES)[number];
+export type RegoEngine = (typeof REGO_ENGINES)[number];
 export type PolicyInput = (typeof POLICY_INPUTS)[number];
 export type ApplyWhen = (typeof APPLY_WHEN)[number];
 export type Locks = (typeof LOCKS)[number];
@@ -228,9 +250,16 @@ export interface ApplySettings {
  * comment can waive it.
  */
 export interface PolicySettings {
-  /** The engine. Default `conftest`, which terragucci installs on demand when it is not on the path. */
+  /**
+   * The engine. Default `conftest`, which terragucci installs on demand when
+   * it is not on the path, as it does `opa`. `chant` runs TypeScript plan
+   * policies with the chant installed with terragucci; `choudoufu` reads
+   * `.policy.hcl` and Rego files through `choudoufu policy-check`, with the
+   * choudoufu that plans the roots, so it needs `binary: choudoufu`.
+   * Neither is downloaded.
+   */
   engine?: PolicyEngine;
-  /** The directory of Rego policy, relative to the repo root, or to the root of `source` when that is set. Default `policy`. */
+  /** The policy directory (with `engine: chant`, a file or a directory), relative to the repo root, or to the root of `source` when that is set. Default `policy`. */
   path?: string;
   /**
    * A shared policy repo, `git+https://<host>/<path>@<ref>`, read at that ref
@@ -238,9 +267,9 @@ export interface PolicySettings {
    * commit. Like the rest of the key, it is read at the base.
    */
   source?: string;
-  /** The Rego package whose `deny`, `violation`, `deny_*` and `warn` rules count. conftest default: every namespace. opa default: `main`, or every package under `terraform.policies` with `input: hcp`. */
+  /** The Rego package whose `deny`, `violation`, `deny_*` and `warn` rules count. conftest default: every namespace. opa default: `main`, or every package under `terraform.policies` with `input: hcp`. choudoufu: its `-policy-package`, the package of the `*.rego` files it reads. Not with engine `chant`. */
   namespace?: string;
-  /** What `input` holds: `plan`, the bare plan JSON (default); `hcp`, `{plan, run}` as HCP Terraform's OPA policies read it. */
+  /** What `input` holds: `plan`, the bare plan JSON (default); `hcp`, `{plan, run}` as HCP Terraform's OPA policies read it (engines `conftest` and `opa` only). */
   input?: PolicyInput;
   /**
    * Who may override a denial: the forge identities or signers whose recorded
@@ -1909,6 +1938,11 @@ function checkSettings(s: unknown, where: string, problems: string[]): void {
   if (s.atmos !== undefined) checkAtmos(s.atmos, `${where}.atmos`, problems);
   if (s.atmos !== undefined && s.terragrunt !== undefined) problems.push(`${where}.atmos: ${ATMOS_NOT_TERRAGRUNT}`);
   if (s.policy !== undefined) checkPolicy(s.policy, `${where}.policy`, problems, mode);
+  // A repo's own file holds both keys; a control repo's project is checked once its defaults are merged in (resolveProject).
+  if (where === "config") {
+    const choudoufu = choudoufuEngineProblem(s, where);
+    if (choudoufu) problems.push(choudoufu);
+  }
   if (s.sources !== undefined) checkSources(s.sources, `${where}.sources`, problems);
   if (s.check !== undefined) {
     if (!isObject(s.check)) problems.push(`${where}.check must be a map (settings: ${CHECK_KEYS.join(", ")})`);
@@ -2591,6 +2625,19 @@ function checkOverride(o: unknown, where: string, problems: string[], mode: unkn
   });
 }
 
+/**
+ * `engine: choudoufu` checks each plan with the choudoufu that plans the
+ * roots: the job's binary, which `binary: choudoufu` names (a root pins no
+ * choudoufu of its own). With any other binary, or none, terragucci cannot
+ * tell which choudoufu release would check, so the config is refused
+ * (terragucci#1590). `where` names the settings that hold `policy`.
+ */
+export function choudoufuEngineProblem(settings: { binary?: unknown; policy?: unknown }, where: string): string | undefined {
+  const engine = isObject(settings.policy) ? settings.policy.engine : undefined;
+  if (engine !== "choudoufu" || settings.binary === "choudoufu") return undefined;
+  return `${where}.policy.engine is choudoufu, which checks each plan with the choudoufu that plans the roots, and ${settings.binary === undefined ? "binary is not set" : `binary is ${String(settings.binary)}`}, so terragucci cannot tell which choudoufu release would check; set binary: choudoufu, or another engine`;
+}
+
 function checkPolicy(p: unknown, where: string, problems: string[], mode?: unknown): void {
   if (!isObject(p)) {
     problems.push(`${where} must be a map (settings: ${POLICY_KEYS.join(", ")})`);
@@ -2608,10 +2655,29 @@ function checkPolicy(p: unknown, where: string, problems: string[], mode?: unkno
     if (!Array.isArray(o) || o.length === 0 || !o.every((x) => (POLICY_OUTCOMES as readonly unknown[]).includes(x))) problems.push(`${where}.outcomes must be a list of ${POLICY_OUTCOMES.join(", ")}`);
     else if (new Set(o).size !== o.length) problems.push(`${where}.outcomes names an outcome twice`);
     else if (!o.includes("deny")) problems.push(`${where}.outcomes leaves out deny, and a deny rule always fails its root; list deny first, such as [deny, hold]`);
-    else if (o.some((x) => x !== "deny") && p.engine !== "opa") problems.push(`${where}.outcomes names ${o.filter((x) => x !== "deny").join(" and ")}, which only engine: opa reads (conftest reports deny, violation and warn rules alone); set engine to opa`);
+    else if (o.some((x) => x !== "deny") && p.engine !== "opa") problems.push(`${where}.outcomes names ${o.filter((x) => x !== "deny").join(" and ")}, which only engine: opa reads (${p.engine === "chant" || p.engine === "choudoufu" ? `${p.engine} reports denials and warnings alone` : "conftest reports deny, violation and warn rules alone"}); set engine to opa`);
+  }
+  // The plan engines read the bare plan, and chant reads no Rego package (terragucci#1578).
+  if ((p.engine === "chant" || p.engine === "choudoufu") && p.input === "hcp") {
+    problems.push(`${where}.input is hcp, the {plan, run} input of HCP Terraform's Rego, which only engines conftest and opa build; engine: ${p.engine} reads the bare plan, so leave input out or set it to plan`);
+  }
+  // Their verdict carries no enforcement level, so every denial is hard-mandatory and none can be overridden (terragucci#1583).
+  if ((p.engine === "chant" || p.engine === "choudoufu") && p.override !== undefined) {
+    problems.push(`${where}.override names who may override a denial, and engine: ${p.engine} reports no enforcement level, so terragucci reads every denial it gives as hard-mandatory and none can be overridden; leave override out`);
+  }
+  if (p.engine === "chant" && p.namespace !== undefined) {
+    problems.push(`${where}.namespace names a Rego package, and engine: chant runs TypeScript plan policies, which have none; leave namespace out`);
   }
   if (p.path !== undefined && (typeof p.path !== "string" || p.path === "" || p.path.startsWith("/") || p.path.split("/").includes(".."))) {
-    problems.push(`${where}.path must be a directory inside the repo, such as policy`);
+    problems.push(`${where}.path must be a path inside the repo: the policy directory, such as policy, or with engine: chant a policy file or its directory, such as policy/main.ts`);
+  } else if (typeof p.path === "string" && p.path.includes(":") && p.engine !== "chant") {
+    problems.push(`${where}.path holds a colon, which ${typeof p.engine === "string" ? p.engine : "conftest"} reads as a prefix and not as part of the directory's name; rename it without one`);
+  } else if (typeof p.path === "string") {
+    // A file path (terragucci#1582): chant's policy files end in .ts, .mts, .js or .mjs.
+    const rel = p.path.replace(/^\.\//, "").replace(/\/+$/, "");
+    const file = /\.(m|c)?[jt]s$|\.rego$|\.hcl$/.test(rel.split("/").pop() ?? "");
+    if (file && p.source !== undefined) problems.push(`${where}.path names a file, and with source it names the policy directory inside the shared repo; give that directory`);
+    else if (file && p.engine === "chant" && !rel.includes("/")) problems.push(`${where}.path names a file at the repository root, and terragucci copies a policy file's directory with it, which would be the whole repository; put the policy in a directory, such as policy/${rel}`);
   }
   if (p.source !== undefined && !(typeof p.source === "string" && policySourceOf({ source: p.source }))) {
     problems.push(`${where}.source must be a git repo and a ref, git+https://<host>/<path>@<ref>, such as git+https://github.com/acme/policy.git@v1`);
@@ -3405,6 +3471,8 @@ export function resolveProject(config: TerragucciConfig, key: string): ResolvedS
     needs.push(...environmentNeeds(out, `projects["${key}"]`));
   }
   if (out.promotion !== undefined) needs.push(...promotionNeeds(out, `projects["${key}"]`));
+  const choudoufu = choudoufuEngineProblem(out, `projects["${key}"]`);
+  if (choudoufu) needs.push(choudoufu);
   if (needs.length) throw new ConfigError(`projects["${key}"] has ${needs.length} problem(s) once the defaults are merged in:\n  ${needs.join("\n  ")}`, needs);
   return out;
 }

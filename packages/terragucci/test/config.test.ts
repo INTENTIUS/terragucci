@@ -122,7 +122,7 @@ describe("validation", () => {
     [{ defaults: { url: "https://git.example.com/acme/infra" }, projects: { "github.com/a/b": {} } }, /defaults\.url would clone one repo for every project; set url on each project/],
     [{ policy: true }, /config\.policy must be a map/],
     [{ policy: { engine: "sentinel" } }, /config\.policy\.engine is "sentinel"; use one of conftest, opa/],
-    [{ policy: { path: "../elsewhere" } }, /config\.policy\.path must be a directory inside the repo/],
+    [{ policy: { path: "../elsewhere" } }, /config\.policy\.path must be a path inside the repo: the policy directory, such as policy, or with engine: chant a policy file or its directory/],
     [{ policy: { override: true } }, /config\.policy\.override must be a list of the forge identities or signers/],
     [{ policy: { override: [] } }, /config\.policy\.override must be a list/],
     [{ policy: { overide: ["a"] } }, /config\.policy\.overide is not a setting/],

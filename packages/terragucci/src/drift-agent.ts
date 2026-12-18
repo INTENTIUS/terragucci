@@ -30,7 +30,7 @@ import { ConfigError, type ForgeName } from "./config";
 import { jobForgeTarget } from "@intentius/chant/forge-flags";
 import { ForgeApiError, forgeClient } from "@intentius/chant/pr-forge";
 import { actorOf } from "@intentius/chant/actor";
-import { defaultBranch, ForgeError, openPullRequest, type Fetch } from "./forge";
+import { defaultBranch, ForgeError, openPullRequest, supportedTarget, type Fetch } from "./forge";
 import { apiBase, tokenUser } from "./involved";
 import type { Report } from "./report/schema";
 
@@ -188,7 +188,13 @@ export async function pushDriftChange(o: DriftPushOptions): Promise<DriftPushRes
   const sha = env.TG_SHA ?? "";
   if (!Number.isInteger(issue) || issue < 1 || !SHA.test(sha)) return { opened: false, fail: true, reason: "TG_ISSUE and TG_SHA must name the drift issue and the commit the drift job planned" };
   const token = env.TG_TOKEN ?? "";
-  const target = jobForgeTarget({ forge: o.forge, tokenEnv: "TG_TOKEN" }, env);
+  const chantTarget = jobForgeTarget({ forge: o.forge, tokenEnv: "TG_TOKEN" }, env);
+  let target: ReturnType<typeof supportedTarget> | undefined;
+  try {
+    target = chantTarget && supportedTarget(chantTarget);
+  } catch (e) {
+    return { opened: false, fail: true, reason: (e as Error).message };
+  }
   if (!target || target.kind === "gitlab") return { opened: false, fail: true, reason: "drift-agent push needs GITHUB_REPOSITORY, GITHUB_SERVER_URL and TG_TOKEN in the environment" };
   const say = async (text: string): Promise<void> => {
     try {

@@ -420,7 +420,7 @@ export interface PipelineInput {
   respond?: Partial<Record<RespondEvent, string>>;
   /** `agent.wave-refused` under `respond.wave-refused: summary`: chant's `waveSummary`, which the wave jobs carry as `CHANT_WAVE_SUMMARY_*`. */
   waveSummary?: WaveSummarySpec;
-  /** `policy:` is set; the check job then runs the policy's tests, which read the policy from the default branch, so it clones with full history. */
+  /** `policy:` is set in this checkout. The check job clones with full history either way: check-policy reads the base's policy key, which a pull request may have deleted. */
   policy?: boolean;
   /** `agent.comment` is set: `/terragucci agent <ask>` gets the agent and agent-push jobs (render-agent.ts). GitHub and Forgejo only. */
   agentComment?: AgentCommentInput;
@@ -1550,8 +1550,6 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
   const installStep = installs.length > 0 ? installs.map((i) => installScript(i.tool, i.version, forge)).join("\n") : undefined;
   const installName = `Install ${installs.map((i) => `${i.tool} ${i.version}`).join(", ")}`;
   const checkBody = withConsumersCheck(withCheckHooks(tg ? terragruntCheckScript(tg, binary) : checkScript(binary, roots, input.synth, input.rootPins === true, input.generate === true, input.atmos !== undefined, input.sources === true, input.mirror === true, input.parallelism), roots, input.checkHooks, tg !== undefined), input.control !== undefined, tg !== undefined);
-  // The check hooks are read from the declaration at base, so the check job takes the history, as the policy tests do.
-  const checkHistory = Boolean(input.policy) || input.mirror === true || input.terragrunt?.mirror === true || input.checkHooks !== undefined;
   // cost: the plan jobs, and the apply jobs that price a wave's plans for the policy and cost.approve_above, get the estimator's key
   // as INFRACOST_API_KEY, and Infracost unless cost.command names another estimator.
   const costEnv: Record<string, string> = input.cost ? { INFRACOST_API_KEY: forge === "gitlab" ? `$${input.cost.keySecret}` : `\${{ secrets.${input.cost.keySecret} }}` } : {};
@@ -1790,8 +1788,10 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
     const check = new GitLabJob({
       stage: "check",
       image: jobImage,
-      // The policy tests read the policy from the default branch, and check-mirror the commit before, so either takes the history.
-      variables: { ...jobEnv, TG_BRANCH: gitlabEnv.TG_BRANCH, ...(checkHistory ? { GIT_DEPTH: "0" } : {}) },
+      // The check names a base (the target branch, or the default branch for a push to another branch): check-policy reads the
+      // policy in force there whether or not this checkout has policy:, and fails on a base it cannot read, so the job always takes
+      // the history, which on GitLab brings every branch (terragucci#1586). The check hooks and check-mirror read it too.
+      variables: { ...jobEnv, TG_BRANCH: gitlabEnv.TG_BRANCH, GIT_DEPTH: "0" },
       ...notScheduled,
       script: script(glCheckBody),
       // The check report (validate's diagnostics, live-check's refusals, the policy tests) stays with the job. With
@@ -2121,8 +2121,10 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
     // With respond.fmt on, the check says it found formatting (exit FMT_FINDING) as its `finding` output, which starts chant's commit job (chant#4749).
     outputs: { ...handoverOutputs("check", forge), ...(fmtOn ? { finding: "${{ steps.check.outputs.finding }}" } : {}) },
     steps: [
-      // The policy tests read the policy from the default branch, and check-mirror the commit before, so either takes the history.
-      bareCheckout(checkHistory),
+      // The check names a base (the pull request's target, or the default branch for a push to another branch): check-policy reads
+      // the policy in force there whether or not this checkout has policy:, and fails on a base it cannot read, so the job always
+      // takes the history, every branch included (terragucci#1586). The check hooks and check-mirror read it too.
+      bareCheckout(true),
       ...toolSteps(false, false),
       new Step({ id: "check", name: `Format check and validate, every ${what}`, run: `${dropForgeTokens("sh")}\n${handoverTrap(CHECK_DIR, forge).join("\n")}\n${fmtOn ? githubFindingBody(checkBody) : checkBody}` }),
     ],

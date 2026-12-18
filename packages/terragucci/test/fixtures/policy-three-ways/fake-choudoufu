@@ -1,0 +1,72 @@
+#!/usr/bin/env node
+// A stand-in for `choudoufu policy-check` (terragucci#1578), for the tests
+// that run when TG_TEST_CHOUDOUFU names no real binary. It keeps the
+// command's contract, not its evaluators: it knows the one check of
+// the policy-three-ways guide (every local_file created
+// has file_permission "0600") by its resource_policy block, and nothing else.
+//
+//   policy-check -policies=<dir> [-policy-package=<name>] -json < plan.json
+//
+// stdout under -json: exactly {"denials":[...],"warnings":[...]} when the
+// policies ran. Exit 0 with no denial, 1 with a denial, and 1 with nothing on
+// stdout and the reason on stderr when they could not run. stderr carries the
+// experimental warning on every run.
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { basename, join } from "node:path";
+
+const args = process.argv.slice(2);
+const warn = () => process.stderr.write("Warning: policy-check is experimental\n\npolicy-check is experimental: what it reads and prints may change in a later release.\n");
+const refuse = (why) => {
+  warn();
+  process.stderr.write(`Error: Policy check failed\n\n${why}\n`);
+  process.exit(1);
+};
+
+if (args[0] === "version") {
+  process.stdout.write("choudoufu fake (policy-check)\non node\n");
+  process.exit(0);
+}
+if (args[0] !== "policy-check") {
+  process.stderr.write(`no command ${args[0]}\n`);
+  process.exit(1);
+}
+if (args.includes("-help")) {
+  process.stdout.write("Usage: choudoufu [global options] policy-check -policies=<dir> [-policy-package=<name>] [-json] < plan.json\n\n  -policies=<dir>  the policy files\n");
+  process.exit(0);
+}
+const flag = (name) => args.find((a) => a.startsWith(`-${name}=`))?.slice(name.length + 2);
+const dir = flag("policies");
+if (!dir) refuse("policy-check needs -policies=<dir>, -policy-command=<command>, or both.");
+if (!existsSync(dir) || !statSync(dir).isDirectory()) refuse(`-policies=${dir}: no such directory`);
+const files = readdirSync(dir).filter((f) => f.endsWith(".policy.hcl") || f.endsWith(".rego")).sort();
+if (files.length === 0) refuse(`-policies=${dir} holds no *.policy.hcl or *.rego files`);
+
+let input = "";
+for await (const chunk of process.stdin) input += chunk;
+let plan;
+try {
+  plan = JSON.parse(input);
+} catch (e) {
+  refuse(`Invalid plan input: ${e.message}`);
+}
+
+const denials = [];
+for (const f of files) {
+  const text = readFileSync(join(dir, f), "utf-8");
+  if (f.endsWith(".rego")) refuse(`${f}: the fake runs no Rego`);
+  const open = (text.match(/\{/g) ?? []).length;
+  const close = (text.match(/\}/g) ?? []).length;
+  if (open !== close) refuse(`${f}: Argument or block definition required: unbalanced braces`);
+  if (/nosuchfn\(/.test(text)) refuse(`policy.hcl: ${f}: function "nosuchfn" is not supported by the fake's .policy.hcl evaluator`);
+  const m = /resource_policy "local_file" "([^"]+)"/.exec(text);
+  if (!m || !/attrs\.file_permission == "0600"/.test(text)) continue;
+  for (const rc of plan.resource_changes ?? []) {
+    if (rc.type !== "local_file" || !rc.change?.actions?.includes("create")) continue;
+    if (rc.change.after?.file_permission !== "0600") {
+      denials.push({ rule: `${basename(f)}: resource_policy "local_file" "${m[1]}"`, resource: rc.address, message: 'local_file must have file_permission "0600"' });
+    }
+  }
+}
+warn();
+if (args.includes("-json")) process.stdout.write(`${JSON.stringify({ denials, warnings: [] })}\n`);
+process.exit(denials.length > 0 ? 1 : 0);

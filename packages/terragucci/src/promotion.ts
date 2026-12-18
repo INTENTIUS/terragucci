@@ -43,7 +43,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { devDependencies } from "../package.json";
+import { dependencies } from "../package.json";
 import { ConfigError, type ProjectSettings } from "./config";
 import { environmentOf } from "./environments";
 import { pipelineGatedStages, stageGateAtBase, stageGatePolicy } from "./pipeline";
@@ -196,7 +196,7 @@ export function releaseApproval(repo: string, env: string, settings: Pick<Projec
 // ── terragucci promote and rollback ─────────────────────────────────────────
 
 /** The terraform lexicon terragucci builds with, which a promote's `terraform-apply` step loads. */
-export const TERRAFORM_LEXICON = `@intentius/chant-lexicon-terraform@${devDependencies["@intentius/chant-lexicon-terraform"]}`;
+export const TERRAFORM_LEXICON = `@intentius/chant-lexicon-terraform@${dependencies["@intentius/chant-lexicon-terraform"]}`;
 
 /** The usage lines, as the CLI and its reference print them. */
 export const PROMOTE_USAGE = "terragucci promote --to <env> [--release <label>] [--from <env>] [--allow-skip] [--urgent --reason <text>] [--dry-run] [--json]";

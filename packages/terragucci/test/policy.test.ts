@@ -377,11 +377,29 @@ describe("governingPolicy", () => {
     expect((await governingPolicy(repo, undefined, "main", { config: join(repo, "terragucci.yml") })).policy).toBeUndefined();
   });
 
-  it("runs no policy for a base ref the checkout lacks when neither side names one, and says so", async () => {
+  // terragucci#1586: a pull request that deletes policy: is not left unchecked because its job did not fetch the base.
+  it("keeps the check on for a named base the checkout lacks, with or without policy: in the checkout, and fails every root saying to fetch it", async () => {
     const repo = prRepo({ "terragucci.yml": "roots: []\n" }, { "README.md": "pr\n" });
-    const g = await governingPolicy(repo, undefined, "origin/nothing", { config: join(repo, "terragucci.yml") });
+    const config = join(repo, "terragucci.yml");
+    const fetchIt = "origin/nothing is not a commit in this checkout; fetch the base before the run (a checkout with the full history, or git fetch origin nothing)";
+    const g = await governingPolicy(repo, undefined, "origin/nothing", { config });
+    expect(g).toMatchObject({ policy: {}, from: "checkout" });
+    expect(g.note).toBe(`policy: ${fetchIt}; the policy in force there cannot be read, so every root fails`);
+    const own = await governingPolicy(repo, { path: "policy" }, "origin/nothing", { config });
+    expect(own).toMatchObject({ policy: { path: "policy" }, from: "checkout" });
+    for (const [settings, trust] of [[g.policy!, g.trust], [own.policy!, own.trust], [{ path: "policy" }, {}]] as const) {
+      const found = await checkPlans(repo, settings, [{ path: "a", plan: {} }, { path: "b", plan: {} }], "origin/nothing", trust, { exec: async () => ({ status: 0, stdout: "", stderr: "" }) }, () => {});
+      for (const root of ["a", "b"]) expect(found.failed.get(root)).toBe(`policy could not be checked, so the root fails: could not read the policy at origin/nothing: ${fetchIt}`);
+    }
+  });
+
+  it("reads the empty tree, a first commit's base, as no base: the checkout's key governs, and none means no policy", async () => {
+    const repo = prRepo({ "terragucci.yml": "roots: []\n" }, { "README.md": "pr\n" });
+    const empty = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+    const g = await governingPolicy(repo, undefined, empty, { config: join(repo, "terragucci.yml") });
     expect(g.policy).toBeUndefined();
-    expect(g.note).toMatch(/origin\/nothing is not a commit in this checkout/);
+    expect(g.note).toBeUndefined();
+    expect(await governingPolicy(repo, { path: "policy" }, empty, { config: join(repo, "terragucci.yml") })).toMatchObject({ policy: { path: "policy" }, from: "checkout" });
   });
 
   it("keeps the check on when the base's config cannot be read and names policy", async () => {
@@ -398,7 +416,7 @@ describe("checkPlans and the report", () => {
   const onPath = (stdout: string, status = 1): PolicyExec => async (_f, args) => (args[0] === "--version" ? { status: 0, stdout: "", stderr: "" } : { status, stdout, stderr: "" });
 
   it("gives each root its verdict and warnings, and the run's settings", async () => {
-    const repo = write(tmp(), { "policy/p.rego": "package main\n" });
+    const repo = write(tmp(), { "policy/p.rego": "package main\ndeny contains 1\n" });
     const found = await checkPlans(repo, { path: "policy" }, [{ path: "a", plan: {} }], undefined, {}, { exec: onPath(deny("no")) }, () => {});
     expect(found.roots.get("a")).toEqual({ result: "denied", denials: ["no"], rules: ["main.deny"], warnings: ["advice only"] });
     expect(found.failed.get("a")).toMatch(/policy violation \(conftest\)/);
@@ -468,6 +486,8 @@ describe("checkPlans and the report", () => {
     write(repo, { "terragucci.yml": "policy:\n  path: policy\n  override: [alice]\n" });
     git(repo, "add", "-A");
     git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base");
+    // The commit planned: policy.override is read at its base, the commit before.
+    git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "head");
     git(repo, "remote", "add", "origin", origin);
     const p = plan([rc("aws_s3_bucket.logs", ["create"], null, { bucket: "logs" })]);
     const planDigest = terraformChangeSetPart({ member: "a", plan: p, planner: "terraform" }).member.planDigest!;
@@ -484,6 +504,11 @@ describe("checkPlans and the report", () => {
     expect(out[0].policy?.override).toMatchObject({ by: "alice", reason: "why", plan_digest: planDigest });
     expect(out[0].error).toBe(input.error);
     expect(policy).toMatchObject({ overridden: ["a"], overriders: ["alice"] });
+    // A hard-mandatory denial is never shown as overridden, whatever the ledger holds (#1583).
+    const hardPolicy = { engine: "choudoufu" as const, input: "plan" as const, from: "checkout" as const, denied: ["a"], warnings: 0 };
+    const hard = await planOverrides(repo, {}, {}, [{ ...input, policy: { ...input.policy, hard_mandatory: ["main.deny"] } }], hardPolicy, () => {});
+    expect(hard[0].policy?.override).toBeUndefined();
+    expect(hardPolicy).not.toHaveProperty("overridden");
   });
 
   it("still fails a root whose plan never came, with no changes", () => {

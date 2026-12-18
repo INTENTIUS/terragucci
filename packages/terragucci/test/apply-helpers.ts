@@ -49,6 +49,8 @@ export function setup(files: Record<string, string> = {}): { work: string; origi
   write(work, files);
   git(work, "add", "-A");
   git(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one");
+  // The commit applied: its base is "one", where the files are. A repository's first commit has the empty tree as its base.
+  git(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "two");
   git(work, "remote", "add", "origin", origin);
   git(work, "push", "-q", "origin", "main");
   const plans = join(dir, "plans");

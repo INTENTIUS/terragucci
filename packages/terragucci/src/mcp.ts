@@ -46,10 +46,10 @@
 import { execFileSync } from "node:child_process";
 import { BRANCH, parseComment } from "./comment";
 import { ConfigError, resolveProject, resolveRepo, type ResolvedSettings, type TerragucciConfig } from "./config";
-import { forgeClient, type ForgeTarget } from "@intentius/chant/pr-forge";
+import { forgeClient } from "@intentius/chant/pr-forge";
 import { forgeReadsFor } from "@intentius/chant/pr-forge-reads";
 import { actorOf } from "@intentius/chant/actor";
-import { DEFAULT_TOKEN_ENV, defaultBranch, openPullRequest, type Fetch } from "./forge";
+import { DEFAULT_TOKEN_ENV, defaultBranch, openPullRequest, type Fetch, type ForgeTarget } from "./forge";
 import { PLAN_MARK } from "./plan-note-gitlab";
 import { forgeOf } from "./respond/change";
 import { clients, parseIndex } from "./estate";

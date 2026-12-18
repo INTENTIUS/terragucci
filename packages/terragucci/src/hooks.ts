@@ -35,6 +35,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { runStageHooksAsync } from "@intentius/chant/op/stage-hooks";
 import { opWaveHookRuns, PR_LOOP_HOOK_MOMENTS, type OpWaveHook, type OpWaveHookMoment, type OpWaveHooks } from "@intentius/chant/op/op-waves";
+import { isEmptyBase } from "@intentius/chant/gate-decision";
 import { readDeclaration, WorkspaceReadError } from "@intentius/chant/workspace/declaration";
 import { locateWorkspace } from "@intentius/chant/workspace/which-chant";
 import { binaryEnv } from "./binary-env";
@@ -113,6 +114,8 @@ function checkoutHooks(repo: string): StageHooks {
 export function readHooks(repo: string, base: string | undefined): HooksSource {
   if (!base) return checked({ hooks: checkoutHooks(repo), from: "checkout" });
   try {
+    // A repository's first commit has the empty tree as its base (chant's baseCommit), which has no declaration.
+    if (isEmptyBase(base)) throw new WorkspaceReadError("declaration-missing", `the base ${base} is the empty tree`);
     return checked({ hooks: hooksIn(repo, base), from: base });
   } catch (e) {
     if (e instanceof ConfigError) throw e;

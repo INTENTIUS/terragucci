@@ -151,6 +151,7 @@ export default defineConfig({
 							collapsed: true,
 							items: [
 								{ label: 'Write a policy', slug: 'guides/write-a-policy' },
+								{ label: 'One policy check, three languages', slug: 'guides/policy-three-ways' },
 								{ label: 'Read the audit trail', slug: 'guides/read-the-audit-trail' },
 								{ label: 'Lock roots to a pull request', slug: 'guides/lock-roots' },
 								{ label: 'Handle secrets', slug: 'guides/keep-secrets-out-of-notes' },

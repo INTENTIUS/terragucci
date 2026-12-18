@@ -10,9 +10,17 @@
  */
 import { spawnSync } from "node:child_process";
 import { forgeTargetFromFlags } from "@intentius/chant/forge-flags";
-import { ForgeEnvironmentError, forgeClient, forgeTargetFromEnv, type ForgeTarget, type PrForge, type ReadCommitStatus } from "@intentius/chant/pr-forge";
+import { ForgeEnvironmentError, forgeClient, forgeTargetFromEnv, type ForgeTarget as ChantForgeTarget, type PrForge, type ReadCommitStatus } from "@intentius/chant/pr-forge";
 import { forgeReadsFor, type ForgeReads } from "@intentius/chant/pr-forge-reads";
-import { ConfigError, type ForgeName } from "./config";
+import { ConfigError, supportedForge, type ForgeName } from "./config";
+
+/** chant's forge target, on one of the forges terragucci runs on. */
+export type ForgeTarget = Omit<ChantForgeTarget, "kind"> & { kind: ForgeName };
+
+/** `t` as a target on a forge terragucci runs on; refuses any other forge chant can address. */
+export function supportedTarget(t: ChantForgeTarget): ForgeTarget {
+  return { ...t, kind: supportedForge(t.kind) };
+}
 
 export type Fetch = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<{
   ok: boolean;
@@ -39,7 +47,7 @@ export class ForgeError extends Error {
  * repository and sends no credential.
  */
 export function targetAt(forge: ForgeName, origin: string, path: string, token: string): ForgeTarget {
-  return forgeTargetFromFlags({ forge, repo: path, url: origin, ...(token ? { token } : {}) }, {}, { tokenOptional: true });
+  return supportedTarget(forgeTargetFromFlags({ forge, repo: path, url: origin, ...(token ? { token } : {}) }, {}, { tokenOptional: true }));
 }
 
 /** The repo's default branch, as chant's forge client reads it (chant#4554). */

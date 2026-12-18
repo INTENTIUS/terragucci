@@ -182,7 +182,7 @@ describe("import scalr", () => {
     expect(cfg.pass).toEqual({ secrets: ["DATADOG_API_KEY", "TF_VAR_db_password"] });
     const text = describeWorkspaceImport(r);
     expect(text).toContain("policy-groups[cost-guard] (Scalr OPA policy group): on staging, prod, from acme/policies/cost at main");
-    expect(text).toContain("max_monthly_cost (hard-mandatory): a deny rule; instance_types (soft-mandatory): a deny rule that a person in policy.override can let through; owner_tags (advisory): a warn rule");
+    expect(text).toContain("max_monthly_cost (hard-mandatory): a deny rule with `# terragucci: hard-mandatory` on the line above its head, which no override passes; instance_types (soft-mandatory): a deny rule that a person in policy.override can let through; owner_tags (advisory): a warn rule");
     expect(text).toContain("run-triggers: Scalr's API lists no run triggers");
     expect(text).toContain("workspaces[prod/prod-legacy] (Workspace): no VCS connection");
   });

@@ -1,6 +1,6 @@
 ---
 title: Policy
-description: Opt-in policy checks that run conftest or OPA over each plan and fail tf-plan on a denial.
+description: Opt-in policy checks that run Rego, .policy.hcl or TypeScript over each plan and fail tf-plan on a denial.
 prompt: |
   Read https://intentius.io/terragucci/reference/policy/.
   Write a Rego policy under the policy directory that denies the rule I name, with tests, and open a pull request.
@@ -9,7 +9,7 @@ prompt: |
 
 import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
 
-With `policy` in `terragucci.yml`, `tf-plan` fails each planned root whose plan JSON your Rego denies.
+With `policy` in `terragucci.yml`, `tf-plan` fails each planned root whose plan JSON your policy denies. The policy is Rego, run by conftest or opa, or, with the [plan engines](#typescript-and-policyhcl), a `.policy.hcl` file or a TypeScript one.
 
 ```yaml
 policy:
@@ -19,12 +19,12 @@ policy:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `engine` | `conftest` | `conftest` or `opa` |
-| `path` | `policy` | the directory of Rego files, inside the repo |
-| `namespace` | every namespace for conftest; for opa, `main`, or `terraform.policies` with `input: hcp` | the Rego package whose rules count; opa also counts the packages one level under it |
-| `input` | `plan` | what `input` holds: `plan`, the bare plan JSON; `hcp`, `{plan, run}` as HCP Terraform's OPA policies read it |
+| `engine` | `conftest` | `conftest` or `opa` for Rego; [`choudoufu`](/terragucci/concepts/glossary/#choudoufu) for `.policy.hcl` files and [`chant`](/terragucci/concepts/glossary/#chant) for TypeScript ([below](#typescript-and-policyhcl)) |
+| `path` | `policy` | the policy directory, inside the repo, with no colon in it. With `engine: chant`, a file or a directory: a file is read with its directory, so its relative imports come along, and it cannot sit at the repository root. With `source`, a directory |
+| `namespace` | every namespace for conftest; for opa, `main`, or `terraform.policies` with `input: hcp` | the Rego package whose rules count; opa also counts the packages one level under it. With `engine: choudoufu`, the package of its `*.rego` files |
+| `input` | `plan` | what `input` holds: `plan`, the bare plan JSON; `hcp`, `{plan, run}` as HCP Terraform's OPA policies read it (conftest and opa only) |
 | `source` | none: the repo's own `path` | a shared policy repo at a pinned ref, `git+https://<host>/<path>@<ref>`; see [below](#a-shared-policy-source) |
-| `override` | none: no override counts | the forge identities or signers who may let one denied plan through `tf-apply`, read at base; see [below](#overriding-a-denial) |
+| `override` | none: no override counts | the forge identities or signers who may let one denied plan through `tf-apply`, read at base; see [below](#overriding-a-denial). conftest and opa only: `chant` and `choudoufu` denials cannot be overridden |
 
 ## A shared policy source
 
@@ -227,21 +227,36 @@ The same actor is on the report's `run.actor` and on each `apply` and `refused` 
 | `hold`, `hold_<name>` | with `hold` in [`outcomes`](#holding-or-releasing-a-wave): the root's wave waits for an approval |
 | `allow_unattended`, `allow_unattended_<name>` | with `allow_unattended` in [`outcomes`](#holding-or-releasing-a-wave): the root's plan may apply without an approval |
 
-A message is the rule's string or its object's `msg`. Both engines give the same verdict.
+A message is the rule's string or its object's `msg`. conftest and opa give the same verdict. A rule terragucci cannot read fails the root rather than pass it:
 
-Each denial carries its rule's id, which an [override](#overriding-a-denial) names:
+| Rule | Engine | Result |
+|---|---|---|
+| a `deny`, `violation` or `hold` rule whose value is an object, such as `deny[k] := msg` or `deny.x := msg` | opa | the root fails, matched or not, and the message names the rule, its file and line |
+| a `deny` or `violation` rule that is not a set: an object, a complete rule such as `deny := msg`, or `default deny := false` | conftest | the same: conftest passes such a rule even when it matches |
+| any `hold` rule | conftest | the same: conftest never runs it |
+| a set item that is not a non-empty string or an object with a non-empty `msg`, such as `deny contains 1`, when it matches | conftest | the root fails: conftest skips such an item, so terragucci runs a check of its own beside the policy that reads each `deny` and `violation` item again |
+
+Write each as `deny contains msg if { ... }` with `msg` a string. These checks run whatever else matched, an `allow_unattended` rule included.
+
+Each denial carries its rule's id, which the log and the report show and an [override](#overriding-a-denial) names:
 
 | Engine | Rule id |
 |---|---|
 | `conftest` | the package and rule of the query that denied, such as `main.deny_public_bucket` |
 | `opa` | the package and rule, such as `terraform.policies.no_public_buckets.deny` |
 | `opa` with a `policies.hcl` | the policy's name, such as `no_public_buckets` |
+| `chant` | the policy's name, such as `file_permission` |
+| `choudoufu` | the file and block, or a Rego rule's name, such as `deny`. Every character but letters, digits and `_ . : / -` is written as `%` and its bytes in hex, so `file_permission.policy.hcl: resource_policy "local_file" "file_permission"` is `file_permission.policy.hcl:%20resource_policy%20%22local_file%22%20%22file_permission%22`, and two rules never share an id |
 
 The job's log and `roots[].policy.rules` in the report list them.
 
 ### Namespace matching
 
-If no Rego file outside the tests declares the namespace and has a `deny`, `violation` or `warn` rule (or, with them in [`outcomes`](#holding-or-releasing-a-wave), a `hold` or `allow_unattended` rule), every planned root is refused and the message lists the packages found.
+If no Rego file outside the tests declares the namespace and has a `deny`, `violation` or `warn` rule (or, under opa with it in [`outcomes`](#holding-or-releasing-a-wave), a `hold` or `allow_unattended` rule), every planned root is refused and the message lists the packages found.
+
+A directory with no rule terragucci reads fails every root the same way, with either engine. That covers a `deny` in a package other than the namespace, a misspelled rule name, a directory with no Rego, a function named like a rule, such as `deny(x)`, and a rule whose only head is `default`, which never matches. The rules that count are `deny`, `violation` and `warn`, each also with a `_<name>` suffix. Under opa, a `hold` rule counts when `outcomes` names `hold`, and an `allow_unattended` rule when it names `allow_unattended`; conftest reads neither, so a directory of only such rules fails every root. opa counts set and complete rules; conftest counts set rules and rules whose value is written as an array or a set. The message names the packages it looked at and the rule names that count. A policy whose rules exist and do not match the plan still passes.
+
+terragucci reads the Rego files the engines read: every `.rego` file under `path`, in dot directories and through links too, or the one file `path` names.
 
 ## Denials
 
@@ -249,21 +264,26 @@ If no Rego file outside the tests declares the namespace and has a `deny`, `viol
 |---|---|
 | a root's policy denies it | the root fails and the job exits 1; the denials and their rule ids go to `roots[].policy` in the report |
 | the policy cannot run (no engine, Rego that does not compile) | the root fails |
+| a builtin fails inside a rule, such as `to_number` on a value that is not a number | the root fails, and the message names the builtin; the rule does not quietly fall silent |
+| the directory holds no rule terragucci reads | the root fails, and the message names the packages looked at and the rule names that count |
+| a rule the engine would pass even when it matches, such as an object `deny` rule ([above](#counted-rules)) | the root fails, and the message names the rule |
 | a warning | never blocks |
 
-A denial clears when the code changes until the policy passes, or when the policy changes in a pull request your reviewers approve and merge. A listed approver can also override one plan. Responses, agents and comments cannot waive it.
+A denial clears when the code changes until the policy passes, or when the policy changes in a pull request your reviewers approve and merge. Under conftest and opa, a listed approver can also override one plan. Responses, agents and comments cannot waive it.
 
 ## Enforcement levels
 
+The three levels apply to `conftest` and `opa`. With `engine: chant` or `engine: choudoufu`, a warning is advisory and every denial is hard-mandatory: neither engine reports an enforcement level, so terragucci cannot tell a denial its author meant to be overridable from one that is not.
+
 | Level | Set by | A denial |
 |---|---|---|
-| Advisory | a `warn` rule; `enforcement_level = "advisory"` in `policies.hcl` | warns and fails nothing |
-| Soft-mandatory | a `deny` rule (`mandatory` in `policies.hcl`) | fails the root; a listed approver can [override](#overriding-a-denial) one plan |
-| Hard-mandatory | a [hard-mandatory](#hard-mandatory-rules) `deny` rule (`hard-mandatory` in `policies.hcl`) | fails the root; nothing can pass it |
+| Advisory | a `warn` rule; `enforcement_level = "advisory"` in `policies.hcl`; a `chant` or `choudoufu` warning | warns and fails nothing |
+| Soft-mandatory | a `deny` rule (`mandatory` in `policies.hcl`), under conftest or opa | fails the root; a listed approver can [override](#overriding-a-denial) one plan |
+| Hard-mandatory | a [hard-mandatory](#hard-mandatory-rules) `deny` rule (`hard-mandatory` in `policies.hcl`); every `chant` or `choudoufu` denial | fails the root; nothing can pass it |
 
 ## Hard-mandatory rules
 
-A hard-mandatory rule denies a plan like any `deny` rule, and no override can pass it, whoever `policy.override` lists. Other rules in the same repo stay overridable. The level is set per rule, in either of two places.
+A hard-mandatory rule denies a plan like any `deny` rule, and no override can pass it, whoever `policy.override` lists. Other rules in the same repo stay overridable. Under conftest and opa the level is set per rule, in either of two places. Under `chant` and `choudoufu` every denial is hard-mandatory, and the message says so: "file_permission is hard-mandatory (engine chant reports no enforcement level, so terragucci reads every denial it gives as hard-mandatory)".
 
 In the Rego, put `# terragucci: hard-mandatory` in the comment lines directly above the rule's head. A blank line between the comment and the head cuts the annotation off.
 
@@ -290,7 +310,7 @@ When a hard-mandatory rule denies a root:
 
 - `tf-apply` records no denial to override, prints no `terragucci override` command, and refuses the wave. The log and the plan note name the rule, as in "main.deny_public_bucket is hard-mandatory: no override, approval or agent action can pass it".
 - An override line already on the ledger, or a later one, passes nothing: the wave is refused before the override gate reads it.
-- `terragucci override` refuses a `--rule` that is hard-mandatory and names it.
+- `terragucci override` refuses a `--rule` that is hard-mandatory and names it. With `engine: chant` or `engine: choudoufu` it refuses every rule, and says why. It reads the policy the apply checks with: the `policy` key and directory at `TG_BASE` when that is set, else the checkout's, and the shared repo at its pinned ref under `source`. A policy it cannot read refuses the override.
 - The refusal is a `refused` entry (`denied-by-policy`) in the [audit trail](/terragucci/reference/audit-trail/), with the hard-mandatory rule ids in `hard_mandatory`. `roots[].policy.hard_mandatory` and `waves[].refused.hard_mandatory` carry them in the report.
 
 The annotation is read from the policy at base, like the rest of the policy, so a pull request cannot remove a rule's level from itself.
@@ -298,7 +318,7 @@ The annotation is read from the policy at base, like the rest of the policy, so 
 
 ## Overriding a denial
 
-With `override` set, a person it lists can let one denied plan through `tf-apply`. The override is a line on the ledger beside the approvals, and it never edits the policy. `tf-plan` still fails the root.
+With `override` set, a person it lists can let one denied plan through `tf-apply`. The override is a line on the ledger beside the approvals, and it never edits the policy. `tf-plan` still fails the root. Overrides apply to conftest and opa: `terragucci config check` refuses `override` with `engine: chant` or `engine: choudoufu`, whose denials are [hard-mandatory](#enforcement-levels).
 
 ```yaml
 policy:
@@ -447,13 +467,22 @@ A pull request's plan is checked against the `policy` key and directory at the b
 |---|---|
 | no `policy` key | the pull request's own policy applies |
 | the key, but no directory, or an unreadable config | every planned root fails |
-| commit missing from the checkout | the checkout's key: every root fails if it has one, else no policy runs |
+| commit missing from the checkout | every planned root fails, whether or not the checkout has a `policy` key, and the message says to fetch the base |
+| a symlink or a submodule in the policy directory | every planned root fails, and the message names it |
 
 A base `terragucci.ts` is folded to a value without running it.
 
+Nothing else in the pull request's checkout changes the verdict. Every engine runs in a temporary working directory, so a file such as `conftest.toml` in the checkout is not read, and a TypeScript policy read from the base imports from terragucci's own install alone ([below](#installed-tools)).
+
 ### Finding the base branch
 
-terragucci reads `origin/<branch>`, and the checkout needs that ref fetched. `TG_BASE` wins on every forge.
+terragucci reads `origin/<branch>`, and the checkout needs that ref fetched. `TG_BASE` wins on every forge. A job that names a base it has not fetched fails every root it plans or checks, even in a repository with no `policy`:
+
+```text
+policy could not be checked, so the root fails: could not read the policy at origin/main: origin/main is not a commit in this checkout; fetch the base before the run (a checkout with the full history, or git fetch origin main)
+```
+
+The pipeline `terragucci init` writes fetches it: the check, plan and apply jobs clone with the full history. A repository's first commit has no base, and its own `policy` key decides.
 
 <Tabs syncKey="forge">
   <TabItem label="GitHub">
@@ -477,7 +506,7 @@ terragucci reads `origin/<branch>`, and the checkout needs that ref fetched. `TG
 
 ### tf-check
 
-`tf-check` runs `conftest verify` or `opa test` on the base branch's policy and fails on a failing test. A directory with no `*_test.rego` is skipped.
+`tf-check` runs `conftest verify` or `opa test` on the base branch's policy and fails on a failing test. A directory with no `*_test.rego` is skipped, and so is a policy for `engine: chant` or `engine: choudoufu`.
 
 ### tf-apply
 
@@ -493,6 +522,8 @@ terragucci downloads a missing engine once per job, at the release chant pins, a
 | `opa` | `main` and the packages one level under it, or `terraform.policies` and its packages with `input: hcp`, unless `namespace` names another | 1.21.4 | `opa test` |
 
 Offline jobs need the engine installed; drift runs and provisional Terragrunt previews skip the check.
+
+Every engine has the same time limit: 3 minutes for one root's check. A conftest or opa run past it is killed with every process it started, and the root fails with a message that names the engine, as in "conftest did not finish within 180s, so terragucci stopped it". A conftest or opa on the path that does not answer its version probe within the limit fails every root. A run that prints more than 64 MiB on stdout or on stderr is stopped the same way.
 
 ## HCP Terraform policy sets
 
@@ -552,10 +583,99 @@ policy "owner_tags" {
 }
 ```
 
-Mandatory messages fail the root, as does a missing or unmatched `query` or an unknown level; advisory ones, the default, warn. A `hard-mandatory` policy fails the root too, and no [override](#hard-mandatory-rules) can pass it.
+Mandatory messages fail the root, as does a missing or unmatched `query`, an unknown level or a builtin that fails inside a policy's rule; advisory ones, the default, warn. A `hard-mandatory` policy fails the root too, and no [override](#hard-mandatory-rules) can pass it.
 
 `namespace` keeps only the policies whose query is in that package.
 
 Without `policies.hcl`, opa runs each package under `terraform.policies` as a policy. conftest ignores the file and treats every policy as mandatory.
 
-The pinned OPA reads Rego 1.0, so older policies need `if` and `contains`. terragucci does not run Sentinel or `tfpolicy` policies.
+The pinned OPA reads Rego 1.0, so older policies need `if` and `contains`. terragucci does not run Sentinel. It reads `.policy.hcl` files through choudoufu ([below](#typescript-and-policyhcl)).
+
+## TypeScript and .policy.hcl
+
+Two more engines read the plan without Rego of terragucci's. Both are experimental, as the choudoufu and chant commands under them are.
+
+| Engine | Runs | Policy files |
+|---|---|---|
+| `choudoufu` | `choudoufu policy-check -policies=<path> -json` | `*.policy.hcl` files, and `*.rego` files, in the directory |
+| `chant` | `chant plan policy <path>`, in chant's sandbox, one process for each policy file | TypeScript or JavaScript plan policies (`.ts`, `.mts`, `.js`, `.mjs`): the file, or the files directly in the directory |
+
+```yaml
+binary: choudoufu
+policy:
+  engine: choudoufu
+  path: policy
+```
+
+Each engine reads the root's unredacted `show -json` on stdin. chant checks the plan whichever binary made it; choudoufu checks only plans choudoufu made, with the same choudoufu. [One policy check, three languages](/terragucci/guides/policy-three-ways/) writes one check for each.
+
+### Installed tools
+
+| Engine | Needs | Downloaded |
+|---|---|---|
+| `choudoufu` | `binary: choudoufu`: the choudoufu that plans the roots checks their plans, so the release that checks is the one that plans. With another binary, or none set, `terragucci config check` refuses the config, and a run fails every root. The release needs `policy-check`. `opa` 1.0 or later on the path for `*.rego` files | nothing |
+| `chant` | nothing more: terragucci runs the chant it installs with itself, and the terraform lexicon and esbuild come with it, in the CI images too | nothing |
+
+terragucci runs a TypeScript policy from a temporary copy, so nothing is written into the checkout. Where its imports resolve from depends on where the policy is read from:
+
+| The policy is read from | Its imports resolve from |
+|---|---|
+| the checkout, with no base: a push, a schedule, a repository's first commit | the repo's `node_modules` when one at or above the policy path holds `@intentius/chant-lexicon-terraform`, else terragucci's own install |
+| the base branch, for a pull request or for a `tf-apply` wave that reads it at `TG_BASE` | terragucci's own install only |
+| a shared `source` | terragucci's own install only |
+| a pull request's checkout, when the base has no `policy` key | terragucci's own install only |
+
+So a pull request cannot commit a lexicon, at the repo root or inside the policy directory, that changes what the base's policy decides. terragucci's install holds the lexicon at the version of the chant that runs it, and the repo needs no `package.json`. The job's log names the install it used. A policy that imports a package the install it reads does not have fails the root with chant's `Could not resolve` error. A policy imports code and JSON from its own directory, chant and installed packages; an import of any other file, by an absolute path included, fails the root.
+
+### Settings
+
+| Setting | `chant` | `choudoufu` |
+|---|---|---|
+| `engine`, `path`, `source` | yes | yes |
+| `binary` (top level) | any | `choudoufu` only |
+| `override` | refused: every denial is hard-mandatory | refused: the same |
+| `agents` | yes: it sets the actor on the report and the audit trail; the policy does not read it | the same |
+| `namespace` | refused: TypeScript has no package | yes: `-policy-package`, the package of the `*.rego` files; choudoufu reads `main` when it is unset |
+| `input` | `plan` only; `hcp` is refused | `plan` only; `hcp` is refused |
+| `outcomes` | `[deny]` only; `hold` and `allow_unattended` are refused | `[deny]` only; the same |
+
+`terragucci config check` refuses each combination the table refuses, with a message that names it. The policy reads the plan alone: no `input.cost`, `input.review`, `input.actor` or `input.risk`.
+
+### Denials and warnings
+
+A denial fails the root as a conftest `deny` does, and counts as a violation. Its rule id goes to `roots[].policy.rules` and to `roots[].policy.hard_mandatory`: the result these engines print carries no enforcement level, so terragucci treats every denial as [hard-mandatory](#hard-mandatory-rules), which no override, approval or agent action can pass. Each message is the resource, then the engine's message. A warning warns and fails nothing.
+
+```text
+files: policy denied 1 (file_permission)
+  local_file.key: local_file must have file_permission "0600"
+policy: 1 root failed, 1 violation
+```
+
+These engines give no `hold` and no `allow_unattended`, so a wave never applies without an approval because of them.
+
+### Engine failures
+
+The root fails, and its message names the engine and carries the engine's own error:
+
+```text
+policy could not be checked, so the root fails: choudoufu policy-check could not run the policy (exit 1): Error: Policy check failed the policy directory /work/repo/hcl holds no policy files (*.rego, *.policy.hcl)
+```
+
+| Case | Result |
+|---|---|
+| the roots do not plan with choudoufu, or the choudoufu has no `policy-check` | every root fails, and the message says which |
+| a directory with no policy the engine reads, a file that exports no policy | the engine refuses it, and the root fails |
+| a policy that does not parse, throws, or reads a value known only after apply, `Object.keys` on an object that holds one included | the root fails |
+| a `.cts` or `.cjs` file where a policy is read | chant refuses it, and the root fails |
+| the engine prints anything but exactly `{"denials":[...],"warnings":[...]}`, a key terragucci does not read, or one key twice in an object | the root fails |
+| its exit code and its answer disagree | the root fails |
+| it runs longer than 3 minutes | terragucci kills it, and the root fails |
+| it prints more than 16 MiB on stdout or on stderr | terragucci kills it, and the root fails |
+| a signal kills it | the root fails, and the message names the signal |
+| it exits while a process it started keeps its output open | terragucci waits 2 seconds, reads no verdict, and the root fails |
+
+The Rego checks above, for a namespace that matches nothing and for a failing builtin, are not run for these engines: each engine's own refusals cover them.
+
+### Sensitive values
+
+choudoufu replaces sensitive values in what it prints. chant prints each message as the policy wrote it. Either way, terragucci replaces every sensitive value of the plan in the messages before they reach the report, note or log, as it does for Rego.

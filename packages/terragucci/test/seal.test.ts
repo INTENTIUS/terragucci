@@ -64,13 +64,16 @@ describe("sealRule", () => {
     expect(sealRule(clone).signers.signers.map((s) => s.principal)).toEqual(["alice"]);
   });
 
-  it("reads a root commit as it is, and another base when one is named", () => {
+  it("reads nothing at a root commit's base, the empty tree, and the commit itself when it is named", () => {
     const repo = tmp("tg-rule-root-");
     git(repo, "init", "-q", "-b", "main");
     write(repo, { "chant.workspace.json": declared("wave-1"), ".chant/trust.json": JSON.stringify({ schema: 1, signers: "keys/signers" }), "keys/signers": `${signerLine("bob", bob)}\n` });
     git(repo, "add", "-A");
     git(repo, "commit", "-q", "-m", "first");
-    const rule = sealRule(repo);
+    const root = sealRule(repo);
+    expect(root.gates.size).toBe(0);
+    expect(root.signers.signers).toEqual([]);
+    const rule = sealRule(repo, "HEAD");
     expect([...rule.gates]).toEqual(["wave-1"]);
     expect(rule.signersPath).toBe("keys/signers");
     expect(rule.signers.signers.map((s) => s.principal)).toEqual(["bob"]);

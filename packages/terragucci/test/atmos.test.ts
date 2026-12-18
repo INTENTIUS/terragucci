@@ -269,6 +269,8 @@ describe.skipIf(!hasTofu)("two instances of one component, applied with the real
     git(work, "init", "-q", "-b", "main");
     git(work, "add", "-A");
     git(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "one");
+    // The commit applied: its base, the commit before, holds the files. A first commit's base is the empty tree.
+    git(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "two");
     withOrigin(dir, work);
     const out = vi.spyOn(console, "log").mockImplementation(() => {});
     const env = { ...process.env, TF_IN_AUTOMATION: "1", TF_WORKSPACE: "default" };
@@ -445,6 +447,8 @@ describe.skipIf(!hasTofu)("a read of an unapplied upstream, with the real tofu",
     git(work, "init", "-q", "-b", "main");
     git(work, "add", "-A");
     git(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "one");
+    // The commit applied: its base, the commit before, holds the files. A first commit's base is the empty tree.
+    git(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "two");
     withOrigin(dir, work);
     const env = { ...process.env, TF_IN_AUTOMATION: "1" } as Record<string, string>;
     const layers = [["dev/vpc"], ["dev/app"]];

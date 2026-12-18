@@ -128,7 +128,7 @@ import { redactPlan } from "./report/redact";
 import { storeFromEnv } from "./report/bucket";
 import { named } from "./estate";
 import type { ObjectStore } from "@intentius/chant/object-store";
-import { checkPlans, configAtBase, governingPolicy, type PolicyOptions } from "./report/policy";
+import { checkPlans, configAtBase, governingPolicy, planEngineHardWhy, type PolicyOptions } from "./report/policy";
 import { binaryText, type Report, type ReportCost, type ReportPolicy, type ReportRead, type ReportRootBinary, type ReportRootPolicy, type ReportRecordVersions, type ReportStateVersion, type ReportWave, type ReportWaveCost, type WaveState } from "./report/schema";
 import { liveEstate } from "./tips/secrets";
 import { RootBinaries, type Installer, type RootBinary } from "./pins";
@@ -3452,7 +3452,9 @@ async function policyCheck(
   const cost = (root: string) => (w.estimate ? { cost: policyCostOf(w.estimate, root, { number: wave, roots: planned.map((p) => p.root) }, w.approveAbove) } : {});
   // With review.agent on, the policy reads the review of the merged pull request's head as input.review.
   const review = settings.review?.agent ? await waveReview(repo, policyEnv, options, label, settings.forge) : undefined;
-  const found = await checkPlans(repo, governing.policy, planned.map((p) => ({ path: p.root, plan: p.plan, ...cost(p.root) })), policyBaseRef, governing.trust, options.policy ?? {}, (l) => console.log(l), { stage: "tf-apply", project: runAt.project, commit: runAt.commit, actor: detectActor(repo, policyEnv, governing.policy.agents), ...(review ? { review } : {}), ...(w.risk ? { risk: w.risk } : {}) });
+  // engine: choudoufu runs the choudoufu the roots apply with, the job's binary; with another binary it fails every root (terragucci#1590).
+  const policyOptions = basename(options.binary) === "choudoufu" && !options.policy?.choudoufu ? { ...options.policy, choudoufu: options.binary } : options.policy ?? {};
+  const found = await checkPlans(repo, governing.policy, planned.map((p) => ({ path: p.root, plan: p.plan, ...cost(p.root) })), policyBaseRef, governing.trust, policyOptions, (l) => console.log(l), { stage: "tf-apply", project: runAt.project, commit: runAt.commit, actor: detectActor(repo, policyEnv, governing.policy.agents), ...(review ? { review } : {}), ...(w.risk ? { risk: w.risk } : {}) });
   w.policy = found.policy;
   for (const p of planned) {
     const verdict = found.roots.get(p.root);
@@ -3475,7 +3477,8 @@ async function policyCheck(
   j.denials = new Map(found.failed);
   // A hard-mandatory rule is not overridable: name it, whoever policy.override lists.
   const hardRules = [...new Set(planned.flatMap((p) => (found.failed.has(p.root) ? p.policy?.hard_mandatory ?? [] : [])))].sort();
-  for (const p of planned) if (found.failed.has(p.root) && p.policy?.hard_mandatory?.length) console.log(`${p.root}: ${p.policy.hard_mandatory.join(", ")} ${p.policy.hard_mandatory.length === 1 ? "is" : "are"} hard-mandatory, so no override, approval or agent action can pass this denial`);
+  const why = planEngineHardWhy(found.policy.engine);
+  for (const p of planned) if (found.failed.has(p.root) && p.policy?.hard_mandatory?.length) console.log(`${p.root}: ${p.policy.hard_mandatory.join(", ")} ${p.policy.hard_mandatory.length === 1 ? "is" : "are"} hard-mandatory${why ? ` (${why})` : ""}, so no override, approval or agent action can pass this denial`);
   if (hard.length > 0) {
     for (const p of planned) {
       const error = found.failed.get(p.root);

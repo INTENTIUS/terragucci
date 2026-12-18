@@ -101,6 +101,8 @@ function repo(files: Record<string, string>) {
   git(work, "init", "-q", "-b", "main");
   git(work, "add", "-A");
   git(work, "commit", "-q", "-m", "base");
+  // The commit applied: its base, the commit before, holds the files. A first commit's base is the empty tree.
+  git(work, "commit", "-q", "--allow-empty", "-m", "head");
   git(work, "remote", "add", "origin", origin);
   git(work, "push", "-q", "origin", "main");
   return { work, origin };
@@ -421,7 +423,8 @@ describe("adopting a state into an estate", () => {
     expect(rec.roots[0]!.proof).toEqual({ changes: [], summary: "live-import: 2 of 2 resource instances verified" });
     // No plan before the write: the only calls are init and live-import's preview.
     expect(calls.filter((c) => c.startsWith("app: plan"))).toEqual([]);
-    expect(calls.filter((c) => c.startsWith("app: live-import")).map((c) => c.includes("-approve"))).toEqual([false]);
+    // The lexicon reads live-import's -help once for the flags the engine takes; that is no run of it.
+    expect(calls.filter((c) => c.startsWith("app: live-import") && !c.endsWith(" -help")).map((c) => c.includes("-approve"))).toEqual([false]);
     expect(lines.join("\n")).toContain("app: 2 of 2 resource instances in old.tfstate verify against the live system, so the stamp adopts each one");
 
     await approve(work, "adopt-app", rec.digest, T(2));

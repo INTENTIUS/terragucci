@@ -53,7 +53,7 @@ import { dirOf, groupUnits, planWaveGroups, UnitBinaries, type PlanWave, type Un
 import { backendStrings, DIRS_FILE, missingOutput, NO_FETCH_FROM_STATE, PHASE_ENV, previewReads, readRecord, readServed, SERVED_FILE, servedOutputs, servingWrapper, unitTexts, type PreviewBlock, type RunUpstream, type ServedUnit } from "../tg-preview";
 import { jobForgeTarget } from "@intentius/chant/forge-flags";
 import { ForgeApiError, forgeClient } from "@intentius/chant/pr-forge";
-import type { Fetch } from "../forge";
+import { supportedTarget, type Fetch } from "../forge";
 import { buildReport, planFiles, withEnvironment, type RootInput, type WaveInput } from "./build";
 import { loadHclParser } from "../rollout/parser";
 import { pinChecker } from "../publish/require";
@@ -1971,7 +1971,8 @@ async function applyPolicy(repo: string, policy: PolicySettings, inputs: RootInp
  * as they are.
  */
 export async function planOverrides(repo: string, options: StageOptions, env: NodeJS.ProcessEnv, inputs: RootInput[], policy: ReportPolicy, log: (line: string) => void): Promise<RootInput[]> {
-  const denied = inputs.filter((i) => i.plan !== undefined && i.policy?.result === "denied");
+  // A hard-mandatory denial is never overridable, so no override is shown for it, whatever the ledger holds.
+  const denied = inputs.filter((i) => i.plan !== undefined && i.policy?.result === "denied" && !i.policy.hard_mandatory?.length);
   if (denied.length === 0 || options.project) return inputs;
   const base = options.base ?? baseRef(env);
   const configPath = options.config ?? findConfig(repo);
@@ -2135,7 +2136,9 @@ async function finish(
     const run = { stage: "tf-plan" as const, project: facts.project, commit: facts.commit, actor: detectActor(repo, env, governing.policy.agents), ...(facts.pull_request ? { pullRequest: facts.pull_request } : {}) };
     // hold and allow_unattended come from the base's policy key alone: a pull request's own outcomes key turns nothing on.
     const settled = governing.from === "base" || !(options.base ?? baseRef(env)) ? governing.policy : { ...governing.policy, outcomes: undefined };
-    ({ inputs, policy } = await applyPolicy(repo, settled, inputs, options.base ?? baseRef(env), governing.trust, options.policy, log, run, costOf));
+    // engine: choudoufu runs the choudoufu the roots plan with, the job's binary; with another binary it fails every root (terragucci#1590).
+    const policyOptions = basename(binary) === "choudoufu" && !options.policy?.choudoufu ? { ...options.policy, choudoufu: binary } : options.policy;
+    ({ inputs, policy } = await applyPolicy(repo, settled, inputs, options.base ?? baseRef(env), governing.trust, policyOptions, log, run, costOf));
     if (governing.policy.override?.length) inputs = await planOverrides(repo, options, env, inputs, policy, log);
   }
   // With environments, each root names its environment, and each wave its roots' environments and the gate they give it (../environments.ts).
@@ -2218,7 +2221,8 @@ async function finish(
   if (!drift && typeof settings.drift === "string") {
     const token = options.token ?? env.TG_TOKEN;
     const forge = options.forge ?? settings.forge;
-    const reader = jobForgeTarget({ forge, token, tokenEnv: "TG_TOKEN" }, env, { tokenOptional: true });
+    const chantReader = jobForgeTarget({ forge, token, tokenEnv: "TG_TOKEN" }, env, { tokenOptional: true });
+    const reader = chantReader && supportedTarget(chantReader);
     const late = reader ? await checkDriftSchedule(repo, settings.drift, reader, options.forgeFetch ?? (globalThis.fetch as unknown as Fetch), options.now ?? new Date(), log) : undefined;
     if (late) report.overdue = [late];
   }

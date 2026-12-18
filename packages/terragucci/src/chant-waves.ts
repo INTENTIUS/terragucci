@@ -23,7 +23,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { OpWave, OpWaveCostHold, OpWaveDecision, OpWaveHook, OpWaveHolds, OpWavesSpec } from "@intentius/chant/op";
-import type { GateQuorumRule } from "@intentius/chant/gate-decision";
+import { isEmptyBase, type GateQuorumRule } from "@intentius/chant/gate-decision";
 import { ConfigError } from "./config";
 
 /** The op, and the spec's name: the waves' gates stay `tf-apply` / `wave-<k>`. */
@@ -212,16 +212,18 @@ const GIT_ID = { GIT_AUTHOR_NAME: "terragucci", GIT_AUTHOR_EMAIL: "terragucci@lo
  */
 export function specAtBase(repo: string, base: string, spec: string): string {
   const g = (args: string[], input?: string, env: NodeJS.ProcessEnv = process.env) => spawnSync("git", args, { cwd: repo, encoding: "utf-8", input, env });
-  const sha = g(["rev-parse", "--verify", `${base}^{commit}`]).stdout.trim();
-  if (!sha) throw new ConfigError(`the wave's rules are read at ${base}, which this checkout does not have`);
+  // A repository's first commit has the empty tree as its base (chant's baseCommit): the commit holds the spec alone, with no parent.
+  const empty = isEmptyBase(base);
+  const sha = empty ? "" : g(["rev-parse", "--verify", `${base}^{commit}`]).stdout.trim();
+  if (!sha && !empty) throw new ConfigError(`the wave's rules are read at ${base}, which this checkout does not have`);
   const blob = g(["hash-object", "-w", "--stdin"], spec).stdout.trim();
   const scratch = mkdtempSync(join(tmpdir(), "terragucci-base-"));
   try {
     const env = { ...process.env, ...GIT_ID, GIT_INDEX_FILE: join(scratch, "index") };
-    g(["read-tree", sha], undefined, env);
+    g(empty ? ["read-tree", "--empty"] : ["read-tree", sha], undefined, env);
     g(["update-index", "--add", "--cacheinfo", `100644,${blob},${WAVES_SPEC}`], undefined, env);
     const tree = g(["write-tree"], undefined, env).stdout.trim();
-    const commit = g(["commit-tree", tree, "-p", sha, "-m", `terragucci: the waves' rules at ${sha.slice(0, 12)}`], undefined, { ...env, GIT_AUTHOR_DATE: "1970-01-01T00:00:00Z", GIT_COMMITTER_DATE: "1970-01-01T00:00:00Z" }).stdout.trim();
+    const commit = g(["commit-tree", tree, ...(empty ? [] : ["-p", sha]), "-m", `terragucci: the waves' rules at ${empty ? "the empty tree" : sha.slice(0, 12)}`], undefined, { ...env, GIT_AUTHOR_DATE: "1970-01-01T00:00:00Z", GIT_COMMITTER_DATE: "1970-01-01T00:00:00Z" }).stdout.trim();
     if (!commit) throw new ConfigError(`could not write the waves' rules at ${base}`);
     return commit;
   } finally {
