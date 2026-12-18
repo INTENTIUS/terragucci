@@ -598,7 +598,7 @@ Two more engines read the plan without Rego of terragucci's. Both are experiment
 | Engine | Runs | Policy files |
 |---|---|---|
 | `choudoufu` | `choudoufu policy-check -policies=<path> -json` | `*.policy.hcl` files, and `*.rego` files, in the directory |
-| `chant` | `chant plan policy <path>`, in chant's sandbox | TypeScript or JavaScript plan policies: the file, or the files directly in the directory |
+| `chant` | `chant plan policy <path>`, in chant's sandbox, one process for each policy file | TypeScript or JavaScript plan policies (`.ts`, `.mts`, `.js`, `.mjs`): the file, or the files directly in the directory |
 
 ```yaml
 binary: choudoufu
@@ -625,7 +625,7 @@ terragucci runs a TypeScript policy from a temporary copy, so nothing is written
 | a shared `source` | terragucci's own install only |
 | a pull request's checkout, when the base has no `policy` key | terragucci's own install only |
 
-So a pull request cannot commit a lexicon, at the repo root or inside the policy directory, that changes what the base's policy decides. terragucci's install holds the lexicon at the version of the chant that runs it, and the repo needs no `package.json`. The job's log names the install it used. A policy that imports a package the install it reads does not have fails the root with chant's `Could not resolve` error.
+So a pull request cannot commit a lexicon, at the repo root or inside the policy directory, that changes what the base's policy decides. terragucci's install holds the lexicon at the version of the chant that runs it, and the repo needs no `package.json`. The job's log names the install it used. A policy that imports a package the install it reads does not have fails the root with chant's `Could not resolve` error. A policy imports code and JSON from its own directory, chant and installed packages; an import of any other file, by an absolute path included, fails the root.
 
 ### Settings
 
@@ -665,7 +665,8 @@ policy could not be checked, so the root fails: choudoufu policy-check could not
 |---|---|
 | the roots do not plan with choudoufu, or the choudoufu has no `policy-check` | every root fails, and the message says which |
 | a directory with no policy the engine reads, a file that exports no policy | the engine refuses it, and the root fails |
-| a policy that does not parse, throws, or reads a value known only after apply | the root fails |
+| a policy that does not parse, throws, or reads a value known only after apply, `Object.keys` on an object that holds one included | the root fails |
+| a `.cts` or `.cjs` file where a policy is read | chant refuses it, and the root fails |
 | the engine prints anything but exactly `{"denials":[...],"warnings":[...]}`, a key terragucci does not read, or one key twice in an object | the root fails |
 | its exit code and its answer disagree | the root fails |
 | it runs longer than 3 minutes | terragucci kills it, and the root fails |

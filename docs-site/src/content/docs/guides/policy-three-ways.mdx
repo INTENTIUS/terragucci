@@ -13,6 +13,8 @@ The root, with a file the check refuses:
 
 ```hcl
 # files/main.tf
+provider "local" {}
+
 resource "local_file" "key" {
   filename        = "${path.module}/key.txt"
   content         = "not a secret"
@@ -20,7 +22,7 @@ resource "local_file" "key" {
 }
 ```
 
-No cloud account is needed.
+Its `provider` block makes `files` a root that terragucci plans. No cloud account is needed.
 
 ## Rego
 

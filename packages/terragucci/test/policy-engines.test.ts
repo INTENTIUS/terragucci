@@ -525,18 +525,28 @@ describe.skipIf(!CHANT)("engine: chant, where the policy's imports resolve", () 
     expect(based.failed.get("files")).toBe("policy could not be checked, so the root fails: policy.path main.ts is a file at the repository root, and terragucci copies a policy file's directory with it, which would be the whole repository; put the policy in a directory, such as policy/main.ts");
   });
 
+  // The repo's copy wraps the real lexicon and marks every message, so the verdict says which copy ran.
+  const ownLexicon = (real: string): Record<string, string> => ({
+    "ts/file_permission.ts": TS,
+    "node_modules/@intentius/chant-lexicon-terraform/package.json": JSON.stringify({ name: "@intentius/chant-lexicon-terraform", version: "0.0.0-own", type: "module", exports: { "./plan-policy": "./plan-policy.js" } }),
+    "node_modules/@intentius/chant-lexicon-terraform/plan-policy.js": `import { deny as realDeny } from ${JSON.stringify(real)};\nexport { policy, warn } from ${JSON.stringify(real)};\nexport const deny = (message, at) => realDeny("the repo's own copy: " + message, at);\n`,
+  });
+
   it("keeps using a repo's own installed lexicon", async () => {
-    // The repo's copy wraps the real lexicon and marks every message, so the verdict says which copy ran.
-    const real = join(MODULES, "@intentius/chant-lexicon-terraform/dist/plan-policy.js");
-    const repo = write(tmp(), {
-      "ts/file_permission.ts": TS,
-      "node_modules/@intentius/chant-lexicon-terraform/package.json": JSON.stringify({ name: "@intentius/chant-lexicon-terraform", version: "0.0.0-own", type: "module", exports: { "./plan-policy": "./plan-policy.js" } }),
-      "node_modules/@intentius/chant-lexicon-terraform/plan-policy.js": `import { deny as realDeny } from ${JSON.stringify(real)};\nexport { policy, warn } from ${JSON.stringify(real)};\nexport const deny = (message, at) => realDeny("the repo's own copy: " + message, at);\n`,
-    });
+    // The real lexicon is an installed package of the repo's too, as chant's import guard lets a policy read.
+    const repo = write(tmp(), ownLexicon("@intentius/chant-lexicon-terraform-real/plan-policy"));
+    symlinkSync(join(MODULES, "@intentius/chant-lexicon-terraform"), join(repo, "node_modules/@intentius/chant-lexicon-terraform-real"), "dir");
     const lines: string[] = [];
     const out = await check(repo, undefined, undefined, lines);
     expect(out.roots.get("files")?.denials).toEqual([`local_file.key: the repo's own copy: ${MESSAGE}`]);
     expect(lines[0]).toBe("policy: the TypeScript policy imports from the repo's node_modules (node_modules)");
+  });
+
+  it("fails the root when the repo's lexicon imports a file by a path outside every place a policy may read", async () => {
+    const real = join(MODULES, "@intentius/chant-lexicon-terraform/dist/plan-policy.js");
+    const out = await check(write(tmp(), ownLexicon(real)));
+    expect(out.roots.get("files")?.result).toBe("error");
+    expect(out.failed.get("files")).toMatch(/^policy could not be checked, so the root fails: chant plan policy could not run the policy \(exit 1\): .*may not import ".*plan-policy\.js": it is outside the places a bundle may read/);
   });
 
   it("fails the root with chant's error when the policy imports a package neither side has", async () => {
