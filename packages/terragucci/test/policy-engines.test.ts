@@ -18,7 +18,10 @@ import { buildReport } from "../src/report/build";
 import {
   checkPlan,
   checkPlans,
+  defaultPolicyExec,
+  EXEC_OUTPUT_LIMIT,
   installedChant,
+  PLAN_ENGINE_OUTPUT_LIMIT,
   planEngineBinary,
   planRuleId,
   planVerdict,
@@ -204,6 +207,71 @@ describe("engine: chant, the contract", () => {
     expect(v.error).toBe("chant plan policy did not finish within 1s, so terragucci stopped it");
     expect(Date.now() - started).toBeLessThan(10_000);
   });
+});
+
+// terragucci#1585: what the runner does with an engine that misbehaves.
+describe("the engine runner", () => {
+  /** Run `source` as chant's CLI would run, through checkPlan, with a time limit. */
+  const runScript = (source: string, timeoutMs = 20_000) => {
+    const dir = write(tmp(), { "engine.mjs": source });
+    return checkPlan(join(dir, "engine.mjs"), { engine: "chant", path: "." }, dir, "{}", { timeoutMs });
+  };
+  /** A script that starts a process outside its process group holding its stdout, and writes that process's pid. */
+  const leaver = (pidFile: string, then: string) =>
+    `import { spawn } from "node:child_process";\nimport { writeFileSync } from "node:fs";\nconst c = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { detached: true, stdio: ["ignore", "inherit", "inherit"] });\nwriteFileSync(${JSON.stringify(pidFile)}, String(c.pid));\nc.unref();\n${then}\n`;
+  const killFrom = (pidFile: string) => {
+    try {
+      process.kill(Number(readFileSync(pidFile, "utf-8")), "SIGKILL");
+    } catch {
+      // gone already
+    }
+  };
+
+  it("refuses a verdict with a key twice, at the top or in a finding", () => {
+    const problem = (t: string) => (planVerdict(t) as { problem?: string }).problem;
+    expect(problem(`{"denials":[${JSON.stringify(D)}],"warnings":[],"denials":[]}`)).toBe('its verdict holds the key "denials" twice in the document, and terragucci reads no verdict that could be read two ways');
+    expect(problem(`{"denials":[{"rule":"a","resource":"","message":"m","message":"n"}],"warnings":[]}`)).toMatch(/the key "message" twice in denials\[0\]/);
+    expect(problem(`{"denials":[],"warnings":[{"rule":"a\\"","resource":"r,\\\\","message":"{\\"x\\":1,\\"x\\":2}"}]}`)).toBeUndefined();
+    expect(planVerdict(doc([D]))).toEqual({ denials: [D], warnings: [] });
+  });
+
+  it("names the signal that killed the engine", async () => {
+    expect((await runScript('process.kill(process.pid, "SIGTERM");\nsetInterval(() => {}, 1000);\n')).error).toBe("chant plan policy was killed by SIGTERM");
+    const exec = await defaultPolicyExec(process.execPath, ["-e", 'process.kill(process.pid, "SIGTERM"); setInterval(() => {}, 1000);'], tmp());
+    expect(exec).toEqual({ status: null, stdout: "", stderr: `${process.execPath} was killed by SIGTERM` });
+  });
+
+  it("stops an engine that prints more than the cap, and fails the root", async () => {
+    const v = await runScript(`process.stdout.write("x".repeat(${PLAN_ENGINE_OUTPUT_LIMIT + 1024}));\nsetInterval(() => {}, 1000);\n`);
+    expect(v.error).toBe("chant plan policy printed more than 16 MiB on stdout, so terragucci stopped it");
+    const exec = await defaultPolicyExec(process.execPath, ["-e", `process.stderr.write("y".repeat(${EXEC_OUTPUT_LIMIT + 1024})); setInterval(() => {}, 1000);`], tmp());
+    expect(exec.status).toBeNull();
+    expect(exec.stderr.endsWith("printed more than 64 MiB on stderr, so terragucci stopped it")).toBe(true);
+  }, 30_000);
+
+  it("ends the check when the engine exits and a process it started keeps its output open", async () => {
+    const pidFile = join(tmp(), "pid");
+    try {
+      const started = Date.now();
+      const v = await runScript(leaver(pidFile, 'process.stdout.write(JSON.stringify({ denials: [], warnings: [] }) + "\\n");'));
+      expect(v.error).toBe("chant plan policy exited, and a process it started kept its output open, so terragucci read no verdict from it");
+      expect(Date.now() - started).toBeLessThan(10_000);
+    } finally {
+      killFrom(pidFile);
+    }
+  }, 15_000);
+
+  it("ends the check at the time limit, whatever such a process does", async () => {
+    const pidFile = join(tmp(), "pid");
+    try {
+      const started = Date.now();
+      const v = await runScript(leaver(pidFile, "setInterval(() => {}, 1000);"), 500);
+      expect(v.error).toBe("chant plan policy did not finish within 1s, so terragucci stopped it");
+      expect(Date.now() - started).toBeLessThan(10_000);
+    } finally {
+      killFrom(pidFile);
+    }
+  }, 15_000);
 });
 
 describe("finding the plan engines", () => {

@@ -88,22 +88,64 @@ export interface PolicyRun {
 
 export type PolicyExec = (file: string, args: string[], cwd: string) => Promise<PolicyRun>;
 
+/** The most a Rego engine, or `check-root`'s validate and live-check, may print on stdout or on stderr before terragucci stops it. */
+export const EXEC_OUTPUT_LIMIT = 64 * 1024 * 1024;
+
+/** Collects one stream of a child up to `limit` bytes; `over` is called once when it passes the limit. */
+function capped(limit: number, over: () => void): { push: (d: Buffer) => void; text: () => string; overflowed: () => boolean } {
+  const parts: Buffer[] = [];
+  let size = 0;
+  let overflow = false;
+  return {
+    push: (d) => {
+      if (overflow) return;
+      size += d.length;
+      if (size > limit) {
+        overflow = true;
+        over();
+        return;
+      }
+      parts.push(d);
+    },
+    text: () => Buffer.concat(parts).toString("utf-8"),
+    overflowed: () => overflow,
+  };
+}
+
+/** The size a limit is, in words. */
+const sizeText = (bytes: number): string => (bytes % (1024 * 1024) === 0 ? `${bytes / (1024 * 1024)} MiB` : `${bytes} bytes`);
+
 /** Runs the policy engine, and in `check-root` the binary's validate and live-check, with the job's environment less its forge tokens. */
 export const defaultPolicyExec: PolicyExec = (file, args, cwd) =>
   new Promise((done) => {
     const child = spawn(file, args, { cwd, stdio: ["ignore", "pipe", "pipe"], env: binaryEnv(process.env) });
-    const out: Buffer[] = [];
-    const err: Buffer[] = [];
+    let stopped: string | undefined;
+    const stop = (stream: string) => () => {
+      stopped ??= `${file} printed more than ${sizeText(EXEC_OUTPUT_LIMIT)} on ${stream}, so terragucci stopped it`;
+      child.kill("SIGKILL");
+    };
+    const out = capped(EXEC_OUTPUT_LIMIT, stop("stdout"));
+    const err = capped(EXEC_OUTPUT_LIMIT, stop("stderr"));
     let failed: Error | undefined;
-    child.stdout.on("data", (d: Buffer) => out.push(d));
-    child.stderr.on("data", (d: Buffer) => err.push(d));
+    child.stdout.on("data", out.push);
+    child.stderr.on("data", err.push);
     child.on("error", (e) => (failed = e));
-    child.on("close", (code) => done({ status: failed ? null : code, stdout: Buffer.concat(out).toString("utf-8"), stderr: `${Buffer.concat(err).toString("utf-8")}${failed ? failed.message : ""}` }));
+    child.on("close", (code, signal) => {
+      const why = failed ? failed.message : stopped ?? (code === null && signal ? `${file} was killed by ${signal}` : "");
+      done({ status: failed || stopped ? null : code, stdout: out.text(), stderr: `${err.text()}${why}` });
+    });
   });
 
-/** What a run of a plan engine printed and how it exited, and whether its time limit stopped it. */
+/** What a run of a plan engine printed and how it exited, and what stopped it, when something did. */
 export interface PolicyPipeRun extends PolicyRun {
+  /** Its time limit stopped it. */
   timedOut?: boolean;
+  /** The signal that ended it, when one did and terragucci did not send it. */
+  signal?: string;
+  /** The stream it printed more than PLAN_ENGINE_OUTPUT_LIMIT on, so terragucci stopped it. */
+  overflow?: "stdout" | "stderr";
+  /** It exited and a process it started kept its output open, so terragucci stopped that process and read no more. */
+  lingered?: boolean;
 }
 
 /** Runs a plan engine (`chant`, `choudoufu`) with `stdin` as its input, killed after `timeoutMs`. */
@@ -111,6 +153,12 @@ export type PolicyPipe = (file: string, args: string[], cwd: string, stdin: stri
 
 /** How long a plan engine may run on one root before terragucci kills it and fails the root. */
 export const PLAN_ENGINE_TIMEOUT_MS = 180_000;
+
+/** The most a plan engine may print on stdout, or on stderr, before terragucci stops it and fails the root. */
+export const PLAN_ENGINE_OUTPUT_LIMIT = 16 * 1024 * 1024;
+
+/** How long terragucci waits for an engine's output to close once the engine has exited or been killed. */
+export const PLAN_ENGINE_GRACE_MS = 2_000;
 
 /** Kill a child and every process it started: it leads its own process group (detached), so chant's sandboxed child goes too. */
 function killTree(child: ChildProcess): void {
@@ -122,7 +170,14 @@ function killTree(child: ChildProcess): void {
   }
 }
 
-/** Runs a plan engine with the job's environment less its forge tokens, the plan on stdin, and a time limit. */
+/**
+ * Runs a plan engine with the job's environment less its forge tokens, the
+ * plan on stdin, a time limit and a cap on what it prints. The check ends on
+ * the first of: the engine's output closing; the time limit, or the cap, each
+ * killing its process group; or the engine exiting while a process it started
+ * outside that group keeps its output open. In the last two cases terragucci
+ * waits PLAN_ENGINE_GRACE_MS for the output, then reads no more.
+ */
 export const defaultPolicyPipe: PolicyPipe = (file, args, cwd, stdin, timeoutMs) =>
   new Promise((done) => {
     let child: ChildProcess;
@@ -132,23 +187,58 @@ export const defaultPolicyPipe: PolicyPipe = (file, args, cwd, stdin, timeoutMs)
       done({ status: null, stdout: "", stderr: (e as Error).message });
       return;
     }
-    const out: Buffer[] = [];
-    const err: Buffer[] = [];
     let failed: Error | undefined;
     let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
+    let overflow: PolicyPipeRun["overflow"];
+    let lingered = false;
+    let exited: { code: number | null; signal: NodeJS.Signals | null } | undefined;
+    let finished = false;
+    let grace: NodeJS.Timeout | undefined;
+    const stopping = (why: () => void) => {
+      why();
       killTree(child);
-    }, timeoutMs);
-    child.stdout!.on("data", (d: Buffer) => out.push(d));
-    child.stderr!.on("data", (d: Buffer) => err.push(d));
+      grace ??= setTimeout(() => finish(exited?.code ?? null, exited?.signal ?? null), PLAN_ENGINE_GRACE_MS);
+    };
+    const out = capped(PLAN_ENGINE_OUTPUT_LIMIT, () => stopping(() => (overflow ??= "stdout")));
+    const err = capped(PLAN_ENGINE_OUTPUT_LIMIT, () => stopping(() => (overflow ??= "stderr")));
+    const timer = setTimeout(() => stopping(() => (timedOut = true)), timeoutMs);
+    function finish(code: number | null, signal: NodeJS.Signals | null): void {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      if (grace) clearTimeout(grace);
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      const stoppedByUs = timedOut || overflow !== undefined || lingered;
+      done({
+        status: failed || stoppedByUs ? null : code,
+        stdout: out.text(),
+        stderr: `${err.text()}${failed ? failed.message : ""}`,
+        ...(timedOut ? { timedOut } : {}),
+        ...(overflow ? { overflow } : {}),
+        ...(lingered && !timedOut && !overflow ? { lingered } : {}),
+        ...(!stoppedByUs && !failed && code === null && signal ? { signal } : {}),
+      });
+    }
+    child.stdout!.on("data", out.push);
+    child.stderr!.on("data", err.push);
     // An engine that refuses before it reads its input closes stdin early; its exit says why.
     child.stdin!.on("error", () => {});
-    child.on("error", (e) => (failed = e));
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      done({ status: failed ? null : code, stdout: Buffer.concat(out).toString("utf-8"), stderr: `${Buffer.concat(err).toString("utf-8")}${failed ? failed.message : ""}`, ...(timedOut ? { timedOut } : {}) });
+    child.on("error", (e) => {
+      failed = e;
+      // A child that never started has no output to close.
+      if (child.pid === undefined) finish(null, null);
     });
+    child.on("exit", (code, signal) => {
+      exited = { code, signal };
+      // Its output should close at once; a process it started that holds it open is stopped after the grace.
+      grace ??= setTimeout(() => {
+        lingered = true;
+        killTree(child);
+        finish(code, signal);
+      }, PLAN_ENGINE_GRACE_MS);
+    });
+    child.on("close", (code, signal) => finish(code, signal));
     child.stdin!.end(stdin);
   });
 
@@ -600,9 +690,52 @@ function findingProblem(v: unknown, at: string): string | undefined {
 }
 
 /**
+ * The first key an object in a JSON document holds twice, with the path of
+ * that object (`""` for the document itself), or undefined. `text` must parse: JSON.parse keeps the last of
+ * two equal keys, so `{"denials":[...],"denials":[]}` would read as a pass.
+ */
+export function duplicateJsonKey(text: string): { key: string; at: string } | undefined {
+  type Frame = { kind: "object"; keys: Set<string>; expectKey: boolean; key?: string; at: string } | { kind: "array"; index: number; at: string };
+  const stack: Frame[] = [];
+  const childAt = (): string => {
+    const top = stack[stack.length - 1];
+    if (!top) return "";
+    return top.kind === "object" ? (top.at ? `${top.at}.${top.key}` : `${top.key}`) : `${top.at}[${top.index}]`;
+  };
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '"') {
+      let j = i + 1;
+      while (text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
+      const top = stack[stack.length - 1];
+      if (top?.kind === "object" && top.expectKey) {
+        const key = JSON.parse(text.slice(i, j + 1)) as string;
+        if (top.keys.has(key)) return { key, at: top.at };
+        top.keys.add(key);
+        top.key = key;
+        top.expectKey = false;
+      }
+      i = j;
+    } else if (c === "{") {
+      stack.push({ kind: "object", keys: new Set(), expectKey: true, at: childAt() });
+    } else if (c === "[") {
+      stack.push({ kind: "array", index: 0, at: childAt() });
+    } else if (c === "}" || c === "]") {
+      stack.pop();
+    } else if (c === ",") {
+      const top = stack[stack.length - 1];
+      if (top?.kind === "object") top.expectKey = true;
+      else if (top?.kind === "array") top.index++;
+    }
+  }
+  return undefined;
+}
+
+/**
  * A plan verdict, `{"denials":[{rule,resource,message}],"warnings":[...]}`,
- * exactly: one JSON document, both arrays, nothing else. Anything more or
- * less is the reason it does not conform, which fails the root.
+ * exactly: one JSON document, both arrays, nothing else, and no key twice in
+ * any object. Anything more or less is the reason it does not conform, which
+ * fails the root.
  */
 export function planVerdict(stdout: string): { denials: PlanFinding[]; warnings: PlanFinding[] } | { problem: string } {
   let doc: unknown;
@@ -611,6 +744,8 @@ export function planVerdict(stdout: string): { denials: PlanFinding[]; warnings:
   } catch {
     return { problem: stdout.trim() === "" ? "it printed nothing" : "what it printed is not one JSON document" };
   }
+  const twice = duplicateJsonKey(stdout);
+  if (twice) return { problem: `its verdict holds the key ${JSON.stringify(twice.key)} twice in ${twice.at === "" ? "the document" : twice.at}, and terragucci reads no verdict that could be read two ways` };
   if (doc === null || typeof doc !== "object" || Array.isArray(doc)) return { problem: "what it printed is not a JSON object" };
   const extra = Object.keys(doc).filter((k) => k !== "denials" && k !== "warnings");
   if (extra.length) return { problem: `its verdict has ${extra.map((k) => JSON.stringify(k)).join(", ")}, which terragucci does not read` };
@@ -718,6 +853,7 @@ export async function planEngineBinary(engine: PlanEngine, repo: string, options
   const limit = options.timeoutMs ?? PLAN_ENGINE_TIMEOUT_MS;
   const help = await pipe(bin, ["policy-check", "-help"], repo, "", limit);
   if (help.timedOut) throw new Error(`engine: choudoufu cannot run: \`${bin} policy-check -help\` did not finish within ${Math.round(limit / 1000)}s`);
+  if (help.signal) throw new Error(`engine: choudoufu cannot run: \`${bin} policy-check -help\` was killed by ${help.signal}`);
   if (help.status === null) throw new Error(`engine: choudoufu cannot run: ${bin} is not installed or cannot be started (${planEngineSaid(help.stderr) || "no message"}); terragucci runs the root's choudoufu or the one on the path, and downloads none for policy`);
   if (!/-policies\b/.test(`${help.stdout}\n${help.stderr}`)) {
     const version = await pipe(bin, ["version"], repo, "", limit);
@@ -752,6 +888,9 @@ async function checkPlanEngine(engine: PlanEngine, binary: string, policy: Polic
   const command = engineCommand(engine);
   const said = planEngineSaid(r.stderr);
   if (r.timedOut) return { violations: [], error: `${command} did not finish within ${Math.round(limit / 1000)}s, so terragucci stopped it${said ? `: ${said}` : ""}` };
+  if (r.overflow) return { violations: [], error: `${command} printed more than ${sizeText(PLAN_ENGINE_OUTPUT_LIMIT)} on ${r.overflow}, so terragucci stopped it` };
+  if (r.lingered) return { violations: [], error: `${command} exited, and a process it started kept its output open, so terragucci read no verdict from it` };
+  if (r.signal) return { violations: [], error: `${command} was killed by ${r.signal}${said ? `: ${said}` : ""}` };
   if (r.status === null) return { violations: [], error: `${command} could not be started: ${said || "no message"}` };
   const failed = (why: string): PolicyVerdict => ({ violations: [], error: `${command} ${why}${said ? `: ${said}` : ""}` });
   // No document: the engine could not run the policy (a missing file, a load or parse error, a policy that threw).
