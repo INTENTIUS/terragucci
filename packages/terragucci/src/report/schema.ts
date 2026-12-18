@@ -553,7 +553,7 @@ export interface ReportRootPolicy {
   denials: string[];
   /** The ids of the rules that denied, such as `main.deny_public_bucket`, sorted (minor 10): what an override names. */
   rules?: string[];
-  /** The ids of the rules among `rules` that are hard-mandatory (minor 46; annotated in the Rego, or `enforcement_level = "hard-mandatory"` in `policies.hcl`): no override can pass them. */
+  /** The ids of the rules among `rules` that are hard-mandatory (minor 46; annotated in the Rego, `enforcement_level = "hard-mandatory"` in `policies.hcl`, or any denial of engine chant or choudoufu, which report no level): no override can pass them. */
   hard_mandatory?: string[];
   /** The messages of `warn` rules: advice that fails nothing. */
   warnings: string[];
