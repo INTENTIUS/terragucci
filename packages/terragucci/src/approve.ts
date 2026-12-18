@@ -57,11 +57,11 @@ import { samePlanDigest } from "@intentius/chant/lifecycle/plan-digest";
 import { APPLY_OP, LEDGER_READ_REF, readLedger, runOf, storedReport, waveGate, type GateLedger } from "./apply";
 import { PIPELINE_FILE } from "@intentius/chant/pipeline";
 import { OVERRIDE_LEDGER, OVERRIDE_OP, recordedDenials, sortedRules } from "./override";
-import { declaredHardMandatory, planEngineHardWhy } from "./report/policy";
+import { declaredHardMandatory, governingPolicy, planEngineHardWhy, resolvePolicySettings } from "./report/policy";
 import { checkoutApproval } from "./approval";
 import { reportRuleLine } from "./approval";
 import type { ReportApprovalRule } from "./report/schema";
-import { ConfigError, findConfig, loadConfig, type Approval } from "./config";
+import { ConfigError, findConfig, loadConfig, resolveRepo, type Approval } from "./config";
 import type { Fetch } from "./forge";
 import { originOf, resumeAfterApproval } from "./resume";
 import { keptPath, MIGRATE_LEDGER, MIGRATE_OP } from "./migrate";
@@ -326,6 +326,8 @@ export interface OverrideOptions extends Omit<ApproveOptions, "wave"> {
   rules: string[];
   /** Why, kept on the ledger beside the override. */
   reason: string;
+  /** The ref the policy is read from, as tf-apply reads it. Default: TG_BASE, else the checkout. */
+  base?: string;
 }
 
 /** Find the root's recorded denial, check the rules, and run chant approve for its override digest. Returns chant's exit code (0 for a dry run). */
@@ -335,16 +337,31 @@ export async function overrideDenial(repo: string, o: OverrideOptions): Promise<
   const rules = sortedRules(o.rules);
   if (rules.length === 0) throw new ConfigError("override names each rule it overrides with --rule <id>");
   if (!o.reason.trim()) throw new ConfigError("override needs --reason <text>: why this plan goes out although the policy denies it");
-  // A hard-mandatory rule is not overridable by anyone, so it is refused before the ledger is read.
+  // A hard-mandatory rule is not overridable by anyone, so it is refused before the ledger is read. The policy is the one
+  // the plan and the apply check with: the resolved settings, the key and directory at the base (TG_BASE), or policy.source
+  // at its pinned ref (terragucci#1589).
   const configFile = findConfig(repo);
-  const policySettings = configFile ? (await loadConfig(configFile)).policy : undefined;
+  const settings = resolveRepo(configFile ? await loadConfig(configFile) : {});
+  const base = o.base ?? (process.env.TG_BASE || undefined);
+  const governing = await governingPolicy(repo, settings.policy, base, configFile ? { config: resolve(repo, configFile) } : {});
+  const its = rules.length === 1 ? "it" : "them";
+  const isAre = rules.length === 1 ? "is" : "are";
   // engine chant and choudoufu report no enforcement level, so every denial they give is hard (terragucci#1583).
-  const why = planEngineHardWhy(policySettings?.engine);
+  const why = planEngineHardWhy(governing.policy?.engine);
   if (why) {
-    throw new ConfigError(`${rules.join(", ")} ${rules.length === 1 ? "is" : "are"} hard-mandatory: ${why}, and no override, whoever policy.override lists, can pass a denial by ${rules.length === 1 ? "it" : "them"}. Change the plan until the policy passes, or change the policy in a reviewed pull request`);
+    throw new ConfigError(`${rules.join(", ")} ${isAre} hard-mandatory: ${why}, and no override, whoever policy.override lists, can pass a denial by ${its}. Change the plan until the policy passes, or change the policy in a reviewed pull request`);
   }
-  const policyDir = resolve(repo, policySettings?.path ?? "policy");
-  const hardMandatory = declaredHardMandatory(policyDir);
+  let hardMandatory = new Set<string>();
+  if (governing.policy) {
+    const resolved = await resolvePolicySettings(repo, governing.policy, base, governing.trust);
+    try {
+      // A policy that cannot be read cannot say which rules are hard-mandatory, so nothing is written.
+      if (resolved.error) throw new ConfigError(`the policy could not be read (${resolved.error}), so terragucci cannot tell whether ${rules.join(", ")} ${isAre} hard-mandatory, and writes no override`);
+      hardMandatory = declaredHardMandatory(resolved.dir);
+    } finally {
+      resolved.cleanup();
+    }
+  }
   const hardAsked = rules.filter((r) => hardMandatory.has(r));
   if (hardAsked.length > 0) {
     throw new ConfigError(`${hardAsked.join(", ")} ${hardAsked.length === 1 ? "is" : "are"} hard-mandatory: no override, whoever policy.override lists, can pass a denial by ${hardAsked.length === 1 ? "it" : "them"}. Change the plan until the policy passes, or change the rule's level in a reviewed pull request`);

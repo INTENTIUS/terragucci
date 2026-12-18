@@ -298,7 +298,7 @@ When a hard-mandatory rule denies a root:
 
 - `tf-apply` records no denial to override, prints no `terragucci override` command, and refuses the wave. The log and the plan note name the rule, as in "main.deny_public_bucket is hard-mandatory: no override, approval or agent action can pass it".
 - An override line already on the ledger, or a later one, passes nothing: the wave is refused before the override gate reads it.
-- `terragucci override` refuses a `--rule` that is hard-mandatory and names it. With `engine: chant` or `engine: choudoufu` it refuses every rule, and says why.
+- `terragucci override` refuses a `--rule` that is hard-mandatory and names it. With `engine: chant` or `engine: choudoufu` it refuses every rule, and says why. It reads the policy the apply checks with: the `policy` key and directory at `TG_BASE` when that is set, else the checkout's, and the shared repo at its pinned ref under `source`. A policy it cannot read refuses the override.
 - The refusal is a `refused` entry (`denied-by-policy`) in the [audit trail](/terragucci/reference/audit-trail/), with the hard-mandatory rule ids in `hard_mandatory`. `roots[].policy.hard_mandatory` and `waves[].refused.hard_mandatory` carry them in the report.
 
 The annotation is read from the policy at base, like the rest of the policy, so a pull request cannot remove a rule's level from itself.

@@ -92,6 +92,60 @@ describe("terragucci override", () => {
     const ok = await overrideDenial(work, { root: "a", rules: ["main.deny_data"], reason: "x", dryRun: true, log: () => {} }).catch((e: Error) => e);
     expect(String(ok)).not.toMatch(/hard-mandatory/);
   });
+
+  // terragucci#1589: the command reads the policy the plan and the apply check with, not the checkout's top-level key.
+  /** A checkout on branch `pr` of a repo whose main holds `base`, with `edits` on top, and the denial on chant/lifecycle at origin. */
+  const workWith = (base: Record<string, string>, edits: Record<string, string>): string => {
+    const dir = tmp("tg-override-");
+    const origin = join(dir, "origin.git");
+    execFileSync("git", ["init", "-q", "--bare", origin]);
+    const life = join(dir, "life");
+    git(dir, "init", "-q", "-b", "chant/lifecycle", life);
+    write(life, { [OVERRIDE_LEDGER]: JSON.stringify(denial) + "\n" });
+    git(life, "add", "-A");
+    git(life, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "ledger");
+    git(life, "push", "-q", origin, "chant/lifecycle");
+    const work = join(dir, "work");
+    git(dir, "init", "-q", "-b", "main", work);
+    write(work, base);
+    git(work, "add", "-A");
+    git(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base");
+    git(work, "checkout", "-q", "-b", "pr");
+    write(work, edits);
+    git(work, "add", "-A");
+    git(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "pr");
+    git(work, "remote", "add", "origin", origin);
+    return work;
+  };
+  const override = (work: string, base?: string) => overrideDenial(work, { root: "a", rules, reason: "the incident needs it", dryRun: true, log: () => {}, ...(base ? { base } : {}) });
+  const REFUSED = /main\.deny_public is hard-mandatory: no override, whoever policy\.override lists, can pass/;
+
+  it("reads a policy under source from the shared repo at its ref", async () => {
+    const shared = write(tmp("tg-shared-"), { "policy/p.rego": REGO });
+    git(shared, "init", "-q", "-b", "main");
+    git(shared, "add", "-A");
+    git(shared, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "policy");
+    // The checkout has no policy directory of its own: the rules live in the shared repo.
+    const work = workWith({ "terragucci.yml": `policy:\n  source: git+file://${shared}@main\n  override: [alice]\n` }, {});
+    await expect(override(work)).rejects.toThrow(REFUSED);
+  });
+
+  it("reads the repo's own policy key and directory at the base, as the apply does", async () => {
+    // The pull request drops the annotation from its copy of the rule; the base's policy still marks it hard-mandatory.
+    const work = workWith(
+      { "terragucci.yml": "policy:\n  path: policy\n  override: [alice]\n", "policy/p.rego": REGO },
+      { "policy/p.rego": REGO.replace(/# terragucci: hard-mandatory\n/g, "") },
+    );
+    await expect(override(work, "main")).rejects.toThrow(REFUSED);
+    // A pull request that moves the key to an empty directory changes nothing either.
+    const moved = workWith(
+      { "terragucci.yml": "policy:\n  path: policy\n  override: [alice]\n", "policy/p.rego": REGO },
+      { "terragucci.yml": "policy:\n  path: elsewhere\n  override: [alice]\n", "elsewhere/p.rego": "package main\n" },
+    );
+    await expect(override(moved, "main")).rejects.toThrow(REFUSED);
+    // A base the checkout cannot read leaves nothing to tell the levels by, so nothing is written.
+    await expect(override(work, "origin/nothing")).rejects.toThrow(/the policy could not be read \(could not read the policy at origin\/nothing: origin\/nothing is not a commit in this checkout; fetch the base.*writes no override/);
+  });
 });
 
 describe("a wave denied by a hard-mandatory rule", () => {
