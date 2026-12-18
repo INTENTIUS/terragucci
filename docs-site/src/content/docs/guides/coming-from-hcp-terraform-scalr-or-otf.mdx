@@ -279,7 +279,7 @@ terragucci does not run Sentinel. Rewrite each policy in Rego over the plan JSON
 </TabItem>
 <TabItem label="Scalr">
 
-Scalr hands a policy the plan as `input.tfplan` and the run (workspace, environment, VCS, user, cost estimate) as `input.tfrun`. Set `input: plan` and change `input.tfplan` to `input`; terragucci has no `tfrun`, so rewrite a check of it against [the run fields](/terragucci/reference/policy/#the-run-fields) under `input: hcp`, or drop it. In `scalr-policy.hcl`, a `hard-mandatory` policy becomes a `deny` rule with `# terragucci: hard-mandatory` on the line above its head, which [no override passes](/terragucci/reference/policy/#hard-mandatory-rules); a `soft-mandatory` one a `deny` rule a person in `policy.override` can let through; an `advisory` one a `warn` rule. `terragucci import scalr` lists each policy group and its policies' levels.
+Scalr hands a policy the plan as `input.tfplan` and the run (workspace, environment, VCS, user, cost estimate) as `input.tfrun`. Set `input: plan` and change `input.tfplan` to `input`; terragucci has no `tfrun`, so rewrite a check of it against [the run fields](/terragucci/reference/policy/#the-run-fields) under `input: hcp`, or drop it. The levels in `scalr-policy.hcl` carry over as Sentinel's do: annotate the rule of a `hard-mandatory` policy, and write an `advisory` one as `warn`. `terragucci import scalr` lists each policy group and its policies' levels.
 
 </TabItem>
 </Tabs>
