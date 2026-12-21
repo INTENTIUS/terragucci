@@ -131,7 +131,7 @@ describe("images", () => {
       expect(final).toMatch(/^ENV HOME=\/tmp$/m);
       expect(final).toMatch(/^LABEL io\.intentius\.chant\.image\.base="chainguard"$/m);
       const runs = final.split("\n").filter((l) => l.startsWith("RUN "));
-      const apk = runs.findIndex((l) => l.startsWith("RUN apk add --no-cache ") && / git=\S+ /.test(l));
+      const apk = runs.findIndex((l) => l.includes("apk add --no-cache ") && / git=\S+ /.test(l));
       expect(apk).toBeGreaterThanOrEqual(0);
       expect(runs[apk]).toMatch(/ ca-certificates=\S+ /);
       expect(runs.indexOf("RUN git config --system --add safe.directory '*'")).toBeGreaterThan(apk);

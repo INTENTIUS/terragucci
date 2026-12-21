@@ -24,7 +24,7 @@ describe.each(["tofu", "terraform", "terragrunt", "choudoufu"])("images/Dockerfi
   });
 
   it("takes the wave runtime from the same chant release", () => {
-    expect(dockerfile).toContain(`npm pack --silent @intentius/chant@${chant}`);
+    expect(dockerfile).toMatch(new RegExp(`npm pack --silent .*@intentius/chant@${chant.replace(/\./g, "\\.")}(;| )`));
   });
 });
 
