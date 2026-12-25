@@ -74,8 +74,8 @@ export const PRODUCTS = [
 	{
 		id: 'choudoufu',
 		name: 'choudoufu',
-		oneLiner: 'Per-resource locking for OpenTofu.',
-		changes: 'choudoufu is a build of OpenTofu. `choudoufu live-check` tells you offline whether your configuration runs as it is. In place of one lock on the whole state, it keeps one record per resource and writes an ownership marker on each cloud object, so two applies of saved plans that change different resources run at the same time. The state file becomes a copy you can rebuild.',
+		oneLiner: 'Resource-level concurrency for OpenTofu.',
+		changes: 'Your org already fences roles by tag. This is ABAC. OpenTofu treats its own state file as the authority on ownership, so ownership is kept twice. choudoufu is a build of OpenTofu that treats the tag as the authority, and reads it before every action. `choudoufu live-check` tells you offline whether your configuration runs as it is. A state file holds the record of ownership, and the state lock protects that record. choudoufu writes the record onto each cloud object as an ownership marker and keeps one record per resource, so that lock is not needed and two applies of saved plans that change different resources run at the same time.',
 		fits: "The engine terragucci can run, with binary: choudoufu. It uses chant's ownership markers, and chant can run it.",
 		starts: {
 			tofu: `${IO}/choudoufu/docs/use/migrate/`,
@@ -96,8 +96,8 @@ export const PRODUCTS = [
 	{
 		id: 'plunge',
 		name: 'plunge',
-		oneLiner: 'Per-resource locking for Pulumi.',
-		changes: 'plunge is a fork of Pulumi with a drop-in CLI that runs your programs as they are. It keeps one record per resource in place of one state file per stack, and writes two ownership tags, its markers, on each cloud object. So two runs that change different resources of one stack do not wait for each other.',
+		oneLiner: 'Resource-level concurrency for Pulumi.',
+		changes: 'Your org already fences roles by tag. This is ABAC. Pulumi treats its own checkpoint as the authority on ownership, so ownership is kept twice. plunge is a fork of Pulumi with a drop-in CLI that runs your programs as they are. It treats the tags as the authority, and reads them on the live object before a delete, an update, a bind or an import. The checkpoint holds the record of ownership, and the stack lock protects that record. plunge writes the record onto each cloud object as two ownership tags, its markers, and keeps one record per resource. So that lock is not needed, and two runs that change different resources of one stack do not wait for each other.',
 		fits: "The engine plywood can run, with engine: plunge. It uses chant's ownership markers, and chant can run it.",
 		starts: {
 			pulumiCloud: `${IO}/plunge/use/migrate/`,

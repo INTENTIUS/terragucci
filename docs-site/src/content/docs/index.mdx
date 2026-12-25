@@ -70,6 +70,8 @@ Roots taking the same change share one diff that shows each value before and aft
 
 ## With choudoufu
 
+Your org already fences roles by tag. This is [attribute-based access control (ABAC)](https://docs.aws.amazon.com/IAM/latest/UserGuide/introduction_attribute-based-access-control.html). Terraform treats its own state file as the authority on ownership, so ownership is kept twice. choudoufu treats the tag as the authority, the same tag your IAM reads.
+
 choudoufu is the OpenTofu fork from the team behind terragucci. Set `binary: choudoufu` ([set it up](/terragucci/guides/use-a-binary/#choudoufu)) and the pipeline also gets:
 
 | You get | Page |
