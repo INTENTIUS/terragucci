@@ -115,11 +115,11 @@ copyFileSync(join(pkg, "src/terragucci.schema.json"), join(stage, "terragucci.sc
 // The config types, for `import type { TerragucciConfig } from "@intentius/terragucci"`.
 execFileSync(
   join(root, "node_modules/.bin/tsc"),
-  [join(pkg, "src/config.ts"), "--declaration", "--emitDeclarationOnly", "--outDir", join(stage, "types"),
+  [join(pkg, "src/config.ts"), "--declaration", "--emitDeclarationOnly", "--rootDir", pkg, "--outDir", join(stage, "types"),
     "--module", "esnext", "--moduleResolution", "bundler", "--target", "es2022", "--skipLibCheck", "--types", "node"],
   { stdio: "inherit" },
 );
-renameSync(join(stage, "types/config.d.ts"), join(stage, "types.d.ts"));
+renameSync(join(stage, "types/src/config.d.ts"), join(stage, "types.d.ts"));
 rmSync(join(stage, "types"), { recursive: true, force: true });
 // The map goes first and the bundle last, so a bundle that is there has its map.
 for (const f of readdirSync(stage).sort((a, b) => Number(a === "terragucci.mjs") - Number(b === "terragucci.mjs"))) {

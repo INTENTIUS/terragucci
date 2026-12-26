@@ -22,23 +22,25 @@
  * touches no network. When the forge cannot answer (a token without the
  * permission to read a team, a team that does not exist) nothing runs and
  * the reply says what to fix.
+ *
+ * The decision, and the team reads on GitHub and Forgejo, are chant's
+ * (`decideCommentAllow`, `ForgeReads.teamMember`). terragucci adds what
+ * chant's jobs do not answer: the `action` and `skip-soak` commands, a
+ * GitLab group's members, and its own words in the reply.
  */
+import { COMMENT_ALLOW_COMMANDS as CHANT_COMMANDS, COMMENT_ALLOW_FLOOR, decideCommentAllow, TeamReadError } from "@intentius/chant/ci-product";
+import { forgejoReads, githubReads } from "@intentius/chant/pr-forge-reads";
+import { dependencies } from "../package.json";
 import type { ForgeName } from "./config";
 import type { Fetch } from "./forge";
 
-/**
- * The first chant release whose comment jobs limit `plan`, `apply`, `lock`, `unlock` and `agent` to
- * `commentAllow` (`COMMENT_ALLOW_FLOOR` in `@intentius/chant/ci-product`): `commentAllow` in `productPipelineJobs`
- * writes the list into the re-plan's decision, the `apply-comment` job and the agent's jobs.
- */
-export const COMMENT_ALLOW_CHANT_FLOOR = "0.124.98";
+export { TeamReadError };
 
-/**
- * The chant release this terragucci is built on, the dependency in package.json (test/comment-allow.test.ts keeps the
- * two equal). It is written out here because the config types are emitted from config.ts, which reaches this file,
- * and a JSON import from outside src/ would move the emitted types.
- */
-export const CHANT_PIN = "0.124.133";
+/** The first chant release whose comment jobs limit `plan`, `apply`, `lock`, `unlock` and `agent` to `commentAllow`. */
+export const COMMENT_ALLOW_CHANT_FLOOR: string = COMMENT_ALLOW_FLOOR;
+
+/** The chant release this terragucci is built on: the dependency in package.json. */
+export const CHANT_PIN: string = dependencies["@intentius/chant"];
 
 /** Whether chant release `have` is `floor` or newer. A version that does not read as `a.b.c` is older than any floor. */
 export function chantAtLeast(have: string, floor: string): boolean {
@@ -59,7 +61,7 @@ export function chantCarriesCommentAllow(pin: string = CHANT_PIN): boolean {
 }
 
 /** The commands `comment_allow` names, besides `default`. `skip-soak` is the rollouts' comment. */
-export const COMMENT_ALLOW_COMMANDS = ["plan", "apply", "lock", "unlock", "agent", "action", "skip-soak"] as const;
+export const COMMENT_ALLOW_COMMANDS = [...CHANT_COMMANDS, "action", "skip-soak"] as const;
 export type AllowCommand = (typeof COMMENT_ALLOW_COMMANDS)[number];
 
 /** What `comment_allow` takes: a list of logins and `team:` entries per command, and `default`. */
@@ -155,9 +157,6 @@ export function allowTeams(allow: CommentAllow | undefined): string[] {
   return [...new Set(Object.values(allow ?? {}).flat().filter((e) => e.startsWith("team:")).map((e) => e.slice(5)))];
 }
 
-/** A read that could not answer: the message says what to fix. */
-export class TeamReadError extends Error {}
-
 /** Whether a login is in a team. Throws TeamReadError when the forge cannot say. */
 export interface TeamReads {
   member(team: string, login: string): Promise<boolean>;
@@ -169,31 +168,25 @@ export type AllowDecision = { ok: true } | { ok: false; reason: string; fail?: t
 export const TEAM_TOKEN_ENV = "TG_TEAM_TOKEN";
 
 /**
- * Whether `user` may run `command`. A command with no list (and no
- * `default`) is open to every writer, who already passed the permission check.
- * A listed login needs no read; a team is read one at a time, stopping at the
- * first that holds the user.
+ * Whether `user` may run `command`, as chant's `decideCommentAllow` decides
+ * it, in terragucci's words. A command with no list (and no `default`) is
+ * open to every writer, who already passed the permission check. chant's
+ * rule is the same for every command, so the list that governs this one goes
+ * in as the whole limit, and `action` and `skip-soak` are decided alike.
  */
 export async function mayRun(allow: CommentAllow | undefined, command: AllowCommand, user: string, teams: TeamReads | undefined, token = "TG_TOKEN"): Promise<AllowDecision> {
   const list = allow?.[command] ?? allow?.default;
   if (!list || list.length === 0) return { ok: true };
-  const me = user.toLowerCase();
-  if (list.some((e) => !e.startsWith("team:") && e.toLowerCase() === me)) return { ok: true };
-  const wanted = list.filter((e) => e.startsWith("team:")).map((e) => e.slice(5));
-  const refused = (): AllowDecision => ({ ok: false, reason: `${user} may not run \`/terragucci ${command}\` here: it is limited to ${list.map((e) => `\`${e}\``).join(", ")} (comment_allow in terragucci.yml on the default branch)` });
-  if (wanted.length === 0) return refused();
-  if (!teams) return { ok: false, fail: true, reason: `could not read team membership, so nothing runs: no forge reads for ${user}'s teams were given` };
   let unreadable: string | undefined;
-  for (const team of wanted) {
-    try {
-      if (await teams.member(team, user)) return { ok: true };
-    } catch (e) {
-      if (!(e instanceof TeamReadError)) throw e;
-      unreadable ??= e.message;
-    }
-  }
-  if (unreadable) return { ok: false, fail: true, reason: `could not read team membership for ${user}, so nothing runs (${unreadable}). ${token} must hold a token that can read the team's members` };
-  return refused();
+  const teamMember = teams && ((team: string, login: string) => teams.member(team, login).catch((e: unknown) => {
+    if (e instanceof TeamReadError) unreadable ??= e.message;
+    throw e;
+  }));
+  const d = await decideCommentAllow({ default: list }, "plan", user, teamMember && { teamMember });
+  if (d.ok === true) return d;
+  if (d.fail !== true) return { ok: false, reason: `${user} may not run \`/terragucci ${command}\` here: it is limited to ${list.map((e) => `\`${e}\``).join(", ")} (comment_allow in terragucci.yml on the default branch)` };
+  if (!teams) return { ok: false, fail: true, reason: `could not read team membership, so nothing runs: no forge reads for ${user}'s teams were given` };
+  return { ok: false, fail: true, reason: `could not read team membership for ${user}, so nothing runs (${unreadable}). ${token} must hold a token that can read the team's members` };
 }
 
 /**
@@ -231,9 +224,9 @@ interface ReadTarget {
  * can see the group's members.
  */
 export function teamReads(t: ReadTarget, fetch: Fetch): TeamReads {
+  if (t.kind !== "gitlab") return chantTeamReads(t.kind, t, fetch);
   const cache = new Map<string, Promise<unknown>>();
-  const headers: Record<string, string> =
-    t.kind === "gitlab" ? { [t.tokenHeader ?? "PRIVATE-TOKEN"]: t.token } : { authorization: `token ${t.token}`, accept: "application/json" };
+  const headers: Record<string, string> = { [t.tokenHeader ?? "PRIVATE-TOKEN"]: t.token };
   const get = async (path: string): Promise<{ status: number; body: any }> => {
     const r = await fetch(`${t.apiBase.replace(/\/+$/, "")}${path}`, { method: "GET", headers });
     let body: unknown;
@@ -245,52 +238,38 @@ export function teamReads(t: ReadTarget, fetch: Fetch): TeamReads {
     return { status: r.status, body };
   };
   const once = <T>(key: string, make: () => Promise<T>): Promise<T> => (cache.get(key) as Promise<T> | undefined) ?? (cache.set(key, make()), cache.get(key) as Promise<T>);
-  const split = (team: string): [string, string] => {
-    const i = team.lastIndexOf("/");
-    return [team.slice(0, i), team.slice(i + 1)];
-  };
   const unreadable = (what: string, status: number): TeamReadError => new TeamReadError(`${what} answered ${status}${status === 404 ? ": the team does not exist, or the token cannot see it" : ""}`);
-
   return {
     async member(team, login) {
-      if (t.kind === "gitlab") {
-        const group = encodeURIComponent(team);
-        const found = await once(`g:${team}`, () => get(`/groups/${group}`));
-        if (found.status !== 200) throw unreadable(`GitLab group ${team}`, found.status);
-        const id = await once(`u:${login}`, async () => {
-          const users = await get(`/users?username=${encodeURIComponent(login)}`);
-          if (users.status !== 200) throw unreadable("the user lookup", users.status);
-          return Array.isArray(users.body) ? users.body.find((u: any) => u?.username === login)?.id : undefined;
-        });
-        if (typeof id !== "number") return false;
-        const m = await get(`/groups/${group}/members/all/${id}`);
-        if (m.status === 404) return false;
-        if (m.status !== 200) throw unreadable(`group ${team}'s member list`, m.status);
-        return m.body?.state === undefined || m.body.state === "active";
-      }
-      const [org, slug] = split(team);
-      if (t.kind === "forgejo") {
-        const id = await once(`t:${team}`, async () => {
-          const s = await get(`/orgs/${encodeURIComponent(org)}/teams/search?q=${encodeURIComponent(slug)}&limit=50`);
-          if (s.status !== 200) throw unreadable(`searching ${org}'s teams`, s.status);
-          const hit = (Array.isArray(s.body?.data) ? s.body.data : []).find((x: any) => String(x?.name).toLowerCase() === slug.toLowerCase());
-          if (!hit || typeof hit.id !== "number") throw new TeamReadError(`${org} has no team named ${slug}, or the token cannot see it`);
-          return hit.id as number;
-        });
-        const m = await get(`/teams/${id}/members/${encodeURIComponent(login)}`);
-        if (m.status === 404) return false;
-        if (m.status !== 200) throw unreadable(`team ${team}'s member list`, m.status);
-        return true;
-      }
-      const found = await once(`t:${team}`, () => get(`/orgs/${encodeURIComponent(org)}/teams/${encodeURIComponent(slug)}`));
-      if (found.status !== 200) throw unreadable(`GitHub team ${team}`, found.status);
-      const m = await get(`/orgs/${encodeURIComponent(org)}/teams/${encodeURIComponent(slug)}/memberships/${encodeURIComponent(login)}`);
+      const group = encodeURIComponent(team);
+      const found = await once(`g:${team}`, () => get(`/groups/${group}`));
+      if (found.status !== 200) throw unreadable(`GitLab group ${team}`, found.status);
+      const id = await once(`u:${login}`, async () => {
+        const users = await get(`/users?username=${encodeURIComponent(login)}`);
+        if (users.status !== 200) throw unreadable("the user lookup", users.status);
+        return Array.isArray(users.body) ? users.body.find((u: any) => u?.username === login)?.id : undefined;
+      });
+      if (typeof id !== "number") return false;
+      const m = await get(`/groups/${group}/members/all/${id}`);
       if (m.status === 404) return false;
-      if (m.status !== 200) throw unreadable(`team ${team}'s membership of ${login}`, m.status);
-      // A pending invitation is not membership.
-      return m.body?.state === "active";
+      if (m.status !== 200) throw unreadable(`group ${team}'s member list`, m.status);
+      return m.body?.state === undefined || m.body.state === "active";
     },
   };
+}
+
+/** chant's team reads on GitHub and Forgejo. Each request is made once, however many people the rollouts' comments ask about. */
+function chantTeamReads(kind: "github" | "forgejo", t: ReadTarget, fetch: Fetch): TeamReads {
+  const asked = new Map<string, Promise<{ ok: boolean; status: number; body: string }>>();
+  const once: Fetch = async (url, init) => {
+    const answer = asked.get(url) ?? fetch(url, init).then(async (r) => ({ ok: r.ok, status: r.status, body: await r.text() }));
+    asked.set(url, answer);
+    const { ok, status, body } = await answer;
+    return { ok, status, text: async () => body, json: async () => JSON.parse(body) };
+  };
+  // A team is read by its own path, so the repository chant's reads are made for is not asked.
+  const reads = (kind === "forgejo" ? forgejoReads : githubReads)({ apiBase: t.apiBase, repo: "", token: t.token, fetch: once });
+  return { member: (team, login) => reads.teamMember!(team, login) };
 }
 
 /** A job's team reads: the forge's API and the team token (TG_TEAM_TOKEN), else the job's own (TG_TOKEN). */
