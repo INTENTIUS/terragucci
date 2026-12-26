@@ -86,8 +86,7 @@
  * decided; 5 another run's apply holds a resource it changes; 6 a newer push
  * superseded it.
  */
-import type { AppliedGateLine, FinishedGateRecord } from "@intentius/chant/lifecycle/gate-applied";
-import type { GateResolutionRecord, PendingGateRecord } from "@intentius/chant/lifecycle/gate-ledger";
+import type { AppliedGateLine, FinishedGateRecord, GateResolutionRecord, PendingGateRecord } from "@intentius/chant/product/api";
 import type { ChangeRisk } from "@intentius/chant/change-risk";
 import { firstStageRules, topLevelRules } from "./pipeline";
 import { CapabilityRegistry } from "@intentius/chant/components/capability";

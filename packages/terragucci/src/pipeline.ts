@@ -82,7 +82,7 @@ import {
   type RiskConfig,
 } from "@intentius/chant/pipeline";
 import { releaseTargets } from "@intentius/chant-lexicon-terraform/release-targets";
-import type { ApprovalGroupConfig } from "@intentius/chant/pipeline/product";
+import type { ApprovalGroupConfig } from "@intentius/chant/product/api";
 import type { OpWavesSpec } from "@intentius/chant/product/api";
 import type { OpWaveHolds, OpWaveHook, OpWaveHooks } from "@intentius/chant/op";
 import { environmentSetsProblems, type EnvironmentSet, type EnvironmentSets } from "@intentius/chant/components";

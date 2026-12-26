@@ -6,7 +6,7 @@ import { describeProductConformance } from "@intentius/chant/product/conformance
 import { SUPPORTED_PRODUCT_SUBPATHS } from "@intentius/chant/product/subpaths";
 import { declaration } from "../src/product-declaration";
 
-/** Entries terragucci imports that chant's supported list leaves out: the HCL reader the import readers share, and three modules read for their types. */
-const UNLISTED = ["@intentius/chant/product/import/hcl", "@intentius/chant/lifecycle/gate-applied", "@intentius/chant/lifecycle/gate-ledger", "@intentius/chant/pipeline/product"];
+/** The one entry terragucci runs that chant's supported list leaves out: src/check-runner.ts checks a runner's start with it. It goes once chant lists it. */
+const UNLISTED = ["@intentius/chant/runner-start"];
 
 describeProductConformance(declaration, { supportedSubpaths: [...SUPPORTED_PRODUCT_SUBPATHS, ...UNLISTED] });
