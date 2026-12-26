@@ -6,7 +6,8 @@ import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import { main } from "../src/cli";
 import { readInlineReport } from "../src/report/html";
-import { affectedRoots, eachLimited, emptyStateText, providerDownloads, rootsParallelism, runStage } from "../src/report/stage";
+import { mapLimited } from "@intentius/chant/parallelism";
+import { affectedRoots, emptyStateText, providerDownloads, rootsParallelism, runStage } from "../src/report/stage";
 import { git, tmp, write } from "./helpers";
 import { plan as planJson, rc } from "./report-fixtures";
 
@@ -326,7 +327,7 @@ describe("roots of a layer plan at once", () => {
     let running = 0;
     let most = 0;
     const seen: number[] = [];
-    await eachLimited([1, 2, 3, 4, 5, 6, 7], 3, async (n) => {
+    await mapLimited([1, 2, 3, 4, 5, 6, 7], 3, async (n) => {
       running++;
       most = Math.max(most, running);
       await new Promise((r) => setTimeout(r, 10 * (8 - n)));
@@ -337,7 +338,7 @@ describe("roots of a layer plan at once", () => {
     expect([...seen].sort()).toEqual([1, 2, 3, 4, 5, 6, 7]);
 
     const started: number[] = [];
-    await expect(eachLimited([1, 2, 3, 4], 1, async (n) => {
+    await expect(mapLimited([1, 2, 3, 4], 1, async (n) => {
       started.push(n);
       if (n === 2) throw new Error("boom");
     })).rejects.toThrow("boom");

@@ -137,7 +137,8 @@ import { RootBinaries, type Installer, type RootBinary } from "./pins";
 import { defaultGatePolicyExec, type GatePolicyExec } from "@intentius/chant/gate-policy";
 import { approveAbove, costExec, costHold, costHoldEnv, costReason, isCostArgv, costRule, estimateRoots, policyCostOf, reportCostOf, reportWaveCostOf, signed, waveCostVerdict, writeCostFiles, type CostRunner } from "./cost";
 import type { CostEstimate } from "@intentius/chant/ci-product";
-import { affectedRoots, artifactReportUrl, eachLimited, oneAtATime, outsideRoots, reportCompose, reportLinks, rootCacheEnv, rootsParallelism, runFacts, type Turn } from "./report/stage";
+import { mapLimited } from "@intentius/chant/parallelism";
+import { affectedRoots, artifactReportUrl, oneAtATime, outsideRoots, reportCompose, reportLinks, rootCacheEnv, rootsParallelism, runFacts, type Turn } from "./report/stage";
 import { uploadReport, writeReportDir } from "./report/store";
 import { uploadRosters, waveRosters, type Roster, type RosterWrite } from "./report/roster";
 import { nowNanos, telemetryFromEnv, type Attrs } from "./telemetry";
@@ -2894,7 +2895,7 @@ function storedWaveReport(repo: string, options: ApplyWaveOptions, wave: number,
  */
 async function listRecordVersions(repo: string, applied: PlannedRoot[], limit: number): Promise<Map<string, Map<string, ReportRecordVersions>>> {
   const out = new Map<string, Map<string, ReportRecordVersions>>();
-  await eachLimited(applied, limit, async (p) => {
+  await mapLimited(applied, limit, async (p) => {
     if (!p.plan || applyScope(p.bin.name ?? p.binary) !== "resource") return;
     const dir = rootPath(repo, p.root);
     await readLiveSetup(dir, { binary: p.binary });
@@ -3861,7 +3862,7 @@ async function recordUnitStateVersions(
   env: NodeJS.ProcessEnv,
 ): Promise<Map<string, ReportStateVersion>> {
   const out = new Map<string, ReportStateVersion>();
-  await eachLimited([...units], 8, async (unit) => {
+  await mapLimited([...units], 8, async (unit) => {
     const dir = join(repo, unit);
     const r = await run.exec(run.terragrunt, ["render", "--json", "--non-interactive", "--no-color", "--working-dir", unit], { cwd: repo, env: { TG_TF_PATH: run.binary, TG_NON_INTERACTIVE: "true" } });
     let rendered: { remote_state?: { backend?: unknown; config?: unknown } | null; terraform?: { source?: unknown } | null } | undefined;

@@ -29,7 +29,7 @@ import { describeTerragruntAffectedReason, findTerragruntAffected } from "@inten
 import { changedRoots } from "@intentius/chant-lexicon-terraform/changed-roots";
 // A named import, so the bundle carries the version and not the whole package.json.
 import { version as VERSION } from "../../package.json";
-import { eachLimited } from "../each-limited";
+import { mapLimited } from "@intentius/chant/parallelism";
 import { applyWaves, lockTimeoutArgs, readLedger } from "../apply";
 import { approvalRule, declaredGates, ruleReport } from "../approval";
 import { quorumRuleProgress, quorumRulesFor, trustRolesAt, type GateQuorumRule } from "@intentius/chant/gate-decision";
@@ -439,9 +439,6 @@ export function oneAtATime(): Turn {
     return r;
   };
 }
-
-// Root plans at most `limit` at once (../each-limited.ts), re-exported for the callers that take it from here.
-export { eachLimited };
 
 /** One root's plan, or why it was held back, before it joins the report. */
 interface RootOutcome {
@@ -1389,7 +1386,7 @@ export async function runStage(stage: string, repo: string, options: StageOption
       const layer = inRun ? whole.filter((r) => !inRun.has(r)) : whole;
       // The upstreams this layer reads, each read once, before any root of the layer plans.
       const ups = [...new Set(layer.flatMap((r) => [...(readsOf.get(r) ?? [])]))].filter((up) => !upstreamState.has(up)).sort();
-      await eachLimited(ups, limit.value, async (up) => {
+      await mapLimited(ups, limit.value, async (up) => {
         // The upstream's own binary reads its state; the job's when its pin cannot be installed, and its own plan says why.
         const upBinary = await binaries.resolve(up).then((b) => b.path, () => binary);
         upstreamState.set(up, await stateIsEmptyAsync(upBinary, rootPath(repo, up), rootInputsEnv(repo, up, workspaceEnv(rootRoleEnv(binEnv, up), rootPath(repo, up))), initTurn));
@@ -1398,7 +1395,7 @@ export async function runStage(stage: string, repo: string, options: StageOption
       index += layer.length;
       const done: (RootOutcome | undefined)[] = new Array(layer.length);
       let next = 0;
-      await eachLimited(layer, limit.value, async (root, j) => {
+      await mapLimited(layer, limit.value, async (root, j) => {
         done[j] = await planRoot(root, first + j);
         // Flush every finished root at the front, so the log reads in root order while the rest still plan.
         for (; next < layer.length && done[next]; next++) take(done[next]!);
