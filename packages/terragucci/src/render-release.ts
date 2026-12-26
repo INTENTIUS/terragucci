@@ -40,6 +40,9 @@ export const RELEASE_PATHS: Record<ForgeName, { release: string; promote: string
   forgejo: { release: ".forgejo/workflows/terragucci-release.yml", promote: ".forgejo/workflows/terragucci-promote.yml" },
 };
 
+/** GitLab: the schedule that reads merge request notes (render.ts `SCHEDULE_VAR`), whose pipelines start no recheck. */
+const NOTE_SCHEDULE = { variable: "TERRAGUCCI_SCHEDULE", value: "comments" };
+
 /** What one environment's promote job carries beside chant's own lines. */
 export interface ReleaseStageJob {
   /** The forge environment the job runs in, as the merge's apply jobs do. */
@@ -125,7 +128,7 @@ export async function releaseFiles(forge: ForgeName, spec: PipelineSpec, jobs: R
       ...(o.environmentSets ? { environmentSets: o.environmentSets } : {}),
       ...(jobs.relayKeyEnv ? { agentFacts: { relayKeyEnv: jobs.relayKeyEnv, triggers: ["verify-failed"] } } : {}),
       // GitLab: the cut runs in the merge's own pipeline, whose check it counts as the commit's.
-      ...(forge === "gitlab" ? { releaseCut: { ownRunJobs: ["check"] } } : {}),
+      ...(forge === "gitlab" ? { releaseCut: { ownRunJobs: ["check"] }, noteSchedule: NOTE_SCHEDULE } : {}),
     },
     plugin,
   );

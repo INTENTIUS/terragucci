@@ -11,6 +11,7 @@ import { applyWhenOf, ConfigError, type ForgeName, mergeOnlySettings, promotionN
 import { committedDelivery, deliveryChange } from "../src/delivery";
 import { init } from "../src/init";
 import { committedPipeline, deliversByRelease } from "../src/pipeline";
+import { SCHEDULE_VAR } from "../src/render";
 import { afterCheckout, RELEASE_PATHS } from "../src/render-release";
 import { git, tmp, write } from "./helpers";
 
@@ -174,6 +175,17 @@ describe.each(FORGES)("the workflows on %s", (forge) => {
       expect(JSON.stringify(jobs[`${verb}-prod`])).toContain("--checkout-release");
     }
     expect(r.read(RELEASE_PATHS[forge].release)).not.toContain("prod");
+  });
+
+  it.runIf(forge === "gitlab")("start no recheck, dispatch or sweep job from the schedule that reads merge request notes", async () => {
+    const r = await estate(forge, `${PROMOTED}comments: "*/5 * * * *"\nrecheck: { schedule: "*/15 * * * *" }\n`, 'environments:\n  dev: { roots: ["envs/dev/**"], soak: { duration: 1h } }\n  prod: { roots: ["envs/prod/**"] }\n');
+    const jobs = parse(r.read(RELEASE_PATHS.gitlab.promote)) as Record<string, { rules?: { if?: string }[] }>;
+    const scheduled = Object.entries(jobs).flatMap(([name, job]) => (job?.rules ?? []).flatMap((x) => (x.if?.includes('$CI_PIPELINE_SOURCE == "schedule"') ? [[name, x.if] as const] : [])));
+    expect(scheduled.map(([name]) => name)).toContain("recheck-prod");
+    for (const [name, rule] of scheduled) expect(rule, name).toContain(`&& $${SCHEDULE_VAR} != "comments"`);
+    // The comments job itself answers that schedule alone.
+    const comments = (parse(r.workflow) as Record<string, { rules: { if: string }[] }>).comments!;
+    expect(comments.rules.map((x) => x.if)).toEqual([`$CI_PIPELINE_SOURCE == "schedule" && $${SCHEDULE_VAR} == "comments"`]);
   });
 
   it("run the synth command on the release's commit, in a promote and in a recheck", async () => {
