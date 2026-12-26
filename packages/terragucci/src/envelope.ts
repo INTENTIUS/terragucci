@@ -1,17 +1,20 @@
 /**
  * The `--json` contract. Every command that takes `--json` prints exactly one
  * JSON object on stdout and nothing else; progress and tool output stay off
- * stdout. `schema` changes only when a field is removed or changes meaning.
+ * stdout. chant writes the object (`@intentius/chant/product/envelope`), and
+ * `schema` changes only when a field is removed or changes meaning.
  */
-import { CHANT_EXIT, chantExitName, type ChantExitName } from "@intentius/chant/exit-codes";
+import { CHANT_EXIT, type ChantExitName } from "@intentius/chant/exit-codes";
+import { envelope as chantEnvelope, type ENVELOPE_SCHEMA, type EnvelopeNames, type EnvelopeStatus } from "@intentius/chant/product/envelope";
 
-export const SCHEMA_VERSION = 1;
+/** How terragucci spells chant's envelope. */
+const NAMES = { schema: true, status: "ok", exit: "exit", ok: false, results: "nested" } as const satisfies EnvelopeNames;
 
 /** The commands that take `--json`. */
 export const ENVELOPE_COMMANDS = ["init", "reconcile", "plan", "stage", "config", "forge", "rollout", "respond", "query", "modules", "templates", "request"];
 
 /** chant's name for the exit code, with `done` written `ok`. */
-export type ExitClass = "ok" | Exclude<ChantExitName, "done">;
+export type ExitClass = Exclude<EnvelopeStatus, "done">;
 
 /** What each of chant's codes means in terragucci, for the help text. A code chant adds fails the typecheck here. */
 const EXIT_MEANINGS: Record<ChantExitName, string> = {
@@ -33,7 +36,7 @@ export const EXIT_HELP = `Exit codes: ${Object.entries(CHANT_EXIT)
   .join("; ")}.`;
 
 export interface Envelope {
-  schema: typeof SCHEMA_VERSION;
+  schema: typeof ENVELOPE_SCHEMA;
   command: string;
   /** The process exit code, from chant's table (`CHANT_EXIT`); a usage or config error is 1. */
   exit: number;
@@ -44,14 +47,8 @@ export interface Envelope {
   error?: string;
 }
 
-/** The envelope's `status` for an exit code; a code outside chant's table is `failed`. */
-export function exitClass(exit: number): ExitClass {
-  const name = chantExitName(exit) ?? "failed";
-  return name === "done" ? "ok" : name;
-}
-
+/** The envelope for `command`. A code outside chant's table has the status `failed`. */
 export function envelope(command: string, exit: number, results: unknown, error?: string): Envelope {
-  const e: Envelope = { schema: SCHEMA_VERSION, command, exit, status: exitClass(exit), results };
-  if (error !== undefined) e.error = error;
-  return e;
+  const e = chantEnvelope(command, exit, results, { names: NAMES, ...(error !== undefined ? { error } : {}) }) as unknown as Envelope;
+  return e.status === undefined ? { ...e, status: "failed" } : e;
 }
