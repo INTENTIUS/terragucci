@@ -1,7 +1,9 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { CHANT_EXIT, chantExitName } from "@intentius/chant/exit-codes";
 import { main } from "../src/cli";
+import { envelope } from "../src/envelope";
 import { bareFrom, git, tmp, twoRootRepo, write } from "./helpers";
 
 /** Run the CLI in `dir` and return its exit code and stdout. */
@@ -174,5 +176,21 @@ describe("--json", () => {
     const { code, out } = await run(repo(), "profiles", "--json");
     expect(code).toBe(USAGE);
     expect(JSON.parse(out).error).toMatch(/not available on profiles/);
+  });
+});
+
+describe("exit codes", () => {
+  it("the help text lists every code in chant's table, and no other", async () => {
+    const { out } = await run(tmp(), "help");
+    const line = out.split("\n").find((l) => l.startsWith("Exit codes: "))!;
+    const listed = line.slice("Exit codes: ".length).split("; ").map((part) => Number(part.split(" ")[0]));
+    expect(listed).toEqual(Object.values(CHANT_EXIT));
+    expect(line).toContain("1 one or more projects or roots failed, or a usage or config error");
+    expect(line).toContain("2 drift found");
+  });
+
+  it("the envelope names each code as chant does, with 0 as ok", () => {
+    for (const code of Object.values(CHANT_EXIT)) expect(envelope("plan", code, {}).status).toBe(code === 0 ? "ok" : chantExitName(code));
+    expect(envelope("plan", 2, {}).status).toBe("drift");
   });
 });

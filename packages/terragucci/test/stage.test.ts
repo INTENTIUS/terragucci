@@ -87,7 +87,7 @@ describe.skipIf(!TOFU)("terragucci stage tf-plan", () => {
     const ok = JSON.parse(out[0]);
     expect(ok).toMatchObject({ schema: 1, command: "stage", exit: 0, status: "ok", results: { stage: "tf-plan", uploaded: null } });
     expect(existsSync(ok.results.files.html)).toBe(true);
-    expect(JSON.parse(out[1])).toMatchObject({ command: "stage", exit: USAGE, status: USAGE === 1 ? "failed" : "usage" });
+    expect(JSON.parse(out[1])).toMatchObject({ command: "stage", exit: USAGE, status: "failed" });
   });
 });
 

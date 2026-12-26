@@ -153,7 +153,7 @@ import { rootConfigOf, rootsInputProblems } from "./root-config";
 import { atmosInstances, atmosWrite, describeStacks, detectAtmos, instanceStates } from "./atmos";
 import { terramateWrite } from "./terramate";
 import { credentialWarnings, stateAccess, type StateAccess } from "./state-access";
-import { envelope, ENVELOPE_COMMANDS, type Envelope } from "./envelope";
+import { envelope, ENVELOPE_COMMANDS, EXIT_HELP, type Envelope } from "./envelope";
 import { describeInit, init, initJson } from "./init";
 import { describeImport, importConfig, IMPORT_SOURCES, type ImportSource } from "./import";
 import { readScalr } from "./import/scalr";
@@ -296,7 +296,7 @@ const USAGE = `usage:
   terragucci fmt [--binary <b>] [--terragrunt]   format the working tree (run by chant's commit job after a check finds formatting)
   terragucci respond rollout [--mode dry-run|apply]   continue every rollout in flight
 
-Exit codes: 0 done; 1 one or more projects or roots failed; 2 a usage or config error; 3 waiting on an approval; 4 a wave's plans changed after its approval, so it applied nothing; 9 check-job refused, the job runs somewhere its environment does not allow (with a chant that has the code).
+${EXIT_HELP}
 
 init, reconcile, control init, plan, stage, rollout, respond, config check, config identities, forge check, query, modules, templates and request take --json: one envelope on stdout.
 

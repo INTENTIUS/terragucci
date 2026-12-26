@@ -25,8 +25,8 @@ With `--json`, these commands print only one JSON object on stdout.
 |---|---|
 | `schema` | The envelope version. It changes only when a field is removed or changes meaning; new fields can appear without a bump. |
 | `command` | `init`, `reconcile`, `plan`, `stage`, `rollout`, `respond`, `config check`, `config identities`, `forge check`, `query`, `modules`, `templates` or `request`. |
-| `exit` | The process exit code. |
-| `status` | `ok` for exit 0, `failed` for 1, `usage` for 2, `waiting` for 3. |
+| `exit` | The process exit code. A usage or config error exits 1. |
+| `status` | The exit code's name: `ok` for 0, `failed` for 1, `drift` for 2, `waiting` for 3, `moved` for 4, `held` for 5, `superseded` for 6, `denied` for 7, `declined` for 8, `misplaced` for 9. |
 | `results` | What the command found or did, as below. `null` when the command could not run. |
 | `error` | Present when `results` is `null`: why it could not run. |
 

@@ -422,6 +422,6 @@ describe("forge check --json", () => {
     const dir = fixture("github-aws");
     const { code, out } = await cli(dir, {}, {}, "forge", "push", "--json", "--config", "terragucci.yml");
     expect(code).toBe(USAGE);
-    expect(JSON.parse(out)).toMatchObject({ command: "forge check", exit: USAGE, status: USAGE === 1 ? "failed" : "usage", results: null });
+    expect(JSON.parse(out)).toMatchObject({ command: "forge check", exit: USAGE, status: "failed", results: null });
   });
 });
