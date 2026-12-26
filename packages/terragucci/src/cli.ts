@@ -211,7 +211,7 @@ import { driftStarter, pushDriftChange, showDrift, writeDriftPrompt } from "./dr
 import { parseImport } from "./respond/drift";
 import { unlockState } from "./unlock";
 import { ephemeralDown, ephemeralSweep, ephemeralUp } from "./ephemeral";
-import { nodeViewDeps, publishTarget, repoRoot, view, viewProject, viewReports, viewSource } from "./view";
+import { publishTarget, repoRoot, view, viewProject, viewReports, viewSource } from "./view";
 
 const USAGE = `usage:
   terragucci init [--forge github|gitlab|forgejo] [--binary tofu|terraform|choudoufu] [--gate never|on-destructive|always] [--approval ledger|pr-review|sealed] [--signer <principal>] [--no-bucket-check] [--force] [--dry-run]
@@ -1343,7 +1343,6 @@ export async function main(argv: string[]): Promise<number> {
         if (flags.publish === true) publishTarget(source);
         return await view(
           { root, source, project, ...(port !== undefined ? { port } : {}), open: flags["no-open"] !== true, ...(out !== undefined ? { export: resolve(cwd, out), publish: flags.publish === true } : {}) },
-          nodeViewDeps(),
         );
       }
       case "relay": {
