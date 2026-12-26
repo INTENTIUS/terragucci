@@ -58,7 +58,7 @@
  * The job runs nothing it reads: it calls GitLab's API with the project's
  * token and holds no cloud credentials.
  */
-import { gitlabPipelines, memoryNoteLog, noteCommandMarker, NOTE_COMMANDS_WINDOW_MINUTES, pollNoteCommands, type GitlabPipelines, type NoteCommand, type NoteLog, type NoteOutcome, type NoteRun } from "@intentius/chant/ci-note-commands";
+import { EDITED_NOTE, gitlabPipelines, memoryNoteLog, noteCommandMarker, noteEdited, NOTE_COMMANDS_WINDOW_MINUTES, pollNoteCommands, type GitlabPipelines, type NoteCommand, type NoteLog, type NoteOutcome, type NoteRun } from "@intentius/chant/ci-note-commands";
 import type { ForgeReads } from "@intentius/chant/pr-forge-reads";
 import { commentProductWords, productWords } from "./ci-words";
 import { allowRoot, parseComment, parseOptions, SHA } from "./comment";
@@ -68,7 +68,7 @@ import { PLAN_NAMES } from "./product-plan";
 import { jobReads, poster, type Fetch } from "./forge";
 import { jobTeamReads, mayRun, type CommentAllow, type TeamReads } from "./comment-allow";
 import { GITLAB_AGENT_ASK_VAR, GITLAB_AGENT_NOTE_VAR, GITLAB_AGENT_PR_VAR } from "@intentius/chant/ci-agent";
-import { AGENT_HEAD_VAR, AGENT_MR_VAR, AGENT_NOTE_VAR, defaultPipelines, EDITED_NOTE, noteEdited, startReview, type ReviewStart } from "./gitlab-agent";
+import { AGENT_HEAD_VAR, AGENT_MR_VAR, AGENT_NOTE_VAR, defaultPipelines, startReview, type ReviewStart } from "./gitlab-agent";
 
 export type { NoteOutcome } from "@intentius/chant/ci-note-commands";
 

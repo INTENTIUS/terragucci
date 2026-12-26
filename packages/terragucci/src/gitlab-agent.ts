@@ -37,7 +37,7 @@ import { join } from "node:path";
 import { landAgentChange, type PushResult } from "./agent-comment";
 import { tokenUser } from "./involved";
 import { BRANCH, LOGIN, parseComment, parseOptions, SHA, type CommentDecision } from "./comment";
-import { GITLAB_ROLES } from "@intentius/chant/ci-note-commands";
+import { EDITED_NOTE, GITLAB_ROLES, noteEdited } from "@intentius/chant/ci-note-commands";
 import type { GitlabPipelines, StartedRun } from "@intentius/chant/ci-note-commands";
 import type { PrForge } from "@intentius/chant/pr-forge";
 import type { ForgeReads, ForgeUser, PullRequestDetail, PullRequestNote, RunJob } from "@intentius/chant/pr-forge-reads";
@@ -53,19 +53,6 @@ import { noReview, parseReviewMarker, REVIEW_FILE, REVIEW_MARK, REVIEWED_FILE, r
  * the least that may ask for the agent.
  */
 export const developerOrAbove = (role: string | undefined): boolean => role !== undefined && GITLAB_ROLES.indexOf(role as (typeof GITLAB_ROLES)[number]) >= GITLAB_ROLES.indexOf("developer");
-
-/**
- * Whether a note changed after it was written, as chant's poll judges it: its
- * two times are more than a second apart, or one is missing. A maintainer may
- * edit another person's note, which keeps its author, so an edited note does
- * not show that its author asked. chant exports no reader of its own for this.
- */
-export function noteEdited(note: PullRequestNote): boolean {
-  return !(Math.abs(Date.parse(note.updated ?? "") - Date.parse(note.created ?? "")) <= 1000);
-}
-
-/** The reply to an edited note that asks for a run. */
-export const EDITED_NOTE = "the note was edited after it was written, and GitLab does not say by whom, so nothing runs from it; write a new one";
 
 /** The variables of the agent's pipeline: the merge request, the note that asked, and the head it was asked on. */
 export const AGENT_MR_VAR = "TERRAGUCCI_AGENT_MR";
