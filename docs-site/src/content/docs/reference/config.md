@@ -172,7 +172,7 @@ dashboards: true
 | `env` | `{}` | environment variables every job gets; values only, never secrets |
 | `pass` | none | `secrets` and `vars`: names of CI secrets and variables that the jobs that plan, apply and check drift get as environment variables of the same name, such as `TF_VAR_db_password`; never their values. On GitLab every job has the CI/CD variables already, so the key changes nothing there; see [Secrets and variables](#secrets-and-variables) |
 | `secrets` | none | values a root's binary gets from a cloud's secret store, read at job time with the identity the root runs with: a list of entries, each with `roots` (root globs), `from` (`aws`, `gcp` or `azure`) and `values`, a map of variable name to where the value is. Plain roots only; not with `waves.compose` or `ephemeral`; see [From a cloud's secret store](#from-a-clouds-secret-store) |
-| `runner` | the forge's: `ubuntu-latest` on GitHub, `docker` on Forgejo, no tags on GitLab | the runner each job runs on: a label, a list of labels, or on GitHub `group` with optional `labels`; or `default`, `plan`, `apply` and `drift`, each one of those. Written as `runs-on` on GitHub and Forgejo and `tags` on GitLab; see [Runners](#runners) |
+| `runner` | the forge's: `ubuntu-latest` on GitHub, `docker` on Forgejo, no tags on GitLab | the runner each job runs on: a label, a list of labels, or on GitHub `group` with optional `labels`; or `default`, `plan`, `apply` and `drift`, each one of those. `apply` also takes `require: ephemeral` with optional `labels` and `group`; see [A runner started for the job](#a-runner-started-for-the-job). Written as `runs-on` on GitHub and Forgejo and `tags` on GitLab; see [Runners](#runners) |
 | `forge_url` | `https://<host>/<path>` | where a project lives, for a forge on another scheme or port |
 | `url` | none | the earlier spelling of `forge_url`, still read |
 | `telemetry` | none | `headers_secret`, the secret holding `OTEL_EXPORTER_OTLP_HEADERS`; `trace_url`, a trace link with `{trace_id}` |
@@ -611,6 +611,48 @@ A job runs on its stage's runner, or `default` when its stage has none; [Runners
 `runner.apply` on runners of its own keeps the apply role, and the network those runners reach, away from pull request code: [Runners](/terragucci/reference/threat-model/#runners) in the threat model says what each runner setup leaves between jobs and who else can run a job on the apply runners.
 
 A project's `runner` in a control repo replaces the defaults' whole. Run `npx terragucci init` after a change; [Self-hosted runners](/terragucci/guides/add-to-a-repo/#self-hosted-runners) covers what the runner needs.
+
+### A runner started for the job
+
+```yaml
+runner:
+  default: [self-hosted, linux]
+  apply:
+    require: ephemeral
+    labels: [self-hosted, prod]
+```
+
+With `require: ephemeral`, every job that applies starts with [`terragucci check-runner`](/terragucci/reference/cli/#check-runner). The provisioner that starts your runners signs a statement naming the job it started each one for. A job with no such statement, or one for another job, exits 9 before it checks out code or trades a token with a cloud. That covers the wave jobs, a release's promote jobs, the ephemeral job and its sweep, and the day-2 action.
+
+It needs runners of your own: `config check` refuses the key with a forge's hosted runners. `labels` and `group` place the jobs as they do elsewhere in `runner`; with neither, they run on `default`. Set it at the top level, where it covers every environment's apply jobs.
+
+1. Add the provisioner's public key to `.chant/trust.json` and merge that first. For a push, the keys that count are those in the commit the branch was at before it; for any other job, those on the default branch.
+
+   ```json
+   {
+     "schema": 1,
+     "roles": { "runner": ["ci:acme/provisioner"] },
+     "runners": [{ "principal": "ci:acme/provisioner", "class": "runner", "key": "ssh-ed25519 AAAA..." }]
+   }
+   ```
+
+2. Have the provisioner sign for each job it starts a runner for, with the job's ids in `job.json`:
+
+   ```bash
+   npx chant ci runner-start sign --key <key file> --principal ci:acme/provisioner --job @job.json -o runner-start.json
+   ```
+
+3. Put the file where the job finds it.
+
+   | Forge | Where the statement goes |
+   |---|---|
+   | GitHub | `/run/chant/runner-start.json` on the runner's host; the job mounts `/run/chant` read-only in its container |
+   | Forgejo | the same, with `/run/chant` among the runner's `valid_volumes`, and `RUNNER_NAME` set in the runner's `envs` when the runner does not set it |
+   | GitLab | `/run/chant/runner-start.json` in the job's container, through the runner's `volumes`, or its content in `CHANT_RUNNER_START` |
+
+4. Set `require: ephemeral` and run `npx terragucci init`.
+
+The statement says who started the runner and for which job. Starting it clean, and giving it no second job, is the provisioner's part. The check runs in the workflow, so someone who can edit the workflow can take it out: keep the runner group or the protected runners too.
 
 ## Secrets and variables
 

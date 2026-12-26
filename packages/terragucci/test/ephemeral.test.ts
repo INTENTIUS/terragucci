@@ -16,7 +16,7 @@ import {
   updateList,
 } from "../src/ephemeral";
 import { validateConfig, type ForgeName } from "../src/config";
-import { renderPipeline } from "../src/render";
+import { EPHEMERAL_PLAN, renderPipeline } from "../src/render";
 import { ledgerEntries, PR_ENV_RECORDS_FILE } from "../src/report/audit";
 import { gateLedgerLinesFromLog } from "@intentius/chant/lifecycle/gate-audit";
 import { buildEstate, renderEstateHtml } from "../src/report/estate";
@@ -412,6 +412,33 @@ describe("the ephemeral jobs", () => {
     expect(script).toContain('--base \\"origin/${CI_DEFAULT_BRANCH}\\"');
     expect(doc["ephemeral-sweep"].rules).toEqual([{ if: '$CI_PIPELINE_SOURCE == "schedule" && $TERRAGUCCI_SCHEDULE == "ephemeral"' }]);
     expect(driftOp(out, "gitlab")!.job.rules[0].if).toContain('$TERRAGUCCI_SCHEDULE != "ephemeral"');
+  });
+
+  it("up's identity and runner are inputs: apply's unless the pipeline is given others, and a destroy keeps the apply identity", () => {
+    const oidc = { plan_role: "arn:aws:iam::1:role/p", apply_role: "arn:aws:iam::1:role/a" };
+    const runner = { plan: "ci", apply: "prod" };
+    for (const forge of ["github", "forgejo", "gitlab"] as const) {
+      const jobs = (ephemeral: Record<string, unknown>) => {
+        const doc = body(pipeline(forge, { oidc, runner, ephemeral: { sweep: 15, ...ephemeral } }).content);
+        const job = (doc.jobs ?? doc).ephemeral;
+        return { at: job["runs-on"] ?? job.tags, run: (job.steps?.map((x: { run?: string }) => x.run ?? "") ?? job.script).join("\n") as string };
+      };
+      const at = (label: string) => (forge === "gitlab" ? [label] : label);
+      const today = jobs({});
+      expect(today, forge).toEqual(jobs({ plan: EPHEMERAL_PLAN }));
+      expect(today.at).toEqual(at("prod"));
+      expect(today.run).not.toContain("role/p");
+
+      const planned = jobs({ plan: { identity: "plan", runner: "plan" } });
+      expect(planned.at).toEqual(at("ci"));
+      const [down, up] = forge === "gitlab" ? ["", planned.run] : planned.run.split("\nelse\n");
+      expect(up).toContain("role/p");
+      expect(up).not.toContain("role/a");
+      if (forge !== "gitlab") {
+        expect(down).toContain("role/a");
+        expect(down).not.toContain("role/p");
+      }
+    }
   });
 
   it("renders as before without it, renders in a Terragrunt repo and with synth, and is refused on GitLab with a protected token", () => {

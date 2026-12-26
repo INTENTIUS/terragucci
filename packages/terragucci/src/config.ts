@@ -1433,8 +1433,16 @@ export function responseTo(settings: ProjectSettings, event: RespondEvent): stri
 /** One runner: a label, every label of a list, or a GitHub runner group with any labels its runners must also carry. */
 export type RunnerSpec = string | string[] | { group: string; labels?: string[] };
 
+/** `runner.apply` with `require: ephemeral`: the apply jobs refuse a runner that was not started for them (./check-runner.ts). `group` and `labels` place them; with neither they keep `runner.default`. */
+export interface RequiredRunner {
+  require: "ephemeral";
+  group?: string;
+  labels?: string[];
+}
+
 /** `runner`: one runner for every job, or one per stage over a default. */
-export type RunnerSettings = RunnerSpec | Partial<Record<RunnerStage | "default", RunnerSpec>>;
+export type RunnerSettings = RunnerSpec | StageRunners;
+export type StageRunners = Partial<Record<Exclude<RunnerStage, "apply"> | "default", RunnerSpec>> & { apply?: RunnerSpec | RequiredRunner };
 
 /** The stages `runner` can name apart; every other job runs on `default`. */
 export const JOB_STAGES = ["plan", "apply", "drift"] as const;
@@ -1544,7 +1552,7 @@ export function secretsProblems(v: unknown, where: string, s: ProjectSettings, w
 }
 
 /** Whether `runner` is a map of stage to runner, rather than one runner. */
-export function runnerByStage(v: RunnerSettings): v is Partial<Record<RunnerStage | "default", RunnerSpec>> {
+export function runnerByStage(v: RunnerSettings): v is StageRunners {
   return isObject(v) && !("group" in v);
 }
 
@@ -1565,12 +1573,39 @@ function runnerSpecProblems(v: unknown, where: string, forge: unknown): string[]
   return out;
 }
 
+/** Whether the apply jobs refuse a runner that was not started for them: `runner.apply.require: ephemeral`. */
+export function requiresStartedRunner(v: RunnerSettings | undefined): boolean {
+  return v !== undefined && runnerByStage(v) && isObject(v.apply) && "require" in v.apply;
+}
+
+/**
+ * The problems with `runner.apply` when it sets `require`: `ephemeral` alone,
+ * with `group` and `labels` as a runner has them, on runners the team starts
+ * itself. The forge's hosted runners start clean for each job already, and
+ * nothing signs a runner-start statement on one.
+ */
+function requiredRunnerProblems(v: Record<string, unknown>, fallback: unknown, where: string, forge: unknown): string[] {
+  const { require, ...placed } = v;
+  const out: string[] = [];
+  if (require !== "ephemeral") out.push(`${where}.require must be ephemeral`);
+  for (const k of Object.keys(placed)) if (k !== "group" && k !== "labels") out.push(`${where}.${k} is not a setting (settings: require, group, labels)`);
+  if (out.length > 0) return out;
+  const spec = "group" in placed ? placed : "labels" in placed ? placed.labels : undefined;
+  if (spec !== undefined && !("group" in placed) && !Array.isArray(spec)) return [`${where}.labels must be a list of distinct runner labels`];
+  if (spec !== undefined) out.push(...runnerSpecProblems(spec, "group" in placed ? where : `${where}.labels`, forge));
+  const at = spec ?? fallback;
+  const labels = typeof at === "string" ? [at] : Array.isArray(at) ? at : undefined;
+  const hosted = forge === "gitlab" ? labels?.every((l) => typeof l === "string" && l.startsWith("saas-")) : forge === "forgejo" ? false : at === undefined || labels?.some((l) => typeof l === "string" && /^(ubuntu|windows|macos)-/.test(l));
+  if (hosted) out.push(`${where}.require: ephemeral needs runners of your own, whose provisioner signs a statement for each job it starts one for; name them with ${where}.labels${forge === "gitlab" ? "" : ` or ${where}.group`}. The forge's hosted runners start clean for each job and carry no statement`);
+  return out;
+}
+
 /** The problems with `runner`, for `forge` when it is known. */
 export function runnerProblems(v: unknown, where: string, forge?: unknown): string[] {
   if (!runnerByStage(v as RunnerSettings)) return runnerSpecProblems(v, where, forge);
   const m = v as Record<string, unknown>;
   if (Object.keys(m).length === 0) return [`${where} must name a runner, or map ${JOB_STAGE_KEYS.join(", ")} to one`];
-  return Object.entries(m).flatMap(([k, spec]) => (JOB_STAGE_KEYS.includes(k) ? runnerSpecProblems(spec, `${where}.${k}`, forge) : [`${where}.${k} is not a setting (settings: ${JOB_STAGE_KEYS.join(", ")}, or group and labels for one GitHub runner group)`]));
+  return Object.entries(m).flatMap(([k, spec]) => (k === "apply" && isObject(spec) && "require" in spec ? requiredRunnerProblems(spec, m.default, `${where}.apply`, forge) : JOB_STAGE_KEYS.includes(k) ? runnerSpecProblems(spec, `${where}.${k}`, forge) : [`${where}.${k} is not a setting (settings: ${JOB_STAGE_KEYS.join(", ")}, or group and labels for one GitHub runner group)`]));
 }
 
 /** Names `pass` refuses: the forges refuse a secret under these prefixes, and terragucci sets the rest in the jobs itself. */
@@ -3157,7 +3192,8 @@ function checkEnvironments(v: unknown, where: string, problems: string[], s: Rec
           if (k === "plan") problems.push(`${at}.runner.plan: ${ENVIRONMENT_PLAN_RUNNER}`);
           else if (k !== "apply") problems.push(`${at}.runner.${k} is not a setting (settings: apply)`);
         }
-        if (e.runner.apply === undefined) problems.push(`${at}.runner must name the apply jobs' runner, such as { apply: [self-hosted, ${name}] }`);
+        if (isObject(e.runner.apply) && "require" in e.runner.apply) problems.push(`${at}.runner.apply.require: runner.apply.require at the top level covers every environment's apply jobs; set it there`);
+        else if (e.runner.apply === undefined) problems.push(`${at}.runner must name the apply jobs' runner, such as { apply: [self-hosted, ${name}] }`);
         else problems.push(...runnerProblems(e.runner.apply, `${at}.runner.apply`, s.forge));
       } else problems.push(...runnerProblems(e.runner, `${at}.runner`, s.forge));
     }

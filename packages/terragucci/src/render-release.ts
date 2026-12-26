@@ -26,6 +26,7 @@ import { generateGitlabPipelinePromote } from "@intentius/chant-lexicon-gitlab/c
 import { generateGitlabPipelineReleaseCut } from "@intentius/chant-lexicon-gitlab/components/generate-pipeline-release-cut";
 import { generateForgejoPipelinePromote } from "@intentius/chant-lexicon-forgejo/components/generate-pipeline-promote";
 import { generateForgejoPipelineReleaseCut } from "@intentius/chant-lexicon-forgejo/components/generate-pipeline-release-cut";
+import { requireRunnerStartInPromotes } from "./check-runner";
 import { TERRAGUCCI_WORDS } from "./ci-words";
 import type { ForgeName, RunnerSpec } from "./config";
 
@@ -54,6 +55,8 @@ export interface ReleaseStageJob {
 export interface ReleaseJobs {
   image: string;
   runner?: RunnerSpec;
+  /** `runner.apply.require: ephemeral`: each promote job first checks that its runner was started for it (./check-runner.ts). */
+  started?: boolean;
   /** Each environment of `promotion`, by name. */
   stages: Record<string, ReleaseStageJob>;
   /** `agent.verify-failed`: the relay key's secret, for a failed verify or soak check of a promote. */
@@ -119,5 +122,8 @@ export async function releaseFiles(forge: ForgeName, spec: PipelineSpec, jobs: R
     plugin,
   );
   if (!made.success) throw new Error(made.error);
-  return (made.files ?? []).map((f) => ({ path: f.name.includes("-promote.") ? RELEASE_PATHS[forge].promote : RELEASE_PATHS[forge].release, content: `${o.header}${f.yaml}` }));
+  return (made.files ?? []).map((f) => {
+    const promote = f.name.includes("-promote.");
+    return { path: RELEASE_PATHS[forge][promote ? "promote" : "release"], content: `${o.header}${promote && jobs.started ? requireRunnerStartInPromotes(f.yaml, forge) : f.yaml}` };
+  });
 }

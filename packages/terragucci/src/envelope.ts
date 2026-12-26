@@ -27,7 +27,7 @@ const EXIT_MEANINGS: Record<ChantExitName, string> = {
   superseded: "a newer push applies instead",
   denied: "the policy denied the plan and no override counts",
   declined: "a decision point was answered with an answer the gate does not pass on",
-  misplaced: "check-job refused: the job runs where its environment's apply is not set to run",
+  misplaced: "check-job refused: the job runs where its environment's apply is not set to run, or check-runner refused: the job's runner was not started for it",
 };
 
 /** The help text's exit codes: every code in chant's table. */

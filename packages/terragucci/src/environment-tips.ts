@@ -28,7 +28,7 @@
  */
 import { DEFAULT_GROUP, type ApplyGroup } from "./cloud-identity";
 import { runnerOf, stageAudience } from "./render";
-import type { ForgeName, OidcSettings, ProjectSettings, RunnerSpec } from "./config";
+import { requiresStartedRunner, type ForgeName, type OidcSettings, type ProjectSettings, type RunnerSpec } from "./config";
 import { SHARED_AUDIENCE_TIP, SHARED_SUBJECT_TIP, PERSISTENT_RUNNER_TIP, ENVIRONMENT_ROLE_TIP } from "./tips";
 
 export { SHARED_SUBJECT_TIP };
@@ -109,7 +109,8 @@ const otherJobs = (forge: ForgeName | undefined): string =>
 /** The persistent-runner tips: each environment whose apply runner overlaps the plan jobs' runner or another environment's apply runner. */
 export function sharedRunnerTips(groups: readonly ApplyGroup[] | undefined, runner: ProjectSettings["runner"], forge: ForgeName | undefined): EnvironmentTip[] {
   const envs = (groups ?? []).filter((g) => g.environment !== undefined);
-  if (envs.length === 0) return [];
+  // runner.apply.require: ephemeral: an apply refuses a runner another job ran on.
+  if (envs.length === 0 || requiresStartedRunner(runner)) return [];
   const plan = placed(runnerOf(runner, "plan"), forge);
   const apply = envs.map((g) => ({ name: g.name, at: placed(g.runner ?? runnerOf(runner, "apply"), forge) }));
   const out: EnvironmentTip[] = [];
@@ -140,7 +141,7 @@ export function sharedRunnerTips(groups: readonly ApplyGroup[] | undefined, runn
  * (sharedRunnerTips) names the same runner already.
  */
 export function planApplyRunnerTip(settings: Pick<ProjectSettings, "runner" | "environments">, forge: ForgeName | undefined): EnvironmentTip | undefined {
-  if (Object.values(settings.environments ?? {}).some((e) => e.runner === undefined)) return undefined;
+  if (requiresStartedRunner(settings.runner) || Object.values(settings.environments ?? {}).some((e) => e.runner === undefined)) return undefined;
   const plan = placed(runnerOf(settings.runner, "plan"), forge);
   const apply = placed(runnerOf(settings.runner, "apply"), forge);
   if (!plan || !apply || !overlaps(plan, apply)) return undefined;

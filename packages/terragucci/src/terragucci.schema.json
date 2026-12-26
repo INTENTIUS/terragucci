@@ -1095,6 +1095,78 @@
               "drift"
             ]
           },
+          "properties": {
+            "apply": {
+              "anyOf": [
+                {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[^\\s,]+$"
+                    },
+                    {
+                      "type": "array",
+                      "minItems": 1,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[^\\s,]+$"
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "group": {
+                          "type": "string",
+                          "pattern": "\\S"
+                        },
+                        "labels": {
+                          "type": "array",
+                          "minItems": 1,
+                          "uniqueItems": true,
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[^\\s,]+$"
+                          }
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "group"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "require": {
+                      "enum": [
+                        "ephemeral"
+                      ]
+                    },
+                    "group": {
+                      "type": "string",
+                      "pattern": "\\S"
+                    },
+                    "labels": {
+                      "type": "array",
+                      "minItems": 1,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[^\\s,]+$"
+                      }
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "require"
+                  ]
+                }
+              ]
+            }
+          },
           "additionalProperties": {
             "anyOf": [
               {
@@ -1136,7 +1208,7 @@
           }
         }
       ],
-      "description": "The runner each job runs on: a label, a list of labels, a GitHub runner group, or one per stage."
+      "description": "The runner each job runs on: a label, a list of labels, a GitHub runner group, or one per stage. apply also takes require: ephemeral, so an apply job refuses a runner that was not started for it."
     },
     "pass": {
       "type": "object",
@@ -4738,6 +4810,78 @@
                   "drift"
                 ]
               },
+              "properties": {
+                "apply": {
+                  "anyOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^[^\\s,]+$"
+                        },
+                        {
+                          "type": "array",
+                          "minItems": 1,
+                          "uniqueItems": true,
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[^\\s,]+$"
+                          }
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "group": {
+                              "type": "string",
+                              "pattern": "\\S"
+                            },
+                            "labels": {
+                              "type": "array",
+                              "minItems": 1,
+                              "uniqueItems": true,
+                              "items": {
+                                "type": "string",
+                                "pattern": "^[^\\s,]+$"
+                              }
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "group"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "require": {
+                          "enum": [
+                            "ephemeral"
+                          ]
+                        },
+                        "group": {
+                          "type": "string",
+                          "pattern": "\\S"
+                        },
+                        "labels": {
+                          "type": "array",
+                          "minItems": 1,
+                          "uniqueItems": true,
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[^\\s,]+$"
+                          }
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "require"
+                      ]
+                    }
+                  ]
+                }
+              },
               "additionalProperties": {
                 "anyOf": [
                   {
@@ -4779,7 +4923,7 @@
               }
             }
           ],
-          "description": "The runner each job runs on: a label, a list of labels, a GitHub runner group, or one per stage."
+          "description": "The runner each job runs on: a label, a list of labels, a GitHub runner group, or one per stage. apply also takes require: ephemeral, so an apply job refuses a runner that was not started for it."
         },
         "pass": {
           "type": "object",

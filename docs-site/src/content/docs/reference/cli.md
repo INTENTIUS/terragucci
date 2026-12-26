@@ -54,6 +54,7 @@ Run `npx terragucci <command>` from a repo's root; a generated pipeline calls th
 | `image recipe` | writes a Dockerfile, CLI config and build script for an image `FROM` terragucci's that carries every provider the lock files pin; you build and push it |
 | `registry edge` | writes the edge function for `modules.registry`, with its deploy config, so Terraform installs from a bucket-hosted registry; you deploy it |
 | `check-job` | the first line of an environment's apply job: stops the job unless it runs in the environment's forge environment, on a branch it applies from and on its runner; the generated pipeline runs it |
+| `check-runner` | the first line of a job that applies, under `runner.apply.require: ephemeral`: stops the job unless its runner was started for it; the generated pipeline runs it |
 | `ephemeral` | applies a pull request's copy of the [ephemeral](/terragucci/reference/config/#ephemeral-environments) roots, destroys it on close, and sweeps the copies whose TTL passed; the generated pipeline runs it |
 | `unlock-state` | releases a root's state lock a killed job left, once no run that may hold it is alive and an approval of its lock ID stands, and records the release; a person runs it |
 | `auth-provider` | internal: Terragrunt's `auth-provider-cmd`, which the generated Terragrunt pipeline runs |
@@ -1177,6 +1178,21 @@ terragucci check-job --forge github|gitlab|forgejo --environment <name> --branch
 
 The first line of each [environment's](/terragucci/reference/config/#environments) apply job, before any token is fetched or traded. `init` writes the expected values into the job: the forge environment, the branches the job applies from (the default branch from the forge, and those of `apply.branches`), GitLab's runner tags, and `--self-hosted` when the runner's labels include `self-hosted`. It prints what it checked, or one line per value that differs, naming the expected and the found value, and exits 9 (`misplaced`). The job line passes that code on (`|| exit $?`), so on GitLab, where the op-wave jobs allow exit 1 alone, a refused job fails and the waves after it stop. What it reads on each forge: [The apply job's own check](/terragucci/reference/environment/#the-apply-jobs-own-check).
 
+## check-runner
+
+```bash
+terragucci check-runner
+```
+
+The first line of every job that applies, under [`runner.apply.require: ephemeral`](/terragucci/reference/config/#a-runner-started-for-the-job). It reads the provisioner's statement from `CHANT_RUNNER_START`, or from `/run/chant/runner-start.json`, and fetches the keys that count from the forge. It prints who started the runner for this job, or `refused` with the reason, and exits 9 (`misplaced`):
+
+| Reason | The statement |
+|---|---|
+| `missing` | is not there |
+| `invalid` | does not parse, or is another kind of statement |
+| `untrusted` | is signed by no key that `.chant/trust.json` lists for a runner, or those keys could not be read |
+| `mismatch` | names another job, run, commit or runner |
+
 ## install
 
 ```bash
@@ -1203,7 +1219,7 @@ The codes are the same with or without `--json`, and they are chant's: a pipelin
 | 6 | `stage tf-apply --stand-down`: a newer push applies instead |
 | 7 | `stage tf-apply`: chant's policy denied the plan and no override counts |
 | 8 | `stage tf-apply`: a decision point was answered with an answer the gate does not pass on, so nothing applied |
-| 9 | `check-job`: the job runs where its environment's apply is not set to run, so it stopped before any token was fetched |
+| 9 | `check-job`: the job runs where its environment's apply is not set to run, so it stopped before any token was fetched; or `check-runner`: the job's runner was not started for it |
 
 | Command | 0 | 1 | 3 | 4 |
 |---|---|---|---|---|
@@ -1224,6 +1240,7 @@ The codes are the same with or without `--json`, and they are chant's: a pipelin
 | `state export` | the version written and recorded | a root, backend or version it does not export, a file inside a git working tree, a CI job, a request exported already, or nobody named | waits for an approval by someone else | |
 | `check-root`, `check-pins`, `check-policy`, `check-sources` | passed | failed | | |
 | `check-job` | the job runs where its environment's apply is set to run | a flag missing | | |
+| `check-runner` | the runner was started for this job | an argument given | | |
 | `install` | done | not a Linux host | | |
 | `estate` | page written | a project's index could not be read | | |
 | `audit` | record written, or with `--check` nothing missing | a ledger or index could not be read; with `--check`, an entry the record lacks | | |

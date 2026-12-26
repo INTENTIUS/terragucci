@@ -716,9 +716,16 @@ function settings(top: boolean): Record<keyof ProjectSettings | (typeof VOCABULA
     runner: {
       anyOf: [
         runnerSpec,
-        { type: "object", minProperties: 1, not: { required: ["group"] }, propertyNames: enumOf(JOB_STAGE_KEYS), additionalProperties: runnerSpec },
+        {
+          type: "object",
+          minProperties: 1,
+          not: { required: ["group"] },
+          propertyNames: enumOf(JOB_STAGE_KEYS),
+          properties: { apply: { anyOf: [runnerSpec, map(["require", "group", "labels"], { require: enumOf(["ephemeral"]), group: nonBlank, labels: { type: "array", minItems: 1, uniqueItems: true, items: pat(JOB_LABEL) } }, { required: ["require"] })] } },
+          additionalProperties: runnerSpec,
+        },
       ],
-      description: "The runner each job runs on: a label, a list of labels, a GitHub runner group, or one per stage.",
+      description: "The runner each job runs on: a label, a list of labels, a GitHub runner group, or one per stage. apply also takes require: ephemeral, so an apply job refuses a runner that was not started for it.",
     },
     pass: {
       ...map(PASS_KEYS, {

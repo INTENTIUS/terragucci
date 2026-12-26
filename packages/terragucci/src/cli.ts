@@ -46,6 +46,7 @@
  *   terragucci check-sources <dir>|--units [--config <file>] [--base <ref>]
  *   terragucci check-pins [--config <file>] [--base <ref>]
  *   terragucci check-job --forge github|gitlab|forgejo --environment <name> --branches <b>[,<b>...] [--forge-environment <name>] [--runner-tags <t>[,<t>...]] [--self-hosted]   (an environment's apply job: stop unless it runs in its forge environment, on its branch and runner; run by the generated pipeline)
+ *   terragucci check-runner   (runner.apply.require: ephemeral: stop an apply job whose runner was not started for it; run by the generated pipeline)
  *   terragucci install tofu|terraform|terragrunt|choudoufu|infracost|cosign|atmos|terramate <version>   (Linux builds, for a CI job)
  *   terragucci atmos write   (write each Atmos instance to <stack>/<component> from atmos describe stacks; run by the generated pipeline)
  *   terragucci terramate generate   (fail on stale Terramate generated code, then write each stack's order and inputs beside it; run by the generated pipeline)
@@ -126,6 +127,7 @@ import { secretRootProblems } from "./root-secrets";
 import { applyGroups } from "./cloud-identity";
 import { SHARED_SUBJECT_TIP, sharedSubjectTip } from "./environment-tips";
 import { runCheckJob, type JobExpectation } from "./check-job";
+import { checkRunner } from "./check-runner";
 import { environmentTips, planApplyRunnerTip } from "./environment-tips";
 import { agentLoginWarning, configWarnings, releaseModeProblems, APPLY_REQUIRES, APPLY_WHEN, APPROVALS, BINARIES, checkMode, ConfigError, FORGES, findConfig, forgeFromHost, GATES, gitlabPrApplyProblems, imageBase, imageMirror, loadConfig, normalizeGate, parseProjectKey, resolveProject, resolveRepo, responseTo, type ApplyRequire, type ApplyWhen, type Approval, type Binary, type ForgeName, type Gate, type GateName, type ProjectSettings, type TerragucciConfig } from "./config";
 import { configSchemaProblems } from "./config-schema";
@@ -245,6 +247,7 @@ const USAGE = `usage:
   terragucci check-sources <dir>|--units [--config <file>] [--base <ref>]   (a root's module and provider sources under sources, before its init; --units: each Terragrunt unit's)
   terragucci check-pins [--config <file>] [--base <ref>]   (Terragrunt: each unit's module pin under modules.require)
   terragucci check-job --forge github|gitlab|forgejo --environment <name> --branches <b>[,<b>...] [--forge-environment <name>] [--runner-tags <t>[,<t>...]] [--self-hosted]   (an environment's apply job: stop unless it runs in its forge environment, on its branch and runner; run by the generated pipeline)
+  terragucci check-runner   (runner.apply.require: ephemeral: stop an apply job whose runner was not started for it; run by the generated pipeline)
   terragucci install tofu|terraform|terragrunt|choudoufu|infracost|cosign <version>   (Linux builds, for a CI job)
   terragucci binary <root> [--binary <b>] [--config <file>]   (internal: the binary a root runs, run by the generated pipeline)
   terragucci auth-provider   (internal: Terragrunt's auth-provider-cmd, run by the generated pipeline)
@@ -715,6 +718,13 @@ export async function main(argv: string[]): Promise<number> {
         for (const l of told.out) console.log(l);
         for (const l of told.err) console.error(l);
         // A refusal exits 9 (`misplaced`, chant#4624).
+        return told.ok ? 0 : CHANT_EXIT.misplaced;
+      }
+      case "check-runner": {
+        // runner.apply.require: ephemeral: an apply job's first line stops it on a runner that was not started for it.
+        if (args.length > 0) throw new ConfigError("usage: terragucci check-runner");
+        const told = checkRunner();
+        for (const l of told.lines) (told.ok ? console.log : console.error)(l);
         return told.ok ? 0 : CHANT_EXIT.misplaced;
       }
       case "check-pins": {
