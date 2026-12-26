@@ -43,6 +43,8 @@ import {
   APPLY_MERGE,
   APPLY_REQUIRES,
   APPLY_WHEN,
+  COMPONENT_NAME,
+  PROMOTE_APPROVALS,
   APPROVALS,
   APPROVAL_RULE_KEYS,
   ATMOS_KEYS,
@@ -475,6 +477,7 @@ const environmentOidc = map(["plan_role", "apply_role", "audience", "gcp", "azur
 function environment(top: boolean): JsonSchema {
   return map(ENVIRONMENT_KEYS, {
     roots: { type: "array", minItems: 1, items: glob },
+    targets: { type: "object", minProperties: 1, propertyNames: pat(COMPONENT_NAME), additionalProperties: repoPath, description: "The root a release applies for each named component in this environment, where two of its roots make the same component." },
     gate: enumOf(GATE_NAMES),
     oidc: environmentOidc,
     // The environment's apply jobs' runner: one runner, or { apply: <runner> }.
@@ -817,7 +820,8 @@ function settings(top: boolean): Record<keyof ProjectSettings | (typeof VOCABULA
     risk: { ...risk(false), description: "risk.approve_above: the change risk score above which a wave needs an approval of its own." },
     replan_dependents: { type: "array", minItems: 1, items: glob, description: "The roots whose dependents are planned again when an output they read changes after an apply." },
     config_sets: { type: "object", additionalProperties: environmentSet, description: "Shared sets of config and secrets that environments import." },
-    release: { type: "object", properties: { cut: bool, label: str }, additionalProperties: false, description: "Whether a merge cuts a release once the first stage applied, and its label." },
+    release: { type: "object", properties: { cut: bool, label: str, first: str }, additionalProperties: false, description: "Whether a merge cuts a release, its label, and the version an auto cut starts from in a repo with no release." },
+    promote: { type: "object", properties: { approval: enumOf(PROMOTE_APPROVALS) }, additionalProperties: false, description: "promote.approval: what one approval of a promote covers. per-wave: each wave's plan. promotion: the plans of every wave of the stage. pull-request: the merged pull request's approval of the plans it named." },
     recheck: { type: "object", required: ["schedule"], properties: { schedule: str }, additionalProperties: false, description: "The cron line a promotion a soak holds is tried again on." },
   };
 }

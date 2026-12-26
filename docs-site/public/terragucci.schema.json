@@ -222,6 +222,7 @@
       "properties": {
         "when": {
           "enum": [
+            "release",
             "merge",
             "pull-request"
           ]
@@ -2967,6 +2968,20 @@
               "pattern": "^[^\\s,;=']+$"
             }
           },
+          "targets": {
+            "type": "object",
+            "minProperties": 1,
+            "propertyNames": {
+              "type": "string",
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+            },
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^(?!/)(?!(?:.*/)?\\.\\.(?:/|$))"
+            },
+            "description": "The root a release applies for each named component in this environment, where two of its roots make the same component."
+          },
           "gate": {
             "enum": [
               "always",
@@ -3795,10 +3810,27 @@
         },
         "label": {
           "type": "string"
+        },
+        "first": {
+          "type": "string"
         }
       },
       "additionalProperties": false,
-      "description": "Whether a merge cuts a release once the first stage applied, and its label."
+      "description": "Whether a merge cuts a release, its label, and the version an auto cut starts from in a repo with no release."
+    },
+    "promote": {
+      "type": "object",
+      "properties": {
+        "approval": {
+          "enum": [
+            "per-wave",
+            "pull-request",
+            "promotion"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "description": "promote.approval: what one approval of a promote covers. per-wave: each wave's plan. promotion: the plans of every wave of the stage. pull-request: the merged pull request's approval of the plans it named."
     },
     "recheck": {
       "type": "object",
@@ -4075,6 +4107,7 @@
           "properties": {
             "when": {
               "enum": [
+                "release",
                 "merge",
                 "pull-request"
               ]
@@ -6578,6 +6611,20 @@
                   "pattern": "^[^\\s,;=']+$"
                 }
               },
+              "targets": {
+                "type": "object",
+                "minProperties": 1,
+                "propertyNames": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+                },
+                "additionalProperties": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^(?!/)(?!(?:.*/)?\\.\\.(?:/|$))"
+                },
+                "description": "The root a release applies for each named component in this environment, where two of its roots make the same component."
+              },
               "gate": {
                 "enum": [
                   "always",
@@ -7403,10 +7450,27 @@
             },
             "label": {
               "type": "string"
+            },
+            "first": {
+              "type": "string"
             }
           },
           "additionalProperties": false,
-          "description": "Whether a merge cuts a release once the first stage applied, and its label."
+          "description": "Whether a merge cuts a release, its label, and the version an auto cut starts from in a repo with no release."
+        },
+        "promote": {
+          "type": "object",
+          "properties": {
+            "approval": {
+              "enum": [
+                "per-wave",
+                "pull-request",
+                "promotion"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "description": "promote.approval: what one approval of a promote covers. per-wave: each wave's plan. promotion: the plans of every wave of the stage. pull-request: the merged pull request's approval of the plans it named."
         },
         "recheck": {
           "type": "object",

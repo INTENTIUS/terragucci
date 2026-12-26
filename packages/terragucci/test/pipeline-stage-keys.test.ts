@@ -30,6 +30,7 @@ const LAYERS = [["envs/dev/net", "envs/staging/net", "envs/prod/net"], ["envs/de
 
 const base: ProjectSettings = {
   promotion: ["dev", "staging", "prod"],
+  apply: { when: "merge" },
   environments: {
     dev: { roots: ["envs/dev/**"], gate: "never" },
     staging: { roots: ["envs/staging/**"] },
@@ -61,7 +62,7 @@ const problems = (raw: Record<string, unknown>): string[] => {
 };
 
 /** terragucci.yml at base with promotion: config check asks each name it lists to be an environment with roots. */
-const PROMOTED = 'promotion: [dev, prod]\nenvironments:\n  dev:\n    roots: ["envs/dev/**"]\n  prod:\n    roots: ["envs/prod/**"]\n';
+const PROMOTED = 'promotion: [dev, prod]\napply: { when: merge }\nenvironments:\n  dev:\n    roots: ["envs/dev/**"]\n  prod:\n    roots: ["envs/prod/**"]\n';
 
 /** A risk record as chant's after-plan hook hands it (chant#5422). */
 const risk = (score: number, over: boolean): ChangeRisk => ({
@@ -94,7 +95,7 @@ describe("environments.<name>.hooks.<when>", () => {
   });
 
   it("runs the first stage's hooks in the merge path's waves after terragucci's own report hook", async () => {
-    const settings = { promotion: ["dev", "prod"], environments: { dev: { roots: ["envs/dev/**"], hooks: { "after-gate": [{ name: "page", command: ["./page.sh"] }] } }, prod: { roots: ["envs/prod/**"] } } } as ProjectSettings;
+    const settings = { promotion: ["dev", "prod"], apply: { when: "merge" as const }, environments: { dev: { roots: ["envs/dev/**"], hooks: { "after-gate": [{ name: "page", command: ["./page.sh"] }] } }, prod: { roots: ["envs/prod/**"] } } } as ProjectSettings;
     const dir = repo({ [WAVES_SPEC]: shape([["envs/dev/net", "envs/prod/net"]]) });
     pipelineCommand(dir, settings, { log: () => {} });
     commit(dir, { "terragucci.yml": PROMOTED });
@@ -107,7 +108,7 @@ describe("environments.<name>.hooks.<when>", () => {
 // chant#5324's settled decision: the merge applies the first stage and cuts a release, and each later stage promotes it.
 describe("the release cut on the merge path", () => {
   const layers = [["envs/dev/net", "envs/prod/net"], ["envs/dev/app", "envs/prod/app"]];
-  const settings = (release?: ProjectSettings["release"]): ProjectSettings => ({ promotion: ["dev", "prod"], environments: { dev: { roots: ["envs/dev/**"], gate: "never" }, prod: { roots: ["envs/prod/**"] } }, ...(release ? { release } : {}) });
+  const settings = (release?: ProjectSettings["release"]): ProjectSettings => ({ promotion: ["dev", "prod"], apply: { when: "merge" }, environments: { dev: { roots: ["envs/dev/**"], gate: "never" }, prod: { roots: ["envs/prod/**"] } }, ...(release ? { release } : {}) });
   const specOf = async (s: ProjectSettings | undefined, config: string) => {
     const dir = repo({ [WAVES_SPEC]: shape(layers) });
     if (s) pipelineCommand(dir, s, { log: () => {} });

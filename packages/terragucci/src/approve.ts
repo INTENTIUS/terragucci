@@ -513,11 +513,34 @@ export function waitingStageGate(ledger: GateLedger, environment: string, plan?:
 }
 
 /**
+ * The wave gate of `environment` a promote waits at under `apply.when:
+ * release`: chant keeps a stage's wave gates, `tf-apply-<env>-wave-<k>`, on
+ * the ledger of the stage's own op, `tf-apply-<env>`. The newest one waiting, or with `plan` the one waiting
+ * for that digest.
+ */
+export function waitingStageWave(ledger: GateLedger, environment: string, plan?: string): { gate: string; digest: string } | undefined {
+  const own = new RegExp(`^${APPLY_OP}-${environment}-wave-\\d+$`);
+  const newest = new Map<string, GateLedger["pending"][number]>();
+  for (const p of ledger.pending) {
+    const before = newest.get(p.gate);
+    if (own.test(p.gate) && p.planDigest && (!before || at(p.timestamp) >= at(before.timestamp))) newest.set(p.gate, p);
+  }
+  const waiting = [...newest.values()]
+    .filter((p) => !ledger.resolutions.some((r) => r.gate === p.gate && samePlanDigest(r.planDigest, p.planDigest) && at(r.timestamp) >= at(p.timestamp)))
+    .filter((p) => plan === undefined || samePlanDigest(p.planDigest, plan))
+    .sort((a, b) => at(b.timestamp) - at(a.timestamp));
+  return waiting[0] ? { gate: waiting[0].gate, digest: waiting[0].planDigest! } : undefined;
+}
+
+/**
  * `terragucci approve release <env> [--plan <digest>]`: approve the gate a
  * `terragucci promote` or `rollback` stopped at (./promotion.ts). With
  * `.chant/pipeline.ts`, a promote or rollback stops at the environment's
  * stage gate, its one approval, and while that gate waits this approves it:
- * `chant approve tf-apply <env> --env <env>`. Beside a pipeline the repo
+ * `chant approve tf-apply <env> --env <env>`. Under `apply.when: release`
+ * each wave of the environment may wait at a gate of its own for its plans,
+ * and this approves the one that waits, for the digest it planned:
+ * `chant approve tf-apply-<env> tf-apply-<env>-wave-<k> --plan <digest>`. Beside a pipeline the repo
  * wrote itself, the components keep a gate of their own, and otherwise this
  * approves the components' release gate:
  * each component of the environment waits at a gate named after it, and
@@ -535,15 +558,18 @@ export async function approveRelease(repo: string, o: Omit<ApproveOptions, "wave
   const mode: Approval = checkoutApproval(repo, configPath ? await loadConfig(configPath) : {})?.mode ?? "ledger";
   const sign = o.sign ?? (mode === "sealed" ? true : undefined);
   const stage = existsSync(join(repo, PIPELINE_FILE)) ? waitingStageGate(readLedger(repo), o.environment, plan) : undefined;
-  const op = stage ? APPLY_OP : "release";
-  const args = ["approve", op, o.environment, "--env", o.environment, ...(plan ? ["--plan", plan] : []), ...(o.actor ? ["--actor", o.actor] : []), ...(sign === undefined ? [] : sign === true ? ["--sign"] : ["--sign", sign])];
+  const wave = stage || !existsSync(join(repo, PIPELINE_FILE)) ? undefined : waitingStageWave(readLedger(repo, `_gates/${APPLY_OP}-${o.environment}.jsonl`), o.environment, plan);
+  const op = stage ? APPLY_OP : wave ? `${APPLY_OP}-${o.environment}` : "release";
+  const what = wave ? [wave.gate, "--plan", wave.digest] : [o.environment, "--env", o.environment, ...(plan ? ["--plan", plan] : [])];
+  const args = ["approve", op, ...what, ...(o.actor ? ["--actor", o.actor] : []), ...(sign === undefined ? [] : sign === true ? ["--sign"] : ["--sign", sign])];
   const command = `chant ${args.map(quote).join(" ")}`;
+  if (wave) log(`${wave.gate} waits for an approval of ${wave.digest}`);
   if (stage) log(`${o.environment}'s stage gate waits for an approval of ${stage.digest}`);
   if (o.dryRun) {
     log(`would run: ${command}`);
     return { code: 0, command };
   }
   const code = runChant(repo, args, command, o, log);
-  if (code === 0) log(`approved the ${stage ? "stage" : "release"} gate of ${o.environment}; run the same terragucci promote or rollback again`);
+  if (code === 0) log(`approved the ${stage ? "stage" : wave ? "wave" : "release"} gate of ${o.environment}; run the same terragucci promote or rollback again`);
   return { code, command };
 }

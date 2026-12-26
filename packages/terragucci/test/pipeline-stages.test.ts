@@ -21,6 +21,7 @@ const LAYERS = [["envs/dev/net", "envs/staging/net", "envs/prod/net"], ["envs/de
 
 const base: ProjectSettings = {
   promotion: ["dev", "staging", "prod"],
+  apply: { when: "merge" },
   environments: {
     dev: { roots: ["envs/dev/**"], gate: "never" },
     staging: { roots: ["envs/staging/**"] },
@@ -125,7 +126,7 @@ describe("the pipeline declaration", () => {
   });
 
   it("refuses an environment of promotion with no roots in the waves", () => {
-    expect(() => pipelineDeclaration({ ...base, promotion: ["dev", "qa"], environments: { ...base.environments, qa: { roots: ["envs/qa/**"] } } }, LAYERS)).toThrow(/qa has no roots/);
+    expect(() => pipelineDeclaration({ ...base, promotion: ["dev", "qa"], environments: { ...base.environments, qa: { roots: ["envs/qa/**"] } } }, LAYERS)).toThrow(/environment qa has no root, so a release applies nothing there/);
   });
 
   it("folds as chant folds it", () => {
@@ -190,13 +191,14 @@ describe("the merge path's spec", () => {
   it("takes the folded first stage's risk hold and canary soak from .chant/pipeline.ts at base", async () => {
     const settings: ProjectSettings = {
       promotion: ["dev", "prod"],
+      apply: { when: "merge" },
       waves: { canary: ["envs/*/net"] },
       environments: { dev: { roots: ["envs/dev/**"], risk: { approve_above: 0.3 }, soak: { duration: "1h", checks: [{ kind: "drift" }] } }, prod: { roots: ["envs/prod/**"] } },
     };
     const dir = repo({ [WAVES_SPEC]: shape([["envs/dev/net", "envs/prod/net"], ["envs/dev/app", "envs/prod/app"]]) });
     pipelineCommand(dir, settings, { log: () => {} });
     // config check asks each name promotion lists to be an environment with roots.
-    commit(dir, { "terragucci.yml": 'promotion: [dev, prod]\nenvironments:\n  dev:\n    roots: ["envs/dev/**"]\n  prod:\n    roots: ["envs/prod/**"]\n' });
+    commit(dir, { "terragucci.yml": 'promotion: [dev, prod]\napply: { when: merge }\nenvironments:\n  dev:\n    roots: ["envs/dev/**"]\n  prod:\n    roots: ["envs/prod/**"]\n' });
     vi.spyOn(console, "error").mockImplementation(() => {});
     const spec = (await wavesSpecAt(dir, { at: "HEAD", env: {} }))!;
     expect(spec.holds?.risk).toEqual({ approveAbove: 0.3 });

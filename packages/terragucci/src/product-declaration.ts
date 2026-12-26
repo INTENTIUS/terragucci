@@ -34,8 +34,7 @@ import { reviewInput } from "./review-agent";
 const SRC = dirname(fileURLToPath(import.meta.url));
 const ISSUE = (n: number): string => `INTENTIUS/terragucci#${n}`;
 const gap = (n: number, ...ids: string[]): Record<string, Support> => Object.fromEntries(ids.map((id) => [id, { gap: ISSUE(n) }]));
-/** Release-based delivery, the capabilities terragucci has yet to take, and the shared names. */
-const RELEASE = 1600;
+/** The capabilities terragucci has yet to take, and the shared names. */
 const CAPABILITIES = 1604;
 const NAMES = 1605;
 
@@ -48,7 +47,7 @@ const SUPPORT: Readonly<Record<string, Support>> = {
     "stage.plan", "stage.apply", "stage.check", "stage.drift", "stage.apply on-merge", "stage.apply before-merge", "stage.apply release",
     "stage.approval coverage", "stage.approval source with rules", "stage.drift issue per", "stage.wave order",
   ),
-  ...gap(RELEASE, "stage.release plans", "stage.release targets"),
+  ...supported("stage.release plans", "stage.release targets"),
   ...supported(
     "command.init", "command.init --forge", "command.init --gate", "command.init --dry-run", "command.init --no-bucket-check",
     "command.config check", "command.config check --config", "command.config identities", "command.config identities --config", "command.config identities narrow",
@@ -75,7 +74,7 @@ const SUPPORT: Readonly<Record<string, Support>> = {
 
   ...configSupport("terragucci"),
   ...supported("config.image base", "config.control token", "config.identity roles", "config.audit log", "config.review agent", "config.review instructions", "config.lookup"),
-  ...gap(RELEASE, "config.promote.approval", "config.release.first", "config.environments.<name>.targets.<member>"),
+  ...supported("config.promote.approval", "config.release.first", "config.environments.<name>.targets.<member>"),
   ...gap(CAPABILITIES, "config.cost.format", "config.cost.currency", "config.risk.questions", "config.apply.merge_method", "config.labels.<label>"),
   ...gap(NAMES, "config.approval_rules.<rule>.all", "config.approval_rules.<rule>.any", "config.telemetry.endpoint"),
   "config.locks.grain": { refused: "a Terraform state locks as a whole, so one lock covers a root" },
@@ -128,13 +127,17 @@ function filesUnder(root: string, dir = root): Record<string, string> {
 /** A scenario's config in terragucci.yml's spelling, with the roots each environment and each pull request's copy holds. */
 function terragucciConfig(forge: ForgeName, scenario: ProductScenario): Record<string, unknown> {
   const { environments, ephemeral, apply, ...rest } = structuredClone(scenario.config) as Record<string, Record<string, unknown> | undefined>;
+  // A scenario that promotes and applies on a merge says so, since promotion alone means release. A release takes the approval the scenario chose.
+  const merges = rest.promotion !== undefined && scenario.applyMode === "on-merge" && apply === undefined;
+  const approval = scenario.applyMode === "release" ? scenario.rulings["stage.approval coverage"] : undefined;
   const onSchedule = scenario.applyMode === "before-merge" && forge === "gitlab";
   return {
     forge,
     identity: { plan_role: PLAN_ROLE, apply_role: APPLY_ROLE },
     ...rest,
     // A merge request note starts no pipeline, so GitLab reads `/terragucci apply` on a schedule, which merges with a token.
-    ...(onSchedule ? { comments: "*/5 * * * *", apply: { ...apply, merge_token_env: "MERGE_TOKEN" } } : apply ? { apply } : {}),
+    ...(onSchedule ? { comments: "*/5 * * * *", apply: { ...apply, merge_token_env: "MERGE_TOKEN" } } : apply ? { apply } : merges ? { apply: { when: "merge" } } : {}),
+    ...(approval !== undefined ? { promote: { ...rest.promote, approval } } : {}),
     ...(environments ? { environments: Object.fromEntries(Object.entries(environments).map(([name, e]) => [name, { roots: [name], ...(e as object) }])) } : {}),
     ...(ephemeral ? { ephemeral: { roots: ["dev"], ...ephemeral } } : {}),
   };
@@ -195,6 +198,7 @@ export const declaration: ProductDeclaration = {
     approval: "ledger",
     "approval_rules.<rule>.count": RULE.count,
     "approval_rules.<rule>.not_author": RULE.notAuthor ?? false,
+    // The value with no `promotion`, which is what a config that sets nothing has; with one it is release (applyWhenOf).
     "apply.when": "merge",
     "apply.merge": "manual",
     "locks.when": LOCKS[0],
@@ -217,6 +221,8 @@ export const declaration: ProductDeclaration = {
     "exit.guard": GUARD_SPEC.rules.wrapperExit,
     "json.status of 0": envelope("config check", 0, {}).status,
   }),
+  // pull-request needs an approval recorded for the pull request, and terragucci's waves record theirs by plan.
+  choices: { "stage.approval coverage": ["per-wave", "promotion"] },
   cli: (argv, { cwd }) => run(argv, cwd),
   render: (forge, scenario) => render(forge as ForgeName, scenario),
   manifests: [join(SRC, "../../../package.json"), join(SRC, "../package.json")],

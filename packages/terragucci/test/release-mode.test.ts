@@ -1,0 +1,134 @@
+// apply.when: release, the default with promotion (terragucci#1600): the config keys, the pipeline declaration and
+// the workflows init writes on the three forges. The promotes themselves run with the real tofu in promotion.test.ts.
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { parseYAML as parse } from "@intentius/chant/yaml";
+import { describe, expect, it } from "vitest";
+import { waitingStageWave } from "../src/approve";
+import { applyWhenOf, ConfigError, type ForgeName, releaseModeProblems, validateConfig } from "../src/config";
+import { committedDelivery, deliveryChange } from "../src/delivery";
+import { init } from "../src/init";
+import { committedPipeline, deliversByRelease } from "../src/pipeline";
+import { RELEASE_PATHS } from "../src/render-release";
+import { git, tmp, write } from "./helpers";
+
+const TF = 'terraform {\n  backend "s3" {\n    bucket = "b"\n    region = "us-east-1"\n  }\n}\nresource "terraform_data" "x" {}\n';
+const WORKFLOW: Record<ForgeName, string> = { github: ".github/workflows/terragucci.yml", gitlab: ".gitlab/terragucci.yml", forgejo: ".forgejo/workflows/terragucci.yml" };
+const FORGES = Object.keys(WORKFLOW) as ForgeName[];
+const ENVIRONMENTS = 'environments:\n  dev: { roots: ["envs/dev/**"] }\n  prod: { roots: ["envs/prod/**"] }\n';
+
+const estate = async (forge: ForgeName, config: string) => {
+  const dir = tmp();
+  write(dir, { "terragucci.yml": `forge: ${forge}\n${ENVIRONMENTS}${config}`, "envs/dev/net/main.tf": TF, "envs/prod/net/main.tf": TF });
+  git(dir, "init", "-q", "-b", "main");
+  const { notes } = await init(dir, { binary: "tofu" });
+  const read = (path: string) => readFileSync(join(dir, path), "utf-8");
+  return { dir, notes: notes.join("\n"), read, workflow: read(WORKFLOW[forge]) };
+};
+const PROMOTED = "promotion: [dev, prod]\n";
+const problems = (raw: Record<string, unknown>): string => {
+  try {
+    validateConfig(raw, "config");
+    return "";
+  } catch (e) {
+    if (e instanceof ConfigError) return (e.problems ?? [e.message]).join("\n");
+    throw e;
+  }
+};
+const environments = { dev: { roots: ["envs/dev/**"] }, prod: { roots: ["envs/prod/**"] } };
+const promotion = ["dev", "prod"];
+
+describe("the config of a release", () => {
+  it("defaults to release with a promotion order, and to merge without one", () => {
+    expect(applyWhenOf({ promotion })).toBe("release");
+    expect(applyWhenOf({})).toBe("merge");
+    expect(applyWhenOf({ promotion, apply: { when: "merge" } })).toBe("merge");
+    expect(applyWhenOf({ promotion, apply: { when: "pull-request" } })).toBe("pull-request");
+  });
+
+  it("takes promote.approval's three values, release.first and an environment's targets", () => {
+    for (const approval of ["per-wave", "pull-request", "promotion"]) expect(problems({ environments, promotion, promote: { approval }, release: { first: "1.0.0" } })).toBe("");
+    expect(problems({ environments: { ...environments, dev: { ...environments.dev, targets: { net: "envs/dev/net" } } }, promotion })).toBe("");
+    expect(problems({ environments, promotion, promote: { approval: "once" } })).toContain("promote.approval");
+    expect(problems({ environments, apply: { when: "release" } })).toContain("apply.when");
+  });
+
+  it("refuses the settings only a merge's waves carry, naming the key that keeps them", () => {
+    const s = { environments, promotion, waves: { jobs: 3 }, apply: { resume: true } } as never;
+    expect(releaseModeProblems(s).join("\n")).toMatch(/config\.apply\.resume: .*set apply\.when to merge/);
+    expect(releaseModeProblems(s).join("\n")).toContain("config.waves.jobs");
+    expect(releaseModeProblems({ ...(s as object), apply: { when: "merge", resume: true } } as never)).toEqual([]);
+  });
+});
+
+describe.each(FORGES)("the workflows on %s", (forge) => {
+  it("cut a release on a merge and give every environment a promote job, by default", async () => {
+    const r = await estate(forge, PROMOTED);
+    expect(r.workflow).not.toContain("apply-wave-");
+    const promote = parse(r.read(RELEASE_PATHS[forge].promote)) as Record<string, unknown>;
+    const jobs = (forge === "gitlab" ? promote : promote.jobs) as Record<string, unknown>;
+    expect(Object.keys(jobs)).toEqual(expect.arrayContaining(["promote-dev", "promote-prod"]));
+    for (const env of ["dev", "prod"]) {
+      const job = JSON.stringify(jobs[`promote-${env}`]);
+      expect(job).toContain(`terragucci components promote --to ${env} --release`);
+      // The waves plan the files checked out, so the job takes the release's commit before it promotes.
+      expect(job.indexOf("git checkout --quiet --detach")).toBeGreaterThan(0);
+      expect(job.indexOf("git checkout --quiet --detach")).toBeLessThan(job.indexOf("components promote"));
+    }
+    expect(r.read(RELEASE_PATHS[forge].release)).toContain("terragucci release cut auto --first 0.1.0 --yes --wait-checks");
+    if (forge === "gitlab") for (const f of Object.values(RELEASE_PATHS.gitlab)) expect(r.workflow).toContain(`local: ${f}`);
+    // The binding of an approval is the owner's to set, so an unset key stays unset.
+    const spec = committedPipeline(r.dir)!;
+    expect(deliversByRelease(spec)).toBe(true);
+    expect(spec.promote).toEqual({ through: "waves", first: true });
+    expect(spec.stages.flatMap((s) => s.waves.flatMap((w) => w.runs.map((x) => x.release)))).toEqual([{ env: "dev", component: "envs-net" }, { env: "prod", component: "envs-net" }]);
+  });
+
+  it("carry promote.approval as terragucci.yml sets it", async () => {
+    const r = await estate(forge, `${PROMOTED}promote: { approval: promotion }\n`);
+    expect(committedPipeline(r.dir)!.promote).toEqual({ through: "waves", first: true, approval: "promotion" });
+  });
+
+  it("apply on merge when chosen, and write no release files", async () => {
+    const r = await estate(forge, `${PROMOTED}apply: { when: merge }\n`);
+    expect(r.workflow).toContain("apply-wave-1");
+    expect(committedPipeline(r.dir)!.promote).toBeUndefined();
+    for (const f of Object.values(RELEASE_PATHS[forge])) expect(existsSync(join(r.dir, f))).toBe(false);
+  });
+
+  it("apply before the merge when chosen", async () => {
+    const more = forge === "gitlab" ? 'comments: "*/5 * * * *"\napply: { when: pull-request, merge_token_env: MERGE_TOKEN }\n' : "apply: { when: pull-request }\n";
+    const r = await estate(forge, more);
+    expect(r.workflow).toContain("terragucci");
+    for (const f of Object.values(RELEASE_PATHS[forge])) expect(existsSync(join(r.dir, f))).toBe(false);
+  });
+
+  it("stay on merge with no promotion, and init says why", async () => {
+    const r = await estate(forge, "");
+    expect(r.workflow).toContain("apply-wave-1");
+    expect(r.notes).toContain("apply.when is merge: a release moves through environments");
+  });
+});
+
+describe("a repo whose committed workflows apply on merge", () => {
+  it("is told delivery changes and which key keeps it, and is quiet once the key is set", async () => {
+    const r = await estate("github", `${PROMOTED}apply: { when: merge }\n`);
+    expect(committedDelivery(r.dir)).toBe("merge");
+    const said = deliveryChange(r.dir, { promotion })!;
+    expect(said).toMatchObject({ from: "merge", to: "release" });
+    expect(said.lines.join("\n")).toContain("set apply: { when: merge } in terragucci.yml");
+    expect(deliveryChange(r.dir, { promotion, apply: { when: "merge" } })).toBeUndefined();
+    expect(deliveryChange(tmp(), { promotion })).toBeUndefined();
+  });
+});
+
+describe("approve release <env>", () => {
+  it("finds the wave of that environment that waits, by its newest plan", () => {
+    const fact = (gate: string, planDigest: string, timestamp: string) => ({ gate, planDigest, timestamp }) as never;
+    const pending = [fact("tf-apply-prod-wave-1", "sha256:a", "2026-01-01T00:00:00Z"), fact("tf-apply-prod-wave-2", "sha256:b", "2026-01-01T00:02:00Z"), fact("tf-apply-dev-wave-1", "sha256:c", "2026-01-01T00:03:00Z")];
+    const resolutions = [fact("tf-apply-prod-wave-1", "sha256:a", "2026-01-01T00:01:00Z")];
+    expect(waitingStageWave({ pending, resolutions } as never, "prod")).toEqual({ gate: "tf-apply-prod-wave-2", digest: "sha256:b" });
+    expect(waitingStageWave({ pending, resolutions } as never, "prod", "sha256:a")).toBeUndefined();
+    expect(waitingStageWave({ pending, resolutions: [...resolutions, fact("tf-apply-prod-wave-2", "sha256:b", "2026-01-01T00:04:00Z")] } as never, "prod")).toBeUndefined();
+  });
+});

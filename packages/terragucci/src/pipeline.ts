@@ -21,6 +21,18 @@
  *   chant's release cut after its apply (firstStageRules), so each later
  *   stage promotes that release; `release.cut: false` turns the cut off.
  *
+ * With `apply.when: release` (applyWhenOf) the declaration also says how a
+ * release is delivered: every stage, the first one included, takes it by a
+ * promote through the stage's waves (`promote: { through: "waves", first:
+ * true }`), a merge applies nothing and only cuts the release, and
+ * `promote.approval` is what an approval covers. The rules the merge path
+ * renders at base (./waves-spec.ts) are then the pipeline's `defaults`, since
+ * a promote reads its stage's spec from this file alone (releaseDefaults).
+ *
+ * Which root a component of a release is in each environment is chant's
+ * `releaseTargets`, over `environments.<name>.roots` and `.targets`
+ * (rootTargets): the stages' waves and terragucci.component.ts both take it.
+ *
  * `environments.<name>.hooks.<when>` (chant#5421) reaches `pipelineFromConfig`
  * as written, which maps each `<when>` onto the stage's `hooks`; the merge
  * path's waves, the first stage's, run its hooks beside terragucci's own
@@ -54,9 +66,11 @@ import {
   laterStageRiskLines,
   promoteBase,
   readPipelineAt,
+  releaseTargetRun,
   stageWavesSpec,
   writePipelineFile,
   PIPELINE_FILE,
+  type ReleaseTargets,
   type PipelineDeclaration,
   type PipelineFailureTolerance,
   type Soak,
@@ -67,13 +81,15 @@ import {
   type ApprovalRuleConfig,
   type RiskConfig,
 } from "@intentius/chant/pipeline";
+import { releaseTargets } from "@intentius/chant-lexicon-terraform/release-targets";
 import type { ApprovalGroupConfig } from "@intentius/chant/pipeline/product";
 import type { OpWavesSpec } from "@intentius/chant/product/api";
 import type { OpWaveHolds, OpWaveHook, OpWaveHooks } from "@intentius/chant/op";
 import { environmentSetsProblems, type EnvironmentSet, type EnvironmentSets } from "@intentius/chant/components";
 import { globMatch } from "./detect";
-import { WAVES_OP, WAVES_SPEC, waveName } from "./chant-waves";
-import { approvalModeOf, ConfigError, ENVIRONMENT_STAGE_KEYS, normalizeGate, type ApprovalRuleSettings, type Gate, type EnvironmentSetSettings, type ProjectSettings, type RiskSettings, type StageApprovalRule } from "./config";
+import { WAVES_APPROVALS, WAVES_OP, WAVES_SPEC, waveName } from "./chant-waves";
+import { approveAbove, costHold, costHoldEnv } from "./cost";
+import { applyWhenOf, approvalModeOf, ConfigError, ENVIRONMENT_STAGE_KEYS, normalizeGate, type ApprovalRuleSettings, type Gate, type EnvironmentSetSettings, type ProjectSettings, type RiskSettings, type StageApprovalRule } from "./config";
 import { environmentOf, topGate } from "./environments";
 
 /** The bin the release cut and the artifacts publish run as on the merge path: `terragucci release cut`, `terragucci pipeline artifacts publish`. */
@@ -100,17 +116,51 @@ function topRules(rules: readonly ApprovalRuleSettings[]): ApprovalRuleConfig[] 
 const riskConfig = ({ approval_rules, ...rest }: RiskSettings): RiskConfig => ({ ...rest, ...(approval_rules?.length ? { approval_rules: approval_rules.map(stageRule) } : {}) });
 
 /**
+ * The root each component of a release is in each environment of
+ * `promotion`: chant's map (`releaseTargets`), with a root in the environment
+ * whose globs match it. Where two roots of an environment make one component,
+ * `environments.<name>.targets` picks the one a release applies. Its problems
+ * name terragucci.yml's keys.
+ */
+export function rootTargets(promotion: readonly string[], roots: readonly string[], settings: Pick<ProjectSettings, "environments">): ReleaseTargets {
+  const targets = Object.fromEntries(promotion.flatMap((env) => (settings.environments?.[env]?.targets ? [[env, settings.environments[env]!.targets!]] : [])));
+  return releaseTargets({
+    environments: promotion,
+    units: roots.filter((r) => promotion.includes(environmentOf(r, settings) ?? "")),
+    ...(Object.keys(targets).length ? { targets } : {}),
+    environmentOf: (root) => environmentOf(root, settings),
+    targetKey: (env, component) => `environments.${env}.targets${component === undefined ? "" : `.${component}`}`,
+  });
+}
+
+/**
  * Each stage's waves, by chant's `wavesPerStage`: `layers` (the merge path's
  * waves, canary first) cut to the stage's roots, renumbered from 1. The first
  * wave is marked the canary when `waves.canary` names every root in it, and
  * chant takes the mark off where no wave can wait on it.
+ *
+ * With `released` each run names its component, which its release record goes
+ * under, as the record of a promote by components does. On the merge path
+ * the later stages deploy by component already and the runs name none.
  */
-function stageWaves(promotion: readonly string[], layers: readonly string[][], settings: Pick<ProjectSettings, "environments" | "waves">): Record<string, PipelineWave[]> {
+function stageWaves(promotion: readonly string[], layers: readonly string[][], settings: Pick<ProjectSettings, "environments" | "waves">, released: boolean): Record<string, PipelineWave[]> {
   const canary = settings.waves?.canary ?? [];
+  const map = rootTargets(promotion, layers.flat(), settings);
+  if (map.problems.length) throw new ConfigError(`promotion: ${map.problems.join("; ")}`, map.problems);
+  const at = releaseTargetRun(map);
+  if (released) {
+    // A merge applies nothing, so a root no stage holds would never apply.
+    const held = new Set(map.components.flatMap((c) => Object.values(c.byEnvironment)));
+    const left = layers.flat().filter((r) => !held.has(r));
+    if (left.length) throw new ConfigError(`promotion: ${left.join(", ")} ${left.length === 1 ? "is" : "are"} in no environment of promotion, and with apply.when: release each root applies in its environment's promote; put ${left.length === 1 ? "it" : "them"} in an environment promotion lists, or set apply: { when: merge } in terragucci.yml to apply every root on merge`);
+  }
   return wavesPerStage({
     stages: promotion,
     waves: layers.map((roots, i) => ({ name: waveName(i + 1), runs: roots.map((target) => ({ target })) })),
-    run: (r, stage) => (environmentOf(r.target, settings) === stage ? { target: r.target } : undefined),
+    run: (r, stage) => {
+      const there = at(r, stage);
+      return there && !released ? { target: there.target } : there;
+    },
     empty: "drop",
     name: waveName,
     sort: true,
@@ -118,6 +168,39 @@ function stageWaves(promotion: readonly string[], layers: readonly string[][], s
     ...(canary.length > 0 ? { canary: (root: string) => canary.some((g) => globMatch(g, root)) } : {}),
   });
 }
+
+/**
+ * What a promote's waves take in place of the rules the merge path renders at
+ * base (./waves-spec.ts): the spend rules, who counts at a gate, the notify
+ * settings and the cost hold. An approval of the whole promotion is counted
+ * at the stage's gate, where chant takes no `involved` rule.
+ */
+function releaseDefaults(settings: ProjectSettings): NonNullable<PipelineConfigInput["defaults"]> {
+  const agent = settings.agent?.login;
+  const over = settings.cost ? approveAbove(settings.cost) : undefined;
+  const n = settings.notify;
+  const notify = n
+    ? {
+        ...(n.slack ? { slack: n.slack } : {}),
+        ...(n.teams ? { teams: n.teams } : {}),
+        ...(n.webhook ? { webhook: n.webhook, ...(n.webhook_key ? { key: n.webhook_key } : {}) } : {}),
+        ...(n.relay_key ? { relay: n.relay_key } : {}),
+        ...(n.relay ? { relayName: n.relay } : {}),
+      }
+    : {};
+  return {
+    approvals: {
+      ...WAVES_APPROVALS,
+      ...(agent && settings.promote?.approval !== "promotion" ? { involved: { agents: [agent], exclude: true } } : {}),
+      ...(settings.promote?.approval === "pull-request" ? { pullRequest: { gate: PULL_REQUEST_GATE } } : {}),
+    },
+    ...(Object.keys(notify).length ? { notify } : {}),
+    ...(settings.cost && over !== undefined ? { holds: { cost: costHold(settings.cost, over, costHoldEnv(settings)) } } : {}),
+  };
+}
+
+/** The gate of a pull request's approval on the `tf-apply` ledger, which `promote.approval: pull-request` reads. */
+export const PULL_REQUEST_GATE = "pull-request";
 
 /** The stage keys of one environment, as `pipelineFromConfig` reads them, with its rules in chant's words. */
 function stageConfig(e: NonNullable<ProjectSettings["environments"]>[string]): PipelineEnvironmentConfig {
@@ -145,7 +228,8 @@ export function pipelineDeclaration(settings: ProjectSettings, layers: readonly 
   const promotion = settings.promotion;
   if (!promotion?.length) return undefined;
   const environments = settings.environments ?? {};
-  const waves = stageWaves(promotion, layers, settings);
+  const released = applyWhenOf(settings) === "release";
+  const waves = stageWaves(promotion, layers, settings, released);
   const empty = promotion.filter((stage) => waves[stage]!.length === 0);
   if (empty.length) throw new ConfigError(`promotion: ${empty.join(", ")} ${empty.length === 1 ? "has" : "have"} no roots in the committed waves spec (${WAVES_SPEC}); run terragucci init after adding the environment's roots`);
   const approval = approvalModeOf(settings.approval);
@@ -161,10 +245,12 @@ export function pipelineDeclaration(settings: ProjectSettings, layers: readonly 
     waves,
     // A canary mark no wave can wait on (the stage's only wave, or no soak check) is taken off, never refused.
     canary: "where-it-holds",
-    defaults: { op: WAVES_OP, ...(step ? { step: structuredClone(step) } : {}) },
+    defaults: { op: WAVES_OP, ...(step ? { step: structuredClone(step) } : {}), ...(released ? releaseDefaults(settings) : {}) },
     // The merge applies the first stage and cuts a release (chant#5324): `release.cut: false` turns it off. The cut
     // and the artifacts publish run as terragucci, which the wave jobs have, and terragucci hands them to chant.
     release: { ...(settings.release ?? {}), bin: [...RELEASE_BIN] },
+    // chant#5677: every stage takes the release by a promote through its waves, and the merge only cuts it.
+    ...(released ? { promote: { through: "waves" as const, first: true, ...(settings.promote?.approval ? { approval: settings.promote.approval } : {}) } } : {}),
     ...(settings.recheck ? { recheck: { schedule: settings.recheck.schedule } } : {}),
   };
   let declaration: PipelineDeclaration;
@@ -173,6 +259,9 @@ export function pipelineDeclaration(settings: ProjectSettings, layers: readonly 
   } catch (e) {
     throw new ConfigError(`promotion: chant refuses the pipeline terragucci.yml makes: ${(e as Error).message}`);
   }
+  // A stage's own risk hold replaces the pipeline's holds, so it takes the cost hold with it.
+  const cost = declaration.defaults?.holds?.cost;
+  if (cost) for (const s of declaration.stages) if (s.gate?.holds && !s.gate.holds.cost) s.gate.holds = { ...s.gate.holds, cost };
   return pipeline(declaration);
 }
 
@@ -316,6 +405,16 @@ function setsCommand(repo: string, settings: ProjectSettings, check: boolean, lo
   writeFileSync(path, want);
   log(`terragucci ci: wrote ci.environmentSets in ${WORKSPACE_DECLARATION}`);
   return 0;
+}
+
+/** Whether a folded pipeline delivers by release: every stage takes one by a promote through its waves. */
+export const deliversByRelease = (spec: Pick<PipelineSpec, "promote"> | undefined): boolean => spec?.promote?.first === true && spec.promote.through === "waves";
+
+/** The pipeline a promote from `repo` reads, at the default branch's tip (chant's `promoteBase`), with that commit; undefined when there is none or it does not fold. */
+export function promotePipeline(repo: string): { base: string; spec: PipelineSpec } | undefined {
+  const base = promoteBase(repo);
+  const read = base ? readPipelineAt(base, repo) : undefined;
+  return base && read?.status === "folded" ? { base, spec: read.spec } : undefined;
 }
 
 /** The committed pipeline in `dir`, folded, or undefined when there is none or it does not fold. */

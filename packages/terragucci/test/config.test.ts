@@ -161,7 +161,7 @@ describe("validation", () => {
     [{ apply: { when: "pull-request", requires: ["approved", "approved"] } }, /config\.apply\.requires names a requirement twice/],
     [{ apply: { requires: ["approved"] } }, /config\.apply\.requires is set, and only a pull request applied before it merges/],
     [{ apply: { when: "pull-request", merge: "auto", requires: ["checks"] } }, /config\.apply\.requires leaves out approved, and apply\.merge: auto merges only an approved head/],
-    [{ apply: { when: "approve" } }, /config\.apply\.when is "approve"; use one of merge, pull-request/],
+    [{ apply: { when: "approve" } }, /config\.apply\.when is "approve"; use one of release, merge, pull-request/],
     [{ apply: { when: "pull-request", merge: "now" } }, /config\.apply\.merge is "now"; use one of manual, auto/],
     [{ apply: { merge: "auto" } }, /config\.apply\.merge is set, and only a pull request applied before it merges/],
     [{ apply: { when: "pull-request", lock: true } }, /config\.apply\.lock is not a setting/],

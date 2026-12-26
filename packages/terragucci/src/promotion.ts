@@ -11,10 +11,13 @@
  * commit records each environment's own roots, and a promote to staging
  * deploys the staging roots' files only.
  *
- * A root's component name is its path with the segment that names its
- * environment taken out, in kebab case: `envs/dev/network` and
- * `envs/prod/network` are both `envs-network`. A root whose path has no such
- * segment keeps its whole path as its name.
+ * Which root a component is in each environment is chant's map
+ * (./pipeline.ts `rootTargets`): a root's component name is its path with the
+ * segment that names its environment taken out, in kebab case, so
+ * `envs/dev/network` and `envs/prod/network` are both `envs-network`. A root
+ * whose path has no such segment keeps its whole path as its name. Where two
+ * roots of an environment make one component, `environments.<name>.targets`
+ * picks one.
  *
  * An environment whose gate is `always` or `on-destructive` waits for one
  * approval per promote. With `.chant/pipeline.ts`, which init writes beside
@@ -46,7 +49,7 @@ import { fileURLToPath } from "node:url";
 import { dependencies } from "../package.json";
 import { ConfigError, type ProjectSettings } from "./config";
 import { environmentOf } from "./environments";
-import { pipelineGatedStages, stageGateAtBase, stageGatePolicy } from "./pipeline";
+import { pipelineGatedStages, rootTargets, stageGateAtBase, stageGatePolicy } from "./pipeline";
 
 /** The components file, at the repo's root beside chant.config.ts. */
 export const PROMOTION_COMPONENTS = "terragucci.component.ts";
@@ -78,14 +81,6 @@ export interface PromotionPlan {
   notes: string[];
 }
 
-/** A root's component name: its path without the segment that names `env`, in kebab case. */
-export function componentName(root: string, env: string): string {
-  const parts = root.split("/").filter((p) => p !== "" && p !== ".");
-  const kept = parts.filter((p) => p !== env);
-  const path = (kept.length > 0 ? kept : parts).join("-");
-  return path.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "root";
-}
-
 /** Each environment of `promotion`'s roots as components, from the roots init found and their order. */
 export function promotionPlan(input: {
   promotion: readonly string[];
@@ -97,38 +92,23 @@ export function promotionPlan(input: {
   pipeline?: boolean;
 }): PromotionPlan {
   const { promotion, settings } = input;
-  const problems: string[] = [];
-  const notes: string[] = [];
-  const byName = new Map<string, PromotionComponent>();
-  for (const env of promotion) {
-    const roots = input.roots.filter((r) => environmentOf(r, settings) === env).sort();
-    if (roots.length === 0) problems.push(`environment ${env} of promotion has no roots; its globs match none of the roots found`);
-    const names = new Map(roots.map((r) => [r, componentName(r, env)]));
-    const owner = new Map<string, string>();
-    for (const [root, name] of names) {
-      const other = owner.get(name);
-      if (other !== undefined) problems.push(`${other} and ${root} of environment ${env} both make the component ${name}; a release deploys each component once in an environment`);
-      owner.set(name, root);
-    }
-    for (const [root, name] of names) {
-      const dependsOn = [...(input.order.get(root) ?? [])].filter((u) => names.has(u) && u !== root).map((u) => names.get(u)!);
-      const c = byName.get(name) ?? { name, byEnv: {} };
-      c.byEnv[env] = { root, dependsOn: [...new Set(dependsOn)].sort() };
-      byName.set(name, c);
-    }
-  }
-  const components = [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
-  for (const c of components) {
-    for (let i = 1; i < promotion.length; i++) {
-      const env = promotion[i]!;
-      if (c.byEnv[env] && !c.byEnv[promotion[i - 1]!]) notes.push(`${c.byEnv[env]!.root} is the component ${c.name} in ${env}, and ${promotion[i - 1]} has no root of that name, so a promote to ${env} has no release of it to bring`);
-    }
-  }
+  const map = rootTargets(promotion, input.roots, settings);
+  const problems = [...map.problems];
+  const nameOf = new Map(map.components.flatMap((c) => Object.values(c.byEnvironment).map((root): [string, string] => [root, c.component])));
+  const components = map.components.map((c): PromotionComponent => ({
+    name: c.component,
+    byEnv: Object.fromEntries(
+      Object.entries(c.byEnvironment).map(([env, root]) => {
+        const upstream = [...(input.order.get(root) ?? [])].filter((u) => u !== root && nameOf.has(u) && environmentOf(u, settings) === env);
+        return [env, { root, dependsOn: [...new Set(upstream.map((u) => nameOf.get(u)!))].sort() }];
+      }),
+    ),
+  }));
   const gated = promotion.filter((env) => stageGatePolicy(settings, env) !== "never");
   // The decision is the pipeline's own: the stages pipelineGatedStages reads from the same settings the pipeline is written from.
   const byPipeline = input.pipeline ? pipelineGatedStages({ ...settings, promotion: [...promotion] }) : [];
   const componentGated = gated.filter((env) => !byPipeline.includes(env));
-  return { components, gated, componentGated, problems, notes };
+  return { components, gated, componentGated, problems, notes: map.notes };
 }
 
 /** A component's export name: its name with `-` as `_`, after `root_`, so no name is a keyword and no two collide. */

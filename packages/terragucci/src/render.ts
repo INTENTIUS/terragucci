@@ -198,7 +198,8 @@ import { cloudLogin, LOGIN_RESTART_MARKER, type CloudLoginSpec } from "@intentiu
 import { BEFORE_MERGE_HEAD_ENV } from "@intentius/chant/op/before-merge";
 import type { PipelineEvidence } from "@intentius/chant/ci-evidence-jobs";
 import { applyTrade, githubCommentJob, githubPlanJobs, gitlabPlanJobs, PLAN_ENV, PLAN_EVIDENCE_JOB, PLAN_NOTES_SCHEDULE, PLAN_NOTES_VAR, planOptions, planTrade, type PlanJobsInput } from "./product-plan";
-import { githubWaves, gitlabWaves, wavesBeforeMerge, wavesJobNames, wavesShape, type WavesInput } from "./render-waves";
+import { azureIdTokens, githubWaves, gitlabWaves, preludeOf, wavesBeforeMerge, wavesJobNames, wavesShape, type WavesInput } from "./render-waves";
+import { RELEASE_PATHS, type ReleaseJobs, type ReleaseStageJob } from "./render-release";
 import { driftWatch } from "./report/overdue";
 import type { AgentCommentInput, AgentScheduleInput, AgentTriggerInput } from "./agent-comment";
 import { chantAgentFiles, CHANT_AGENT_PATHS, CHANT_AGENT_PR_VAR } from "./render-chant-agent";
@@ -335,6 +336,12 @@ export interface PipelineInput {
    * `actions` read.
    */
   releaseCut?: boolean;
+  /**
+   * `apply.when: release`: the environments of `promotion`, first to last. A merge then applies nothing, so the
+   * pipeline has no wave jobs, and `RenderedPipeline.release` says what each environment's promote job carries
+   * (./render-release.ts writes the workflows).
+   */
+  release?: readonly string[];
   /**
    * The environment the plan jobs, `plan-handoff` and `pr-post` name (./product-plan.ts `planEnv`): with
    * `promotion`, its first stage, since chant.config.ts declares only promotion's environments. Unset, `default`.
@@ -499,6 +506,8 @@ export interface RenderedPipeline {
   applyJobs: PipelineApplyJob[];
   /** Further workflow files on GitHub and Forgejo: the resume workflow, the review workflow with `review.agent`, the rollout workflow with `rollouts`, and the request workflow with `templates`. */
   extra?: { path: string; content: string }[];
+  /** `apply.when: release`: what the release cut and the promote jobs carry, for `releaseFiles` (./render-release.ts), with the files' header. */
+  release?: ReleaseJobs & { header: string };
 }
 
 /** The resume workflow's file, beside the pipeline's. A workflow of its own, since Forgejo does not say which of a workflow's schedules started a run. */
@@ -1483,6 +1492,36 @@ function commentWords(input: PipelineInput, forge: ForgeName, prApply: boolean, 
 /** An environment with the unset entries left out. */
 const definedEnv = (env: Record<string, string | undefined>): Record<string, string> => Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => e[1] !== undefined));
 
+/** chant's job that marks the open pull requests' plan notes stale on a push to the default branch. */
+const STALE_NOTES = "stale-notes";
+
+/**
+ * What each environment's promote job carries, from what the merge's wave
+ * jobs would: its apply identities, the installs and the variables. A
+ * promote is one job, so the roots of an environment take one identity.
+ */
+function releaseJobs(promotion: readonly string[], waves: WavesInput, own: { installs: string[]; variables: Record<string, string>; header: string }): { jobs: ReleaseJobs & { header: string }; roots: Map<string, string[]> } {
+  const all = waves.waves.flat();
+  const roots = new Map<string, string[]>();
+  const stages: Record<string, ReleaseStageJob> = {};
+  for (const env of promotion) {
+    const groups = (waves.groups ?? []).filter((g) => g.environment === env && g.roots.length > 0);
+    if (groups.length > 1) throw new RenderError(`apply.when: release applies an environment in one promote job, and the roots of ${env} take ${groups.length} identities (${groups.map((g) => g.name).join(", ")}); give the environment one oidc pair, or set apply.when to merge`);
+    const [group] = groups;
+    const cloud = group ? waves.groupTrade?.(group) : waves.trade;
+    roots.set(env, group ? [...group.roots] : all);
+    stages[env] = {
+      // The wave jobs' forge environment, which a cloud's trust policy may name. Forgejo has none.
+      ...(group?.forgeEnvironment !== undefined && waves.forge !== "forgejo" ? { environment: { name: group.forgeEnvironment } } : {}),
+      ...(cloud ? { cloud } : {}),
+      ...(waves.azureLogin ? { idTokens: azureIdTokens(waves.forge, waves.azureLogin) } : {}),
+      setup: [...preludeOf(waves), ...own.installs, ...(waves.synth ? [waves.synth] : [])],
+      variables: own.variables,
+    };
+  }
+  return { jobs: { image: waves.image, ...(waves.runner !== undefined ? { runner: waves.runner } : {}), stages, ...(waves.agentFacts?.triggers?.includes("verify-failed") ? { relayKeyEnv: waves.agentFacts.relayKeyEnv } : {}), header: own.header }, roots };
+}
+
 export function renderPipeline(input: PipelineInput): RenderedPipeline {
   const { forge, binary, image, install, layers, env, tokenEnv, headersSecret } = input;
   const tg = input.terragrunt;
@@ -1613,7 +1652,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
   // shape: how the binary keeps applies apart (./apply-rows.ts); a repo-wide scope keeps a push's run apart from the next one's.
   const repoWide = applyScope(binary) === "repo";
   // The jobs after every wave applied wait for the last wave's status job; after a merge applied before it, for confirm.
-  const lastApply = prApply ? "confirm" : "apply-done";
+  const lastApply = input.release?.length ? "check" : prApply ? "confirm" : "apply-done";
   // The waves on chant's Op waves generators (./render-waves.ts). The shape decides the jobs and their steps; each job renders
   // the rules from the spec file and terragucci.yml at base through `terragucci waves-spec`.
   const applyAudience = stageAudience(oidc, "apply");
@@ -1654,6 +1693,19 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
     ...(input.releaseCut ? { releaseCut: true } : {}),
     ...(tg && forge === "gitlab" ? { cache: forgeCache("gitlab").cache } : {}),
   };
+  // apply.when: release: a merge applies nothing. Each environment's promote job applies its roots with its own identities.
+  const release = input.release?.length ? releaseJobs(input.release, wavesInput, {
+    installs: [...installs.map((i) => installScript(i.tool, i.version, forge, true)), ...(costInstall ? [installScript("infracost", INFRACOST_VERSION, forge, true)] : [])],
+    variables: forge === "gitlab" ? { ...wavesInput.variables, ...(wavesInput.pipelineVariables ?? {}) } : definedEnv({ ...jobEnv, ...wavesInput.variables }),
+    header: header(image, input.imageFromConfig),
+  }) : undefined;
+  if (release) {
+    applyJobs.length = 0;
+    input.release!.forEach((env) => cut.forEach((wave, i) => {
+      const mine = wave.filter((r) => release.roots.get(env)!.includes(r));
+      if (mine.length > 0) applyJobs.push({ name: `promote-${env}`, wave: i + 1, applies: mine });
+    }));
+  }
   // The resume job is written whenever apply.resume is set, whatever the gate: a state migration waits in wave 1 under gate: never too.
   const what = tg ? "unit" : "root";
   // The fmt commit: the binary's fmt, and in a Terragrunt repo terragrunt hcl fmt too. The drift pull request, for roots and units:
@@ -1850,8 +1902,9 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
       ...(tokenEnv ? { tokenEnv } : {}),
       gitlabRunIf: `($CI_PIPELINE_SOURCE != "schedule" || $${SCHEDULE_VAR} == "resume")${notOthers}${prApply ? ' && $CI_PIPELINE_SOURCE != "push"' : ""}`,
     }, wavesPipeline);
-    const chantJobs = new Set(glWaves.jobs.map(([n]) => n));
-    for (const [name, job] of glWaves.jobs) jobs.set(name, new GitLabJob(job));
+    const glWaveJobs = release ? glWaves.jobs.filter(([n]) => n === STALE_NOTES) : glWaves.jobs;
+    const chantJobs = new Set(glWaveJobs.map(([n]) => n));
+    for (const [name, job] of glWaveJobs) jobs.set(name, new GitLabJob(job));
     if (prApply) {
       // The push after a merge applies nothing: the merge request applied before it merged. confirm plans every root with the read-only role.
       jobs.set("confirm", new GitLabJob({
@@ -2014,12 +2067,12 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
       return `${emitYAMLEntry("stages", [...GL_DEFAULT_STAGES.before, ...ours, ...GL_DEFAULT_STAGES.after])}\n`;
     });
     // The agent's jobs on chant's job are in a file of their own, included here; they share the comments stage.
-    const included = [...(chantAgent ? [CHANT_AGENT_PATHS.gitlab] : []), ...(glDrift ? [CHANT_DRIFT_PATHS.gitlab] : [])];
+    const included = [...(chantAgent ? [CHANT_AGENT_PATHS.gitlab] : []), ...(glDrift ? [CHANT_DRIFT_PATHS.gitlab] : []), ...(release ? [...(input.releaseCut ? [RELEASE_PATHS.gitlab.release] : []), RELEASE_PATHS.gitlab.promote] : [])];
     const agentInclude = included.length ? `include:\n${included.map((f) => `  - local: ${f}\n`).join("")}` : "";
     const glExtra = [...(chantAgent ? chantAgent.files : []), ...(glDrift ?? [])];
     const glNeeds = new Map(glWaves.jobs.map(([n, j]) => [n, needsOf(j.needs)]));
     const glApplyJobs = applyJobs.map((j) => ({ name: j.name, needs: glNeeds.get(j.name) ?? [], wave: j.wave, applies: j.applies }));
-    return { path: PIPELINE_PATHS.gitlab, content: header(image, input.imageFromConfig) + agentInclude + out + ownJobsYAML(input.ownJobs, [...jobs.keys()], forge), applyJobs: glApplyJobs, ...(glExtra.length ? { extra: glExtra } : {}) };
+    return { path: PIPELINE_PATHS.gitlab, content: header(image, input.imageFromConfig) + agentInclude + out + ownJobsYAML(input.ownJobs, [...jobs.keys()], forge), applyJobs: glApplyJobs, ...(glExtra.length ? { extra: glExtra } : {}), ...(release ? { release: release.jobs } : {}) };
   }
 
   // terragucci#1305 and chant issue 4622: the drift job is a chant drift Op in a workflow of its own, keeping the drift report
@@ -2046,7 +2099,9 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
       })
     : undefined;
   // The waves are chant's jobs (./render-waves.ts), with the resume workflow's.
-  const ghWaves = githubWaves({ ...wavesInput, forge }, wavesPipeline);
+  const allWaves = githubWaves({ ...wavesInput, forge }, wavesPipeline);
+  // With apply.when: release only the job that marks the open pull requests' plan notes stale runs on a merge.
+  const ghWaves = release ? { ...allWaves, jobs: allWaves.jobs.filter(([n]) => n === STALE_NOTES), inputs: {} } : allWaves;
   const sameRepo = "github.event.pull_request.head.repo.full_name == github.repository";
   const isFork = "github.event.pull_request.head.repo.full_name != github.repository";
   // Forgejo (15 and later, with runner 12.5 or later) serves a job an OIDC token
@@ -2157,7 +2212,8 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
   // while that code runs. A comment (or a dispatch) re-plans a pull request of this repository for someone who can write
   // to it; chant's re-plan job leaves the comments terragucci's other jobs answer alone, and replies to any other.
   const others = [
-    comment.apply,
+    // With apply.when: release no job answers the apply comment, so the re-plan job's reply lists the ones that work.
+    ...(release ? [] : [comment.apply]),
     ...(locksPlan || prApply ? [comment.lock, comment.unlock] : []),
     ...(input.agentComment ? [`${comment.prefix} agent`] : []),
     ...(actionFlow ? [ACTION_COMMENT.trimEnd()] : []),
@@ -2199,7 +2255,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
     ...(wavesBm ? { wavesBeforeMerge: wavesBm } : {}),
   // Before merge it also answers `/terragucci lock` and `/terragucci unlock` by the reach line (chant issue 5061).
   }, `github.event_name == 'issue_comment' && ${prApply ? `(${applySays} || ${says(comment.lock)} || ${says(comment.unlock)})` : atlantis ? `(${applySays})` : applySays}`, reachLine);
-  entities.set("apply-comment", new Job(commentJob));
+  if (!release) entities.set("apply-comment", new Job(commentJob));
   if (prReview) {
     // A review of the head says again whether the waves the gate will hold are approved.
     entities.set("approval", new Job({
@@ -2405,7 +2461,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
   if (rollouts) extra.push({ path: ROLLOUT_PATHS[forge], content: header(image, input.imageFromConfig) + serialize(rolloutWorkflow(forge, image, rollouts, jobEnv, tokenEnv, installStep ? { name: installName, run: installStep } : undefined, input.teamToken === true)) });
   const ghNeeds = new Map(ghWaves.jobs.map(([n, j]) => [n, needsOf(j.needs)]));
   const ghApplyJobs = applyJobs.map((j) => ({ name: j.name, needs: ghNeeds.get(j.name) ?? [], wave: j.wave, applies: j.applies }));
-  return { path: PIPELINE_PATHS[forge], content: header(image, input.imageFromConfig) + serialize(entities) + ownJobsYAML(input.ownJobs, [...entities.keys()].filter((k) => k !== "workflow"), forge), applyJobs: ghApplyJobs, ...(extra.length ? { extra } : {}) };
+  return { path: PIPELINE_PATHS[forge], content: header(image, input.imageFromConfig) + serialize(entities) + ownJobsYAML(input.ownJobs, [...entities.keys()].filter((k) => k !== "workflow"), forge), applyJobs: ghApplyJobs, ...(extra.length ? { extra } : {}), ...(release ? { release: release.jobs } : {}) };
 }
 
 /**

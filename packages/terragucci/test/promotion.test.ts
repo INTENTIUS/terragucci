@@ -9,7 +9,6 @@ import { chantConfigText } from "../src/chant-config";
 import { ConfigError, resolveRepo, validateConfig } from "../src/config";
 import {
   componentGateEnvironments,
-  componentName,
   PROMOTION_COMPONENTS,
   promotionComponentsText,
   promotionPlan,
@@ -19,6 +18,7 @@ import {
   releaseWords,
   stageRollbackArgv,
 } from "../src/promotion";
+import { rootComponent } from "@intentius/chant-lexicon-terraform/release-targets";
 import { committedPipeline, pipelineGatedStages, pipelineText, pipelineWrittenByTerragucci } from "../src/pipeline";
 import { TERRAGUCCI_WORDS } from "../src/ci-words";
 import { planEnv } from "../src/product-plan";
@@ -58,10 +58,10 @@ describe("promotion in terragucci.yml", () => {
   });
 
   it("names a root's component by its path without the environment's segment", () => {
-    expect(componentName("envs/dev/network", "dev")).toBe("envs-network");
-    expect(componentName("live/prod/us-east-1/app", "prod")).toBe("live-us-east-1-app");
-    expect(componentName("prod", "prod")).toBe("prod");
-    expect(componentName("Stacks/QA_web", "dev")).toBe("stacks-qa-web");
+    expect(rootComponent("envs/dev/network", "dev")).toBe("envs-network");
+    expect(rootComponent("live/prod/us-east-1/app", "prod")).toBe("live-us-east-1-app");
+    expect(rootComponent("prod", "prod")).toBe("prod");
+    expect(rootComponent("Stacks/QA_web", "dev")).toBe("stacks-qa-web");
   });
 
   it("with no pipeline, writes each environment's own roots, its order inside the environment, and a gate unless the environment's gate is never", () => {
@@ -103,8 +103,14 @@ describe("promotion in terragucci.yml", () => {
 
   it("refuses two roots of one environment that make one component, and an environment with no roots", () => {
     const plan = promotionPlan({ promotion: ["dev", "prod"], roots: ["dev/net", "net/dev"], settings: { environments: { dev: { roots: ["dev/**", "net/**"] }, prod: { roots: ["prod/**"] } } }, order: new Map() });
-    expect(plan.problems.join("\n")).toMatch(/dev\/net and net\/dev of environment dev both make the component net/);
-    expect(plan.problems.join("\n")).toMatch(/environment prod of promotion has no roots/);
+    expect(plan.problems.join("\n")).toMatch(/net is dev\/net and net\/dev in environment dev, and a release applies one root of a component there; name one under environments\.dev\.targets\.net/);
+    expect(plan.problems.join("\n")).toMatch(/environment prod has no root, so a release applies nothing there/);
+  });
+
+  it("takes the root environments.<name>.targets names where two roots make one component", () => {
+    const plan = promotionPlan({ promotion: ["dev", "prod"], roots: ["dev/net", "net/dev", "prod/net"], settings: { environments: { dev: { roots: ["dev/**", "net/**"], targets: { net: "dev/net" } }, prod: { roots: ["prod/**"] } } }, order: new Map() });
+    expect(plan.problems).toEqual([]);
+    expect(plan.components).toEqual([{ name: "net", byEnv: { dev: { root: "dev/net", dependsOn: [] }, prod: { root: "prod/net", dependsOn: [] } } }]);
   });
 
   it("lists the environments in promotion's order in chant.config.ts, with the terraform lexicon", () => {
@@ -198,7 +204,7 @@ describe("the plan environment under promotion", () => {
     const dir = tmp();
     const own = "// the repo's own pipeline\nexport default {};\n";
     write(dir, {
-      "terragucci.yml": 'forge: github\nenvironments:\n  dev: { roots: ["envs/dev/**"], gate: never }\n  prod: { roots: ["envs/prod/**"], gate: always }\npromotion: [dev, prod]\n',
+      "terragucci.yml": 'forge: github\nenvironments:\n  dev: { roots: ["envs/dev/**"], gate: never }\n  prod: { roots: ["envs/prod/**"], gate: always }\npromotion: [dev, prod]\napply: { when: merge }\n',
       "envs/dev/net/main.tf": TF, "envs/prod/net/main.tf": TF,
       ".chant/pipeline.ts": own,
     });
@@ -344,7 +350,7 @@ describe.skipIf(!hasTofu || !existsSync(DIST))("a release through dev and stagin
 
     execFileSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
     write(repo, {
-      "terragucci.yml": "forge: github\nbinary: tofu\nenvironments:\n  dev: { roots: [\"envs/dev/**\"], gate: never }\n  staging: { roots: [\"envs/staging/**\"], gate: always, pause_after_rollback: true }\n  prod: { roots: [\"envs/prod/**\"], gate: always }\npromotion: [dev, staging, prod]\n",
+      "terragucci.yml": "forge: github\nbinary: tofu\nenvironments:\n  dev: { roots: [\"envs/dev/**\"], gate: never }\n  staging: { roots: [\"envs/staging/**\"], gate: always, pause_after_rollback: true }\n  prod: { roots: [\"envs/prod/**\"], gate: always }\npromotion: [dev, staging, prod]\napply: { when: merge }\n",
       "envs/dev/net/main.tf": root("dev", "v1"),
       "envs/staging/net/main.tf": root("staging", "v1"),
       "envs/prod/net/main.tf": root("prod", "v1"),
@@ -432,7 +438,7 @@ describe.skipIf(!hasTofu || !existsSync(DIST))("a release through dev and stagin
     };
     execFileSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
     write(repo, {
-      "terragucci.yml": "forge: github\nbinary: tofu\nenvironments:\n  dev: { roots: [\"envs/dev/**\"], gate: never }\n  staging: { roots: [\"envs/staging/**\"], gate: always }\n  prod: { roots: [\"envs/prod/**\"], gate: always }\npromotion: [dev, staging, prod]\nrelease:\n  cut: false\n",
+      "terragucci.yml": "forge: github\nbinary: tofu\nenvironments:\n  dev: { roots: [\"envs/dev/**\"], gate: never }\n  staging: { roots: [\"envs/staging/**\"], gate: always }\n  prod: { roots: [\"envs/prod/**\"], gate: always }\npromotion: [dev, staging, prod]\napply: { when: merge }\nrelease:\n  cut: false\n",
       // Each root keeps its state at a path of its own, beside the test above's.
       "envs/dev/net/main.tf": root("dev", "v1").replace("/dev", "/pdev"),
       "envs/staging/net/main.tf": root("staging", "v1").replace("/staging", "/pstaging"),
@@ -487,4 +493,175 @@ describe.skipIf(!hasTofu || !existsSync(DIST))("a release through dev and stagin
     expect(prod.code, prod.out).toBe(0);
     expect(value("pprod")).toBe("net-prod-v1");
   }, 300_000);
+
+  // terragucci#1600: apply.when: release, the default with promotion.
+  /** A repo whose roots keep their states under `prefix`, with a bare origin, committed after init. */
+  const releaseRepo = (prefix: string, config: string, waves = false) => {
+    const repo = tmp(`terragucci-release-${prefix}-`);
+    const origin = tmp(`terragucci-release-${prefix}-origin-`);
+    const vars: Record<string, string> = {};
+    const run = (...args: string[]) => {
+      const r = spawnSync(process.execPath, [DIST, ...args], { cwd: repo, encoding: "utf-8", env: { ...process.env, CHANT_ACTOR: "tester", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t", NO_COLOR: "1", ...vars } });
+      return { code: r.status, out: `${r.stdout}${r.stderr}` };
+    };
+    const ok = (...args: string[]) => {
+      const r = run(...args);
+      expect(r.code, `terragucci ${args.join(" ")}\n${r.out}`).toBe(0);
+      return r.out;
+    };
+    const roots = (v: string) => Object.fromEntries(["dev", "staging", "prod"].flatMap((env) => [
+      [`envs/${env}/net/main.tf`, `${root(env, v).replace(`/${env}"`, `/${prefix}-${env}"`).replace(`-${v}"`, `-${v}${"${var.extra}"}"`)}variable "extra" { default = "" }\n`],
+      ...(waves ? [[`envs/${env}/app/main.tf`, `terraform {\n  backend "http" { address = "http://127.0.0.1:${port}/${prefix}-${env}-app" }\n}\ndata "terraform_remote_state" "net" {\n  backend = "http"\n  config = { address = "http://127.0.0.1:${port}/${prefix}-${env}" }\n}\nresource "terraform_data" "app" { input = "net-app-${v}" }\n`]] : []),
+    ]));
+    /** Commit to the default branch as a merge whose checks passed, and cut its release. */
+    const merge = (label: string, files: Record<string, string>) => {
+      write(repo, files);
+      git(repo, "add", "-A");
+      git(repo, "-c", "commit.gpgsign=false", "commit", "-q", "-m", label);
+      git(repo, "push", "-q", "origin", "HEAD:main");
+      git(repo, "tag", `ci/green/${git(repo, "rev-parse", "HEAD").trim()}`);
+      ok("release", "cut", label, "--yes");
+    };
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
+    write(repo, { "terragucci.yml": `forge: github\nbinary: tofu\nenvironments:\n  dev: { roots: ["envs/dev/**"], gate: never }\n  staging: { roots: ["envs/staging/**"], gate: always }\n  prod: { roots: ["envs/prod/**"], gate: always }\npromotion: [dev, staging, prod]\n${config}`, ...roots("v1"), ".gitignore": ".terraform/\n.terraform.lock.hcl\n*.tfplan\nchant.tfplan*\n.chant/release-templates/\n.chant/promote/\n.chant/op-waves/*\n!.chant/op-waves/tf-apply.spec.json\nterragucci-report/\n" });
+    git(repo, "init", "-q", "-b", "main");
+    git(repo, "remote", "add", "origin", origin);
+    git(repo, "config", "user.name", "t");
+    git(repo, "config", "user.email", "t@t");
+    /** init, with the release cut reading the ci/green tags: this origin is a bare directory with no forge. */
+    const setUp = () => {
+      const out = ok("init", "--no-bucket-check");
+      const file = join(repo, "chant.config.ts");
+      writeFileSync(file, readFileSync(file, "utf-8").replace('"green": "forge-checks"', '"green": "chant"'));
+      return out;
+    };
+    setUp();
+    return { repo, run, ok, roots, merge, setUp, vars };
+  };
+  const at = (name: string): string | undefined => {
+    const f = join(stateDir, `_${name}`);
+    return existsSync(f) ? /"(net-[a-z]+-v\d[a-z-]*)"/.exec(readFileSync(f, "utf-8"))?.[1] : undefined;
+  };
+
+  it("with no apply.when, a merge applies nothing and each environment takes the release through its waves", () => {
+    const r = releaseRepo("rel", "", true);
+    expect(readFileSync(join(r.repo, ".github/workflows/terragucci.yml"), "utf-8")).not.toContain("apply-wave-");
+    r.merge("r1", {});
+    expect(at("rel-dev")).toBeUndefined();
+    const dev = r.ok("promote", "--to", "dev", "--release", "r1");
+    expect(at("rel-dev"), dev).toBe("net-dev-v1");
+    expect(at("rel-dev-app")).toBe("net-app-v1");
+    // The record goes under the root's component, which a rollback finds in any environment.
+    expect(git(r.repo, "show", "chant/lifecycle:dev/releases.jsonl")).toContain('"component":"envs-net"');
+
+    const approveUntilApplied = (...line: string[]) => {
+      const codes: (number | null)[] = [];
+      for (let i = 0; i < 6; i++) {
+        const done = r.run(...line);
+        codes.push(done.code);
+        if (done.code !== 3) {
+          expect(done.code, done.out).toBe(0);
+          return codes;
+        }
+        expect(done.out).toContain("terragucci approve release staging");
+        r.ok("approve", "release", "staging");
+      }
+      throw new Error(`still waiting after ${codes.length} runs`);
+    };
+    const waits = r.run("promote", "--to", "staging", "--release", "r1");
+    expect(waits.code, waits.out).toBe(3);
+    expect(at("rel-staging")).toBeUndefined();
+    // The stage's gate, then each wave's for its own plan.
+    expect(approveUntilApplied("promote", "--to", "staging", "--release", "r1")).toEqual([3, 3, 3, 0]);
+    expect(at("rel-staging")).toBe("net-staging-v1");
+    expect(at("rel-prod")).toBeUndefined();
+
+    r.merge("r2", r.roots("v2"));
+    r.ok("promote", "--to", "dev", "--release", "r2");
+    approveUntilApplied("promote", "--to", "staging", "--release", "r2");
+    expect(at("rel-staging")).toBe("net-staging-v2");
+
+    // The earlier release's files are at its own commit, so a rollback runs there.
+    const elsewhere = r.run("rollback", "staging", "--release", "r1");
+    expect(elsewhere.code).toBe(1);
+    expect(elsewhere.out).toContain("run git checkout release/r1 first");
+    git(r.repo, "checkout", "-q", "release/r1");
+    approveUntilApplied("rollback", "staging", "--release", "r1");
+    expect(at("rel-staging")).toBe("net-staging-v1");
+    expect(at("rel-dev")).toBe("net-dev-v2");
+  }, 600_000);
+
+  it("with promote.approval: promotion, one approval covers every wave's plans, and a promote whose plans moved stops", () => {
+    const r = releaseRepo("one", "", true);
+    const yml = join(r.repo, "terragucci.yml");
+    // The first release goes wave by wave: the app root reads the state the net root's wave writes.
+    r.merge("r1", {});
+    r.ok("promote", "--to", "dev", "--release", "r1");
+    for (let i = 0, code: number | null = 3; code !== 0 && i < 6; i++) {
+      code = r.run("promote", "--to", "staging", "--release", "r1").code;
+      if (code === 3) r.ok("approve", "release", "staging");
+    }
+    expect(at("one-staging-app")).toBe("net-app-v1");
+
+    writeFileSync(yml, `${readFileSync(yml, "utf-8")}promote: { approval: promotion }\n`);
+    r.setUp();
+    r.merge("r2", r.roots("v2"));
+    r.ok("promote", "--to", "dev", "--release", "r2");
+    const line = ["promote", "--to", "staging", "--release", "r2"];
+    expect(r.run(...line).code).toBe(3);
+    r.ok("approve", "release", "staging");
+    // The plans of the target environment differ from the approved ones: nothing applies, exit 4.
+    r.vars.TF_VAR_extra = "-moved";
+    const moved = r.run(...line);
+    expect(moved.code, moved.out).toBe(4);
+    expect(moved.out).toContain("[pipeline-plan-moved]");
+    expect(at("one-staging")).toBe("net-staging-v1");
+    // A moved plan starts the approval again. Approved plans that match apply, both waves under the one approval.
+    delete r.vars.TF_VAR_extra;
+    expect(r.run(...line).code).toBe(3);
+    r.ok("approve", "release", "staging");
+    r.ok(...line);
+    expect(at("one-staging")).toBe("net-staging-v2");
+    expect(at("one-staging-app")).toBe("net-app-v2");
+  }, 600_000);
+
+  it("a repo that moves from merge to release promotes and rolls back to a release cut before the move", () => {
+    const r = releaseRepo("move", "apply: { when: merge }\n");
+    const yml = join(r.repo, "terragucci.yml");
+    r.merge("r1", {});
+    // As the merge's waves and a promote by components record them.
+    const chant = (...args: string[]) => {
+      const done = spawnSync(CHANT, args, { cwd: r.repo, encoding: "utf-8", env: { ...process.env, CHANT_ACTOR: "tester", NO_COLOR: "1" } });
+      expect(done.status, `${done.stdout}${done.stderr}`).toBe(0);
+    };
+    chant("run", "--components", "all", "--env", "dev", "--release", "r1");
+    expect(r.run("promote", "--to", "staging", "--release", "r1").code).toBe(3);
+    r.ok("approve", "release", "staging");
+    r.ok("promote", "--to", "staging", "--release", "r1");
+    expect(at("move-staging")).toBe("net-staging-v1");
+
+    writeFileSync(yml, readFileSync(yml, "utf-8").replace("apply: { when: merge }\n", ""));
+    const said = r.ok("config", "check");
+    expect(said).toContain("delivery changes from merge to release");
+    expect(said).toContain("set apply: { when: merge } in terragucci.yml");
+    expect(r.run("ci", "--check").out).toContain("delivery changes from merge to release");
+    expect(r.setUp()).toContain("delivery changes from merge to release");
+    expect(r.ok("config", "check")).not.toContain("delivery changes");
+    r.merge("r2", r.roots("v2"));
+    r.ok("promote", "--to", "dev", "--release", "r2");
+    const through = (...line: string[]) => {
+      for (let i = 0; i < 4; i++) {
+        const done = r.run(...line);
+        if (done.code === 0) return;
+        expect(done.code, done.out).toBe(3);
+        r.ok("approve", "release", "staging");
+      }
+      throw new Error("still waiting");
+    };
+    through("promote", "--to", "staging", "--release", "r2");
+    expect(at("move-staging")).toBe("net-staging-v2");
+    git(r.repo, "checkout", "-q", "release/r1");
+    through("rollback", "staging", "--release", "r1");
+    expect(at("move-staging")).toBe("net-staging-v1");
+  }, 600_000);
 });

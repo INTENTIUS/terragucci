@@ -12,15 +12,17 @@ import { planFile, planRemoval, staleGeneratedFiles, writePlannedFiles, type Pla
 import { emitYAML, parseYAMLDocument } from "@intentius/chant/yaml";
 import { applyWaves, waveGate } from "./apply";
 import { CHANT_CONFIG, chantConfigText, chantConfigWrittenByTerragucci } from "./chant-config";
-import { PIPELINE_FILE } from "@intentius/chant/pipeline";
-import { pipelineTextFromSpec, pipelineWrittenByTerragucci } from "./pipeline";
+import { foldPipelineSource, PIPELINE_FILE } from "@intentius/chant/pipeline";
+import { deliveryChange, NO_PROMOTION_NOTE } from "./delivery";
+import { RELEASE_PATHS, releaseFiles } from "./render-release";
+import { environmentSetsOf, pipelineTextFromSpec, pipelineWrittenByTerragucci } from "./pipeline";
 import { PROMOTION_COMPONENTS, promotionComponentsText, promotionComponentsWrittenByTerragucci, promotionPlan } from "./promotion";
 import { waveCallArgv, wavesSpecText, wavesStepSpec } from "./chant-waves";
 import { MIGRATIONS_DIR } from "./migrate";
 import { declaredGates } from "./approval";
 import { allowTeams, chantCommentAllow } from "./comment-allow";
 import { SIGNERS_PATH } from "./seal";
-import {
+import { applyWhenOf, releaseModeProblems,
   approvalModeOf,
   ConfigError,
   COST_KEY_SECRET,
@@ -441,7 +443,19 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
   if (prowJobs) notes.push(...prowJobs.notes);
   // chant's re-plan, apply comment and agent take the list for plan, apply and agent (and lock and unlock before merge) once the chant terragucci is built on carries it.
   const chantAllow = chantCommentAllow(settings.comment_allow, { forge: forgeChoice.value, ...(settings.apply?.when ? { apply: { when: settings.apply.when } } : {}) });
+  // apply.when: release (./render-release.ts): a merge cuts a release and each environment of promotion takes it by a promote.
+  const applyWhen = applyWhenOf(settings);
+  const releaseProblems = [
+    ...releaseModeProblems(settings),
+    ...(applyWhen === "release" && existsSync(join(repo, MIGRATIONS_DIR)) ? [`${MIGRATIONS_DIR}: state migrations run in the first wave of a merge, and with apply.when: release a merge applies nothing; set apply.when to merge to run them`] : []),
+  ];
+  if (releaseProblems.length) throw new ConfigError(releaseProblems.join("; "), releaseProblems);
+  const change = options.settings ? undefined : deliveryChange(repo, settings);
+  if (change) notes.push(...change.lines);
+  else if (settings.apply?.when === undefined && !settings.promotion?.length && settings.environments) notes.push(NO_PROMOTION_NOTE);
+  if (applyWhen === "release" && evidence) notes.push("evidence: a promote's waves sign no plan and policy checks of their own; the pull request's plan and policy checks are signed as before");
   const pipeline = prowJobs ?? renderPipeline({
+    ...(applyWhen === "release" ? { release: settings.promotion! } : {}),
     ...checkHooksInput,
     ...(evidence ? { evidence } : {}),
     ...(stepSpec ? { wavesSpec: stepSpec } : {}),
@@ -532,6 +546,7 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
   const resumeRel = forgeChoice.value === "gitlab" ? undefined : RESUME_PATHS[forgeChoice.value];
   const agentRel = CHANT_AGENT_PATHS[forgeChoice.value];
   const driftRel = CHANT_DRIFT_PATHS[forgeChoice.value];
+  const releaseRels = Object.values(RELEASE_PATHS[forgeChoice.value]);
   const files: PlannedFile[] = [planFile(pipelinePath, pipeline.content), ...(leftWorkflow ? [leftWorkflow] : [])];
   for (const f of pipeline.extra ?? []) {
     const path = join(repo, f.path);
@@ -567,6 +582,18 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
     notes.push(...plan.notes);
     files.push(planFile(promotionPath, promotionComponentsText(plan, settings.promotion)));
     if (pipelineContent !== undefined) files.push(planFile(pipelineFile, pipelineContent));
+    if ("release" in pipeline && pipeline.release) {
+      if (pipelineContent === undefined) throw new ConfigError(`${PIPELINE_FILE} is the repo's own, and with apply.when: release the promote jobs read their stages from the one terragucci writes; move it aside, pass --force, or set apply.when to merge`);
+      const folded = foldPipelineSource(pipelineContent, PIPELINE_FILE);
+      if ("finding" in folded) throw new ConfigError(`promotion: chant refuses the pipeline terragucci.yml makes: ${folded.finding.message}`);
+      const { header, ...jobs } = pipeline.release;
+      const sets = environmentSetsOf(settings);
+      for (const f of await releaseFiles(forgeChoice.value, folded.spec, jobs, { header, ...(sets ? { environmentSets: sets } : {}) })) {
+        const path = join(repo, f.path);
+        if (existsSync(path) && !options.force && !readFileSync(path, "utf-8").startsWith(MARKER)) throw new ConfigError(`${f.path} exists and terragucci did not write it; move it aside or pass --force`);
+        files.push(planFile(path, f.content));
+      }
+    }
   } else if (existsSync(promotionPath) && promotionComponentsWrittenByTerragucci(readFileSync(promotionPath, "utf-8"))) {
     // promotion was taken out: the components an earlier init wrote go with it.
     const removal = planRemoval(promotionPath);
@@ -582,9 +609,9 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
   if (!options.settings) {
     const stale = staleGeneratedFiles({
       root: repo,
-      files: [rolloutRel, requestRel, reviewRel, ephemeralRel, resumeRel, agentRel, driftRel].filter((r): r is string => r !== undefined),
+      files: [rolloutRel, requestRel, reviewRel, ephemeralRel, resumeRel, agentRel, driftRel, ...releaseRels].filter((r): r is string => r !== undefined),
       header: (text) => text.startsWith(MARKER),
-      rendered: (pipeline.extra ?? []).map((f) => f.path),
+      rendered: [...(pipeline.extra ?? []).map((f) => f.path), ...files.map((f) => relative(repo, f.path))],
     });
     for (const rel of stale) files.push(planRemoval(join(repo, rel))!);
   }

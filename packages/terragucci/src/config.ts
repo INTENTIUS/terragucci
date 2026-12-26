@@ -148,8 +148,21 @@ export const POLICY_INPUTS = ["plan", "hcp"] as const;
  * `/terragucci unlock`.
  */
 export const LOCKS = ["apply", "plan"] as const;
-/** When a change applies: after it merges (default), or from its open pull request before it merges. */
-export const APPLY_WHEN = ["merge", "pull-request"] as const;
+/**
+ * When a change applies: from a release each environment of `promotion` takes
+ * by a promote, after it merges, or from its open pull request before it
+ * merges.
+ */
+export const APPLY_WHEN = ["release", "merge", "pull-request"] as const;
+/** `apply.when` where `promotion` is set and the key is not. A repo with no `promotion` applies on merge. */
+export const DEFAULT_APPLY_WHEN = "release" as const;
+/**
+ * `promote.approval`: what one approval of a promote covers. `per-wave`: each
+ * wave's own plan. `promotion`: the plans of every wave of the stage at once.
+ * `pull-request`: the merged pull request's approval, for the plans it named.
+ * With the key unset, each wave's gate decides its own plan.
+ */
+export const PROMOTE_APPROVALS = ["per-wave", "pull-request", "promotion"] as const;
 /** With `apply.when: pull-request`, who merges once every wave applied: a person (default), or terragucci. */
 export const APPLY_MERGE = ["manual", "auto"] as const;
 /**
@@ -195,12 +208,21 @@ export type PolicyEngine = (typeof POLICY_ENGINES)[number];
 export type RegoEngine = (typeof REGO_ENGINES)[number];
 export type PolicyInput = (typeof POLICY_INPUTS)[number];
 export type ApplyWhen = (typeof APPLY_WHEN)[number];
+export type PromoteApprovalSetting = (typeof PROMOTE_APPROVALS)[number];
+
+/** How the repo delivers: `apply.when` as set, else a release where `promotion` orders the environments, else the merge. */
+export function applyWhenOf(settings: Pick<ProjectSettings, "apply" | "promotion">): ApplyWhen {
+  return settings.apply?.when ?? (settings.promotion?.length ? DEFAULT_APPLY_WHEN : "merge");
+}
 export type Locks = (typeof LOCKS)[number];
 export type ApplyMerge = (typeof APPLY_MERGE)[number];
 export type ApplyRequire = (typeof APPLY_REQUIRES)[number];
 
 /**
- * `apply:`: when a change applies. `when: merge` (the default) applies the
+ * `apply:`: when a change applies. `when: release` (the default with
+ * `promotion`) cuts a release on a merge and applies nothing there: each
+ * environment, the first one included, takes the release by a promote through
+ * its waves. `when: merge` (the default with no `promotion`) applies the
  * default branch after a merge. `when: pull-request` applies an open pull
  * request's head on `/terragucci apply`, under the same waves and gates, and
  * the push after the merge plans and reports drift without applying.
@@ -1205,6 +1227,8 @@ export interface ProjectSettings {
   config_sets?: Record<string, EnvironmentSetSettings>;
   /** `release.cut` and `release.label`: the release a merge cuts once the first stage applied (`.chant/pipeline.ts` `release`). */
   release?: ReleaseSettings;
+  /** `promote.approval`: what an approval of a promote covers (`.chant/pipeline.ts` `promote`). */
+  promote?: PromoteSettings;
   /** `recheck.schedule`: the cron line a promotion a soak holds is tried again on (`.chant/pipeline.ts` `recheck`). */
   recheck?: { schedule: string };
 }
@@ -1222,6 +1246,14 @@ export interface ReleaseSettings {
   cut?: boolean;
   /** A label, or `auto` for the next version. */
   label?: string;
+  /** The version an `auto` cut starts from in a repo with no release. */
+  first?: string;
+}
+
+/** `promote`: how a promote takes a release into an environment under `apply.when: release`. */
+export interface PromoteSettings {
+  /** What one approval covers (PROMOTE_APPROVALS). Unset: each wave's gate decides its own plan. */
+  approval?: PromoteApprovalSetting;
 }
 
 /** One environment's or shared set's config and secrets (chant's `EnvironmentSet`, in snake_case). */
@@ -1274,7 +1306,7 @@ export const STAGE_HOOK_MOMENTS = ["before-observe", "before-plan", "after-plan"
 export const STAGE_HOOK_KEYS = ["command", "name", "on_failure", "per_run", "targets"] as const;
 
 /** The keys an environment takes. */
-export const ENVIRONMENT_KEYS = ["roots", "gate", "oidc", "runner", "parallelism", "forge_environment", ...ENVIRONMENT_STAGE_KEYS] as const;
+export const ENVIRONMENT_KEYS = ["roots", "targets", "gate", "oidc", "runner", "parallelism", "forge_environment", ...ENVIRONMENT_STAGE_KEYS] as const;
 /** The keys of an environment's `oidc`. */
 export const ENVIRONMENT_OIDC_KEYS = ["plan_role", "apply_role", "audience", "gcp", "azure"] as const;
 
@@ -1285,6 +1317,8 @@ export const ENVIRONMENT_OIDC_KEYS = ["plan_role", "apply_role", "audience", "gc
  */
 export interface EnvironmentSettings {
   roots: string[];
+  /** `targets.<component>`: the root a release applies for a component here, where two roots of the environment make the same component. */
+  targets?: Record<string, string>;
   /** The gate of a wave that holds the environment's roots. A wave of roots in several environments takes the strictest of their gates. */
   gate?: GateName;
   /** The environment's identities: its roots plan and apply with them, as `oidc.roles` gives a root glob a pair. */
@@ -1665,7 +1699,7 @@ export function findConfig(dir: string): string | undefined {
 
 export const SETTING_KEYS = new Set([
   "roots", "binary", "version", "forge", "url", "forge_url", "gate", "approval", "approval_rules", "apply", "branches", "locks", "waves", "drift", "comments", "gitlab", "runtime",
-  "reports", "token_env", "env", "telemetry", "tips", "modules", "oidc", "identity", "parallelism", "terragrunt", "atmos", "policy", "sources", "comment_allow", "check", "evidence", "respond", "agent", "decide", "audit_region", "audit_log_group", "dashboards", "synth", "image", "notify", "cost", "rollouts", "control", "atlantis_comments", "generate", "review", "own_jobs", "ephemeral", "runner", "pass", "environments", "promotion", "risk", "replan_dependents", "config_sets", "release", "recheck", "secrets", "templates", "backend_config", "var_files", "instances", "prow",
+  "reports", "token_env", "env", "telemetry", "tips", "modules", "oidc", "identity", "parallelism", "terragrunt", "atmos", "policy", "sources", "comment_allow", "check", "evidence", "respond", "agent", "decide", "audit_region", "audit_log_group", "dashboards", "synth", "image", "notify", "cost", "rollouts", "control", "atlantis_comments", "generate", "review", "own_jobs", "ephemeral", "runner", "pass", "environments", "promotion", "risk", "replan_dependents", "config_sets", "release", "promote", "recheck", "secrets", "templates", "backend_config", "var_files", "instances", "prow",
 ]);
 
 export const TERRAGRUNT_KEYS = ["version", "exclude", "parallelism", "dependents", "credentials"];
@@ -1929,6 +1963,7 @@ function checkSettings(s: unknown, where: string, problems: string[]): void {
   if (s.environments !== undefined) checkEnvironments(s.environments, `${where}.environments`, problems, s);
   if (where === "config" && isObject(s.environments)) problems.push(...environmentNeeds(s as ProjectSettings, where));
   if (s.promotion !== undefined) checkPromotion(s.promotion, `${where}.promotion`, problems, s);
+  if (s.promote !== undefined) checkPromote(s.promote, `${where}.promote`, problems);
   if (where === "config" && s.promotion !== undefined) problems.push(...promotionNeeds(s as ProjectSettings, where));
   if (where === "config") problems.push(...stageKeyProblems(s));
   if (s.parallelism !== undefined && !(Number.isInteger(s.parallelism) && (s.parallelism as number) >= 1)) {
@@ -3069,6 +3104,8 @@ function checkRoles(r: unknown, where: string, problems: string[], what = "role"
 export const DEFAULT_GROUP = "default";
 /** Names an apply group cannot take: the rest group's, and chant's own job names (decide, share-<i>). */
 export const reservedGroupName = (name: string): boolean => name === DEFAULT_GROUP || name === "decide" || /^share-\d+$/.test(name);
+/** A release component's name, as init writes it into terragucci.component.ts. */
+export const COMPONENT_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 /** The per-environment keys config check accepts, as its problems list them. */
 const ENVIRONMENT_ACCEPTED: readonly string[] = ENVIRONMENT_KEYS;
 /** Why an environment's `runner.plan` is refused: a plan job plans the roots of every environment. */
@@ -3078,7 +3115,7 @@ export const FORGE_ENVIRONMENT_NAME = /^[A-Za-z0-9_][A-Za-z0-9_./-]*$/;
 /** Why an environment cannot take a name the apply jobs use for their own. */
 export const ENVIRONMENT_RESERVED = "names the apply jobs use for their own (default holds the roots in no environment; decide and share-<n> are a wave's own jobs)";
 /** Why `environments` refuses `apply.when: pull-request`: a comment's one job applies every environment's roots. */
-export const ENVIRONMENTS_PR_APPLY = "with environments each environment's roots apply in jobs of their own, with their own identities, and apply.when: pull-request applies every wave in the one job a comment starts; leave apply.when at merge";
+export const ENVIRONMENTS_PR_APPLY = "with environments each environment's roots apply in jobs of their own, with their own identities, and apply.when: pull-request applies every wave in the one job a comment starts; set apply.when to merge, or to release with promotion";
 /** Why `environments` refuses `apply.resume` on GitHub and Forgejo: the resume job applies every wave in one job. */
 export const ENVIRONMENTS_RESUME = "with environments each environment's roots apply in jobs of their own, and on GitHub and Forgejo the resume job applies every wave in one job; leave apply.resume unset and re-run the waiting wave's job once it is approved";
 /** Why `environments` refuses `ephemeral`: a pull request's copies apply in one job with the apply identities. */
@@ -3137,6 +3174,11 @@ function checkEnvironments(v: unknown, where: string, problems: string[], s: Rec
         if (other !== undefined && other !== name) problems.push(`${where}: ${g} is a root glob of both ${other} and ${name}; a root belongs to one environment`);
         else globOwner.set(g, name);
       }
+    }
+    if (e.targets !== undefined) {
+      if (!isObject(e.targets) || Object.keys(e.targets).length === 0 || !Object.values(e.targets).every((r) => typeof r === "string" && r.trim() !== "" && !r.startsWith("/") && !r.split("/").includes(".."))) {
+        problems.push(`${at}.targets must map a component of a release to its root here, such as { network: envs/${name}/net }`);
+      } else for (const c of Object.keys(e.targets)) if (!COMPONENT_NAME.test(c)) problems.push(`${at}.targets: ${JSON.stringify(c)} is not a component name; use lower-case letters, digits and "-"`);
     }
     if (e.gate !== undefined && normalizeGate(e.gate) === undefined) problems.push(`${at}.gate is ${JSON.stringify(e.gate)}; use one of ${GATES.join(", ")}`);
     if (e.parallelism !== undefined && !(Number.isInteger(e.parallelism) && (e.parallelism as number) >= 1)) problems.push(`${at}.parallelism must be a whole number of 1 or more`);
@@ -3213,6 +3255,38 @@ export function environmentNeeds(s: ProjectSettings, where: string): string[] {
 /** Why `promotion` is refused beside Terragrunt or Atmos: a release deploys roots that chant.config.ts names, and those shapes have none. */
 export const PROMOTION_PLAIN_ROOTS = "a release moves plain roots, each a terraform.roots entry of chant.config.ts, and Terragrunt units and Atmos instances are not";
 
+/** Why `apply.when: release` is refused with no `promotion`. */
+export const RELEASE_NEEDS_PROMOTION = "a release is promoted through the environments promotion lists in order; list them there, or set apply.when to merge";
+
+/** `promote`: one key, `approval`, with one of its three values. */
+function checkPromote(v: unknown, where: string, problems: string[]): void {
+  if (!isObject(v)) return void problems.push(`${where} must be a map (settings: approval)`);
+  for (const k of Object.keys(v)) if (k !== "approval") problems.push(`${where}.${k} is not a setting (settings: approval)`);
+  oneOf(v.approval, PROMOTE_APPROVALS, `${where}.approval`, problems);
+}
+
+/**
+ * What a release cannot carry: settings whose work the merge's waves do.
+ * `terragucci init`, `terragucci ci` and `terragucci config check` refuse
+ * them and name the key that keeps them, and a job that reads the config
+ * does not, so a workflow committed before keeps running until init writes it
+ * again.
+ */
+export function releaseModeProblems(s: ProjectSettings, where = "config"): string[] {
+  if (applyWhenOf(s) !== "release") return [];
+  const keep = "set apply.when to merge to keep it";
+  const out: string[] = [];
+  const no = (key: string, why: string): void => void out.push(`${where}.${key}: ${why}, and with ${s.apply?.when ? "apply.when: release" : "promotion set apply.when is release, where"} a merge applies nothing; ${keep}, or drop ${key}`);
+  if (s.apply?.branches && Object.keys(s.apply.branches).length > 0) no("apply.branches", "a push to a named branch applies its roots");
+  if (s.apply?.resume !== undefined) no("apply.resume", "the resume job applies a waiting wave of a merge");
+  if ((s.waves?.jobs ?? 1) > 1) no("waves.jobs", "a wide wave of a merge applies in several jobs");
+  if (s.control !== undefined) no("control", "the control repo is told once the waves of a merge applied");
+  if (s.agent?.["apply-failed"]) no("agent.apply-failed", "the agent reads the failed applies the waves of a merge record");
+  for (const env of s.promotion ?? []) if (s.environments?.[env]?.runner !== undefined) no(`environments.${env}.runner`, "each environment's roots apply in jobs of a merge's waves with a runner of their own");
+  if (s.runtime === "prow") no("runtime", "Prow's jobs apply the waves of a merge");
+  return out;
+}
+
 /** `promotion`'s own shape: a list of environment names, each once. Whether each is an environment is promotionNeeds'. */
 function checkPromotion(v: unknown, where: string, problems: string[], s: Record<string, unknown>): void {
   if (!Array.isArray(v) || v.length < 2 || !v.every((n) => typeof n === "string" && ENVIRONMENT_NAME.test(n))) {
@@ -3229,14 +3303,14 @@ function checkPromotion(v: unknown, where: string, problems: string[], s: Record
 
 /** What `promotion` needs once the settings are whole: each name a key of `environments`. */
 export function promotionNeeds(s: ProjectSettings, where: string): string[] {
-  if (!Array.isArray(s.promotion)) return [];
+  if (!Array.isArray(s.promotion)) return isObject(s.apply) && s.apply.when === "release" ? [`${where}.apply.when: ${RELEASE_NEEDS_PROMOTION}`] : [];
   const names = isObject(s.environments) ? Object.keys(s.environments) : [];
   if (names.length === 0) return [`${where}.promotion needs environments: each name it lists is an environment with its own roots`];
   return s.promotion.filter((n) => typeof n === "string" && !names.includes(n)).map((n) => `${where}.promotion lists ${n}, which is not one of environments (${names.join(", ")})`);
 }
 
 /** The top-level keys whose values chant checks: the stage keys of its vocabulary page. */
-const STAGE_TOP_KEYS = ["promotion", "risk", "replan_dependents", "config_sets", "release", "recheck", "approval_rules"];
+const STAGE_TOP_KEYS = ["promotion", "risk", "replan_dependents", "config_sets", "release", "promote", "recheck", "approval_rules"];
 
 /**
  * The problems chant finds with the stage keys (./pipeline.ts maps them onto

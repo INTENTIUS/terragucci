@@ -303,13 +303,13 @@ export function wavesShape(input: WavesInput): OpWavesSpec {
 }
 
 /** oidc.azure's tokens, as the login names them. */
-function azureIdTokens(forge: ForgeName, login: CloudLoginSpec): Record<string, string> {
+export function azureIdTokens(forge: ForgeName, login: CloudLoginSpec): Record<string, string> {
   const l = cloudLogin(forge, login, forge === "gitlab" ? { sameStep: true } : { restart: true }) as { idTokens?: Record<string, string | { aud: string }> };
   return Object.fromEntries(Object.entries(l.idTokens ?? {}).map(([k, v]) => [k, typeof v === "string" ? v : v.aud]));
 }
 
 /** The lines each wave job runs in its command's step before the command: oidc.azure's login, then the prelude. */
-function preludeOf(input: WavesInput): string[] {
+export function preludeOf(input: Pick<WavesInput, "forge" | "azureLogin" | "prelude">): string[] {
   const login = input.azureLogin ? (cloudLogin(input.forge, input.azureLogin, input.forge === "gitlab" ? { sameStep: true } : { restart: true }) as { steps: { run: string[] }[] }).steps.flatMap((s) => s.run) : [];
   return [...login, ...input.prelude];
 }
