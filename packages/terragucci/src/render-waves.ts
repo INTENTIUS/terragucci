@@ -22,6 +22,7 @@
 import { buildGithubOpWavesDoc } from "@intentius/chant-lexicon-github/components/generate-op-waves-pipeline";
 import { buildForgejoOpWavesDoc } from "@intentius/chant-lexicon-forgejo/components/generate-op-waves-pipeline";
 import { generateGitlabOpWavesPipeline } from "@intentius/chant-lexicon-gitlab/components/generate-op-waves-pipeline";
+import { dropOidcRequest, gitlabHeldIdTokens } from "@intentius/chant/ci-handover";
 import { cloudLogin, type CloudLoginSpec } from "@intentius/chant/ci-login";
 import type { OpWavesSpec, ProductPipelineJobs, ProductWavesBeforeMerge } from "@intentius/chant/product/api";
 import type { OpSetupStep } from "@intentius/chant/lexicon";
@@ -315,6 +316,20 @@ export function preludeOf(input: Pick<WavesInput, "forge" | "azureLogin" | "prel
 }
 
 /**
+ * The synth command's lines in a wave job. It is the change's code, and with
+ * oidc.azure the job can request a token for the login after it, so the
+ * command runs without what a token is requested with: GitHub and Forgejo
+ * start the step again without the request variables, and GitLab holds the
+ * job's id token in a variable no child gets until the command ended.
+ */
+function synthLines(forge: ForgeName, synth: string, azureLogin: CloudLoginSpec | undefined): string[] {
+  if (!azureLogin) return [synth];
+  if (forge !== "gitlab") return [dropOidcRequest("sh"), synth];
+  const held = gitlabHeldIdTokens(Object.keys(azureIdTokens(forge, azureLogin)));
+  return [...held.hold, synth, ...held.give];
+}
+
+/**
  * The options every forge's generator takes. `pipeline` is what chant's
  * product pipeline gives the generator (`productPipelineJobs(...).waves.pipeline`):
  * the apply status, the stale marking of the plan notes beside wave 1, the
@@ -324,7 +339,7 @@ function commonOptions(input: WavesInput, spec: OpWavesSpec, pipeline: WavesPipe
   const prelude = preludeOf(input);
   const job = {
     artifact: { step: "Keep the apply report", name: `${REPORT_DIR}-{job}`, path: input.agentInput ? [`${REPORT_DIR}/`, `${RESPOND_DIR}/`] : `${REPORT_DIR}/` },
-    ...(input.synth ? { before: [{ name: "Write the roots", run: [input.synth] }] } : {}),
+    ...(input.synth ? { before: [{ name: "Write the roots", run: synthLines(input.forge, input.synth, input.azureLogin) }] } : {}),
     ...(prelude.length ? { prelude } : {}),
   };
   return {

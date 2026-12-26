@@ -758,8 +758,8 @@ describe("credentials", () => {
 
   it.each(FORGES)("%s: with no oidc setting there is no id-token and no role", (forge) => {
     const text = render(forge);
-    // The wave jobs' guard names the permission in an error message; no job asks for a token.
-    expect(text).not.toMatch(/^\s*(id-token|id_tokens):|AWS_ROLE_ARN|CHANT_CLOUD_TRADE/m);
+    // The wave jobs' guard names the permission in an error message, and a step that runs the change's code unsets CHANT_CLOUD_TRADE; no job asks for a token.
+    expect(text).not.toMatch(/^\s*(id-token|id_tokens):|AWS_ROLE_ARN|CHANT_CLOUD_TRADE:/m);
   });
 
   it("the config refuses one role for both stages, and a half-set pair", () => {
@@ -1759,6 +1759,34 @@ describe("GCP and Azure credentials", () => {
     const doc = body(out.content);
     for (const j of ["plan", "apply-wave-1"]) expect(doc[j].id_tokens).toEqual({ CHANT_ID_TOKEN_AZURE: { aud: "api://AzureADTokenExchangeUSGov" } });
     expect(driftOp(out, "gitlab")!.job.id_tokens).toEqual({ CHANT_ID_TOKEN_AZURE: { aud: "api://AzureADTokenExchangeUSGov" } });
+  });
+
+  it.each(FORGES)("%s: a wave before the merge logs in to Azure in the command's step, and synth before it cannot request a token", (forge) => {
+    const text = renderWith(forge, { azure: AZURE }, { applyWhen: "pull-request", applyMerge: "manual", synth: "npx cdktn synth", ...(forge === "gitlab" ? { comments: "*/5 * * * *", applyMergeTokenEnv: "MERGE_TOKEN" } : {}) });
+    const doc = body(text);
+    for (const name of ["apply-wave-1-plan", "apply-wave-1"]) {
+      if (forge === "gitlab") {
+        const lines: string[] = doc[name].script;
+        const at = (s: string, from = 0): number => lines.findIndex((l, i) => i >= from && l.includes(s));
+        const synth = at("npx cdktn synth");
+        const held = lines.lastIndexOf('CHANT_ID_TOKEN_AZURE_HELD="$CHANT_ID_TOKEN_AZURE"; unset CHANT_ID_TOKEN_AZURE', synth);
+        expect(held).toBeGreaterThan(lines.lastIndexOf('export CHANT_ID_TOKEN_AZURE="$CHANT_ID_TOKEN_AZURE_HELD"; unset CHANT_ID_TOKEN_AZURE_HELD', synth));
+        const given = at('export CHANT_ID_TOKEN_AZURE="$CHANT_ID_TOKEN_AZURE_HELD"', synth);
+        expect(given).toBeGreaterThan(synth);
+        expect(at("export CHANT_CLOUD_LOGIN=")).toBeGreaterThan(given);
+        expect(at("terragucci run wave")).toBeGreaterThan(at("export CHANT_CLOUD_LOGIN="));
+        continue;
+      }
+      const steps: { name?: string; run?: string }[] = doc.jobs[name].steps;
+      const command = steps.find((s) => s.run?.includes("terragucci run wave"))!;
+      expect(command.run!.indexOf("export CHANT_CLOUD_LOGIN=")).toBeGreaterThan(-1);
+      expect(command.run!.indexOf("export CHANT_CLOUD_LOGIN=")).toBeLessThan(command.run!.indexOf("terragucci run wave"));
+      // chant drops the request variables from every step but the wave's own, so the login finds them only here.
+      expect(command.run!.split("export CHANT_CLOUD_LOGIN=")[0]).not.toContain("ACTIONS_ID_TOKEN_REQUEST_URL");
+      expect(steps.filter((s) => s.run?.includes("export CHANT_CLOUD_LOGIN="))).toEqual([command]);
+      const synth = steps.find((s) => s.name === "Write the roots")!.run!;
+      expect(synth.split("npx cdktn synth")[0]).toContain("-u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL");
+    }
   });
 
   it.each(FORGES)("%s: drift takes the plan identities", (forge) => {
