@@ -109,13 +109,14 @@ export const runsWave = (job: Job): boolean => JSON.stringify(job.steps ?? job.s
 
 /**
  * {@link requireRunnerStart} for each `promote-<env>` job of the promote
- * workflow, which chant writes as text. The lines go in under the keys chant
+ * workflow, and each `recheck-<env>` job, which applies a release a soak
+ * held, which chant writes as text. The lines go in under the keys chant
  * writes for every job, and a job without them is an error, so a promote
  * never goes out without its check.
  */
 export function requireRunnerStartInPromotes(yaml: string, forge: ForgeName): string {
   const pad = forge === "gitlab" ? "" : "  ";
-  const job = new RegExp(`^${pad}promote-[^\\n]*:\\n(?:(?:${pad}  [^\\n]*)?\\n)*`, "gm");
+  const job = new RegExp(`^${pad}(?:promote|recheck)-[^\\n]*:\\n(?:(?:${pad}  [^\\n]*)?\\n)*`, "gm");
   let found = 0;
   const out = yaml.replace(job, (block) => {
     found++;

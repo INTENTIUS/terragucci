@@ -100,11 +100,11 @@ describe("the rendered jobs", () => {
     for (const [name, job] of applying) expect(checked(job), name).toBe(true);
   });
 
-  it.each(FORGES)("%s: a release's promote jobs check theirs before the trade, and the cut, which holds no cloud role, does not", async (forge) => {
+  it.each(FORGES)("%s: a release's promote and recheck jobs check theirs before the trade, and the cut, which holds no cloud role, does not", async (forge) => {
     const dir = tmp();
     const tf = 'terraform {\n  backend "s3" {\n    bucket = "b"\n    region = "us-east-1"\n  }\n}\n';
     write(dir, {
-      "terragucci.yml": JSON.stringify({ forge, runner: REQUIRED, environments: { dev: { roots: ["envs/dev/**"] }, prod: { roots: ["envs/prod/**"] } }, promotion: ["dev", "prod"], identity: { plan_role: "arn:aws:iam::111111111111:role/plan", apply_role: "arn:aws:iam::111111111111:role/apply" } }),
+      "terragucci.yml": JSON.stringify({ forge, runner: REQUIRED, environments: { dev: { roots: ["envs/dev/**"], soak: { duration: "1h" } }, prod: { roots: ["envs/prod/**"] } }, promotion: ["dev", "prod"], recheck: { schedule: "*/15 * * * *" }, identity: { plan_role: "arn:aws:iam::111111111111:role/plan", apply_role: "arn:aws:iam::111111111111:role/apply" } }),
       "envs/dev/net/main.tf": tf,
       "envs/prod/net/main.tf": tf,
     });
@@ -112,7 +112,7 @@ describe("the rendered jobs", () => {
     await init(dir, { binary: "tofu" });
     const read = (path: string) => jobsOf(execFileSync("cat", [join(dir, path)], { encoding: "utf-8" }));
     const promotes = read(RELEASE_PATHS[forge].promote);
-    expect(Object.keys(promotes)).toEqual(["promote-dev", "promote-prod"]);
+    expect(Object.keys(promotes)).toEqual(["promote-dev", "recheck-dev", "promote-prod", "recheck-prod"]);
     for (const job of Object.values(promotes)) {
       expect(checked(job)).toBe(true);
       expect(JSON.stringify(job.steps?.slice(1) ?? job.script!.slice(1))).toContain("OIDC trade failed");
