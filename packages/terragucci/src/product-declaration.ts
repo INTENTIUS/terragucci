@@ -1,0 +1,224 @@
+/**
+ * terragucci against chant's product contract (`@intentius/chant/product/contract`,
+ * chant#5708): how terragucci stands on each capability, and the adapter the
+ * conformance suite runs terragucci through (test/conformance.test.ts). The CLI
+ * does not import this module.
+ *
+ * A capability is supported, refused with the reason, or a gap naming the
+ * issue that tracks it. A gap whose check starts to pass fails the suite, so
+ * the entry goes with the change that closes it. For a choice that waits on a
+ * ruling the suite holds terragucci to today's value.
+ *
+ * `render` runs `terragucci init` in a repository with two roots. Job names and
+ * files are read from what it writes, statuses from the commands the jobs run,
+ * and a job's credential from the role its block names.
+ */
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+import { jobBlocks } from "@intentius/chant/ci-own-jobs";
+import { productStatusContext, resolveProductWords, type CiProductStage } from "@intentius/chant/ci-product";
+import { supported, type JobIdentity, type ProductCliResult, type ProductDeclaration, type ProductScenario, type RenderedProduct, type Support } from "@intentius/chant/product/contract";
+import { configSupport } from "@intentius/chant/product/conformance";
+import { agentCommentInput } from "./agent-comment";
+import { quorumOf } from "./approval";
+import { TERRAGUCCI_WORDS } from "./ci-words";
+import { main } from "./cli";
+import { BUILT_IN, EPHEMERAL_TTL, LOCKS, RESPONSES, responseTo, type ForgeName, type RespondEvent } from "./config";
+import { configSchema } from "./config-schema";
+import { envelope } from "./envelope";
+import { GUARD_SPEC } from "./guard";
+import { reviewInput } from "./review-agent";
+
+const SRC = dirname(fileURLToPath(import.meta.url));
+const ISSUE = (n: number): string => `INTENTIUS/terragucci#${n}`;
+const gap = (n: number, ...ids: string[]): Record<string, Support> => Object.fromEntries(ids.map((id) => [id, { gap: ISSUE(n) }]));
+/** Release-based delivery, the capabilities terragucci has yet to take, and the shared names. */
+const RELEASE = 1600;
+const CAPABILITIES = 1604;
+const NAMES = 1605;
+
+/** terragucci's words with the comment commands a terragucci pipeline answers: `action` too, and not `reject`, which ./comment.ts refuses. */
+const { reject: _reject, ...ANSWERED } = TERRAGUCCI_WORDS.commands;
+const WORDS = { ...TERRAGUCCI_WORDS, commands: { ...ANSWERED, action: "action" as const } };
+
+const SUPPORT: Readonly<Record<string, Support>> = {
+  ...supported(
+    "stage.plan", "stage.apply", "stage.check", "stage.drift", "stage.apply on-merge", "stage.apply before-merge", "stage.apply release",
+    "stage.approval coverage", "stage.approval source with rules", "stage.drift issue per", "stage.wave order",
+  ),
+  ...gap(RELEASE, "stage.release plans", "stage.release targets"),
+  ...supported(
+    "command.init", "command.init --forge", "command.init --gate", "command.init --dry-run", "command.init --no-bucket-check",
+    "command.config check", "command.config check --config", "command.config identities", "command.config identities --config", "command.config identities narrow",
+    "command.forge check", "command.forge check --forge", "command.forge check --repo", "command.forge check --default-branch", "command.forge check --require-clouds",
+    "command.approve", "command.approve --plan", "command.approve ephemeral",
+    "command.override", "command.override --rule", "command.override --reason",
+    "command.reject", "command.reject --plan", "command.reject --reason",
+    "command.pause", "command.pause --reason", "command.resume", "command.resume --reason",
+    "command.promote", "command.promote --to", "command.promote --release", "command.promote --from", "command.promote --allow-skip", "command.promote --urgent", "command.promote --reason",
+    "command.rollback", "command.rollback --release", "command.action",
+    "command.estate", "command.estate bucket",
+    "command.view", "command.view --export", "command.view --port", "command.view --no-open",
+    "command.mcp", "command.mcp --propose",
+    "command.plan", "command.apply", "command.apply --wave", "command.drift", "command.write ci",
+    "command.import", "command.state export", "command.state export --out", "command.state unlock", "command.query", "command.audit", "command.guard",
+  ),
+  // The help leaves out `ci check` and `control init`. The other control commands are `control records …` and `reconcile`, and the relay is `relay`.
+  ...gap(
+    NAMES,
+    "command.check", "command.check --base", "command.notify relay", "command.control init", "command.control init --forge",
+    "command.control put", "command.control put settings", "command.control import", "command.control retire", "command.control list",
+    "command.control reconcile", "command.control reconcile write",
+  ),
+
+  ...configSupport("terragucci"),
+  ...supported("config.image base", "config.control token", "config.identity roles", "config.audit log", "config.review agent", "config.review instructions", "config.lookup"),
+  ...gap(RELEASE, "config.release.first", "config.environments.<name>.targets.<member>"),
+  ...gap(CAPABILITIES, "config.cost.format", "config.cost.currency", "config.risk.questions", "config.apply.merge_method", "config.labels.<label>"),
+  ...gap(NAMES, "config.approval_rules.<rule>.all", "config.approval_rules.<rule>.any", "config.telemetry.endpoint"),
+  "config.locks.grain": { refused: "a Terraform state locks as a whole, so one lock covers a root" },
+  "config.forges": { refused: "one repository has one forge, which `forge` names or the origin remote settles" },
+
+  ...supported(
+    "verb.noun", "verb.approve line", "verb.override line", "verb.reject line",
+    "verb.comment plan", "verb.comment apply", "verb.comment lock", "verb.comment unlock", "verb.comment agent", "verb.comment action", "verb.wave label",
+  ),
+  ...gap(CAPABILITIES, "verb.comment commit", "verb.comment reject"),
+
+  ...supported("forge.github", "forge.gitlab", "forge.forgejo"),
+  ...supported("artifact.github workflow", "artifact.forgejo workflow", "artifact.gitlab pipeline", "artifact.stage graph", "artifact.agent guard"),
+  ...supported("exit.table", "exit.help", "exit.usage", "exit.no arguments", "exit.drift", "exit.guard"),
+  ...supported("json.command", "json.schema", "json.status", "json.results", "json.error", "json.exit code", "json.ok", "json.status of 0"),
+  ...supported("job.plan", "job.plan note", "job.replan", "job.replan note"),
+  ...supported("status.plan", "status.apply", "status.approval", "status.lock"),
+  ...supported("credential.plan", "credential.plan note", "credential.apply", "credential.drift", "credential.ephemeral"),
+};
+
+/** The roles the rendered pipelines name, by the stage that takes them. */
+const PLAN_ROLE = "arn:aws:iam::111111111111:role/conformance-plan";
+const APPLY_ROLE = "arn:aws:iam::111111111111:role/conformance-apply";
+
+/** One command line, run in process from `cwd`. */
+async function run(argv: string[], cwd: string): Promise<ProductCliResult> {
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  const was = { cwd: process.cwd(), log: console.log, error: console.error };
+  process.chdir(cwd);
+  console.log = (...a: unknown[]) => void stdout.push(a.join(" "));
+  console.error = (...a: unknown[]) => void stderr.push(a.join(" "));
+  try {
+    const code = await main(argv);
+    return { code, stdout: stdout.join("\n"), stderr: stderr.join("\n") };
+  } finally {
+    Object.assign(console, { log: was.log, error: was.error });
+    process.chdir(was.cwd);
+  }
+}
+
+/** The files under `root`, by their path from it. */
+function filesUnder(root: string, dir = root): Record<string, string> {
+  return Object.assign({}, ...readdirSync(dir).filter((f) => f !== ".git").map((f) => {
+    const path = join(dir, f);
+    return statSync(path).isDirectory() ? filesUnder(root, path) : { [relative(root, path)]: readFileSync(path, "utf8") };
+  })) as Record<string, string>;
+}
+
+/** A scenario's config in terragucci.yml's spelling, with the roots each environment and each pull request's copy holds. */
+function terragucciConfig(forge: ForgeName, scenario: ProductScenario): Record<string, unknown> {
+  const { environments, ephemeral, apply, ...rest } = structuredClone(scenario.config) as Record<string, Record<string, unknown> | undefined>;
+  const onSchedule = scenario.applyMode === "before-merge" && forge === "gitlab";
+  return {
+    forge,
+    identity: { plan_role: PLAN_ROLE, apply_role: APPLY_ROLE },
+    ...rest,
+    // A merge request note starts no pipeline, so GitLab reads `/terragucci apply` on a schedule, which merges with a token.
+    ...(onSchedule ? { comments: "*/5 * * * *", apply: { ...apply, merge_token_env: "MERGE_TOKEN" } } : apply ? { apply } : {}),
+    ...(environments ? { environments: Object.fromEntries(Object.entries(environments).map(([name, e]) => [name, { roots: [name], ...(e as object) }])) } : {}),
+    ...(ephemeral ? { ephemeral: { roots: ["dev"], ...ephemeral } } : {}),
+  };
+}
+
+/** The stage whose status each command posts, as the generated jobs run them. */
+const POSTS: ReadonlyArray<readonly [RegExp, CiProductStage]> = [
+  [/ components pr-post .*--context terragucci\/plan\b/, "plan"],
+  [/ --apply-status terragucci\/apply\b/, "apply"],
+  [/ terragucci approval-status /, "approval"],
+  [/ terragucci pr-lock /, "lock"],
+];
+
+/** The cloud identity a job's block names. */
+const identityOf = (block: string): JobIdentity => (block.includes(APPLY_ROLE) ? "apply" : block.includes(PLAN_ROLE) ? "plan" : "none");
+
+/** A job's block with the scripts it runs from `.chant/`: the drift job logs in inside one. */
+const withScripts = (block: string, files: Record<string, string>): string =>
+  [block, ...Object.entries(files).filter(([f]) => f.endsWith(".sh") && block.includes(f)).map(([, text]) => text)].join("\n");
+
+async function render(forge: ForgeName, scenario: ProductScenario): Promise<RenderedProduct> {
+  const root = mkdtempSync(join(tmpdir(), "terragucci-conformance-"));
+  for (const env of ["dev", "prod"]) {
+    mkdirSync(join(root, env));
+    writeFileSync(join(root, env, "main.tf"), `terraform {\n  backend "s3" {\n    bucket = "state"\n    key    = "${env}.tfstate"\n  }\n}\n`);
+  }
+  writeFileSync(join(root, "terragucci.yml"), JSON.stringify(terragucciConfig(forge, scenario)));
+  const r = await run(["init", "--binary", "tofu", "--no-bucket-check"], root);
+  if (r.code !== 0) throw new Error(`terragucci init exits ${r.code}: ${r.stderr}`);
+  const files = filesUnder(root);
+  const jobs = new Map(Object.entries(files).filter(([f]) => /^\.(github|forgejo)\/workflows\/|^\.gitlab\/|gitlab-ci\.yml$/.test(f)).flatMap(([, text]) => [...jobBlocks(text, forge)]).map(([job, block]) => [job, withScripts(block, files)]));
+  const words = resolveProductWords(WORDS);
+  const all = [...jobs.values()].join("\n");
+  const held = (name: RegExp): JobIdentity | undefined => {
+    const block = [...jobs].find(([job]) => name.test(job))?.[1];
+    return block === undefined ? undefined : identityOf(block);
+  };
+  const credentials = { plan: held(/^plan$/), "plan-note": held(/^plan-note$/), apply: held(/^apply-wave-1$/), drift: held(/drift/), ephemeral: held(/^ephemeral$/) };
+  return {
+    jobs: [...jobs.keys()],
+    statuses: POSTS.filter(([line]) => line.test(all)).map(([, stage]) => productStatusContext(words, stage)),
+    files,
+    credentials: Object.fromEntries(Object.entries(credentials).filter(([, v]) => v !== undefined)),
+  };
+}
+
+/** An approval rule and a review agent terragucci.yml says nothing more about. */
+const [RULE] = quorumOf([{ roots: ["*"] }]) as [{ count?: number; notAuthor?: boolean }];
+const REVIEW = reviewInput({ review: { agent: true } })!;
+
+export const declaration: ProductDeclaration = {
+  product: "terragucci",
+  words: WORDS,
+  support: SUPPORT,
+  configSchema: configSchema(),
+  defaults: () => ({
+    gate: BUILT_IN.gate,
+    approval: "ledger",
+    "approval_rules.<rule>.count": RULE.count,
+    "approval_rules.<rule>.not_author": RULE.notAuthor ?? false,
+    "apply.when": "merge",
+    "apply.merge": "manual",
+    "locks.when": LOCKS[0],
+    "policy.engine": "conftest",
+    ...Object.fromEntries((Object.keys(RESPONSES) as RespondEvent[]).map((e) => [`respond.${e}`, responseTo({}, e)])),
+    "ephemeral.ttl": EPHEMERAL_TTL,
+    "review.key_secret": REVIEW.keySecret,
+    "review.timeout": REVIEW.timeout,
+    "agent.key_secret": agentCommentInput({ agent: { token_env: "AGENT_TOKEN", comment: true } })?.keySecret,
+    // Choices no key sets.
+    "stage.approval source with rules": "ledger",
+    "stage.drift issue per": "repository",
+    "stage.wave order": "dependency",
+    "command.query": "table",
+    "command.audit": "writes",
+    "config.review instructions": REVIEW.instructions,
+    "config.lookup": "directory",
+    "artifact.agent guard": ".claude/settings.local.json",
+    "exit.drift": 0,
+    "exit.guard": GUARD_SPEC.rules.wrapperExit,
+    "json.status of 0": envelope("config check", 0, {}).status,
+  }),
+  cli: (argv, { cwd }) => run(argv, cwd),
+  render: (forge, scenario) => render(forge as ForgeName, scenario),
+  manifests: [join(SRC, "../../../package.json"), join(SRC, "../package.json")],
+  sourceDir: SRC,
+};
