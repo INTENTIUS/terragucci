@@ -108,7 +108,7 @@ What reads a root's state where it is (the version an apply records, `state expo
 | Config key | Default name | Holds |
 |---|---|---|
 | `agent.comment.key_secret` | `ANTHROPIC_API_KEY` | the model's API key, given to the agent's step alone |
-| `agent.token_env` | none, required | the token the agent's change is pushed with |
+| `agent.token_env` | none, required | the token the agent's change is pushed with; on GitLab it needs the `api` scope, since the push job reads the note that asked with it |
 | `apply.merge_token_env` | none, required on Forgejo with `apply.merge: auto`, and on GitLab with `apply.when: pull-request` | a token that may push to the default branch |
 | `cost.key_secret` | `INFRACOST_API_KEY` | the cost estimator's API key; the plan jobs get it as `INFRACOST_API_KEY` |
 | `decide.token_env` | none, required for `jev` | the typed-decision service's bearer token |

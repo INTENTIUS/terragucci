@@ -60,6 +60,20 @@ describe("agent.comment on chant's agent job", () => {
     expect(gl.extra?.map((f) => f.path)).toContain(CHANT_AGENT_PATHS.gitlab);
     expect(commentsScript([["a"]], undefined, { agent: "chant" })).toContain("--agent chant");
   });
+
+  it("on GitLab the jobs read the note with token_env's variable, which the agent job drops before the model runs", () => {
+    const yaml = (tokenEnv?: string) => chantAgentFiles("gitlab", "img:1", agent, MARKER, undefined, tokenEnv)!.files[1]!.content;
+    expect(yaml()).not.toContain("export CHANT_GITLAB_TOKEN=\"$TG_");
+    expect(yaml("GITLAB_TOKEN")).toBe(yaml());
+    const own = yaml("TG_FORGE");
+    const [read, prepare, drop, run] = ['export CHANT_GITLAB_TOKEN="$TG_FORGE"', "agent prepare", "unset ", "agent run"].map((s) => own.indexOf(s));
+    expect(read).toBeGreaterThan(0);
+    expect(prepare).toBeGreaterThan(read!);
+    expect(drop).toBeGreaterThan(prepare!);
+    expect(run).toBeGreaterThan(drop!);
+    // The push job reads it with the push token, which its own export sets last.
+    expect(own.lastIndexOf('export CHANT_GITLAB_TOKEN="$AGENT_FORGE_TOKEN"')).toBeGreaterThan(own.lastIndexOf('export CHANT_GITLAB_TOKEN="$TG_FORGE"'));
+  });
 });
 
 describe("estate ownership with chant's read of the control repo", () => {

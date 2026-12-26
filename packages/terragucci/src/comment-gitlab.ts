@@ -67,8 +67,8 @@ import { ConfigError, type ApplyRequire, type ApplyWhen } from "./config";
 import { PLAN_NAMES } from "./product-plan";
 import { jobReads, poster, type Fetch } from "./forge";
 import { jobTeamReads, mayRun, type CommentAllow, type TeamReads } from "./comment-allow";
-import { CHANT_AGENT_ASK_VAR, CHANT_AGENT_PR_VAR } from "./render-chant-agent";
-import { AGENT_HEAD_VAR, AGENT_MR_VAR, AGENT_NOTE_VAR, defaultPipelines, startReview, type ReviewStart } from "./gitlab-agent";
+import { GITLAB_AGENT_ASK_VAR, GITLAB_AGENT_NOTE_VAR, GITLAB_AGENT_PR_VAR } from "@intentius/chant/ci-agent";
+import { AGENT_HEAD_VAR, AGENT_MR_VAR, AGENT_NOTE_VAR, defaultPipelines, EDITED_NOTE, noteEdited, startReview, type ReviewStart } from "./gitlab-agent";
 
 export type { NoteOutcome } from "@intentius/chant/ci-note-commands";
 
@@ -104,7 +104,8 @@ export interface GitLabPollOptions {
   /**
    * `agent.comment`: a `/terragucci agent <ask>` note starts the agent's
    * pipeline. `"chant"`: the agent's jobs are chant's (chant#4616), and the
-   * pipeline is started with CHANT_AGENT_PR and CHANT_AGENT_ASK.
+   * pipeline is started with CHANT_AGENT_PR, CHANT_AGENT_NOTE and
+   * CHANT_AGENT_ASK. The note's author is who asked.
    */
   agent?: boolean | "chant";
   /** `review.agent`: start the review of each open merge request's head once its plan ended. */
@@ -246,6 +247,8 @@ async function answer(ask: Ask, c: NoteCommand): Promise<NoteRun> {
   if (parsed.kind === "refused") return reply(parsed.reason);
   // comment_allow: a Developer who is on no list for the command gets the reason. A day-2 action runs nowhere from a note, so it has no list to meet.
   if (ask.allow && parsed.kind !== "action") {
+    // An edited note does not show that its author wrote the command, so a list never passes one.
+    if ((ask.allow[parsed.kind] ?? ask.allow.default)?.length && noteEdited(note)) return reply(EDITED_NOTE);
     const may = await mayRun(ask.allow, parsed.kind, note.author ?? "", ask.teams);
     if (!may.ok) return may.fail ? broke(may.reason) : reply(may.reason);
   }
@@ -266,8 +269,10 @@ async function answer(ask: Ask, c: NoteCommand): Promise<NoteRun> {
     if (mr.head === base) return reply(`!${iid}'s source branch is the default branch, and an agent never pushes there`);
     const sha = mr.headSha;
     if (typeof sha !== "string" || !SHA.test(sha)) return broke(`!${iid}'s head is not a commit`);
-    // chant's agent job reads the merge request and the ask from these two, and the head again itself.
-    const variables: Record<string, string> = ask.agent === "chant" ? { [CHANT_AGENT_PR_VAR]: String(iid), [CHANT_AGENT_ASK_VAR]: parsed.ask } : { [AGENT_MR_VAR]: String(iid), [AGENT_NOTE_VAR]: String(note.id), [AGENT_HEAD_VAR]: sha };
+    // The jobs read the note's author from GitLab, who is the requester, so an edited note starts nothing.
+    if (noteEdited(note)) return reply(EDITED_NOTE);
+    // chant's agent job reads the merge request, the note and the ask from these three, and the head again itself.
+    const variables: Record<string, string> = ask.agent === "chant" ? { [GITLAB_AGENT_PR_VAR]: String(iid), [GITLAB_AGENT_NOTE_VAR]: String(note.id), [GITLAB_AGENT_ASK_VAR]: parsed.ask } : { [AGENT_MR_VAR]: String(iid), [AGENT_NOTE_VAR]: String(note.id), [AGENT_HEAD_VAR]: sha };
     return {
       kind: "pipeline",
       ref: base,

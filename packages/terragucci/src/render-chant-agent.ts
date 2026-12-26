@@ -10,8 +10,8 @@
  *                    on issue_comment, beside the pipeline
  *   GitLab           .gitlab/terragucci-agent.yml, which the pipeline's file
  *                    includes. The comments schedule's job starts it on the
- *                    default branch with CHANT_AGENT_PR and CHANT_AGENT_ASK
- *                    (`terragucci comment --agent chant`).
+ *                    default branch with CHANT_AGENT_PR, CHANT_AGENT_NOTE and
+ *                    CHANT_AGENT_ASK (`terragucci comment --agent chant`).
  *
  * The keys map onto chant's: `key_secret` is keyEnv, `max_turns` maxTurns,
  * `timeout` timeout, `agent.token_env` tokenEnv. `max_cost_usd` is chant's
@@ -40,10 +40,6 @@ export const CHANT_AGENT_PATHS: Record<ForgeName, string> = {
   forgejo: ".forgejo/workflows/terragucci-agent.yml",
   gitlab: ".gitlab/terragucci-agent.yml",
 };
-
-/** GitLab's variables for the agent's pipeline (the pair chant's GitLab agent rule reads). */
-export const CHANT_AGENT_PR_VAR = "CHANT_AGENT_PR";
-export const CHANT_AGENT_ASK_VAR = "CHANT_AGENT_ASK";
 
 /** The stage the GitLab agent jobs share: the comments job's, which terragucci's stages list already. */
 const COMMENTS_STAGE = "comments";
@@ -122,14 +118,16 @@ export interface ChantAgentFiles {
 
 /**
  * The agent's files on chant's job, or undefined when chant writes none. `image` is the pipeline's, which carries terragucci; `marker` is
- * the first line every file terragucci writes starts with.
+ * the first line every file terragucci writes starts with. On GitLab the agent job reads the note that asked with the project's
+ * token: `tokenEnv` names its variable when that is not GITLAB_TOKEN, which chant reads by itself. chant drops it before the model runs.
  */
-export function chantAgentFiles(forge: ForgeName, image: string, agent: AgentCommentInput, marker: string, allow?: { allow: Record<string, string[]>; tokenSecret?: string }): ChantAgentFiles | undefined {
+export function chantAgentFiles(forge: ForgeName, image: string, agent: AgentCommentInput, marker: string, allow?: { allow: Record<string, string[]>; tokenSecret?: string }, tokenEnv?: string): ChantAgentFiles | undefined {
   const words = agentWords();
   const jobs = productPipelineJobs(forge, "default", { words, agent: chantAgentOptions(agent, allow) });
   if (!jobs.agent) return undefined;
   const spec = jobs.agent.spec;
-  const options = { image, ...(forge === "gitlab" ? { opsStage: COMMENTS_STAGE, opsFileName: "terragucci-agent.yml" } : {}) };
+  const noteToken = tokenEnv && tokenEnv !== "GITLAB_TOKEN" ? { beforeScript: [`export CHANT_GITLAB_TOKEN="$${tokenEnv}"`] } : {};
+  const options = { image, ...(forge === "gitlab" ? { opsStage: COMMENTS_STAGE, opsFileName: "terragucci-agent.yml", ...noteToken } : {}) };
   const specText = JSON.stringify({ ops: [spec], options }, null, 2) + "\n";
   const yaml = opWorkflow(forge, words, spec, options);
   if (!yaml) return undefined;

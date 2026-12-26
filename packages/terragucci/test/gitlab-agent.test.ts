@@ -7,7 +7,10 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { pollGitLabComments, noteMarker } from "../src/comment-gitlab";
 import { validateConfig } from "../src/config";
+import { prepareAgentRun, resolveAgentSpec } from "@intentius/chant/ci-agent";
 import { memoryNoteLog } from "@intentius/chant/ci-note-commands";
+import { resolveProductWords } from "@intentius/chant/ci-product";
+import { agentWords, CHANT_AGENT_OP } from "../src/render-chant-agent";
 import { AGENT_HEAD_VAR, AGENT_MR_VAR, AGENT_NOTE_VAR, gitlabReviewCalls, gitlabReviewOf, postGitLabReview, pushGitLabAgentChange, readGitLabAgentAsk, REVIEW_HEAD_VAR, REVIEW_MR_VAR, type GitLabReviewCalls } from "../src/gitlab-agent";
 import { jobReads } from "../src/forge";
 import { gitlabCleanEnv } from "../src/render-agent";
@@ -96,7 +99,7 @@ function gitlab(w: World): { fetch: Fetch; calls: Call[] } {
 const dev = { id: 11, username: "dev" };
 const reporter = { id: 12, username: "reader" };
 const members = { [dev.id]: 30, [reporter.id]: 20 };
-const note = (id: number, body: string, author = dev, created_at = "2026-10-07T11:58:00Z") => ({ id, body, author, created_at, system: false });
+const note = (id: number, body: string, author = dev, created_at = "2026-10-07T11:58:00Z") => ({ id, body, author, created_at, updated_at: created_at, system: false });
 const openMr = (iid = 3, extra: Record<string, unknown> = {}) => ({ iid, state: "opened", source_project_id: 7, target_project_id: 7, target_branch: "main", source_branch: "change", sha: HEAD, title: "Tidy app", description: "Tidies app.", ...extra });
 const posts = (calls: Call[], what: RegExp) => calls.filter((c) => (c.method === "POST" || c.method === "PUT") && what.test(c.path));
 
@@ -118,6 +121,41 @@ describe("the comments poll starts the agent", () => {
     expect(reply).toMatch(/^terragucci: started pipeline http:\/\/gitlab\/acme\/infra\/-\/pipelines\/88 on main to run the agent on !3's head cccccccc \(it reads !3 and this note again before the agent runs, and pushes what the agent changes to `change`\) for dev/);
     expect(reply).toContain("pushes what the agent changes to `change`");
     expect(reply).toContain(noteMarker(101));
+  });
+
+  it("on chant's job: the note's id goes with the pipeline, and chant's job names the note's author as who asked", async () => {
+    const w: World = { mrs: [openMr()], notes: { 3: [note(101, "/terragucci agent rename it")] }, members };
+    const api = gitlab(w);
+    await pollGitLabComments({ layers, env, fetch: api.fetch, now: NOW, log: memoryNoteLog(), agent: "chant" });
+    const [start] = posts(api.calls, /\/trigger\/pipeline$/);
+    expect(start.body.variables).toEqual({ CHANT_AGENT_PR: "3", CHANT_AGENT_NOTE: "101", CHANT_AGENT_ASK: "rename it" });
+
+    // The pipeline runs as the comments schedule's owner; the person recorded is the note's author.
+    const e = { ...env, ...start.body.variables, GITLAB_CI: "true", CI_PIPELINE_SOURCE: "trigger", GITLAB_USER_LOGIN: "schedule-owner" };
+    const prepare = (vars: Record<string, string | undefined>, world: World = w) =>
+      prepareAgentRun({
+        settings: resolveAgentSpec(CHANT_AGENT_OP, { on: "comment", comment: "/terragucci agent", tokenEnv: "AGENT_TOKEN" }, "terragucci"),
+        words: resolveProductWords(agentWords()),
+        dir: tmp("tg-gl-prepare-"),
+        env: vars,
+        notes: () => jobReads("gitlab", env, gitlab(world).fetch),
+        readRuns: async () => [],
+        git: (args) => (args[0] === "rev-parse" ? `${HEAD}\n` : ""),
+        now: NOW,
+      });
+    expect(await prepare(e)).toMatchObject({ go: true, pr: 3, user: "dev" });
+    expect((await prepare({ ...e, CHANT_AGENT_NOTE: undefined })).go).toBe(false);
+    const edited: World = { ...w, notes: { 3: [{ ...note(101, "/terragucci agent rename it"), updated_at: "2026-10-07T11:59:00Z" }] } };
+    expect((await prepare(e, edited)).reason).toMatch(/was edited after it was written/);
+  });
+
+  it("on: an edited note starts nothing, on either job", async () => {
+    for (const agent of [true, "chant"] as const) {
+      const api = gitlab({ mrs: [openMr()], notes: { 3: [{ ...note(101, "/terragucci agent rename it"), updated_at: "2026-10-07T11:59:00Z" }] }, members });
+      const r = await pollGitLabComments({ layers, env, fetch: api.fetch, now: NOW, log: memoryNoteLog(), agent });
+      expect(r.outcomes).toEqual([expect.objectContaining({ ran: false, replied: true, reason: expect.stringMatching(/was edited after it was written/) })]);
+      expect(posts(api.calls, /trigger/)).toEqual([]);
+    }
   });
 
   it("on: a Reporter gets no reply, and a fork's or closed merge request is refused, and nothing starts", async () => {

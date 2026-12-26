@@ -214,7 +214,8 @@ import { azureIdTokens, githubWaves, gitlabWaves, preludeOf, wavesBeforeMerge, w
 import { RELEASE_PATHS, type ReleaseJobs, type ReleaseStageJob } from "./render-release";
 import { driftWatch } from "./report/overdue";
 import type { AgentCommentInput, AgentScheduleInput, AgentTriggerInput } from "./agent-comment";
-import { chantAgentFiles, CHANT_AGENT_PATHS, CHANT_AGENT_PR_VAR } from "./render-chant-agent";
+import { GITLAB_AGENT_PR_VAR } from "@intentius/chant/ci-agent";
+import { chantAgentFiles, CHANT_AGENT_PATHS } from "./render-chant-agent";
 import { chantFactsFiles, waveAgentFacts } from "./render-chant-agent-triggers";
 import { CHANT_DRIFT_EXIT, chantDriftExitLines, chantDriftFiles, CHANT_DRIFT_GITLAB_STAGE, CHANT_DRIFT_PATHS } from "./render-chant-drift";
 import { DRIFT_ISSUE_FILE, DRIFT_ISSUE_JS } from "./drift-agent";
@@ -1818,7 +1819,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
 
   if (input.comments && forge !== "gitlab") throw new RenderError(`comments: ${COMMENTS_GITLAB_ONLY}`);
   // agent.comment is chant's agent job (chant#4616), in a workflow of its own.
-  const chantAgent = input.agentComment && !(forge === "gitlab" && !input.comments) ? chantAgentFiles(forge, image, input.agentComment, MARKER, input.commentAllow) : undefined;
+  const chantAgent = input.agentComment && !(forge === "gitlab" && !input.comments) ? chantAgentFiles(forge, image, input.agentComment, MARKER, input.commentAllow, tokenEnv) : undefined;
   if (input.agentComment && !(forge === "gitlab" && !input.comments) && !chantAgent) throw new RenderError("agent.comment: chant's agent job wrote no jobs for this pipeline");
   if (forge === "gitlab") {
     if (input.agentComment && !input.comments) throw new RenderError(`agent.comment: ${NEEDS_COMMENTS_ON_GITLAB.agent}`);
@@ -1852,7 +1853,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
     const scheduled = true;
     // The agent's and the review's pipelines, which the comments job starts on the default branch, run only their own jobs,
     // and the plan notes pipeline, started by its schedule or by hand, runs chant's plan-note job alone.
-    const others = [PLAN_NOTES_VAR, ...(input.agentComment ? [CHANT_AGENT_PR_VAR] : []), ...(input.review ? [REVIEW_MR_VAR] : [])];
+    const others = [PLAN_NOTES_VAR, ...(input.agentComment ? [GITLAB_AGENT_PR_VAR] : []), ...(input.review ? [REVIEW_MR_VAR] : [])];
     // Before merge chant's waves run in a pipeline of the default branch started with the decided head (CHANT_BEFORE_MERGE_HEAD).
     const startedBy = [...others, ...(prApply ? [BEFORE_MERGE_HEAD_ENV] : [])];
     const notMrApply = startedBy.map((v) => ` && $${v} == null`).join("");

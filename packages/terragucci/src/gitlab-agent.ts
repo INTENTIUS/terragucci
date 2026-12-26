@@ -54,6 +54,19 @@ import { noReview, parseReviewMarker, REVIEW_FILE, REVIEW_MARK, REVIEWED_FILE, r
  */
 export const developerOrAbove = (role: string | undefined): boolean => role !== undefined && GITLAB_ROLES.indexOf(role as (typeof GITLAB_ROLES)[number]) >= GITLAB_ROLES.indexOf("developer");
 
+/**
+ * Whether a note changed after it was written, as chant's poll judges it: its
+ * two times are more than a second apart, or one is missing. A maintainer may
+ * edit another person's note, which keeps its author, so an edited note does
+ * not show that its author asked. chant exports no reader of its own for this.
+ */
+export function noteEdited(note: PullRequestNote): boolean {
+  return !(Math.abs(Date.parse(note.updated ?? "") - Date.parse(note.created ?? "")) <= 1000);
+}
+
+/** The reply to an edited note that asks for a run. */
+export const EDITED_NOTE = "the note was edited after it was written, and GitLab does not say by whom, so nothing runs from it; write a new one";
+
 /** The variables of the agent's pipeline: the merge request, the note that asked, and the head it was asked on. */
 export const AGENT_MR_VAR = "TERRAGUCCI_AGENT_MR";
 export const AGENT_NOTE_VAR = "TERRAGUCCI_AGENT_NOTE";
@@ -166,6 +179,7 @@ export async function readGitLabAgentAsk(reads: ForgeReads, env: NodeJS.ProcessE
   if (mr.headSha !== sha) return { go: false, pr: iid, reason: `!${iid} moved from ${short(sha)} to ${typeof mr.headSha === "string" ? short(mr.headSha) : "another head"} since the note was read, so the agent does not run. Ask again.` };
   const parsed = parseComment(note.body, parseOptions(env));
   if (note.system || parsed?.kind !== "agent") return { go: false, pr: iid, reason: `note ${noteId} on !${iid} is not a \`/terragucci agent <ask>\`` };
+  if (noteEdited(note)) return { go: false, pr: iid, reason: EDITED_NOTE };
   const user = note.author;
   if (typeof user !== "string" || !LOGIN.test(user)) return { go: false, pr: iid, reason: "the note has no usable author" };
   let role: string | undefined;

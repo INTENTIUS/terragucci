@@ -320,7 +320,7 @@ describe("pollGitLabComments with comment_allow", () => {
     if (path === "/projects/7/merge_requests/3/pipelines" && method === "POST") return ok({ id: 77, web_url: "http://gitlab/p/77" }, 201);
     return ok({ message: `no route ${method} ${path}` }, 404);
   };
-  const note = (id: number, body: string, username: string) => ({ id, body, author: { id: users[username], username }, created_at: "2026-10-07T11:58:00Z", system: false });
+  const note = (id: number, body: string, username: string) => ({ id, body, author: { id: users[username], username }, created_at: "2026-10-07T11:58:00Z", updated_at: "2026-10-07T11:58:00Z", system: false });
   const run = (allow: any, teams: TeamReads) => { posted.length = 0; return pollGitLabComments({ layers: [["envs/dev/app"]], env, fetch, now: NOW, log: memoryNoteLog(), allow, teams }); };
 
   it("a Developer outside the group gets the reason and no pipeline; a member of it plans", async () => {
@@ -329,6 +329,13 @@ describe("pollGitLabComments with comment_allow", () => {
     expect(r.outcomes.map((o) => [o.note, o.ran])).toEqual(expect.arrayContaining([[101, false], [102, true]]));
     expect(posted.some((p) => p.includes("dev may not run `/terragucci plan` here"))).toBe(true);
     expect(posted.filter((p) => p.includes("started pipeline"))).toHaveLength(1);
+  });
+
+  it("an edited note by someone on the list runs nothing", async () => {
+    notes.splice(0, notes.length, { ...note(104, "/terragucci plan", "ops"), updated_at: "2026-10-07T11:59:00Z" });
+    const r = await run({ plan: ["ops"] }, table({}));
+    expect(r.outcomes[0]).toMatchObject({ ran: false, replied: true, reason: expect.stringMatching(/was edited after it was written/) });
+    expect((await run({ apply: ["alice"] }, table({}))).outcomes[0]).toMatchObject({ ran: true });
   });
 
   it("fails the note when the group cannot be read", async () => {
