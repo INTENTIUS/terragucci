@@ -3902,7 +3902,7 @@
         }
       },
       "additionalProperties": false,
-      "description": "promote.approval: what one approval of a promote covers. per-wave: each wave's plan. promotion: the plans of every wave of the stage. pull-request: the merged pull request's approval of the plans it named."
+      "description": "promote.approval: what one approval of a promote covers. per-wave (the default): each wave's plan. promotion: the plans of every wave of the stage. pull-request: the merged pull request's approval of the plans it named."
     },
     "recheck": {
       "type": "object",
@@ -7614,7 +7614,7 @@
             }
           },
           "additionalProperties": false,
-          "description": "promote.approval: what one approval of a promote covers. per-wave: each wave's plan. promotion: the plans of every wave of the stage. pull-request: the merged pull request's approval of the plans it named."
+          "description": "promote.approval: what one approval of a promote covers. per-wave (the default): each wave's plan. promotion: the plans of every wave of the stage. pull-request: the merged pull request's approval of the plans it named."
         },
         "recheck": {
           "type": "object",

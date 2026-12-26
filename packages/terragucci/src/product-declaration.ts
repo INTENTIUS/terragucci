@@ -221,8 +221,8 @@ export const declaration: ProductDeclaration = {
     "exit.guard": GUARD_SPEC.rules.wrapperExit,
     "json.status of 0": envelope("config check", 0, {}).status,
   }),
-  // pull-request needs an approval recorded for the pull request, and terragucci's waves record theirs by plan.
-  choices: { "stage.approval coverage": ["per-wave", "promotion"] },
+  // The default is per-wave, which the words carry (./ci-words.ts `approval`); promote.approval selects another.
+  choices: { "stage.approval coverage": ["per-wave", "pull-request", "promotion"] },
   cli: (argv, { cwd }) => run(argv, cwd),
   render: (forge, scenario) => render(forge as ForgeName, scenario),
   manifests: [join(SRC, "../../../package.json"), join(SRC, "../package.json")],

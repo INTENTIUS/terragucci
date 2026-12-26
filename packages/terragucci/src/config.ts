@@ -160,7 +160,8 @@ export const DEFAULT_APPLY_WHEN = "release" as const;
  * `promote.approval`: what one approval of a promote covers. `per-wave`: each
  * wave's own plan. `promotion`: the plans of every wave of the stage at once.
  * `pull-request`: the merged pull request's approval, for the plans it named.
- * With the key unset, each wave's gate decides its own plan.
+ * The default is chant's, `per-wave`: an unset key is left out of
+ * `.chant/pipeline.ts`, so terragucci holds no default of its own.
  */
 export const PROMOTE_APPROVALS = ["per-wave", "pull-request", "promotion"] as const;
 /** With `apply.when: pull-request`, who merges once every wave applied: a person (default), or terragucci. */

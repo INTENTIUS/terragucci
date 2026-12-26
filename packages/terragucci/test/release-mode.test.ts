@@ -157,7 +157,7 @@ describe.each(FORGES)("the workflows on %s", (forge) => {
     }
     expect(r.read(RELEASE_PATHS[forge].release)).toContain("terragucci release cut auto --first 0.1.0 --yes --wait-checks");
     if (forge === "gitlab") for (const f of Object.values(RELEASE_PATHS.gitlab)) expect(r.workflow).toContain(`local: ${f}`);
-    // The binding of an approval is the owner's to set, so an unset key stays unset.
+    // The default of promote.approval is chant's, so an unset key stays unset.
     const spec = committedPipeline(r.dir)!;
     expect(deliversByRelease(spec)).toBe(true);
     expect(spec.promote).toEqual({ through: "waves", first: true });

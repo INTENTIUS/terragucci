@@ -828,7 +828,7 @@ function settings(top: boolean): Record<keyof ProjectSettings | (typeof VOCABULA
     replan_dependents: { type: "array", minItems: 1, items: glob, description: "The roots whose dependents are planned again when an output they read changes after an apply." },
     config_sets: { type: "object", additionalProperties: environmentSet, description: "Shared sets of config and secrets that environments import." },
     release: { type: "object", properties: { cut: bool, label: str, first: str }, additionalProperties: false, description: "Whether a merge cuts a release, its label, and the version an auto cut starts from in a repo with no release." },
-    promote: { type: "object", properties: { approval: enumOf(PROMOTE_APPROVALS) }, additionalProperties: false, description: "promote.approval: what one approval of a promote covers. per-wave: each wave's plan. promotion: the plans of every wave of the stage. pull-request: the merged pull request's approval of the plans it named." },
+    promote: { type: "object", properties: { approval: enumOf(PROMOTE_APPROVALS) }, additionalProperties: false, description: "promote.approval: what one approval of a promote covers. per-wave (the default): each wave's plan. promotion: the plans of every wave of the stage. pull-request: the merged pull request's approval of the plans it named." },
     recheck: { type: "object", required: ["schedule"], properties: { schedule: str }, additionalProperties: false, description: "The cron line a promotion a soak holds is tried again on." },
   };
 }

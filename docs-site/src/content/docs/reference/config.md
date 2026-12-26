@@ -214,7 +214,7 @@ dashboards: true
 | `replan_dependents` | none (off) | root names or globs whose dependents are planned again when an output they read comes out changed after an apply; see [Planning dependents again](#planning-dependents-again) |
 | `config_sets` | none | shared sets of `config`, `secrets` and `imports` that environments import; see [Config and secret sets](#config-and-secret-sets) |
 | `release` | `cut: true` with `promotion` | `cut` (`true` or `false`), `label` (a label, or `auto`, the default) and `first` (the first release's label, `0.1.0` when unset): with `promotion`, a merge cuts a release, which each environment then promotes; `cut: false` turns the cut off. A repo without `promotion` cuts no release; see [Stages](#stages) |
-| `promote` | none | `approval`, the plans one approval of a promote covers: `per-wave`, `pull-request` or `promotion`; see [Apply from a release](#apply-from-a-release) |
+| `promote` | `approval: per-wave` | `approval`, the plans one approval of a promote covers: `per-wave`, `pull-request` or `promotion`; see [Apply from a release](#apply-from-a-release) |
 | `recheck` | none | `schedule`, a five-field cron line on which a promotion a soak holds is tried again |
 | `own_jobs` | none | jobs of your own that `init` and `reconcile` write into the generated pipeline after terragucci's, as they are: a map of job name to job in the forge's syntax, or the path of a YAML file in the repo that holds one; see [Jobs of your own](#jobs-of-your-own) |
 
@@ -552,8 +552,7 @@ Every promote plans again in the environment it applies to. `promote.approval` s
 
 | `promote.approval` | One approval covers | A plan that moved after the approval |
 |---|---|---|
-| unset | the plans of one wave | the promote waits for an approval of the new plan, exit 3 |
-| `per-wave` | the plans of one wave | the promote stops, exit 4; running it again asks for an approval of the new plan |
+| `per-wave` (the default) | the plans of one wave | the promote stops, exit 4; running it again asks for an approval of the new plan |
 | `pull-request` | the plans of one wave, since terragucci records each approval for a wave's plan | the promote stops, exit 4 |
 | `promotion` | the plans of every wave in the environment | the promote stops before anything applies, exit 4 |
 
