@@ -1889,6 +1889,9 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
     const notOthers = others.map((v) => ` && $${v} == null`).join("");
     const notScheduled = scheduled ? { rules: [new Rule({ if: `$CI_PIPELINE_SOURCE != "schedule"${notMrApply}` })] } : {};
     const onDefault = `${scheduled ? '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"' : "$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH"}${notMrApply}`;
+    // The jobs after the waves need apply-done, which only a push's pipeline has. GitLab creates no pipeline whose job needs
+    // an absent one, so a pipeline a person starts on the default branch leaves them out.
+    const afterApply = lastApply === "apply-done" ? `$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"${notMrApply}` : onDefault;
     // apply.branches: a push to a named branch runs chant's wave jobs too, so no fmt job runs there.
     const notBranches = branchNames.map((b) => ` && $CI_COMMIT_BRANCH != "${b}"`).join("");
     // Only the jobs that run no merge request code see the merge token: GitLab gives a variable scoped to this environment to the jobs that name it.
@@ -1987,7 +1990,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
         image: jobImage as never,
         needs: [lastApply],
         variables: { ...gitlabEnv, GIT_DEPTH: "0" },
-        rules: [new Rule({ if: onDefault })],
+        rules: [new Rule({ if: afterApply })],
         resource_group: "terragucci-tips",
         script: script(bash("TIPS", tipsScript(binary, forge, tokenEnv, input.synth))),
       }));
@@ -1999,7 +2002,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
         image: jobImage as never,
         needs: [lastApply],
         variables: { ...gitlabEnv, GIT_DEPTH: "0" },
-        rules: [new Rule({ if: onDefault })],
+        rules: [new Rule({ if: afterApply })],
         resource_group: "terragucci-version-bump",
         script: [bash("BUMP", versionBumpScript(forge, tokenEnv))],
       }));
@@ -2015,7 +2018,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
         variables: { ...jobEnv, TG_TOKEN: gitlabEnv.TG_TOKEN, TG_SHA: gitlabEnv.TG_SHA, TG_BRANCH: gitlabEnv.TG_BRANCH, GIT_DEPTH: "0" },
         ...(input.attestKeyless ? { id_tokens: { [SIGNING_ID_TOKEN_VAR]: { aud: input.attestKeyless.audience } } } : {}),
         // A scheduled pipeline has no apply job for its needs to name.
-        rules: [new Rule({ if: onDefault })],
+        rules: [new Rule({ if: afterApply })],
         resource_group: "terragucci-publish",
         script: [...(input.attest ? [installScript("cosign", COSIGN_VERSION, forge)] : []), ...script(bash("PUBLISH", publishScript(forge)))],
       }));

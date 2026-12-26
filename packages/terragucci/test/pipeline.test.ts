@@ -1505,7 +1505,7 @@ describe("the comments job (GitLab)", () => {
     const doc = withComments({ publish: true });
     expect(doc.drift).toBeUndefined();
     expect(doc.check.rules).toEqual([{ if: '$CI_PIPELINE_SOURCE != "schedule" && $CHANT_PLAN_NOTES == null' }]);
-    for (const job of ["tips", "publish"]) expect(doc[job].rules[0].if, job).toBe('$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule" && $CHANT_PLAN_NOTES == null');
+    for (const job of ["tips", "publish"]) expect(doc[job].rules[0].if, job).toBe('$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push" && $CHANT_PLAN_NOTES == null');
     // chant's wave jobs run on a push, and in a scheduled pipeline only for the resume schedule's retries.
     for (const job of ["apply-wave-1", "apply-wave-2"]) expect(doc[job].rules[0].if, job).toBe('(($CI_PIPELINE_SOURCE != "schedule" || $TERRAGUCCI_SCHEDULE == "resume") && $CHANT_PLAN_NOTES == null) && ($CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH)');
     expect(doc.plan.rules[0].if).toContain("merge_request_event");
