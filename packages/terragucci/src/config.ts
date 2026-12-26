@@ -24,7 +24,7 @@ import { checkGenerate, combineGenerate, type GenerateSettings } from "./generat
 import { declaredKind, shapeProblems } from "./refusals";
 import { commentAllowForgeProblems, commentAllowProblems, type CommentAllow } from "./comment-allow";
 import { noteRootConfig } from "./root-config";
-import { readVocabulary, vocabularyPairErrors, vocabularyWarnings } from "./config-vocabulary";
+import { readVocabulary } from "./config-vocabulary";
 import { prowProblems, type ProwSettings } from "./prow-config";
 export { PROW_JOBS_PATH, PROW_KEYS, PROW_TOKEN_KEY, type ProwSettings } from "./prow-config";
 export { ROOTS_NOT_ATMOS, ROOTS_NOT_TERRAGRUNT, SYNTH_DRIFT_PR, SYNTH_DRIFT_PR_SHORT, SYNTH_GENERATE, SYNTH_ROLLOUTS } from "./refusals";
@@ -3284,10 +3284,8 @@ export function validateConfig(given: unknown, where: string): TerragucciConfig 
     throw new ConfigError(`${where}: the config must be a mapping of setting names to values (key: value at the top level), and this file holds ${got}`);
   }
   // chant's vocabulary keys: a key set beside its earlier spelling is refused, and each key moves onto the spelling the checks below read.
-  const pairs = vocabularyPairErrors(given);
+  const { config: raw, warnings, pairs } = readVocabulary(given);
   if (pairs.length) throw new ConfigError(`${where} has ${pairs.length} problem(s):\n  ${pairs.join("\n  ")}`, pairs);
-  const warnings = vocabularyWarnings(given);
-  const raw = readVocabulary(given);
   const { defaults, projects, ...rest } = raw;
   if (projects !== undefined) {
     if (!isObject(projects)) problems.push(`${where}: projects must map <host>/<path> to settings`);
