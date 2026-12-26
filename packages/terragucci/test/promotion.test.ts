@@ -21,6 +21,7 @@ import {
 import { rootComponent } from "@intentius/chant-lexicon-terraform/release-targets";
 import { committedPipeline, pipelineGatedStages, pipelineText, pipelineWrittenByTerragucci } from "../src/pipeline";
 import { TERRAGUCCI_WORDS } from "../src/ci-words";
+import { parseComment } from "../src/comment";
 import { planEnv } from "../src/product-plan";
 import { renderPipeline } from "../src/render";
 import { renderProwJobs } from "../src/render-prow";
@@ -136,6 +137,35 @@ describe("promotion in terragucci.yml", () => {
     expect(jobs(true)["apply-wave-1"].permissions).toMatchObject({ contents: "write", checks: "read", statuses: "read", actions: "read" });
     expect(jobs(false)["apply-wave-1"].permissions.checks).toBeUndefined();
     expect(jobs(false)["apply-wave-1"].permissions.actions).toBeUndefined();
+  });
+});
+
+describe("the /terragucci reject comment", () => {
+  const jobsOf = (forge: "github" | "forgejo", promoted: boolean): Record<string, any> => {
+    const r = renderPipeline({ forge, binary: "tofu", version: "1.13.1", image: "img:1", layers: [["envs/dev/net"]], env: {}, ...(promoted ? { planEnv: "dev" } : {}) });
+    return (parseYAML(r.content.split("\n").filter((l) => !l.startsWith("#")).join("\n")) as { jobs: Record<string, any> }).jobs;
+  };
+
+  it("is chant's comment job on GitHub and Forgejo, with a token for the record and the reply, and the re-plan job leaves it alone", () => {
+    for (const forge of ["github", "forgejo"] as const) {
+      const jobs = jobsOf(forge, true);
+      const job = jobs["reject-comment"];
+      expect(job.if).toContain("startsWith(github.event.comment.body, '/terragucci reject')");
+      expect(job.steps.at(-1).run).toBe(`npx --no-install terragucci components pr-comment --forge ${forge}`);
+      expect(job.steps.find((s: any) => String(s.uses).includes("/checkout@")).with["fetch-depth"]).toBe(0);
+      // Forgejo's dialect has no permissions; its job token has the repository's.
+      if (forge === "github") expect(job.permissions).toEqual({ contents: "write", "pull-requests": "write" });
+      expect(jobs.replan.if).toContain("!startsWith(github.event.comment.body, '/terragucci reject')");
+      expect(jobs["apply-comment"].if).not.toContain("reject");
+    }
+  });
+
+  it("has no job without promotion, where no release waits at a stage", () => {
+    expect(jobsOf("github", false)["reject-comment"]).toBeUndefined();
+  });
+
+  it("answers a GitLab note with the line that records a rejection", () => {
+    expect(parseComment("/terragucci reject --stage prod bad release")).toMatchObject({ kind: "refused", reason: expect.stringContaining("terragucci reject <op> <gate> --plan <digest>") });
   });
 });
 

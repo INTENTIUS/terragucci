@@ -182,6 +182,33 @@ export function githubCommentJob(input: PlanJobsInput, waves: Partial<ProductPip
   return { ...job, container, if: cond };
 }
 
+/** The job that answers `/terragucci reject` on GitHub and Forgejo, with `promotion`. */
+export const REJECT_JOB = "reject-comment";
+
+/** What a comment begins with for {@link REJECT_JOB} to start. */
+export const REJECT_COMMENT = `/${TERRAGUCCI_WORDS.product} reject`;
+
+/**
+ * GitHub and Forgejo: chant's comment job under the name `reject-comment`
+ * (chant issue 5354). `/terragucci reject [--stage <stage>] <reason>` records
+ * a rejection of the release a stage of `.chant/pipeline.ts` waits on, under
+ * the commenter's forge identity; a stage that counts only signed or proven
+ * approvals is answered with the `terragucci reject` line. It runs from the
+ * default branch's workflow, with no cloud credential. Its token writes two
+ * things: the rejection on `chant/lifecycle`, and the reply.
+ */
+export function githubRejectJob(input: PlanJobsInput): Record<string, unknown> {
+  const forge = input.forge as "github" | "forgejo";
+  const words: CiProductWordsInput = { ...TERRAGUCCI_WORDS, commands: { plan: "plan", reject: "reject" }, aliases: [] };
+  const { doc } = buildProductPlanGithubDoc(forge, input.planEnv ?? PLAN_ENV, { words, image: input.image, productPlan: planOptions(input, { noReply: true }), ...commentAllowOption(input), commentJob: { jobName: REJECT_JOB } });
+  const job = (doc.jobsDoc as Record<string, Record<string, unknown>>)[REJECT_JOB];
+  if (!job) throw new Error(`chant's product pipeline wrote no ${REJECT_JOB} job`);
+  const container = typeof job.container === "string" ? { image: job.container } : job.container;
+  // The ledger's branch and the pipeline at base are read from the checkout, so it has the whole history.
+  const steps = (job.steps as Array<Record<string, unknown>>).map((s) => (typeof s.uses === "string" && s.uses.includes("/checkout@") ? { ...s, with: { ...(s.with as Record<string, unknown> | undefined), "fetch-depth": 0 } } : s));
+  return { ...job, container, steps, permissions: { contents: "write", "pull-requests": "write" } };
+}
+
 /** GitLab: the job of the plan notes pipeline that signs the plan job's checks, with `evidence`. */
 export const PLAN_EVIDENCE_JOB = `${PLAN_NAMES.jobNames.plan}-evidence`;
 

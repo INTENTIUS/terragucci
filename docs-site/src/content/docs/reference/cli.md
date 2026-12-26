@@ -587,7 +587,7 @@ terragucci pause <env> --reason <text>
 terragucci resume <env> --reason <text>
 ```
 
-`reject` turns down the release a stage's gate waits on; `--reason` is one line, and `--sign` seals it. A `/terragucci reject [--stage <stage>] <reason>` comment does the same under the commenter's forge identity where the stage's approval mode takes one. `pause` stops releases entering the stage: a promote into it exits 3, and its release waits. `resume` lets releases in again, and the newest release that waited is the one that enters.
+`reject` turns down the release a stage's gate waits on; `--reason` is one line, and `--sign` seals it. On GitHub and Forgejo a `/terragucci reject [--stage <stage>] <reason>` comment does the same under the commenter's forge identity where the stage's approval mode takes one ([Promotion settings](/terragucci/reference/config/#promotion)). `pause` stops releases entering the stage: a promote into it exits 3, and its release waits. `resume` lets releases in again, and the newest release that waited is the one that enters.
 
 ## run wave
 

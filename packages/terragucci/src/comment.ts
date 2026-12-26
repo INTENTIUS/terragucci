@@ -132,8 +132,8 @@ export function parseComment(body: unknown, o: ParseOptions = {}): ParsedComment
     if (flags.targets?.length || flags.refresh || flags.targetDependents) return { kind: "refused", reason: "`/terragucci plan` re-plans whole roots: it takes no `--target`, `--refresh` or `--target-dependents`" };
     return parsed.member !== undefined ? { kind: "plan", root: parsed.member } : { kind: "plan" };
   }
-  // Later chants read a reject comment (chant#5354); terragucci's words map no command onto it, so it only narrows the type.
-  if ((parsed.kind as string) === "reject") return { kind: "refused", reason: "terragucci has no reject comment" };
+  // chant's comment job records a reject comment on GitHub and Forgejo (./product-plan.ts githubRejectJob). What reads it here records none, a GitLab note among them.
+  if ((parsed.kind as string) === "reject") return { kind: "refused", reason: 'a comment records no rejection here: run `terragucci reject <op> <gate> --plan <digest> --reason "<why>"` from a checkout' };
   return parsed as ParsedComment;
 }
 

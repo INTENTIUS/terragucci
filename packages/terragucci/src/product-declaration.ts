@@ -38,9 +38,8 @@ const gap = (n: number, ...ids: string[]): Record<string, Support> => Object.fro
 const CAPABILITIES = 1604;
 const NAMES = 1605;
 
-/** terragucci's words with the comment commands a terragucci pipeline answers: `action` too, and not `reject`, which ./comment.ts refuses. */
-const { reject: _reject, ...ANSWERED } = TERRAGUCCI_WORDS.commands;
-const WORDS = { ...TERRAGUCCI_WORDS, commands: { ...ANSWERED, action: "action" as const } };
+/** terragucci's words with the comment commands a terragucci pipeline answers: `action` too. */
+const WORDS = { ...TERRAGUCCI_WORDS, commands: { ...TERRAGUCCI_WORDS.commands, action: "action" as const } };
 
 const SUPPORT: Readonly<Record<string, Support>> = {
   ...supported(
@@ -84,7 +83,8 @@ const SUPPORT: Readonly<Record<string, Support>> = {
     "verb.noun", "verb.approve line", "verb.override line", "verb.reject line",
     "verb.comment plan", "verb.comment apply", "verb.comment lock", "verb.comment unlock", "verb.comment agent", "verb.comment action", "verb.wave label",
   ),
-  ...gap(CAPABILITIES, "verb.comment commit", "verb.comment reject"),
+  "verb.comment reject": { supported: true, except: { gitlab: "a merge request note is answered with the `terragucci reject` line, which records the rejection from a checkout" } },
+  ...gap(CAPABILITIES, "verb.comment commit"),
 
   ...supported("forge.github", "forge.gitlab", "forge.forgejo"),
   ...supported("artifact.github workflow", "artifact.forgejo workflow", "artifact.gitlab pipeline", "artifact.stage graph", "artifact.agent guard"),

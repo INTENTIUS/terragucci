@@ -209,7 +209,7 @@ import { rootRoles } from "./cloud-identity";
 import { cloudLogin, LOGIN_RESTART_MARKER, type CloudLoginSpec } from "@intentius/chant/ci-login";
 import { BEFORE_MERGE_HEAD_ENV } from "@intentius/chant/op/before-merge";
 import type { PipelineEvidence } from "@intentius/chant/ci-evidence-jobs";
-import { applyTrade, githubCommentJob, githubPlanJobs, gitlabPlanJobs, PLAN_ENV, PLAN_EVIDENCE_JOB, PLAN_NOTES_SCHEDULE, PLAN_NOTES_VAR, planOptions, planTrade, type PlanJobsInput } from "./product-plan";
+import { applyTrade, githubCommentJob, githubPlanJobs, githubRejectJob, gitlabPlanJobs, PLAN_ENV, PLAN_EVIDENCE_JOB, PLAN_NOTES_SCHEDULE, PLAN_NOTES_VAR, planOptions, planTrade, REJECT_COMMENT, REJECT_JOB, type PlanJobsInput } from "./product-plan";
 import { azureIdTokens, githubWaves, gitlabWaves, preludeOf, wavesBeforeMerge, wavesJobNames, wavesShape, type WavesInput } from "./render-waves";
 import { RELEASE_PATHS, type ReleaseJobs, type ReleaseStageJob } from "./render-release";
 import { driftWatch } from "./report/overdue";
@@ -2241,6 +2241,8 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
   const planSays = atlantis ? `(${says(comment.plan)} || ${says(comment.alias.plan)})` : says(comment.plan);
   // With locks: plan and apply.when: merge, `/terragucci lock` and `/terragucci unlock` are the pr-lock job's.
   const LOCK_COMMENT = `(${says(comment.lock)} || ${says(comment.unlock)})`;
+  // promotion names the environment the plan jobs plan (planEnv), and only then has the repo stages a release can wait at.
+  const rejects = input.planEnv !== undefined;
   // The plan, plan-note, replan and replan-note jobs are chant's product plan (./product-plan.ts), under terragucci's names.
   // The plan job runs a pull request's code: it gets the plan identities, never runs for a fork, and holds no forge token
   // while that code runs. A comment (or a dispatch) re-plans a pull request of this repository for someone who can write
@@ -2248,6 +2250,8 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
   const others = [
     // With apply.when: release no job answers the apply comment, so the re-plan job's reply lists the ones that work.
     ...(release ? [] : [comment.apply]),
+    // With promotion the reject-comment job answers `/terragucci reject`.
+    ...(rejects ? [REJECT_COMMENT] : []),
     ...(locksPlan || prApply ? [comment.lock, comment.unlock] : []),
     ...(input.agentComment ? [`${comment.prefix} agent`] : []),
     ...(actionFlow ? [ACTION_COMMENT.trimEnd()] : []),
@@ -2290,6 +2294,13 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
   // Before merge it also answers `/terragucci lock` and `/terragucci unlock` by the reach line (chant issue 5061).
   }, `github.event_name == 'issue_comment' && ${prApply ? `(${applySays} || ${says(comment.lock)} || ${says(comment.unlock)})` : atlantis ? `(${applySays})` : applySays}`, reachLine);
   if (!release) entities.set("apply-comment", new Job(commentJob));
+  // `/terragucci reject` records a rejection of the release a stage waits on, from the default branch's workflow.
+  if (rejects) {
+    entities.set(REJECT_JOB, new Job({
+      ...githubRejectJob(planInput),
+      if: `github.event_name == 'issue_comment' && ${forge === "github" ? "github.event.issue.pull_request" : "(github.event.issue.pull_request || github.event.is_pull)"} && ${says(REJECT_COMMENT)}`,
+    }));
+  }
   if (prReview) {
     // A review of the head says again whether the waves the gate will hold are approved.
     entities.set("approval", new Job({
