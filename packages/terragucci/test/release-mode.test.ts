@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { parseYAML as parse } from "@intentius/chant/yaml";
 import { describe, expect, it } from "vitest";
 import { waitingStageWave } from "../src/approve";
-import { applyWhenOf, ConfigError, type ForgeName, releaseModeProblems, validateConfig } from "../src/config";
+import { applyWhenOf, ConfigError, type ForgeName, promotionNeeds, releaseModeProblems, validateConfig } from "../src/config";
 import { committedDelivery, deliveryChange } from "../src/delivery";
 import { init } from "../src/init";
 import { committedPipeline, deliversByRelease } from "../src/pipeline";
@@ -17,9 +17,9 @@ const WORKFLOW: Record<ForgeName, string> = { github: ".github/workflows/terragu
 const FORGES = Object.keys(WORKFLOW) as ForgeName[];
 const ENVIRONMENTS = 'environments:\n  dev: { roots: ["envs/dev/**"] }\n  prod: { roots: ["envs/prod/**"] }\n';
 
-const estate = async (forge: ForgeName, config: string) => {
+const estate = async (forge: ForgeName, config: string, environments = ENVIRONMENTS) => {
   const dir = tmp();
-  write(dir, { "terragucci.yml": `forge: ${forge}\n${ENVIRONMENTS}${config}`, "envs/dev/net/main.tf": TF, "envs/prod/net/main.tf": TF });
+  write(dir, { "terragucci.yml": `forge: ${forge}\n${environments}${config}`, "envs/dev/net/main.tf": TF, "envs/prod/net/main.tf": TF });
   git(dir, "init", "-q", "-b", "main");
   const { notes } = await init(dir, { binary: "tofu" });
   const read = (path: string) => readFileSync(join(dir, path), "utf-8");
@@ -50,7 +50,7 @@ describe("the config of a release", () => {
     for (const approval of ["per-wave", "pull-request", "promotion"]) expect(problems({ environments, promotion, promote: { approval }, release: { first: "1.0.0" } })).toBe("");
     expect(problems({ environments: { ...environments, dev: { ...environments.dev, targets: { net: "envs/dev/net" } } }, promotion })).toBe("");
     expect(problems({ environments, promotion, promote: { approval: "once" } })).toContain("promote.approval");
-    expect(problems({ environments, apply: { when: "release" } })).toContain("apply.when");
+    expect(promotionNeeds({ environments, apply: { when: "release" } } as never, "config").join()).toContain("config.apply.when");
   });
 
   it("refuses the settings only a merge's waves carry, naming the key that keeps them", () => {
@@ -98,8 +98,11 @@ describe.each(FORGES)("the workflows on %s", (forge) => {
 
   it("apply before the merge when chosen", async () => {
     const more = forge === "gitlab" ? 'comments: "*/5 * * * *"\napply: { when: pull-request, merge_token_env: MERGE_TOKEN }\n' : "apply: { when: pull-request }\n";
-    const r = await estate(forge, more);
-    expect(r.workflow).toContain("terragucci");
+    // config check refuses it beside environments, whose roots apply in jobs of their own.
+    const r = await estate(forge, more, "");
+    // Its own jobs: the merge once every wave applied, and the plan after it that confirms nothing is left.
+    expect(r.workflow).toMatch(/^ *pr-merge:$/m);
+    expect(r.workflow).toMatch(/^ *confirm:$/m);
     for (const f of Object.values(RELEASE_PATHS[forge])) expect(existsSync(join(r.dir, f))).toBe(false);
   });
 
