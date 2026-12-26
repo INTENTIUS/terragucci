@@ -16,8 +16,8 @@
  *
  * Where a command writes the roots (`synth`), git holds none of them, so a
  * checkout of another commit keeps the roots already on disk. There the flag
- * moves nothing: the promote runs on the release's commit, with its roots
- * written, or refuses.
+ * goes with `--after-checkout <command>`, which chant runs on the release's
+ * commit before the waves, in a recheck as in a promote.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -30,9 +30,11 @@ import { TERRAGUCCI_WORDS } from "./ci-words";
 import { ConfigError, findConfig, loadConfig, resolveRepo } from "./config";
 import { deliversByRelease, promotePipeline } from "./pipeline";
 import { stageRollbackArgv } from "./promotion";
+import { afterCheckout } from "./render-release";
 import { detectShape } from "./shape";
 
 const MOVE = "--checkout-release";
+const AFTER = "--after-checkout";
 
 const flag = (argv: readonly string[], name: string): string | undefined => {
   const i = argv.indexOf(name);
@@ -94,13 +96,11 @@ export async function runRelease(repo: string, given: readonly string[], pipelin
   const words = { ...TERRAGUCCI_WORDS, approve: `terragucci approve release ${env} {sign}` };
   if (!env || !stage || argv.includes("--dry-run")) return runChantInProcess(argv, words);
   const release = flag(argv, "--release");
-  const writer = await rootsWrittenBy(repo);
-  if (writer && argv.includes(MOVE)) {
-    argv = argv.filter((a) => a !== MOVE);
-    console.log(`the roots are written by ${writer}, so ${MOVE} leaves the checkout where it is: the promote runs on the release's own commit, with its roots written`);
-  }
   const moves = argv.includes(MOVE);
-  const elsewhere = moves ? undefined : releaseCheckoutProblem(repo, release, { movable: !rollback && !writer });
+  // Git holds no root a command writes, so chant writes the release's own before the waves. The generated jobs name the command; a person's line need not.
+  const writer = moves && !argv.includes(AFTER) ? await rootsWrittenBy(repo) : undefined;
+  if (writer) argv = [...argv, AFTER, afterCheckout(writer)];
+  const elsewhere = moves ? undefined : releaseCheckoutProblem(repo, release, { movable: !rollback });
   if (elsewhere) throw new ConfigError(elsewhere);
   const waves = stageWavesSpec(pipeline.spec, env);
   // chant names the release's commit here once the checkout is on it, and returns the checkout before the reports are written.

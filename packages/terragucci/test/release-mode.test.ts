@@ -1,5 +1,6 @@
 // apply.when: release, the default with promotion (terragucci#1600): the config keys, the pipeline declaration and
 // the workflows init writes on the three forges. The promotes themselves run with the real tofu in promotion.test.ts.
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseYAML as parse } from "@intentius/chant/yaml";
@@ -10,7 +11,7 @@ import { applyWhenOf, ConfigError, type ForgeName, mergeOnlySettings, promotionN
 import { committedDelivery, deliveryChange } from "../src/delivery";
 import { init } from "../src/init";
 import { committedPipeline, deliversByRelease } from "../src/pipeline";
-import { RELEASE_PATHS } from "../src/render-release";
+import { afterCheckout, RELEASE_PATHS } from "../src/render-release";
 import { git, tmp, write } from "./helpers";
 
 const TF = 'terraform {\n  backend "s3" {\n    bucket = "b"\n    region = "us-east-1"\n  }\n}\nresource "terraform_data" "x" {}\n';
@@ -175,13 +176,17 @@ describe.each(FORGES)("the workflows on %s", (forge) => {
     expect(r.read(RELEASE_PATHS[forge].release)).not.toContain("prod");
   });
 
-  it("put the job on the release's commit before a synth command writes the roots", async () => {
-    const r = await estate(forge, `${PROMOTED}synth: node write.mjs\n`);
-    const text = r.read(RELEASE_PATHS[forge].promote);
-    const job = text.slice(text.indexOf("promote-prod:"));
-    expect(job.indexOf("git checkout --quiet --detach")).toBeGreaterThan(0);
-    expect(job.indexOf("git checkout --quiet --detach")).toBeLessThan(job.indexOf("node write.mjs"));
-    expect(job.indexOf("node write.mjs")).toBeLessThan(job.indexOf("components promote"));
+  it("run the synth command on the release's commit, in a promote and in a recheck", async () => {
+    const r = await estate(forge, `${PROMOTED}synth: node write.mjs\nrecheck: { schedule: "*/15 * * * *" }\n`, 'environments:\n  dev: { roots: ["envs/dev/**"], soak: { duration: 1h } }\n  prod: { roots: ["envs/prod/**"] }\n');
+    const promote = parse(r.read(RELEASE_PATHS[forge].promote)) as Record<string, unknown>;
+    const jobs = (forge === "gitlab" ? promote : promote.jobs) as Record<string, unknown>;
+    for (const verb of ["promote", "recheck"]) {
+      const job = JSON.stringify(jobs[`${verb}-prod`]);
+      expect(job).toContain("--checkout-release --after-checkout 'node write.mjs'");
+      // Nothing else in the job writes the roots or moves the checkout.
+      expect(job.split("node write.mjs")).toHaveLength(2);
+      expect(job).not.toContain("git checkout --quiet --detach");
+    }
   });
 
   it("carry promote.approval as terragucci.yml sets it", async () => {
@@ -225,6 +230,15 @@ describe("a repo whose committed workflows apply on merge", () => {
   });
 });
 
+describe("afterCheckout", () => {
+  it("keeps a synth of one line, and runs one of several lines whole", () => {
+    expect(afterCheckout("npm ci && npx cdktn synth\n")).toBe("npm ci && npx cdktn synth");
+    const line = afterCheckout("set -o pipefail\nx='a b'\necho \"$x\" | cat\n");
+    expect(line).not.toContain("\n");
+    expect(execFileSync("sh", ["-e", "-c", line], { encoding: "utf-8" })).toBe("a b\n");
+  });
+});
+
 describe("promote --checkout-release", () => {
   /** The promote of r1 from a checkout one commit past it. */
   const promoted = async (config: string) => {
@@ -245,14 +259,6 @@ describe("promote --checkout-release", () => {
       for (const s of spies) s.mockRestore();
     }
   };
-
-  it("leaves the checkout alone where a synth command writes the roots, and refuses a release cut from another commit", async () => {
-    const r = await promoted(`${PROMOTED}synth: node write.mjs\n`);
-    expect(r.code, r.text).toBe(1);
-    expect(r.text).toContain("the roots are written by node write.mjs");
-    expect(r.text).toContain("run git checkout release/r1 first");
-    expect(r.text).not.toContain("add --checkout-release");
-  });
 
   it("is for apply.when: release", async () => {
     const r = await promoted(`${PROMOTED}apply: { when: merge }\n`);

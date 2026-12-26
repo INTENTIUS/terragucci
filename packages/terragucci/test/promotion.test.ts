@@ -4,6 +4,7 @@
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { chantConfigText } from "../src/chant-config";
 import { ConfigError, resolveRepo, validateConfig } from "../src/config";
@@ -672,6 +673,42 @@ describe.skipIf(!hasTofu || !existsSync(DIST))("a release through dev and stagin
     r.ok(...line);
     expect(at("one-staging")).toBe("net-staging-v2");
     expect(at("one-staging-app")).toBe("net-app-v2");
+  }, 600_000);
+
+  it("where a command writes the roots, --checkout-release and the scheduled recheck plan the roots it writes on the release's commit", async () => {
+    const r = releaseRepo("synth", "synth: sh synth.sh\n");
+    const sources = (v: string) => Object.fromEntries(Object.entries(r.roots(v) as Record<string, string>).map(([path, text]) => [`src/${path.split("/")[1]}.tf`, text]));
+    r.merge("r1", {
+      ".gitignore": `${readFileSync(join(r.repo, ".gitignore"), "utf-8")}envs/\n`,
+      "synth.sh": "for e in dev staging prod; do mkdir -p envs/$e/net; cp src/$e.tf envs/$e/net/main.tf; done\n",
+      ...sources("v1"),
+    });
+    r.merge("r2", sources("v2"));
+    // The roots on disk are the default branch's, as an earlier step of a job would leave them.
+    execFileSync("sh", ["synth.sh"], { cwd: r.repo });
+    const past = r.run("promote", "--to", "dev", "--release", "r1");
+    expect(past.code, past.out).toBe(1);
+    expect(past.out).toContain("add --checkout-release");
+    r.ok("promote", "--to", "dev", "--release", "r1", "--checkout-release");
+    expect(at("synth-dev")).toBe("net-dev-v1");
+    expect(git(r.repo, "symbolic-ref", "--short", "HEAD").trim()).toBe("main");
+
+    // The soak of dev held r1's promotion into staging; the recheck job's line names no release.
+    const { releaseDigest } = JSON.parse(git(r.repo, "show", "chant/lifecycle:dev/releases.jsonl").trim().split("\n").at(-1)!) as { releaseDigest: string };
+    const ledger = (await import(pathToFileURL(join(import.meta.dirname, "../../../node_modules/@intentius/chant/dist/lifecycle/gate-ledger.js")).href)) as { appendPendingGate(fact: unknown, o: { cwd: string }): Promise<unknown> };
+    const now = Date.now();
+    await ledger.appendPendingGate({ op: committedPipeline(r.repo)!.name, gate: "dev-soak", timestamp: new Date(now).toISOString(), expiresAt: new Date(now + 86_400_000).toISOString(), releaseDigest, soak: { stage: "dev", to: "staging", clockStart: null, due: null, holds: ["soaking"] } }, { cwd: r.repo });
+    git(r.repo, "push", "-q", "origin", "chant/lifecycle");
+    execFileSync("sh", ["synth.sh"], { cwd: r.repo });
+    const recheck = ["components", "promote", "--to", "staging", "--pending", "--checkout-release", "--after-checkout", "sh synth.sh"];
+    let done = r.run(...recheck);
+    for (let i = 0; i < 6 && done.code !== 0; i++) {
+      expect([3, 4], done.out).toContain(done.code);
+      r.ok("approve", "release", "staging");
+      done = r.run(...recheck);
+    }
+    expect(done.code, done.out).toBe(0);
+    expect(at("synth-staging")).toBe("net-staging-v1");
   }, 600_000);
 
   it("a repo that moves from merge to release promotes and rolls back to a release cut before the move", () => {

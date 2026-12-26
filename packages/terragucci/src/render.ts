@@ -1529,7 +1529,7 @@ const STALE_NOTES = "stale-notes";
  * jobs would: its apply identities, the installs and the variables. A
  * promote is one job, so the roots of an environment take one identity.
  */
-function releaseJobs(promotion: readonly string[], waves: WavesInput, own: { installs: string[]; variables: Record<string, string>; started: boolean; header: string }): { jobs: ReleaseJobs & { header: string }; roots: Map<string, string[]> } {
+function releaseJobs(promotion: readonly string[], waves: WavesInput, own: { installs: string[]; variables: Record<string, string>; started: boolean; synth?: string; header: string }): { jobs: ReleaseJobs & { header: string }; roots: Map<string, string[]> } {
   const all = waves.waves.flat();
   const roots = new Map<string, string[]>();
   const stages: Record<string, ReleaseStageJob> = {};
@@ -1545,11 +1545,11 @@ function releaseJobs(promotion: readonly string[], waves: WavesInput, own: { ins
       ...(group?.runner !== undefined ? { runner: group.runner } : {}),
       ...(cloud ? { cloud } : {}),
       ...(waves.azureLogin ? { idTokens: azureIdTokens(waves.forge, waves.azureLogin) } : {}),
-      setup: [...preludeOf(waves), ...own.installs, ...(waves.synth ? [waves.synth] : [])],
+      setup: [...preludeOf(waves), ...own.installs],
       variables: own.variables,
     };
   }
-  return { jobs: { image: waves.image, ...(waves.runner !== undefined ? { runner: waves.runner } : {}), ...(own.started ? { started: true } : {}), ...(waves.synth ? { writesRoots: true } : {}), stages, ...(waves.agentFacts?.triggers?.includes("verify-failed") ? { relayKeyEnv: waves.agentFacts.relayKeyEnv } : {}), header: own.header }, roots };
+  return { jobs: { image: waves.image, ...(waves.runner !== undefined ? { runner: waves.runner } : {}), ...(own.started ? { started: true } : {}), ...(own.synth ? { synth: own.synth } : {}), stages, ...(waves.agentFacts?.triggers?.includes("verify-failed") ? { relayKeyEnv: waves.agentFacts.relayKeyEnv } : {}), header: own.header }, roots };
 }
 
 export function renderPipeline(input: PipelineInput): RenderedPipeline {
@@ -1731,6 +1731,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
     installs: [...installs.map((i) => installScript(i.tool, i.version, forge, true)), ...(costInstall ? [installScript("infracost", INFRACOST_VERSION, forge, true)] : [])],
     variables: forge === "gitlab" ? { ...wavesInput.variables, ...(wavesInput.pipelineVariables ?? {}) } : definedEnv({ ...jobEnv, ...wavesInput.variables }),
     started: requiresStartedRunner(input.runner),
+    ...(input.synth ? { synth: input.synth } : {}),
     header: header(image, input.imageFromConfig),
   }) : undefined;
   if (release) {

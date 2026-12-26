@@ -14,7 +14,9 @@
  * promote job: the environment's apply identities and runner, the pinned
  * installs, and the job's variables. A promote's waves plan the files of the
  * checkout, so chant's line carries `--checkout-release`, which runs them on
- * the commit the release was cut from (./release-run.ts).
+ * the commit the release was cut from (./release-run.ts). Where a command
+ * writes the roots (`synth`), the line carries it as `--after-checkout`, so
+ * the waves plan the roots it writes on that commit.
  */
 import type { PipelineSpec } from "@intentius/chant/pipeline";
 import { generatePipeline } from "@intentius/chant/pipeline/generate";
@@ -60,8 +62,8 @@ export interface ReleaseJobs {
   runner?: RunnerSpec;
   /** `runner.apply.require: ephemeral`: each promote job first checks that its runner was started for it (./check-runner.ts). */
   started?: boolean;
-  /** A command in `setup` writes the roots, so the job is on the release's commit before it runs. */
-  writesRoots?: boolean;
+  /** `synth`: the command that writes the roots. chant runs it on the release's commit, before the waves of a promote or a recheck. */
+  synth?: string;
   /** Each environment of `promotion`, by name. */
   stages: Record<string, ReleaseStageJob>;
   /** `agent.verify-failed`: the relay key's secret, for a failed verify or soak check of a promote. */
@@ -69,17 +71,15 @@ export interface ReleaseJobs {
 }
 
 /**
- * Where a command writes the roots (`synth`), the line that puts the job on
- * the commit its release was cut from before that command runs, by the
- * release's tag. A release named by its digest has no tag, and the scheduled
- * recheck names no release: those stay on the default branch, and the promote
- * refuses a release cut from another commit.
+ * The `synth` command as the one shell line `--after-checkout` takes, which
+ * chant runs with `sh -e` on the release's commit. A command of several lines
+ * goes to one bash, as the pipeline's other jobs run it.
  */
-export const CHECKOUT_RELEASE = [
-  'if [ -n "${CHANT_PROMOTE_RELEASE:-}" ] && git rev-parse --verify --quiet "refs/tags/release/$CHANT_PROMOTE_RELEASE^{commit}" >/dev/null; then',
-  '  git checkout --quiet --detach "refs/tags/release/$CHANT_PROMOTE_RELEASE"',
-  "fi",
-].join("\n");
+export function afterCheckout(synth: string): string {
+  const lines = synth.trim().split(/\r?\n/);
+  if (lines.length === 1) return lines[0]!;
+  return `bash -e -c "$(printf '%s\\n' ${lines.map((l) => `'${l.replaceAll("'", "'\\''")}'`).join(" ")})"`;
+}
 
 type PromoteInput = Parameters<typeof generateGithubPipelinePromote>[0];
 type CutInput = Parameters<typeof generateGithubPipelineReleaseCut>[0];
@@ -108,7 +108,7 @@ export async function releaseFiles(forge: ForgeName, spec: PipelineSpec, jobs: R
             ...(own.idTokens ? { idTokens: own.idTokens } : {}),
             variables: { ...own.variables, ...(s.variables ?? {}) },
             ...(own.runner !== undefined ? { runner: own.runner } : {}),
-            setup: [...(jobs.writesRoots ? [CHECKOUT_RELEASE] : []), ...own.setup, ...(s.setup ?? [])],
+            setup: [...own.setup, ...(s.setup ?? [])],
           };
         }),
       }),
@@ -121,6 +121,7 @@ export async function releaseFiles(forge: ForgeName, spec: PipelineSpec, jobs: R
       bin: "terragucci",
       words: TERRAGUCCI_WORDS,
       image: jobs.image,
+      ...(jobs.synth ? { promoteAfterCheckout: afterCheckout(jobs.synth) } : {}),
       ...(o.environmentSets ? { environmentSets: o.environmentSets } : {}),
       ...(jobs.relayKeyEnv ? { agentFacts: { relayKeyEnv: jobs.relayKeyEnv, triggers: ["verify-failed"] } } : {}),
       // GitLab: the cut runs in the merge's own pipeline, whose check it counts as the commit's.
