@@ -11,14 +11,15 @@ import { basename, dirname, join, relative, resolve } from "node:path";
 import { planFile, planRemoval, staleGeneratedFiles, writePlannedFiles, type PlannedFile } from "@intentius/chant/planned-files";
 import { emitYAML, parseYAMLDocument } from "@intentius/chant/yaml";
 import { applyWaves, waveGate } from "./apply";
-import { CHANT_CONFIG, chantConfigText, chantConfigWrittenByTerragucci } from "./chant-config";
+import { CHANT_CONFIG, chantConfigObject, chantConfigText, chantConfigWrittenByTerragucci } from "./chant-config";
+import { applyRuntimeNeeds, applyRuntimeOf, applyRuntimeRepoProblems, runtimeNotes, waveRuntime } from "./apply-runtime";
 import { foldPipelineSource, PIPELINE_FILE } from "@intentius/chant/pipeline";
 import { delivery, deliveryChange, NO_PROMOTION_NOTE } from "./delivery";
 import { RELEASE_PATHS, releaseFiles } from "./render-release";
 import { environmentSetsOf, pipelineTextFromSpec, pipelineWrittenByTerragucci } from "./pipeline";
 import { PROMOTION_COMPONENTS, promotionComponentsText, promotionComponentsWrittenByTerragucci, promotionPlan } from "./promotion";
 import { waveCallArgv, wavesSpecText, wavesStepSpec } from "./chant-waves";
-import { MIGRATIONS_DIR } from "./migrate";
+import { migrationFiles, MIGRATIONS_DIR } from "./migrate";
 import { declaredGates } from "./approval";
 import { allowTeams, chantCommentAllow } from "./comment-allow";
 import { SIGNERS_PATH } from "./seal";
@@ -404,6 +405,7 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
   // terragucci#1303: a plain repo's apply on chant's terraform-apply step. Each root is a terraform.roots entry of chant.config.ts,
   // and the step's spec is written once beside the pipeline, where each wave job reads its rules at base.
   const plainRoots = !tgMode && !atmos && !terramate;
+  const applyRuntime = applyRuntimeOf(settings);
   // terragucci issue 1411: every repo's apply is chant's wave jobs, which render their rules from this spec at base
   // (`terragucci waves-spec`), so every shape commits it: a Terragrunt repo's waves find their units when they plan.
   const stepSpec = wavesSpecText(wavesStepSpec({
@@ -413,8 +415,17 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
     call: waveCallArgv,
     migrations: existsSync(join(repo, MIGRATIONS_DIR)),
     ...(settings.apply?.point ? { point: settings.apply.point } : {}),
+    // apply.runtime: each wave names the runtime its applying jobs start a machine on (./apply-runtime.ts).
+    ...(applyRuntime ? { runtime: waveRuntime(applyRuntime) } : {}),
     ...(tgMode && tgInput ? { terragrunt: { layers: layers.filter((l) => l.length > 0), exclude: tgInput.exclude, binary: binary.value, terragrunt: "terragrunt" } } : {}),
   }));
+  if (applyRuntime) {
+    const runtimeProblems = [
+      ...applyRuntimeNeeds({ ...settings, forge: forgeChoice.value }, "config"),
+      ...applyRuntimeRepoProblems(settings, { kind: shape.kind, migrations: migrationFiles(repo).length > 0 }, "config"),
+    ];
+    if (runtimeProblems.length) throw new ConfigError([...new Set(runtimeProblems)].join("; "), [...new Set(runtimeProblems)]);
+  }
   const evidence = pipelineEvidence(settings.evidence);
   // runtime: prow: the stages as Prow jobs, in one job config file in place of the workflow (./render-prow.ts).
   const prowJobs = settings.runtime === "prow"
@@ -525,6 +536,7 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
     ...(reviewInput(settings) ? { review: reviewInput(settings) } : {}),
     ...(settings.apply?.resume ? { resume: settings.apply.resume } : {}),
     ...(settings.apply?.when === "pull-request" ? { applyWhen: "pull-request" as const, ...(settings.apply.merge ? { applyMerge: settings.apply.merge } : {}), ...(settings.apply.merge_token_env ? { applyMergeTokenEnv: settings.apply.merge_token_env } : {}), ...(settings.apply.requires ? { applyRequires: settings.apply.requires } : {}) } : {}),
+    ...(applyRuntime ? { applyRuntime } : {}),
     ...(settings.locks === "plan" ? { locksPlan: true } : {}),
     ...(settings.apply?.branches && Object.keys(settings.apply.branches).length > 0 ? { applyBranches: settings.apply.branches } : {}),
     ...(settings.own_jobs !== undefined ? { ownJobs: ownJobs(repo, settings.own_jobs) } : {}),
@@ -557,8 +569,12 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
   // chant.config.ts: every root as a terraform.roots entry, so chant's step names it (terragucci#1303). A file terragucci did not write stays.
   if (plainRoots) {
     const configFile = join(repo, CHANT_CONFIG);
-    const mine = !existsSync(configFile) || chantConfigWrittenByTerragucci(readFileSync(configFile, "utf-8"));
-    if (mine) files.push(planFile(configFile, chantConfigText(roots, binary.value === "tofu" || binary.value === "terraform" ? binary.value : undefined, settings.promotion)));
+    const configText = existsSync(configFile) ? readFileSync(configFile, "utf-8") : undefined;
+    const mine = configText === undefined || chantConfigWrittenByTerragucci(configText);
+    // apply.runtime: the runtime's lexicon, and the profiles the repo wrote under its key, which a second init keeps.
+    const profiles = applyRuntime && configText !== undefined ? chantConfigObject(configText)?.[applyRuntime.name] : undefined;
+    if (applyRuntime) notes.push(...runtimeNotes(applyRuntime, { mine, profiles, image: imageName(settings.image) !== undefined, forge: forgeChoice.value }));
+    if (mine) files.push(planFile(configFile, chantConfigText(roots, binary.value === "tofu" || binary.value === "terraform" ? binary.value : undefined, settings.promotion, applyRuntime ? { name: applyRuntime.name, settings: profiles } : undefined)));
     else notes.push(`${CHANT_CONFIG} is the repo's own, so terragucci left it; a wave applies through chant's terraform-apply step once it names every root under terraform.roots`);
     if (!mine && settings.promotion?.length) notes.push(`promotion is set and ${CHANT_CONFIG} is the repo's own: list the environments there as environments: ${JSON.stringify(settings.promotion)} and add lexicons: ["terraform"], so chant promotes in that order`);
     if (!mine && settings.promotion?.length) notes.push(`promotion is set and ${CHANT_CONFIG} is the repo's own: set release: { green: "forge-checks" } there, so the release cut on merge waits for the merge commit's checks`);

@@ -202,8 +202,9 @@ export function deferDeepSkips(entities: Map<string, unknown>): void {
 }
 import { ATMOS_WRITE } from "./atmos";
 import { ATMOS_DRIFT_PR, ATMOS_DRIFT_PR_SHORT, ATMOS_ROLLOUTS } from "./refusals";
-import { AGENT_LOGIN, APPLY_REQUIRES, BRANCHES_NOT_PR_APPLY, COMMENTS_GITLAB_ONLY, SYNTH_DRIFT_PR, SYNTH_DRIFT_PR_SHORT, SYNTH_ROLLOUTS, WAVE_JOBS_NOT_PR_APPLY, PR_APPLY_NEEDS_ON_GITLAB, NEEDS_COMMENTS_ON_GITLAB, NO_GITLAB_PLAN_LOCKS, ENVIRONMENTS_PR_APPLY, ENVIRONMENTS_RESUME, ENVIRONMENTS_EPHEMERAL, responseTo, type ApplyMerge, type ApplyRequire, type ApplyWhen, type Approval, type Binary, type ForgeName, type Gate, type GitLabToken, type OidcSettings, type RespondEvent, type RolePair, AGENT_DRIFT_RESPOND, EPHEMERAL_NOT_PROTECTED, passProblems, requiresStartedRunner, runnerByStage, runnerProblems, type PassSettings, type RunnerSettings, type RunnerSpec, type RunnerStage, type AudienceStage } from "./config";
+import { AGENT_LOGIN, APPLY_REQUIRES, BRANCHES_NOT_PR_APPLY, COMMENTS_GITLAB_ONLY, SYNTH_DRIFT_PR, SYNTH_DRIFT_PR_SHORT, SYNTH_ROLLOUTS, WAVE_JOBS_NOT_PR_APPLY, PR_APPLY_NEEDS_ON_GITLAB, NEEDS_COMMENTS_ON_GITLAB, NO_GITLAB_PLAN_LOCKS, ENVIRONMENTS_PR_APPLY, ENVIRONMENTS_RESUME, ENVIRONMENTS_EPHEMERAL, responseTo, type ApplyMerge, type ApplyRequire, type ApplyWhen, type Approval, type Binary, type ForgeName, type Gate, type GitLabToken, type OidcSettings, type RespondEvent, type RolePair, AGENT_DRIFT_RESPOND, EPHEMERAL_NOT_PROTECTED, passProblems, checksRunnerStart, requiresStartedRunner, runnerByStage, runnerProblems, type PassSettings, type RunnerSettings, type RunnerSpec, type RunnerStage, type AudienceStage } from "./config";
 import { DEFAULT_TOKEN_ENV } from "./forge";
+import { RUNTIME_REFUSALS, runtimeVariables, waveRuntime, type ApplyRuntimeSettings } from "./apply-runtime";
 import type { ResolvedControl } from "./control-repo";
 import { rootRoles } from "./cloud-identity";
 import { cloudLogin, LOGIN_RESTART_MARKER, type CloudLoginSpec } from "@intentius/chant/ci-login";
@@ -472,6 +473,8 @@ export interface PipelineInput {
   applyMergeTokenEnv?: string;
   /** `apply.requires`: what an open pull request needs before it applies. Every requirement when unset. */
   applyRequires?: ApplyRequire[];
+  /** `apply.runtime`: the op runtime a merge's waves apply on (./apply-runtime.ts). No job of the forge takes an apply identity then. */
+  applyRuntime?: ApplyRuntimeSettings;
   /** `locks: plan`: the `pr-lock` job locks a pull request's roots from its first plan (GitHub and Forgejo). */
   locksPlan?: boolean;
   /** `apply.branches`: a push to a named branch runs the apply waves for that branch's roots alone, and the default branch skips them. Plain roots, `apply.when: merge`. */
@@ -1556,7 +1559,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
   const { forge, binary, image, install, layers, env, tokenEnv, headersSecret } = input;
   const tg = input.terragrunt;
   // init validates both keys with the config; this holds for a pipeline input built another way, and for the forge init settled on.
-  const keyProblems = [...(input.runner !== undefined ? runnerProblems(input.runner, "runner", forge) : []), ...(input.pass !== undefined ? passProblems(input.pass, "pass", env) : [])];
+  const keyProblems = [...(input.runner !== undefined ? runnerProblems(input.runner, "runner", forge, input.applyRuntime !== undefined) : []), ...(input.pass !== undefined ? passProblems(input.pass, "pass", env) : [])];
   if (keyProblems.length > 0) throw new RenderError(keyProblems.join("; "));
   // pass: the named secrets and variables, in the jobs that plan, apply and check drift, under terragucci's own keys so those win.
   const passed = passEnv(input.pass, forge);
@@ -1569,12 +1572,21 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
   const applyBranches = input.applyBranches && Object.keys(input.applyBranches).length > 0 ? input.applyBranches : undefined;
   if (applyBranches && input.applyWhen === "pull-request") throw new RenderError(`apply.branches: ${BRANCHES_NOT_PR_APPLY}`);
   const branchNames = applyBranches ? Object.keys(applyBranches) : [];
+  // apply.runtime: each wave applies on a machine an applying job starts (./apply-runtime.ts). config check and init say these first.
+  const applyRuntime = input.applyRuntime;
+  if (applyRuntime) {
+    if (input.applyWhen === "pull-request") throw new RenderError(`apply.runtime: ${RUNTIME_REFUSALS.pullRequest}`);
+    if (input.resume && forge !== "gitlab") throw new RenderError(`apply.runtime: ${RUNTIME_REFUSALS.resume}`);
+    if (input.ephemeral) throw new RenderError(`apply.runtime: ${RUNTIME_REFUSALS.ephemeral}`);
+    if (tg || input.synth || input.atmos) throw new RenderError(`apply.runtime: ${RUNTIME_REFUSALS.shape}`);
+    if (input.oidc?.azure) throw new RenderError(`apply.runtime: ${RUNTIME_REFUSALS.azure}`);
+  }
   const ephemeral = input.ephemeral;
   // ephemeral in a Terragrunt repo: the jobs prepare units through Terragrunt, with the caches and the apply roles every apply job has.
   const ephemeralPrelude: EphemeralPrelude | undefined = ephemeral && tg ? (stage) => [cacheExports(), ...terragruntCredentials(stage, credentials)].join("\n") : undefined;
   const ephemeralPlan = ephemeral?.plan ?? EPHEMERAL_PLAN;
   // runner.apply.require: ephemeral: each wave job checks its runner before it does anything else. placeJobs adds the check to terragucci's own applying jobs.
-  const waveJob = (job: Record<string, unknown>): Record<string, unknown> => (requiresStartedRunner(input.runner) && runsWave(job) ? requireRunnerStart(job, forge) : job);
+  const waveJob = (job: Record<string, unknown>): Record<string, unknown> => (checksRunnerStart(input.runner, forge, applyRuntime !== undefined) && runsWave(job) ? requireRunnerStart(job, forge) : job);
   if (ephemeral && forge === "gitlab" && input.gitlabToken === "protected") throw new RenderError(`ephemeral: ${EPHEMERAL_NOT_PROTECTED}`);
   // approval: pr-review posts terragucci/approval from the plan job and a review job on GitHub and Forgejo; GitLab's approval rules do that there.
   const prReview = input.prReview === true && forge !== "gitlab";
@@ -1604,7 +1616,8 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
   const roots = layers.flat().sort();
   if (roots.length === 0) throw new RenderError(tg ? "there are no Terragrunt units to run" : "there are no roots to run");
   // A day-2 action (./action.ts) runs from a workflow of its own, for plain roots on Terraform, which alone invokes an action block.
-  const actionFlow = forge !== "gitlab" && binary === "terraform" && !tg;
+  // It runs with the apply identities, which no job of the forge takes under apply.runtime.
+  const actionFlow = forge !== "gitlab" && binary === "terraform" && !tg && !applyRuntime;
   const jobEnv = { TF_IN_AUTOMATION: "1", TF_INPUT: "0", ...(tg ? terragruntJobEnv(binary, tg) : {}), ...env, ...(input.atlantisComments ? { [ATLANTIS_COMMENTS_ENV]: "1" } : {}) };
   // Only the jobs that run a stage send telemetry (plan, apply, drift), so only they get the headers secret; check and publish never see it.
   const headersEnv = headersSecret ? { OTEL_EXPORTER_OTLP_HEADERS: forge === "gitlab" ? `$${headersSecret}` : `\${{ secrets.${headersSecret} }}` } : {};
@@ -1672,7 +1685,8 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
       continue;
     }
     const n = sharesOf(i);
-    if (n > 1) for (let s = 1; s <= n; s++) applyJobs.push({ name: `${name}-share-${s}`, wave, applies: shareRoots(cut[i]!, s, n) });
+    // On a runtime a wave's one applying job is a share's too: the wave's own job plans and decides.
+    if (n > 1 || applyRuntime) for (let s = 1; s <= n; s++) applyJobs.push({ name: `${name}-share-${s}`, wave, applies: shareRoots(cut[i]!, s, n) });
     else applyJobs.push({ name, wave, applies: [...cut[i]!] });
   }
   // Forgejo pushes a merge as the user who asked for it, and refuses a push to a branch from the job's own token.
@@ -1699,7 +1713,20 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
     shares: sharesOf,
     ...(groups ? { groups } : {}),
     ...(runnerOf(input.runner, "apply") !== undefined ? { runner: runnerOf(input.runner, "apply") } : {}),
-    ...(needsToken && !azure ? { trade: applyTrade(input.oidc, credentials, input.reports?.role, env, applyAudience) } : {}),
+    // On a runtime the deciding job alone takes a cloud identity, the plan's: the machine applies with its profile's.
+    ...(needsToken && !azure
+      ? { trade: applyRuntime ? planTrade(input.oidc, credentials, input.reports?.role, env, stageAudience(oidc, "plan")) : applyTrade(input.oidc, credentials, input.reports?.role, env, applyAudience) }
+      : {}),
+    ...(applyRuntime
+      ? {
+          runtime: {
+            ...waveRuntime(applyRuntime),
+            // aws: the role that starts a CodeBuild build, on the apply jobs' audience.
+            ...(applyRuntime.role ? { cloud: applyTrade({ plan_role: applyRuntime.role, apply_role: applyRuntime.role }, undefined, undefined, env, applyAudience)! } : {}),
+            variables: runtimeVariables(applyRuntime, forge, tokenEnv),
+          },
+        }
+      : {}),
     // One apply job per identity: the deciding job plans with the plan identities, and each group's job takes its own on its audience.
     ...(groups && needsToken && !azure ? { decideTrade: planTrade(input.oidc, credentials, input.reports?.role, env, stageAudience(oidc, "plan")) } : {}),
     ...(groups ? { groupTrade: (g: ApplyGroup) => (g.oidc ? applyTrade(g.oidc, credentials, undefined, env, g.audience ?? applyAudience) : undefined) } : {}),

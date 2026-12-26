@@ -199,7 +199,8 @@ import { configIdentities, describeForgeCheck, describeIdentities, forgeCheck, f
 import type { Fetch } from "./forge";
 import { renderText } from "./report/views";
 import { parseLayers, runStage } from "./report/stage";
-import { migrationPipelineProblems, runMigrations, writeRevert } from "./migrate";
+import { migrationFiles, migrationPipelineProblems, runMigrations, writeRevert } from "./migrate";
+import { applyRuntimeRepoProblems } from "./apply-runtime";
 import { exportState } from "./export";
 import { StoreError } from "@intentius/chant/object-store";
 import { StateSourceError } from "@intentius/chant-lexicon-terraform/state";
@@ -1679,6 +1680,8 @@ export async function main(typed: string[]): Promise<number> {
           // The shape detection finds in the repo refuses what init would: the same table, worded for that shape.
           const shape = config.projects ? undefined : detectShape(repoDir, resolveRepo(config));
           if (shape) problems.push(...shape.problems("config"));
+          // apply.runtime: the machine applies the roots the repository holds, and no state migration waits for a job with the plan identities.
+          if (shape) problems.push(...applyRuntimeRepoProblems(config, { kind: shape.kind, migrations: migrationFiles(repoDir).length > 0 }, "config").filter((p) => !problems.includes(p)));
           // A root in two environments, or given identities by its environment and by a glob-keyed setting both, read from the roots found.
           // A control repo's environments are whole once each project's are merged over the defaults': check each project merged.
           for (const key of Object.keys(config.projects ?? {})) {

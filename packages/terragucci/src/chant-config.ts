@@ -24,10 +24,19 @@ export const CHANT_CONFIG_MARKER = "// Written by terragucci init: each root is 
  * the terraform lexicon, whose `terraform-apply` step a promote deploys with,
  * and sets `release: { green: "forge-checks" }`, so the release cut on merge
  * waits for the merge commit's checks on the forge and needs no `ci/green` tag.
+ * With `runtime` (`apply.runtime`, ./apply-runtime.ts) it names the runtime's
+ * lexicon and keeps `settings`, the profiles the repo wrote under the
+ * lexicon's key, as they are.
  */
-export function chantConfigText(roots: readonly string[], binary?: string, promotion?: readonly string[]): string {
+export function chantConfigText(roots: readonly string[], binary?: string, promotion?: readonly string[], runtime?: { name: string; settings?: unknown }): string {
   const entries = Object.fromEntries([...new Set(roots)].sort().map((r) => [r, { dir: r === "" ? "." : r }]));
-  const config = { ...(promotion?.length ? { lexicons: ["terraform"], environments: [...promotion], release: { green: "forge-checks" } } : {}), terraform: { roots: entries, ...(binary ? { binary } : {}) } };
+  const lexicons = [...(promotion?.length ? ["terraform"] : []), ...(runtime ? [runtime.name] : [])];
+  const config = {
+    ...(lexicons.length ? { lexicons } : {}),
+    ...(promotion?.length ? { environments: [...promotion], release: { green: "forge-checks" } } : {}),
+    ...(runtime?.settings !== undefined ? { [runtime.name]: runtime.settings } : {}),
+    terraform: { roots: entries, ...(binary ? { binary } : {}) },
+  };
   return `${CHANT_CONFIG_MARKER}\n// Run terragucci init again after adding or moving a root.\nexport default ${JSON.stringify(config, null, 2)};\n`;
 }
 
@@ -54,6 +63,18 @@ export function chantConfigBinary(text: string): string | undefined {
   try {
     const binary = (JSON.parse(text.slice(at + "export default ".length).trim().replace(/;\s*$/, "")) as { terraform?: { binary?: unknown } }).terraform?.binary;
     return typeof binary === "string" && binary ? binary : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The one JSON object chant.config.ts text exports by default; undefined when its export is anything else. */
+export function chantConfigObject(text: string): Record<string, unknown> | undefined {
+  const at = text.indexOf("export default ");
+  if (at < 0) return undefined;
+  try {
+    const v = JSON.parse(text.slice(at + "export default ".length).trim().replace(/;\s*$/, "")) as unknown;
+    return typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
   } catch {
     return undefined;
   }

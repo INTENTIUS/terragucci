@@ -26,6 +26,7 @@ import { commentAllowForgeProblems, commentAllowProblems, type CommentAllow } fr
 import { noteRootConfig } from "./root-config";
 import { readVocabulary } from "./config-vocabulary";
 import { prowProblems, type ProwSettings } from "./prow-config";
+import { applyRuntimeNeeds, applyRuntimeProblems, type ApplyRuntimeSettings } from "./apply-runtime";
 export { PROW_JOBS_PATH, PROW_KEYS, PROW_TOKEN_KEY, type ProwSettings } from "./prow-config";
 export { ROOTS_NOT_ATMOS, ROOTS_NOT_TERRAGRUNT, SYNTH_DRIFT_PR, SYNTH_DRIFT_PR_SHORT, SYNTH_GENERATE, SYNTH_ROLLOUTS } from "./refusals";
 
@@ -276,6 +277,12 @@ export interface ApplySettings {
    * stays `ledger`.
    */
   point?: string;
+  /**
+   * The waves of a merge apply on a machine of the team's own, through one of
+   * chant's op runtimes, and no job of the forge takes an apply identity
+   * (./apply-runtime.ts). Off when unset.
+   */
+  runtime?: ApplyRuntimeSettings;
 }
 
 /**
@@ -1594,13 +1601,38 @@ export function requiresStartedRunner(v: RunnerSettings | undefined): boolean {
   return v !== undefined && runnerByStage(v) && isObject(v.apply) && "require" in v.apply;
 }
 
+/** Whether `at`, a runner spec, is one the forge hosts: none named (Forgejo has no hosted runners), or a hosted label. */
+function hostedRunner(at: unknown, forge: unknown): boolean {
+  const labels = typeof at === "string" ? [at] : Array.isArray(at) ? at : undefined;
+  if (forge === "forgejo") return false;
+  return forge === "gitlab" ? labels?.every((l) => typeof l === "string" && l.startsWith("saas-")) === true : at === undefined || labels?.some((l) => typeof l === "string" && /^(ubuntu|windows|macos)-/.test(l)) === true;
+}
+
+/**
+ * Whether the wave jobs check their runner's start statement. Under
+ * `apply.runtime` nothing applies on the forge's runner: each run gets a
+ * machine started for it alone, which is what `require: ephemeral` asks for,
+ * so the check stays only where the wave jobs are placed on runners of the
+ * team's own, whose provisioner signs a statement.
+ */
+export function checksRunnerStart(v: RunnerSettings | undefined, forge: ForgeName, onRuntime: boolean): boolean {
+  if (!requiresStartedRunner(v)) return false;
+  if (!onRuntime) return true;
+  const { apply, default: fallback } = v as { apply: { group?: string; labels?: string[] }; default?: unknown };
+  if (apply.group !== undefined) return true;
+  const at = apply.labels ?? fallback;
+  return at !== undefined && !hostedRunner(at, forge);
+}
+
 /**
  * The problems with `runner.apply` when it sets `require`: `ephemeral` alone,
  * with `group` and `labels` as a runner has them, on runners the team starts
  * itself. The forge's hosted runners start clean for each job already, and
- * nothing signs a runner-start statement on one.
+ * nothing signs a runner-start statement on one. With `apply.runtime`
+ * (`onRuntime`) a wave applies on a machine started for it alone, so the
+ * forge's own jobs may run on any runner.
  */
-function requiredRunnerProblems(v: Record<string, unknown>, fallback: unknown, where: string, forge: unknown): string[] {
+function requiredRunnerProblems(v: Record<string, unknown>, fallback: unknown, where: string, forge: unknown, onRuntime: boolean): string[] {
   const { require, ...placed } = v;
   const out: string[] = [];
   if (require !== "ephemeral") out.push(`${where}.require must be ephemeral`);
@@ -1609,19 +1641,16 @@ function requiredRunnerProblems(v: Record<string, unknown>, fallback: unknown, w
   const spec = "group" in placed ? placed : "labels" in placed ? placed.labels : undefined;
   if (spec !== undefined && !("group" in placed) && !Array.isArray(spec)) return [`${where}.labels must be a list of distinct runner labels`];
   if (spec !== undefined) out.push(...runnerSpecProblems(spec, "group" in placed ? where : `${where}.labels`, forge));
-  const at = spec ?? fallback;
-  const labels = typeof at === "string" ? [at] : Array.isArray(at) ? at : undefined;
-  const hosted = forge === "gitlab" ? labels?.every((l) => typeof l === "string" && l.startsWith("saas-")) : forge === "forgejo" ? false : at === undefined || labels?.some((l) => typeof l === "string" && /^(ubuntu|windows|macos)-/.test(l));
-  if (hosted) out.push(`${where}.require: ephemeral needs runners of your own, whose provisioner signs a statement for each job it starts one for; name them with ${where}.labels${forge === "gitlab" ? "" : ` or ${where}.group`}. The forge's hosted runners start clean for each job and carry no statement`);
+  if (!onRuntime && hostedRunner(spec ?? fallback, forge)) out.push(`${where}.require: ephemeral needs runners of your own, whose provisioner signs a statement for each job it starts one for; name them with ${where}.labels${forge === "gitlab" ? "" : ` or ${where}.group`}. The forge's hosted runners start clean for each job and carry no statement`);
   return out;
 }
 
-/** The problems with `runner`, for `forge` when it is known. */
-export function runnerProblems(v: unknown, where: string, forge?: unknown): string[] {
+/** The problems with `runner`, for `forge` when it is known; `onRuntime` when `apply.runtime` is set. */
+export function runnerProblems(v: unknown, where: string, forge?: unknown, onRuntime = false): string[] {
   if (!runnerByStage(v as RunnerSettings)) return runnerSpecProblems(v, where, forge);
   const m = v as Record<string, unknown>;
   if (Object.keys(m).length === 0) return [`${where} must name a runner, or map ${JOB_STAGE_KEYS.join(", ")} to one`];
-  return Object.entries(m).flatMap(([k, spec]) => (k === "apply" && isObject(spec) && "require" in spec ? requiredRunnerProblems(spec, m.default, `${where}.apply`, forge) : JOB_STAGE_KEYS.includes(k) ? runnerSpecProblems(spec, `${where}.${k}`, forge) : [`${where}.${k} is not a setting (settings: ${JOB_STAGE_KEYS.join(", ")}, or group and labels for one GitHub runner group)`]));
+  return Object.entries(m).flatMap(([k, spec]) => (k === "apply" && isObject(spec) && "require" in spec ? requiredRunnerProblems(spec, m.default, `${where}.apply`, forge, onRuntime) : JOB_STAGE_KEYS.includes(k) ? runnerSpecProblems(spec, `${where}.${k}`, forge) : [`${where}.${k} is not a setting (settings: ${JOB_STAGE_KEYS.join(", ")}, or group and labels for one GitHub runner group)`]));
 }
 
 /** Names `pass` refuses: the forges refuse a secret under these prefixes, and terragucci sets the rest in the jobs itself. */
@@ -1938,7 +1967,7 @@ function checkSettings(s: unknown, where: string, problems: string[]): void {
   problems.push(...shapeProblems(declaredKind(s as ProjectSettings), s as ProjectSettings, where));
   if (s.own_jobs !== undefined) problems.push(...ownJobsProblems(s.own_jobs, `${where}.own_jobs`));
   if (s.ephemeral !== undefined) checkEphemeral(s.ephemeral, `${where}.ephemeral`, problems, s);
-  if (s.runner !== undefined) problems.push(...runnerProblems(s.runner, `${where}.runner`, s.forge));
+  if (s.runner !== undefined) problems.push(...runnerProblems(s.runner, `${where}.runner`, s.forge, isObject(s.apply) && s.apply.runtime !== undefined));
   if (s.pass !== undefined) problems.push(...passProblems(s.pass, `${where}.pass`, s.env));
   if (s.secrets !== undefined) problems.push(...secretsProblems(s.secrets, `${where}.secrets`, s as ProjectSettings, where === "config"));
   if (s.image !== undefined) problems.push(...imageProblems(s.image, `${where}.image`));
@@ -2034,6 +2063,7 @@ function checkSettings(s: unknown, where: string, problems: string[]): void {
   // A repo's own file holds whole environments; a control repo's defaults and projects may each hold part of one, merged by name (resolveProject).
   if (s.environments !== undefined) checkEnvironments(s.environments, `${where}.environments`, problems, s);
   if (where === "config" && isObject(s.environments)) problems.push(...environmentNeeds(s as ProjectSettings, where));
+  if (where === "config") problems.push(...applyRuntimeNeeds(s as ProjectSettings, where));
   if (s.promotion !== undefined) checkPromotion(s.promotion, `${where}.promotion`, problems, s);
   if (s.promote !== undefined) checkPromote(s.promote, `${where}.promote`, problems);
   if (where === "config" && s.promotion !== undefined) problems.push(...promotionNeeds(s as ProjectSettings, where));
@@ -2602,6 +2632,7 @@ function checkApply(a: unknown, where: string, problems: string[], forge?: unkno
     if (typeof a.point !== "string" || !POINT_NAME.test(a.point)) problems.push(`${where}.point must name a decision point the workspace declares: lower case letters, digits and hyphens, starting with a letter`);
     else if (approval !== undefined && approval !== "ledger") problems.push(`${where}.point is set, and a wave gate that asks a decision point takes its quorum from the point; set approval to ledger or drop ${where}.point`);
   }
+  if (a.runtime !== undefined) problems.push(...applyRuntimeProblems(a.runtime, `${where}.runtime`));
   if (a.branches !== undefined) checkApplyBranches(a.branches, `${where}.branches`, problems, a.when);
   if (a.requires !== undefined) {
     if (!Array.isArray(a.requires) || a.requires.some((r) => !(APPLY_REQUIRES as readonly unknown[]).includes(r))) problems.push(`${where}.requires must be a list of ${APPLY_REQUIRES.join(", ")}`);
@@ -2647,7 +2678,7 @@ function checkEphemeral(e: unknown, where: string, problems: string[], s: Record
   if (s.forge === "gitlab" && isObject(s.gitlab) && s.gitlab.token === "protected") problems.push(`${where}: ${EPHEMERAL_NOT_PROTECTED}`);
 }
 
-export const APPLY_KEYS = ["when", "merge", "merge_token_env", "requires", "resume", "branches", "point"];
+export const APPLY_KEYS = ["when", "merge", "merge_token_env", "requires", "resume", "branches", "point", "runtime"];
 
 /** A decision point's name, as chant's points file declares it. */
 export const POINT_NAME = /^[a-z][a-z0-9-]*$/;
@@ -3390,6 +3421,7 @@ export function mergeOnlySettings(s: ProjectSettings): MergeOnly[] {
   const no = (key: string, why: string): void => void out.push({ at: `config.${key}`, why, move: `drop ${key}` });
   if (s.apply?.branches && Object.keys(s.apply.branches).length > 0) no("apply.branches", "a push to a named branch applies its roots");
   if (s.apply?.resume !== undefined) no("apply.resume", "the resume job applies a waiting wave of a merge");
+  if (s.apply?.runtime !== undefined) no("apply.runtime", "the machines it starts apply the waves of a merge");
   if ((s.waves?.jobs ?? 1) > 1) no("waves.jobs", "a wide wave of a merge applies in several jobs");
   if (s.control !== undefined) no("control", "the control repo is told once the waves of a merge applied");
   if (s.agent?.["apply-failed"]) no("agent.apply-failed", "the agent reads the failed applies the waves of a merge record");
@@ -3653,6 +3685,7 @@ export function resolveProject(config: TerragucciConfig, key: string): ResolvedS
     needs.push(...environmentNeeds(out, `projects["${key}"]`));
   }
   if (out.promotion !== undefined) needs.push(...promotionNeeds(out, `projects["${key}"]`));
+  needs.push(...applyRuntimeNeeds(out, `projects["${key}"]`));
   const choudoufu = choudoufuEngineProblem(out, `projects["${key}"]`);
   if (choudoufu) needs.push(choudoufu);
   if (needs.length) throw new ConfigError(`projects["${key}"] has ${needs.length} problem(s) once the defaults are merged in:\n  ${needs.join("\n  ")}`, needs);

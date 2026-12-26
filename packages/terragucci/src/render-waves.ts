@@ -100,7 +100,8 @@ interface JobRef {
 
 /**
  * terragucci's names for chant's wave jobs, the same on every forge: a
- * wave's job (and a wide wave's deciding job) `apply-wave-<k>`, a share's
+ * wave's job (and the deciding job of a wide wave, or of one that applies on
+ * a runtime) `apply-wave-<k>`, a share's
  * `-share-<n>`, a group's `-<group>`, the split jobs before merge
  * `-plan`, `-gate` and `-record` beside the applying job `apply-wave-<k>`,
  * the last wave's status job `apply-done`, and `pr-merge`, `control` and
@@ -161,6 +162,11 @@ export interface WavesInput {
   decideTrade?: CloudTradeSpec;
   /** A group's trade, by its name. */
   groupTrade?: (g: ApplyGroup) => CloudTradeSpec | undefined;
+  /**
+   * `apply.runtime`: the op runtime each wave's applying jobs start a machine on. `trade` is then the plan identities',
+   * which the deciding job plans with; an applying job trades `cloud` alone, and gets `variables` beside its own.
+   */
+  runtime?: { name: string; profile?: string; cloud?: CloudTradeSpec; variables?: Record<string, string> };
   /** oidc.azure: the login in the command's step, and the job's token. */
   azureLogin?: CloudLoginSpec;
   /** The installs and the Terragrunt cache: each wave job's steps before its command. */
@@ -226,7 +232,8 @@ export function wavesShape(input: WavesInput): OpWavesSpec {
       ? groups.filter((g) => roots.some((r) => g.roots.includes(r))).map((g) => {
           const mine = roots.filter((r) => g.roots.includes(r));
           const n = input.shares(i) > 1 ? Math.min(input.shares(i), mine.length) : 1;
-          const cloud = input.groupTrade?.(g);
+          // On a runtime the machine's profile holds the apply identity, so a group's job names none.
+          const cloud = input.runtime ? undefined : input.groupTrade?.(g);
           return {
             name: g.name,
             runs: mine,
@@ -251,6 +258,7 @@ export function wavesShape(input: WavesInput): OpWavesSpec {
       ...(input.setup.length ? { setup: input.setup } : {}),
       ...(cloud ? { cloud } : {}),
       ...(input.azureLogin ? { idTokens: azureIdTokens(forge, input.azureLogin) } : {}),
+      ...(input.runtime ? { runtime: input.runtime } : {}),
     };
   });
   const notify = input.notify

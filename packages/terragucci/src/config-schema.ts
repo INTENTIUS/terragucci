@@ -12,6 +12,7 @@
  * The schema ships as dist/terragucci.schema.json and on the docs site.
  */
 import { DNS_SUBDOMAIN, PROW_KEYS } from "./prow-config";
+import { APPLY_RUNTIME_KEYS, APPLY_RUNTIMES, RUNTIME_ISSUER, RUNTIME_PROFILE, type ApplyRuntimeSettings } from "./apply-runtime";
 import { COMMENT_ALLOW_COMMANDS, COMMENT_ALLOW_PATTERN } from "./comment-allow";
 import {
   AGENT_COMMENT_KEYS,
@@ -253,6 +254,16 @@ const apply = map(APPLY_KEYS as (keyof ApplySettings)[], {
   resume: whole(5, 60),
   branches: { type: "object", minProperties: 1, propertyNames: pat(APPLY_BRANCH), additionalProperties: { type: "array", minItems: 1, items: glob } },
   point: pat(POINT_NAME),
+  runtime: {
+    ...map([...APPLY_RUNTIME_KEYS], {
+      name: enumOf(APPLY_RUNTIMES),
+      profile: pat(RUNTIME_PROFILE),
+      secrets: { type: "array", minItems: 1, uniqueItems: true, items: secret },
+      role: { type: "string", pattern: "^arn:aws[\\w-]*:iam::\\d{12}:role/\\S+$" },
+      issuer: pat(RUNTIME_ISSUER),
+    } satisfies Record<keyof ApplyRuntimeSettings, JsonSchema>, { required: ["name"] }),
+    description: "The machine a merge's waves apply on: a chant op runtime (fly, k8s or aws), its profile in chant.config.ts, the secrets that start a machine, with aws the role that starts a build, and with fly and k8s the issuer of the machine's token.",
+  },
 } satisfies Record<keyof ApplySettings, JsonSchema>);
 
 const registry = map(REGISTRY_KEYS as (keyof RegistrySettings)[], {

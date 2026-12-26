@@ -43,7 +43,7 @@ const WORDS = { ...TERRAGUCCI_WORDS, commands: { ...TERRAGUCCI_WORDS.commands, a
 
 const SUPPORT: Readonly<Record<string, Support>> = {
   ...supported(
-    "stage.plan", "stage.apply", "stage.check", "stage.drift", "stage.apply on-merge", "stage.apply before-merge", "stage.apply release",
+    "stage.plan", "stage.apply", "stage.check", "stage.drift", "stage.apply on-merge", "stage.apply before-merge", "stage.apply release", "stage.apply on a runtime",
     "stage.approval coverage", "stage.merge approval coverage", "stage.approval source with rules", "stage.drift issue per", "stage.wave order",
   ),
   ...supported("stage.release plans", "stage.release targets"),
@@ -126,7 +126,9 @@ function filesUnder(root: string, dir = root): Record<string, string> {
 
 /** A scenario's config in terragucci.yml's spelling, with the roots each environment and each pull request's copy holds. */
 function terragucciConfig(forge: ForgeName, scenario: ProductScenario): Record<string, unknown> {
-  const { environments, ephemeral, apply, ...rest } = structuredClone(scenario.config) as Record<string, Record<string, unknown> | undefined>;
+  const { environments, ephemeral, apply: chosen, ...rest } = structuredClone(scenario.config) as Record<string, Record<string, unknown> | undefined>;
+  // A scenario on a machine names the runtime that starts it, which terragucci.yml spells apply.runtime.
+  const apply = scenario.host ? { ...chosen, runtime: { name: scenario.host } } : chosen;
   // A scenario that promotes and applies on a merge says so, since promotion alone means release. A release takes the approval the scenario chose.
   const merges = rest.promotion !== undefined && scenario.applyMode === "on-merge" && apply === undefined;
   const approval = scenario.applyMode === "release" ? scenario.rulings["stage.approval coverage"] : undefined;
@@ -175,7 +177,7 @@ async function render(forge: ForgeName, scenario: ProductScenario): Promise<Rend
     const block = [...jobs].find(([job]) => name.test(job))?.[1];
     return block === undefined ? undefined : identityOf(block);
   };
-  const credentials = { plan: held(/^plan$/), "plan-note": held(/^plan-note$/), apply: held(/^apply-wave-1$/), drift: held(/drift/), ephemeral: held(/^ephemeral$/) };
+  const credentials = { plan: held(/^plan$/), "plan-note": held(/^plan-note$/), apply: held(scenario.host ? /^apply-wave-1-share-1$/ : /^apply-wave-1$/), drift: held(/drift/), ephemeral: held(/^ephemeral$/) };
   return {
     jobs: [...jobs.keys()],
     statuses: POSTS.filter(([line]) => line.test(all)).map(([, stage]) => productStatusContext(words, stage)),

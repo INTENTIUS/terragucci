@@ -1812,6 +1812,13 @@ async function runStepWave(
 ): Promise<{ code: number; result?: RunOpWaveResult }> {
   const settings = at.settings;
   const env = options.env ?? process.env;
+  // apply.runtime: the wave applies on a machine that checks out a commit of the repository, and this stage's spec may stand on a
+  // commit only this checkout has. Its jobs run `terragucci run wave`, whose applying job starts the machine (./run-wave.ts).
+  const runtime = settings.apply?.runtime;
+  if (runtime) {
+    console.log(`wave ${options.wave}: apply.runtime is ${runtime.name}, so this repo's waves apply through the pipeline's jobs (terragucci run wave --share <n> --on ${runtime.name}), and nothing in it was applied here`);
+    return { code: EXIT.failed };
+  }
   // A Terragrunt wave finds its units when it plans (chant#4848). A composed wave lists the run's roots, which chant plans together.
   const c = stepComposition(options.composition);
   let listed = typeof at.specWaves === "number" ? undefined : c ? stepWavesWithRun(applyWaves(options.layers, options.canary), c) : at.specWaves;

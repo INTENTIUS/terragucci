@@ -231,6 +231,44 @@
         "point": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9-]*$"
+        },
+        "runtime": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "enum": [
+                "fly",
+                "k8s",
+                "aws"
+              ]
+            },
+            "profile": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+            },
+            "secrets": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+              }
+            },
+            "role": {
+              "type": "string",
+              "pattern": "^arn:aws[\\w-]*:iam::\\d{12}:role/\\S+$"
+            },
+            "issuer": {
+              "type": "string",
+              "pattern": "^https:\\/\\/[^\\s/?#]+(\\/[^\\s?#]*)?$"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "name"
+          ],
+          "description": "The machine a merge's waves apply on: a chant op runtime (fly, k8s or aws), its profile in chant.config.ts, the secrets that start a machine, with aws the role that starts a build, and with fly and k8s the issuer of the machine's token."
         }
       },
       "additionalProperties": false,
@@ -4180,6 +4218,44 @@
             "point": {
               "type": "string",
               "pattern": "^[a-z][a-z0-9-]*$"
+            },
+            "runtime": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "enum": [
+                    "fly",
+                    "k8s",
+                    "aws"
+                  ]
+                },
+                "profile": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+                },
+                "secrets": {
+                  "type": "array",
+                  "minItems": 1,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                  }
+                },
+                "role": {
+                  "type": "string",
+                  "pattern": "^arn:aws[\\w-]*:iam::\\d{12}:role/\\S+$"
+                },
+                "issuer": {
+                  "type": "string",
+                  "pattern": "^https:\\/\\/[^\\s/?#]+(\\/[^\\s?#]*)?$"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "name"
+              ],
+              "description": "The machine a merge's waves apply on: a chant op runtime (fly, k8s or aws), its profile in chant.config.ts, the secrets that start a machine, with aws the role that starts a build, and with fly and k8s the issuer of the machine's token."
             }
           },
           "additionalProperties": false,

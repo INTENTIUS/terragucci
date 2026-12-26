@@ -51,8 +51,15 @@
  *            environments, so no claim tells environments apart.
  */
 import { execFileSync } from "node:child_process";
-import { dirname } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { opWaveMachines } from "@intentius/chant/cli/handlers/wave-host";
+import type { OpWavesSpec } from "@intentius/chant/op";
+import { shareCount } from "./apply";
+import { applyRuntimeOf, runtimeIdentity, runtimeProfile, waveRuntime, type ApplyRuntimeSettings, type RuntimeMachine } from "./apply-runtime";
 import { atmosInstances, describeStacks } from "./atmos";
+import { CHANT_CONFIG, chantConfigObject } from "./chant-config";
+import { WAVES_SPEC } from "./chant-waves";
 import { globMatch, findRoots } from "./detect";
 import { remoteRepository } from "./remote";
 import { settingsForRoot, withEnvironmentRoles, type RootSettings } from "./environments";
@@ -166,6 +173,23 @@ export interface StageIdentities {
   gcp: GcpIdentity | null;
   azure: AzureIdentity | null;
   pod: PodIdentity | null;
+  /**
+   * Under `apply.runtime`, on the apply stage alone: the machines the wave's
+   * applying jobs start. `token` is then the first machine's, and the trust
+   * fields accept every machine's. On `aws` a build presents no token: `token`
+   * is the forge job's, and `aws` is the role that starts a build
+   * (`apply.runtime.role`), or null.
+   */
+  runtime?: StageRuntime;
+}
+
+export interface StageRuntime {
+  name: ApplyRuntimeSettings["name"];
+  profile: string | null;
+  /** The machine of each applying job, each with its token's subject; null on `aws`. */
+  machines: RuntimeMachine[];
+  /** With `aws`, the CodeBuild project whose service role applies. */
+  project: string | null;
 }
 
 export interface EnvironmentIdentities {
@@ -481,6 +505,72 @@ function podOf(stage: IdentityStage, settings: ProjectSettings): PodIdentity | n
   return { cluster: prow.trusted_cluster, namespace: ns, service_account: sa, subject: `system:serviceaccount:${shown}:${sa}`, gke_member: `serviceAccount:<project>.svc.id.goog[${shown}/${sa}]`, trusts: [stage] };
 }
 
+/** The URL a job's checkout has as its origin, which a machine's name is a digest of: GitLab's ends in .git. */
+const cloneUrl = (forge: ForgeName, settings: ProjectSettings, r: Repository): string => `${originOf(settings, r.host)}/${r.path}${forge === "gitlab" ? ".git" : ""}`;
+
+/**
+ * The machine of each applying job, with its job group: chant's own names
+ * (opWaveMachines) over the waves `terragucci init` committed, with the job
+ * groups and shares the pipeline has. One `<machine>` stands for them when the
+ * waves or the repository are not known.
+ */
+function runtimeMachines(runtime: ApplyRuntimeSettings, settings: ProjectSettings, forge: ForgeName, repository: Repository, repoDir: string | undefined, repoUrl: string | undefined): Omit<RuntimeMachine, "subject">[] {
+  const unknown = [{ wave: 1, name: "<machine>" }];
+  const file = repoDir === undefined ? undefined : join(repoDir, WAVES_SPEC);
+  if (file === undefined || !existsSync(file) || (repoUrl === undefined && repository.path.includes("<"))) return unknown;
+  const spec = JSON.parse(readFileSync(file, "utf-8")) as OpWavesSpec;
+  const groups = applyGroups(settings, spec.waves.flatMap((w) => (w.runs ?? []).map((r) => r.target)));
+  const jobs = settings.waves?.jobs ?? 1;
+  const waves = spec.waves.map((w) => {
+    const targets = (w.runs ?? []).map((r) => r.target);
+    const { jobs: _jobs, shares: _shares, ...rest } = w;
+    const split = groups?.map((g) => ({ name: g.name, runs: targets.filter((t) => g.roots.includes(t)) })).filter((g) => g.runs.length > 0);
+    return {
+      ...rest,
+      runtime: waveRuntime(runtime),
+      ...(split ? { jobs: split.map((g) => ({ ...g, ...(shareCount(g.runs, jobs) > 1 ? { shares: shareCount(g.runs, jobs) } : {}) })) } : { shares: shareCount(targets, jobs) }),
+    };
+  });
+  return opWaveMachines({ ...spec, waves } as OpWavesSpec, repoUrl ?? cloneUrl(forge, settings, repository)).map((m) => ({
+    wave: m.wave,
+    ...(m.group !== undefined ? { group: m.group } : {}),
+    ...(m.share !== undefined ? { share: m.share } : {}),
+    name: m.machine,
+  }));
+}
+
+/** The audience AWS expects of a machine's token. */
+const MACHINE_AUDIENCE = "sts.amazonaws.com";
+
+/** The `<name>` parts of a token's issuer and subject. */
+const placeholdersOf = (...values: string[]): string[] => unique(values.flatMap((v) => [...v.matchAll(/<([^>]+)>/g)].map((m) => m[1]!)));
+
+/** The tokens the jobs of a stage present: each machine's on a runtime with an issuer, else the forge job's one. */
+function tokensOf(st: StageIdentities): Token[] {
+  const seen = new Set<string>();
+  return (st.runtime?.machines ?? []).flatMap((m) => {
+    if (m.subject === null || seen.has(m.subject)) return [];
+    seen.add(m.subject);
+    return [{ ...st.token, subject: m.subject, placeholders: placeholdersOf(st.token.issuer, m.subject) }];
+  }).concat(st.runtime && st.runtime.project === null ? [] : [st.token]);
+}
+
+/** The apply stage of an entry whose waves apply on a runtime: the machine's identity in place of the forge job's. */
+function onRuntime(st: StageIdentities, runtime: ApplyRuntimeSettings, profile: Record<string, unknown> | undefined, machines: readonly Omit<RuntimeMachine, "subject">[], startAudience: string): void {
+  const id = runtimeIdentity(runtime, profile, machines);
+  st.runtime = { name: runtime.name, profile: runtime.profile ?? null, machines: id.machines, project: id.project };
+  if (id.issuer === null) {
+    // CodeBuild's service role trusts codebuild.amazonaws.com. The forge's token is traded for the role that starts the build, when one is named.
+    st.aws = runtime.role ? { role: runtime.role, root_roles: {}, audience: startAudience, trusts: ["apply"], assume_role_policy: "" } : null;
+    st.gcp = null;
+    return;
+  }
+  const subject = id.machines[0]?.subject ?? "<machine>";
+  st.token = { issuer: id.issuer, subject, subject_pattern: false, claims: {}, placeholders: placeholdersOf(id.issuer, subject) };
+  if (st.aws) st.aws = { ...st.aws, role: id.roleArn ?? st.aws.role, audience: MACHINE_AUDIENCE };
+  if (st.gcp) st.gcp = { ...st.gcp, service_account: id.gcpServiceAccount ?? st.gcp.service_account };
+}
+
 /**
  * One role has one trust policy, and one service account one provider: each
  * stage's AWS policy and GCP condition accept every job of the entry that
@@ -496,7 +586,7 @@ function trustAcross(stages: Record<IdentityStage, StageIdentities | null>): voi
       const aws = st.aws;
       const same = present.filter((o) => identityStage(o) === identityStage(s) && stages[o]!.aws?.role === aws.role);
       aws.trusts = same;
-      aws.assume_role_policy = awsTrustPolicy(same.map((o) => ({ token: stages[o]!.token, audience: stages[o]!.aws!.audience })), aws.role ?? Object.values(aws.root_roles)[0] ?? null);
+      aws.assume_role_policy = awsTrustPolicy(same.flatMap((o) => tokensOf(stages[o]!).map((token) => ({ token, audience: stages[o]!.aws!.audience }))), aws.role ?? Object.values(aws.root_roles)[0] ?? null);
     }
     if (st.pod) {
       const sa = st.pod.service_account;
@@ -506,7 +596,7 @@ function trustAcross(stages: Record<IdentityStage, StageIdentities | null>): voi
       const sa = st.gcp.service_account;
       const same = present.filter((o) => identityStage(o) === identityStage(s) && stages[o]!.gcp?.service_account === sa);
       st.gcp.trusts = same;
-      st.gcp.attribute_condition = gcpCondition(same.map((o) => stages[o]!.token));
+      st.gcp.attribute_condition = gcpCondition(same.flatMap((o) => tokensOf(stages[o]!)));
     }
   }
 }
@@ -518,6 +608,13 @@ export function identities(settings: ProjectSettings & { drift?: string | false 
   // The waves apply in a job per group, each wave decided by a job of its own, as init renders them (./cloud-identity.ts). Not in a Terragrunt
   // repo, whose waves of units apply in one job. With the roots unread, environments are taken to hold roots.
   const grouped = !opts.terragrunt && (roots === null ? names.length > 0 : applyGroups(settings, roots) !== undefined);
+  // apply.runtime: the machines of every wave, whose names the committed waves and chant.config.ts settle.
+  const runtime = settings.apply?.when === "pull-request" ? undefined : applyRuntimeOf(settings);
+  const configFile = runtime && opts.repoDir !== undefined ? join(opts.repoDir, CHANT_CONFIG) : undefined;
+  const profile = runtime && configFile !== undefined && existsSync(configFile) ? runtimeProfile(runtime, chantConfigObject(readFileSync(configFile, "utf-8"))?.[runtime.name]) : undefined;
+  const profileRepo = [profile?.repo, (profile?.run as { repo?: unknown } | undefined)?.repo].find((v): v is string => typeof v === "string");
+  const machines = runtime ? runtimeMachines(runtime, settings, forge, repository, opts.repoDir, profileRepo) : [];
+  const groupOf = (name: string | undefined): Set<string> => new Set((settings.environments && roots ? applyGroups(settings, roots) ?? [] : []).filter((g) => g.environment === name).map((g) => g.name));
   const inEnv = (r: string, name: string): boolean => (settings.environments![name]!.roots ?? []).some((g) => globMatch(g, r));
   const entries: EnvironmentIdentities[] = names.map((name) => {
     // A root belongs to the first environment whose glob it matches (environmentOf).
@@ -531,6 +628,12 @@ export function identities(settings: ProjectSettings & { drift?: string | false 
   function entry(name: string, environment: boolean, root_globs: string[] | null, mine: string[] | null): EnvironmentIdentities {
     const env = environment ? name : undefined;
     const stages = Object.fromEntries(IDENTITY_STAGES.map((s) => [s, stageOf(s, forge, repository, settings, env, mine, grouped)])) as Record<IdentityStage, StageIdentities | null>;
+    if (runtime && stages.apply) {
+      const mineOf = groupOf(env);
+      onRuntime(stages.apply, runtime, profile, machines.filter((m) => m.group === undefined || mineOf.has(m.group)), stageAudience(settings.oidc, "apply"));
+      // On a runtime every wave has a deciding job, whether or not it applies by group.
+      stages.decide ??= stageOf("decide", forge, repository, settings, env, mine, true);
+    }
     trustAcross(stages);
     return { name, environment, root_globs, roots: mine, stages };
   }
@@ -547,6 +650,11 @@ export function describeIdentities(c: Identities): string {
       out.push(`  ${s}: sub ${st.token.subject}${st.token.subject_pattern ? " (pattern)" : ""}`);
       for (const [k, v] of Object.entries(st.token.claims)) out.push(`    ${k} ${v}`);
       if (st.forge_environment) out.push(`    forge environment ${st.forge_environment}`);
+      if (st.runtime) {
+        out.push(`    runtime ${st.runtime.name}${st.runtime.profile ? ` profile ${st.runtime.profile}` : ""}, issuer ${st.runtime.project ? "none" : st.token.issuer}`);
+        if (st.runtime.project) out.push(`    applies with the service role of CodeBuild project ${st.runtime.project}, which trusts codebuild.amazonaws.com; the subject above starts the build`);
+        else for (const m of st.runtime.machines) out.push(`    machine ${m.name} (wave ${m.wave}${m.group ? ` ${m.group}` : ""}${m.share ? ` share ${m.share}` : ""}): sub ${m.subject}`);
+      }
       if (st.runner) out.push(`    runner ${st.runner.group ? `group ${st.runner.group} ` : ""}${st.runner.labels.join(", ")}`);
       if (st.aws) out.push(`    aws ${st.aws.role ?? "(by root)"} aud ${st.aws.audience}`);
       if (st.gcp) out.push(`    gcp ${st.gcp.service_account} aud ${st.gcp.audience}`);
@@ -652,7 +760,9 @@ export function applyVariables(s: ProjectSettings): string[] {
  */
 export function forgeCheckContract(c: Identities, s: ProjectSettings): ForgeCheckContract {
   const stages = c.environments.flatMap((e) => IDENTITY_STAGES.flatMap((stage) => (e.stages[stage] ? [{ entry: e.name, stage, st: e.stages[stage]! }] : [])));
-  const jobs: ForgeCheckJob[] = stages.map(({ entry, stage, st }) => {
+  // On a runtime with an issuer, a job per machine: each presents a subject of its own, and the role must accept them all.
+  // A subject with a part not known here is compared with nothing (runtimeRows says so).
+  const jobs: ForgeCheckJob[] = stages.flatMap(({ entry, stage, st: one }) => tokensOf(one).map((token) => ({ entry, stage, st: one.runtime && token.placeholders.length > 0 && one.runtime.project === null ? { ...one, token, aws: null, gcp: null } : { ...one, token } }))).map(({ entry, stage, st }) => {
     const aws = st.aws ? unique([st.aws.role, ...Object.values(st.aws.root_roles)].filter((r): r is string => !!r)) : [];
     const azure = st.azure ? unique([st.azure.client_id, ...Object.values(st.azure.root_client_ids)]) : [];
     return {
@@ -678,6 +788,26 @@ export function forgeCheckContract(c: Identities, s: ProjectSettings): ForgeChec
     requiredStatuses: [],
     ...(c.forge === "gitlab" ? { gitlabVariables: applyVariables(s) } : {}),
   });
+}
+
+/** A row for each apply identity `forge check` cannot compare: a machine's subject has a part neither the settings nor chant.config.ts names, or a CodeBuild project's own role applies. */
+export function runtimeRows(c: Identities): CheckRow[] {
+  const rows = new Map<string, CheckRow>();
+  for (const e of c.environments) {
+    const st = e.stages.apply;
+    if (!st?.runtime) continue;
+    if (st.runtime.project !== null) {
+      rows.set(st.runtime.project, { where: "aws", check: "trust", subject: `CodeBuild project ${st.runtime.project}`, expected: "a service role that trusts codebuild.amazonaws.com", found: "could not read: forge check does not read CodeBuild projects", status: "unknown" });
+      continue;
+    }
+    const missing = unique(tokensOf(st).flatMap((t) => t.placeholders));
+    if (missing.length === 0) continue;
+    const found = `could not compare: ${missing.map((p) => `<${p}>`).join(", ")} is not known; set apply.runtime.issuer, write the profile in ${CHANT_CONFIG} and run terragucci init`;
+    for (const [where, subject] of [["aws", st.aws?.role], ["gcp", st.gcp?.workload_identity_provider]] as const) {
+      if (subject) rows.set(`${where} ${subject}`, { where, check: "trust", subject, expected: `sub ${st.token.subject}`, found, status: "unknown" });
+    }
+  }
+  return [...rows.values()];
 }
 
 /** The forge's address: the config's url, or https://<host>. */
@@ -719,7 +849,8 @@ export async function forgeCheck(path: string, file: string, flags: ForgeCheckFl
     { target, contract: forgeCheckContract(contract, settings), words: productWords(), file: contract.file, ...(requireClouds ? { requireClouds: true } : {}) },
     { fetch: deps.fetch, env: deps.env, ...(deps.readFile ? { readFile: deps.readFile } : {}), ...(deps.now ? { now: deps.now } : {}) },
   );
-  return { schema: r.schema, file: contract.file, forge, repository: contract.repository, rows: r.rows, counts: r.counts, ok: r.ok };
+  const unknown = runtimeRows(contract);
+  return { schema: r.schema, file: contract.file, forge, repository: contract.repository, rows: [...r.rows, ...unknown], counts: { ...r.counts, unknown: r.counts.unknown + unknown.length }, ok: r.ok };
 }
 
 /** The exit code: 1 on a mismatch, or a cloud left unchecked with --require-clouds; 0 otherwise. */
