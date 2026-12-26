@@ -3323,7 +3323,6 @@ export function mergeOnlySettings(s: ProjectSettings): MergeOnly[] {
   if ((s.waves?.jobs ?? 1) > 1) no("waves.jobs", "a wide wave of a merge applies in several jobs");
   if (s.control !== undefined) no("control", "the control repo is told once the waves of a merge applied");
   if (s.agent?.["apply-failed"]) no("agent.apply-failed", "the agent reads the failed applies the waves of a merge record");
-  for (const env of s.promotion ?? []) if (s.environments?.[env]?.runner !== undefined) no(`environments.${env}.runner`, "each environment's roots apply in jobs of a merge's waves with a runner of their own");
   if (s.runtime === "prow") no("runtime", "Prow's jobs apply the waves of a merge");
   return out;
 }

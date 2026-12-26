@@ -41,6 +41,8 @@ export const RELEASE_PATHS: Record<ForgeName, { release: string; promote: string
 export interface ReleaseStageJob {
   /** The forge environment the job runs in, as the merge's apply jobs do. */
   environment?: { name: string };
+  /** The runner the environment's promote and recheck jobs run on (`environments.<name>.runner`); unset, the pipeline's. */
+  runner?: RunnerSpec;
   /** The environment's apply identities, traded before the checkout. */
   cloud?: CloudTradeSpec;
   /** `oidc.azure`: the tokens the job's own login reads, by variable. */
@@ -101,6 +103,7 @@ export async function releaseFiles(forge: ForgeName, spec: PipelineSpec, jobs: R
             ...(own.cloud ? { cloud: own.cloud } : {}),
             ...(own.idTokens ? { idTokens: own.idTokens } : {}),
             variables: { ...own.variables, ...(s.variables ?? {}) },
+            ...(own.runner !== undefined ? { runner: own.runner } : {}),
             setup: [CHECKOUT_RELEASE, ...own.setup, ...(s.setup ?? [])],
           };
         }),

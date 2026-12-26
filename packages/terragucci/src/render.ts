@@ -1542,6 +1542,7 @@ function releaseJobs(promotion: readonly string[], waves: WavesInput, own: { ins
     stages[env] = {
       // The wave jobs' forge environment, which a cloud's trust policy may name. Forgejo has none.
       ...(group?.forgeEnvironment !== undefined && waves.forge !== "forgejo" ? { environment: { name: group.forgeEnvironment } } : {}),
+      ...(group?.runner !== undefined ? { runner: group.runner } : {}),
       ...(cloud ? { cloud } : {}),
       ...(waves.azureLogin ? { idTokens: azureIdTokens(waves.forge, waves.azureLogin) } : {}),
       setup: [...preludeOf(waves), ...own.installs, ...(waves.synth ? [waves.synth] : [])],

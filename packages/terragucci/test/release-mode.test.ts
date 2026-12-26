@@ -58,12 +58,10 @@ describe("the config of a release", () => {
 
 describe("a repo with promotion that uses something only a merge's waves carry", () => {
   const TWO_ROLES = 'environments:\n  dev: { roots: ["envs/dev/**"] }\n  prod: { roots: ["envs/prod/**"] }\noidc:\n  roles:\n    "envs/prod/net": { plan: "arn:aws:iam::111111111111:role/p", apply: "arn:aws:iam::111111111111:role/a" }\n    "envs/prod/db": { plan: "arn:aws:iam::222222222222:role/p", apply: "arn:aws:iam::222222222222:role/a" }\n    "envs/dev/**": { plan: "arn:aws:iam::333333333333:role/p", apply: "arn:aws:iam::333333333333:role/a" }\n';
-  const RUNNERS = 'environments:\n  dev: { roots: ["envs/dev/**"] }\n  prod: { roots: ["envs/prod/**"], runner: prod-runners }\n';
   /** [the place the messages name, terragucci.yml beside promotion, its environments, the files the repo has] */
   const CASES: [string, string, string, Record<string, string>][] = [
     ["config.apply.branches", 'apply: { branches: { release: ["envs/prod/**"] } }\n', ENVIRONMENTS, {}],
     ["config.waves.jobs", "waves: { jobs: 3 }\n", ENVIRONMENTS, {}],
-    ["config.environments.prod.runner", "", RUNNERS, {}],
     ["migrations/", "", ENVIRONMENTS, { "migrations/README.md": "moves\n" }],
     [".chant/pipeline.ts", "", ENVIRONMENTS, { ".chant/pipeline.ts": "export default {};\n" }],
     ["tools/dns", "", ENVIRONMENTS, { "tools/dns/main.tf": TF }],
@@ -162,6 +160,20 @@ describe.each(FORGES)("the workflows on %s", (forge) => {
     expect(deliversByRelease(spec)).toBe(true);
     expect(spec.promote).toEqual({ through: "waves", first: true });
     expect(spec.stages.flatMap((s) => s.waves.flatMap((w) => w.runs.map((x) => x.release)))).toEqual([{ env: "dev", component: "envs-net" }, { env: "prod", component: "envs-net" }]);
+  });
+
+  it("run each environment's promote and recheck on its own runner, and the rest on the pipeline's", async () => {
+    const r = await estate(forge, `${PROMOTED}runner: { default: [linux], apply: [linux, apply] }\nrecheck: { schedule: "*/15 * * * *" }\n`, 'environments:\n  dev: { roots: ["envs/dev/**"], soak: { duration: 1h } }\n  prod: { roots: ["envs/prod/**"], runner: { apply: [linux, prod] } }\n');
+    expect(r.notes).not.toContain("delivery stays on merge");
+    const promote = parse(r.read(RELEASE_PATHS[forge].promote)) as Record<string, unknown>;
+    const jobs = (forge === "gitlab" ? promote : promote.jobs) as Record<string, Record<string, unknown>>;
+    const on = (name: string) => jobs[name]![forge === "gitlab" ? "tags" : "runs-on"];
+    for (const verb of ["promote", "recheck"]) {
+      expect(on(`${verb}-prod`)).toEqual(["linux", "prod"]);
+      expect(on(`${verb}-dev`)).toEqual(["linux", "apply"]);
+      expect(JSON.stringify(jobs[`${verb}-prod`])).toContain("--checkout-release");
+    }
+    expect(r.read(RELEASE_PATHS[forge].release)).not.toContain("prod");
   });
 
   it("carry promote.approval as terragucci.yml sets it", async () => {
