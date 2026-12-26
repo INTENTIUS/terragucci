@@ -4,17 +4,17 @@
  */
 import { productImageStages, type CiImageTool } from "@intentius/chant/ci-image";
 import pkg from "../packages/terragucci/package.json" with { type: "json" };
-import { CI_IMAGE_BASE_CHANT_FLOOR, chantTakesImageBase, TOOL_VERSIONS, toolSha256, type ImageBase } from "../packages/terragucci/src/images";
+import { TOOL_VERSIONS, type ImageBase } from "../packages/terragucci/src/images";
 
 /**
- * Each engine with its pinned version, written out so no lookup computes a key, and the sums terragucci records for a
- * release chant records none for (TOOL_SHA256); left undefined, chant checks its own (CI_TOOL_SHA256).
+ * Each engine with its pinned version, written out so no lookup computes a key. chant checks each against the sums it
+ * records (CI_TOOL_SHA256).
  */
 export const ENGINES = {
-  tofu: { tool: "tofu", version: TOOL_VERSIONS.tofu, sha256: toolSha256("tofu") },
-  terraform: { tool: "terraform", version: TOOL_VERSIONS.terraform, sha256: toolSha256("terraform") },
-  terragrunt: { tool: "terragrunt", version: TOOL_VERSIONS.terragrunt, sha256: toolSha256("terragrunt") },
-  choudoufu: { tool: "choudoufu", version: TOOL_VERSIONS.choudoufu, sha256: toolSha256("choudoufu") },
+  tofu: { tool: "tofu", version: TOOL_VERSIONS.tofu },
+  terraform: { tool: "terraform", version: TOOL_VERSIONS.terraform },
+  terragrunt: { tool: "terragrunt", version: TOOL_VERSIONS.terragrunt },
+  choudoufu: { tool: "choudoufu", version: TOOL_VERSIONS.choudoufu },
 } satisfies Record<string, CiImageTool>;
 
 /**
@@ -26,9 +26,6 @@ export const ENGINES = {
 export const IMAGE_NPM = "11.21.3";
 
 export const ciStages = (name: string, description: string, tools: CiImageTool[], base: ImageBase) => {
-  if (base === "chainguard" && !chantTakesImageBase()) {
-    throw new Error(`images/chainguard.ts: the Chainguard image set (${name}) needs chant ${CI_IMAGE_BASE_CHANT_FLOOR} or later, whose productImageStages takes base (CI_IMAGE_BASE_FLOOR); the installed chant does not carry it`);
-  }
   return productImageStages({
     name: `terragucci-${name}`,
     product: "terragucci",
