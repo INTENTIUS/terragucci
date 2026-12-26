@@ -6,8 +6,8 @@
  * stage keys of chant's vocabulary page as terragucci.yml spells them under
  * `environments.<name>` (`hold`, `freeze`, `failure_tolerance`, `after`,
  * `queue`, `urgent`, `pause_after_rollback`, `on_verify_fail`, `canary`,
- * `soak`, `publish`, `reads`, `agent_steps`, `approval_rules`), and this file
- * adds the few the helper leaves to the product:
+ * `soak`, `publish`, `reads`, `agent_steps`, `approval_rules`, `risk`,
+ * `replan_dependents`), and this file gives it the rest:
  *
  * - each stage's waves: the waves of the committed waves spec
  *   (`.chant/op-waves/tf-apply.spec.json`, which `terragucci init` writes)
@@ -15,11 +15,7 @@
  *   wave is its canary when every root in it matches `waves.canary` and the
  *   stage's soak has a check, so the canary maps the existing key and has
  *   none of its own;
- * - `risk`: `risk.approve_above` as the pipeline's `defaults.holds.risk`, and
- *   `environments.<name>.risk` as that stage gate's `holds.risk`, with its
- *   `approval_rules` as the rules an over score adds;
- * - `replan_dependents`: the pipeline's `defaults.replanDependents`, and an
- *   environment's own on its stage;
+ * - the top-level `risk` and `replan_dependents`, which every stage takes;
  * - `release` as written, with terragucci as the bin its cut runs as, and
  *   `recheck` as it is. With `promotion`, the merge path's last wave runs
  *   chant's release cut after its apply (firstStageRules), so each later
@@ -47,11 +43,11 @@
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { GateQuorumNode, GateQuorumRule } from "@intentius/chant/gate-decision";
 import {
   checkPipelineFile,
   foldPipelineSource,
   pipelineFromConfig,
+  wavesPerStage,
   pipelineSoakSection,
   pipelineSource,
   laterStageRisk,
@@ -67,7 +63,12 @@ import {
   type PipelineEnvironmentConfig,
   type PipelineSpec,
   type PipelineWave,
+  type PipelineConfigInput,
+  type ApprovalRuleConfig,
+  type RiskConfig,
 } from "@intentius/chant/pipeline";
+import type { ApprovalGroupConfig } from "@intentius/chant/pipeline/product";
+import type { OpWavesSpec } from "@intentius/chant/product/api";
 import type { OpWaveHolds, OpWaveHook, OpWaveHooks } from "@intentius/chant/op";
 import { environmentSetsProblems, type EnvironmentSet, type EnvironmentSets } from "@intentius/chant/components";
 import { globMatch } from "./detect";
@@ -83,54 +84,52 @@ export const PIPELINE_COMMAND = "terragucci ci";
 const SOURCE_OPTIONS = { product: "terragucci", config: "terragucci.yml", command: PIPELINE_COMMAND } as const;
 
 /** A stage rule (or group) in chant's words: `roots` is `targets`, the rest as written. */
-function stageRule(r: StageApprovalRule): Record<string, unknown> {
+function stageRule(r: StageApprovalRule): ApprovalRuleConfig | ApprovalGroupConfig {
   if ("all" in r) return { ...(r.name ? { name: r.name } : {}), all: r.all.map(stageRule) };
   if ("any" in r) return { ...(r.name ? { name: r.name } : {}), any: r.any.map(stageRule) };
   const { roots, ...rest } = r;
   return { ...rest, ...(roots?.length ? { targets: [...roots] } : {}) };
 }
 
-/** The top-level `approval_rules` (each with `roots`) in chant's words. */
-function topRules(rules: readonly ApprovalRuleSettings[]): Record<string, unknown>[] {
-  return rules.map(({ roots, ...rest }) => ({ ...rest, targets: [...roots] }));
+/** The top-level `approval_rules` (each with `roots`, and one approval unless `count` says more) in chant's words. */
+function topRules(rules: readonly ApprovalRuleSettings[]): ApprovalRuleConfig[] {
+  return rules.map(({ roots, count = 1, ...rest }) => ({ ...rest, count, targets: [...roots] }));
 }
 
-/** A `risk` map as chant's `holds.risk`: `approveAbove` and the flat rules an over score adds. */
-function riskHold(risk: RiskSettings | undefined, fallback?: number): { approveAbove?: number; quorum?: GateQuorumRule[] } | undefined {
-  const approveAbove = risk?.approve_above ?? fallback;
-  const quorum = (risk?.approval_rules ?? []).map(stageRule) as unknown as GateQuorumNode[];
-  if (approveAbove === undefined && quorum.length === 0) return undefined;
-  return { ...(approveAbove !== undefined ? { approveAbove } : {}), ...(quorum.length ? { quorum: quorum as GateQuorumRule[] } : {}) };
-}
+/** A `risk` map with its rules in chant's words. */
+const riskConfig = ({ approval_rules, ...rest }: RiskSettings): RiskConfig => ({ ...rest, ...(approval_rules?.length ? { approval_rules: approval_rules.map(stageRule) } : {}) });
 
 /**
- * Each stage's waves: `layers` (the merge path's waves, canary first) cut to
- * the stage's roots, renumbered from 1. The first wave is the canary when
- * `waves.canary` names every root in it and the stage's soak has a check,
- * since chant holds the waves after a canary on its soak and refuses a canary
- * with none.
+ * Each stage's waves, by chant's `wavesPerStage`: `layers` (the merge path's
+ * waves, canary first) cut to the stage's roots, renumbered from 1. The first
+ * wave is marked the canary when `waves.canary` names every root in it, and
+ * chant takes the mark off where no wave can wait on it.
  */
-export function stageWaves(layers: readonly string[][], stage: string, settings: Pick<ProjectSettings, "environments" | "waves">): PipelineWave[] {
-  const soaks = (settings.environments?.[stage]?.soak?.checks?.length ?? 0) > 0;
-  const canary = soaks ? (settings.waves?.canary ?? []) : [];
-  const cut = layers.map((roots) => roots.filter((r) => environmentOf(r, settings) === stage)).filter((roots) => roots.length > 0);
-  return cut.map((roots, i) => ({
-    name: waveName(i + 1),
-    runs: [...roots].sort().map((target) => ({ target })),
-    ...(i === 0 && canary.length > 0 && roots.every((r) => canary.some((g) => globMatch(g, r))) ? { canary: true } : {}),
-  }));
+function stageWaves(promotion: readonly string[], layers: readonly string[][], settings: Pick<ProjectSettings, "environments" | "waves">): Record<string, PipelineWave[]> {
+  const canary = settings.waves?.canary ?? [];
+  return wavesPerStage({
+    stages: promotion,
+    waves: layers.map((roots, i) => ({ name: waveName(i + 1), runs: roots.map((target) => ({ target })) })),
+    run: (r, stage) => (environmentOf(r.target, settings) === stage ? { target: r.target } : undefined),
+    empty: "drop",
+    name: waveName,
+    sort: true,
+    wave: () => ({}),
+    ...(canary.length > 0 ? { canary: (root: string) => canary.some((g) => globMatch(g, root)) } : {}),
+  });
 }
 
 /** The stage keys of one environment, as `pipelineFromConfig` reads them, with its rules in chant's words. */
 function stageConfig(e: NonNullable<ProjectSettings["environments"]>[string]): PipelineEnvironmentConfig {
   const picked = Object.fromEntries((ENVIRONMENT_STAGE_KEYS as readonly string[]).filter((k) => (e as unknown as Record<string, unknown>)[k] !== undefined).map((k) => [k, (e as unknown as Record<string, unknown>)[k]]));
   // Read by the mapping below or by chant elsewhere: not keys of pipelineFromConfig.
-  for (const k of ["risk", "replan_dependents", "config", "secrets", "imports"]) delete picked[k];
+  for (const k of ["config", "secrets", "imports"]) delete picked[k];
   return {
     ...picked,
     ...(e.gate !== undefined ? { gate: normalizeGate(e.gate) } : {}),
     ...(e.forge_environment !== undefined ? { forge_environment: e.forge_environment } : {}),
     ...(e.approval_rules ? { approval_rules: e.approval_rules.map(stageRule) } : {}),
+    ...(e.risk ? { risk: riskConfig(e.risk) } : {}),
   } as PipelineEnvironmentConfig;
 }
 
@@ -142,40 +141,37 @@ function stageConfig(e: NonNullable<ProjectSettings["environments"]>[string]): P
  * so the merge path could not take its first stage's rules without it.
  * Throws when chant refuses it.
  */
-export function pipelineDeclaration(settings: ProjectSettings, layers: readonly string[][], step?: Record<string, unknown>): PipelineDeclaration | undefined {
+export function pipelineDeclaration(settings: ProjectSettings, layers: readonly string[][], step?: OpWavesSpec["step"]): PipelineDeclaration | undefined {
   const promotion = settings.promotion;
   if (!promotion?.length) return undefined;
   const environments = settings.environments ?? {};
-  const waves = Object.fromEntries(promotion.map((stage) => [stage, stageWaves(layers, stage, settings)]));
+  const waves = stageWaves(promotion, layers, settings);
   const empty = promotion.filter((stage) => waves[stage]!.length === 0);
   if (empty.length) throw new ConfigError(`promotion: ${empty.join(", ")} ${empty.length === 1 ? "has" : "have"} no roots in the committed waves spec (${WAVES_SPEC}); run terragucci init after adding the environment's roots`);
   const approval = approvalModeOf(settings.approval);
-  const declaration = pipelineFromConfig({
+  const input: PipelineConfigInput = {
     name: WAVES_OP,
     promotion,
     environments: Object.fromEntries(promotion.map((stage) => [stage, environments[stage] ? stageConfig(environments[stage]!) : {}])),
     gate: topGate(settings),
-    ...(approval ? { approval: approval as NonNullable<Parameters<typeof pipelineFromConfig>[0]["approval"]> } : {}),
-    ...(settings.approval_rules?.length ? { approvalRules: topRules(settings.approval_rules) as never } : {}),
+    ...(approval ? { approval: approval as NonNullable<PipelineConfigInput["approval"]> } : {}),
+    ...(settings.approval_rules?.length ? { approvalRules: topRules(settings.approval_rules) } : {}),
+    ...(settings.risk ? { risk: riskConfig(settings.risk) } : {}),
+    ...(settings.replan_dependents?.length ? { replanDependents: settings.replan_dependents } : {}),
     waves,
-    defaults: {
-      op: WAVES_OP,
-      ...(step ? { step: structuredClone(step) as never } : {}),
-      ...(riskHold(settings.risk) ? { holds: { risk: riskHold(settings.risk)! } } : {}),
-      ...(settings.replan_dependents?.length ? { replanDependents: [...settings.replan_dependents] } : {}),
-    },
+    // A canary mark no wave can wait on (the stage's only wave, or no soak check) is taken off, never refused.
+    canary: "where-it-holds",
+    defaults: { op: WAVES_OP, ...(step ? { step: structuredClone(step) } : {}) },
     // The merge applies the first stage and cuts a release (chant#5324): `release.cut: false` turns it off. The cut
     // and the artifacts publish run as terragucci, which the wave jobs have, and terragucci hands them to chant.
     release: { ...(settings.release ?? {}), bin: [...RELEASE_BIN] },
     ...(settings.recheck ? { recheck: { schedule: settings.recheck.schedule } } : {}),
-  });
-  // What pipelineFromConfig leaves to the product: a stage's risk hold and its replanDependents.
-  for (const stage of declaration.stages) {
-    const e = environments[stage.name];
-    if (!e) continue;
-    const risk = e.risk ? riskHold(e.risk, settings.risk?.approve_above) : undefined;
-    if (risk) stage.gate = { ...stage.gate, holds: { ...stage.gate?.holds, risk } };
-    if (e.replan_dependents?.length) stage.replanDependents = [...e.replan_dependents];
+  };
+  let declaration: PipelineDeclaration;
+  try {
+    declaration = pipelineFromConfig(input);
+  } catch (e) {
+    throw new ConfigError(`promotion: chant refuses the pipeline terragucci.yml makes: ${(e as Error).message}`);
   }
   return pipeline(declaration);
 }
@@ -200,9 +196,9 @@ function pipeline(declaration: PipelineDeclaration): PipelineDeclaration {
 type WavesSpecFile = { waves?: { runs?: { target: string }[]; discover?: unknown }[]; step?: unknown };
 
 /** The step a waves spec's text plans and applies through, which each stage's waves take (`defaults.step`). */
-export function specStep(text: string): Record<string, unknown> | undefined {
+export function specStep(text: string): OpWavesSpec["step"] {
   const step = (JSON.parse(text) as WavesSpecFile).step;
-  return step && typeof step === "object" ? (step as Record<string, unknown>) : undefined;
+  return step && typeof step === "object" ? (step as OpWavesSpec["step"]) : undefined;
 }
 
 /** The merge path's waves as a waves spec's text lists their roots, or why they cannot be read. */
@@ -213,7 +209,7 @@ export function specLayers(text: string): string[][] {
 }
 
 /** The step the committed waves spec plans and applies through, which each stage's waves take (`defaults.step`). */
-export function committedStep(repo: string): Record<string, unknown> | undefined {
+export function committedStep(repo: string): OpWavesSpec["step"] {
   const path = join(repo, WAVES_SPEC);
   return existsSync(path) ? specStep(readFileSync(path, "utf-8")) : undefined;
 }
@@ -427,8 +423,8 @@ export function firstStageRules(repo: string, sha: string, ownRunJobs: readonly 
 
 /** `risk.approve_above` and `replan_dependents` as the merge path's spec takes them when no pipeline is committed. */
 export function topLevelRules(settings: Pick<ProjectSettings, "risk" | "replan_dependents">): FirstStageRules {
-  const risk = riskHold(settings.risk);
-  return { ...(risk ? { holds: { risk } } : {}), ...(settings.replan_dependents?.length ? { replanDependents: [...settings.replan_dependents] } : {}) };
+  const approveAbove = settings.risk?.approve_above;
+  return { ...(approveAbove !== undefined ? { holds: { risk: { approveAbove } } } : {}), ...(settings.replan_dependents?.length ? { replanDependents: [...settings.replan_dependents] } : {}) };
 }
 
 /** A set's secret place in chant's words: a forge secret's name as it is, a map's snake_case keys in camelCase. */
