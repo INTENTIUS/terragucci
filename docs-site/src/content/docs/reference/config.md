@@ -57,8 +57,8 @@ A key the control repo sets away from its default reaches each project one of tw
 
 | How it reaches the project | Keys |
 |---|---|
-| `reconcile` writes it into the project's own `terragucci.yml`, which the jobs read | `policy`, `sources`, `comment_allow`, `reports`, `approval`, `approval_rules`, `gate`, `roots`, `backend_config`, `var_files`, `instances`, `waves`, `parallelism`, `synth`, `drift`, `cost`, `tips`, `runtime`, `telemetry`, `respond`, `decide`, `audit_region`, `modules` (with `modules.attest`, `modules.require`, `modules.trusted`, `modules.test` and `modules.registry`), `terragrunt`, `token_env`, `ephemeral`, `generate` (whose files `reconcile` also writes into the same pull request), `review` (its jobs are in the pipeline too), `environments` (each environment's roles are in the pipeline too, by its root globs) |
-| in the pipeline `reconcile` writes | `binary`, `version`, `forge`, `apply` (with `apply.resume`), `locks`, `branches`, `comments`, `gitlab`, `env`, `oidc`, `identity`, `agent`, `atlantis_comments`, `dashboards`, `notify` (with `notify.webhook`) |
+| `reconcile` writes it into the project's own `terragucci.yml`, which the jobs read | `policy`, `sources`, `comment_allow`, `reports`, `approval`, `approval_rules`, `labels`, `gate`, `roots`, `backend_config`, `var_files`, `instances`, `waves`, `parallelism`, `synth`, `drift`, `cost`, `tips`, `runtime`, `telemetry`, `respond`, `decide`, `audit_region`, `modules` (with `modules.attest`, `modules.require`, `modules.trusted`, `modules.test` and `modules.registry`), `terragrunt`, `token_env`, `ephemeral`, `generate` (whose files `reconcile` also writes into the same pull request), `review` (its jobs are in the pipeline too), `environments` (each environment's roles are in the pipeline too, by its root globs) |
+| in the pipeline `reconcile` writes | `binary`, `version`, `forge`, `apply` (with `apply.resume`), `locks`, `branches`, `comments`, `gitlab`, `env`, `telemetry` (its `endpoint` and `headers_secret`), `oidc`, `identity`, `agent`, `atlantis_comments`, `dashboards`, `notify` (with `notify.webhook`) |
 
 `audit_log_group` reaches no project: `terragucci audit` reads it in the control repo.
 
@@ -156,6 +156,7 @@ dashboards: true
 | `approval_rules` | none | a list of rules, each `roots` (root globs) and one or more of `count` (distinct approvers, 1 when unset), `roles` (roles in `.chant/trust.json` at base, not under `approval: ledger`) and `not_author` (`true`: an approver who is not the change's author, not under `approval: ledger`), and optionally `proven` and `name`. An entry can also be a group: `all` or `any` over a list of rules or groups, nested up to three deep. A wave takes every rule its roots match. Not with `apply.point`. Read at base; see [More than one approver](/terragucci/guides/approve-a-wave/#more-than-one-approver) |
 | `apply` | `when: merge` | `when`, `merge`, `merge_token_env` and `requires`; see [Apply before merge](#apply-before-merge). `resume`: the minutes, 5 to 60, between runs of the [resume job](/terragucci/reference/pipeline/#resume-after-an-approval), which applies a waiting wave once its approval is on `chant/lifecycle`; off when unset. `point`: a workspace decision point every wave gate asks instead of waiting for an approval, read at base, with `approval: ledger`; see [A gate that asks a decision point](/terragucci/guides/approve-a-wave/#a-gate-that-asks-a-decision-point) |
 | `branches` | none | roots that apply from a branch other than the default, by branch and root glob; see [Apply from other branches](#apply-from-other-branches). `apply.branches` is the earlier spelling, still read |
+| `labels` | none | the roots a labelled pull request plans, by label and root glob; see [Plan by label](#plan-by-label) |
 | `locks` | `apply` | `locks.when`, when a pull request locks the roots it reaches: `apply`, when `/terragucci apply` decides its head before merge; `plan`, from its first plan (GitHub and Forgejo); see [Plan locks](#plan-locks). `locks: plan` and `locks: apply`, with the value alone, are the earlier spelling, still read |
 | `waves` | none | `canary`, a list of roots that go out first, as wave 1; `after`, roots that apply after others they do not read (plain roots; see [Root order](#root-order)); `jobs`, the most jobs one wave's roots or units spread across, 1 when unset (not with `apply.when: pull-request`; see [A wide wave across jobs](/terragucci/concepts/waves-and-approvals/#a-wide-wave-across-jobs)); `compose`, `true` to plan and apply the roots a change reaches as one composed run beside the waves, `false` when unset (plain roots on `tofu` or `terraform`; see [A composed run](#a-composed-run)); `compose_max`, the most roots one composed run covers, a whole number of 2 or more, 10 when unset |
 | `notify` | none (off) | the secrets of a Slack (`slack`) or Teams (`teams`) incoming webhook, and `webhook` with `webhook_key` for a signed [`chant.notify/v1`](/terragucci/reference/notify-event/) event; an apply job posts a wave that waits, is refused or fails, and the drift job posts drift to Slack and Teams with a Re-plan button. A message approves nothing; see [Notify a chat channel](/terragucci/guides/notify-a-chat-channel/). `relay_name` (earlier spelling `relay`, still read): the name of [your relay](/terragucci/guides/approve-from-chat/), not a secret, with `relay_key`, the secret holding the key the buttons are signed with; a waiting wave's Slack message then carries Approve and Decline buttons, and its Teams card the reply that approves |
@@ -397,6 +398,22 @@ Drift checks run each root from the branch that applies it, so the difference be
 The [resume job](/terragucci/reference/pipeline/#resume-after-an-approval) applies the default branch's waiting waves only. A wave waiting on a branch named here applies when its run runs again: `terragucci approve` re-runs it on GitHub and GitLab, and on Forgejo the branch's next push runs it.
 
 Each root applies from one branch. `config check` refuses a glob listed under two branches, a root or unit that two branches' globs match, and `apply.branches` with `apply.when: pull-request`, where a push applies nothing. The apply job refuses such a root too. Run `npx terragucci init` after a change to the map: the apply jobs carry it. The fmt job never commits to a branch named here.
+
+## Plan by label
+
+```yaml
+labels:
+  prod: ["envs/prod/**"]
+  network: ["envs/*/network"]
+```
+
+Each key is a pull request label, and its list holds root globs. A pull request that carries one of these labels plans only the roots its globs match, out of the roots the change reaches. With two of the labels it plans the roots either matches. The plan note names the roots left out.
+
+A label changes the plan alone. The apply plans every root the change reaches, and each wave waits for an approval of the plans it makes. Under `approval: pr-review`, a wave with a root the plan left out waits for an approval of its own.
+
+The labels are the ones the pull request had when the plan started. After you add one, comment `/terragucci plan` or push. `/terragucci plan <root>` plans the root it names, whatever the labels say, and a plan started from the forge's own form plans every root the change reaches.
+
+The map is read from the base branch, so a pull request that edits it plans by the default branch's. The jobs read the labels from the event that started them, and need no token for it. In a Terragrunt repo the globs match unit paths. `labels` does not go with `runtime: prow`, whose jobs are not told the labels.
 
 ## Ephemeral environments
 

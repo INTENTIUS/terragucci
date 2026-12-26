@@ -77,6 +77,7 @@ import {
   PASS_KEYS,
   PASS_RESERVED,
   PASS_RESERVED_PREFIXES,
+  PLAN_LABEL,
   SECRET_IDENTITY_PREFIXES,
   SECRET_SOURCE_KEYS,
   SECRET_STORES,
@@ -577,6 +578,13 @@ function settings(top: boolean): Record<keyof ProjectSettings | (typeof VOCABULA
       description: "When a pull request takes its root locks: locks.when, or the value alone.",
     },
     branches: { ...(apply.properties as Record<string, JsonSchema>).branches, description: "The roots a branch applies, by glob: the vocabulary's key for apply.branches, which stays accepted." },
+    labels: {
+      type: "object",
+      minProperties: 1,
+      propertyNames: pat(PLAN_LABEL),
+      additionalProperties: { type: "array", minItems: 1, items: glob },
+      description: "Root globs by pull request label. A pull request that carries one of the labels plans only the roots they match; its apply plans every root the change reaches.",
+    },
     waves: {
       type: "object",
       properties: {

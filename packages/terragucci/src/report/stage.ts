@@ -33,6 +33,7 @@ import { mapLimited } from "@intentius/chant/parallelism";
 import { remoteRepository } from "../remote";
 import { applyWaves, lockTimeoutArgs, readLedger } from "../apply";
 import { approvalRule, declaredGates, rulesReport } from "../approval";
+import { labelFilter } from "../plan-labels";
 import { trustRolesAt, type GateQuorumNode } from "@intentius/chant/gate-decision";
 import { decideOverride, OVERRIDE_LEDGER, overrideRule, overridersFor } from "../override";
 import { agentLoginWarning, approvalModeOf, CONFIG_NAMES, ConfigError, DEFAULT_DEPENDENTS, findConfig, loadConfig, resolveProject, resolveRepo, responseTo, sourceProxiesOf, type ForgeName, type PolicySettings, type ProjectSettings } from "../config";
@@ -970,6 +971,13 @@ export async function runStage(stage: string, repo: string, options: StageOption
     const outside = await outsideRoots(repo, base, configPath, options.project, settings, layers.flat(), env, log, true);
     selected = affectedRoots(repo, base, all, layers.flat(), log, after, outside.outside);
   }
+  // labels, at base: a labelled pull request plans the roots its labels' globs match. A root named in the run is planned whatever the labels say.
+  if (base && !options.root) {
+    const reached = layers.flat().filter((r) => !selected || selected.has(r));
+    const labelled = await labelFilter(repo, base, reached, env, policyTrust(repo, options), log);
+    if (labelled.leaves.size > 0) selected = new Set(reached.filter((r) => !labelled.leaves.has(r)));
+    if (labelled.notice) notices.push(labelled.notice);
+  }
   // ci.hooks: read at base, so the change under review cannot add, edit or remove one. Drift has no base: the default branch's own.
   const hooksRead = readHooks(repo, base);
   if (hooksRead.note) log(hooksRead.note);
@@ -1634,6 +1642,18 @@ async function runTerragruntStage(
       log(everyUnit);
     }
   }
+  // labels, at base, as for plain roots: a unit the pull request's labels leave out is neither planned nor previewed.
+  const notices: string[] = [];
+  if (base && !options.root) {
+    const labelled = await labelFilter(repo, base, [...new Set([...waves.flat(), ...preview])], env, policyTrust(repo, options), log);
+    const { leaves } = labelled;
+    if (leaves.size > 0) {
+      waves = waves.map((w) => w.filter((u) => !leaves.has(u))).filter((w) => w.length > 0);
+      preview = preview.filter((u) => !leaves.has(u));
+      deferred.splice(0, deferred.length, ...deferred.filter((d) => !leaves.has(d.unit)));
+    }
+    if (labelled.notice) notices.push(labelled.notice);
+  }
   // ci.hooks: read at base, as for plain roots, so the change under review cannot add, edit or remove one.
   const hooksRead = readHooks(repo, base);
   if (hooksRead.note) log(hooksRead.note);
@@ -1764,6 +1784,7 @@ async function runTerragruntStage(
     const blast = changing.length > 0 ? blastRadius(new Map(edges.map((u) => [u.path, u.dependencies])), changing, { waveOf, planned: new Set(plannedPaths) }) : undefined;
     return await finish(repo, settings, options, env, log, {
       ...(blast ? { blast: blast as ReportBlast } : {}),
+      ...(notices.length ? { notices } : {}),
       binary, started, inputs, plans, redacted, all: all.length ? all : plannedPaths, roots: plannedPaths, observer, mockReads,
       dependencies: new Map(edges.map((u) => [u.path, u.dependencies])),
       ...(drift ? { stage: "tf-drift" as const, names: planned.names } : {}),

@@ -1026,6 +1026,8 @@ export interface ProjectSettings {
   approval_rules?: ApprovalRuleNode[];
   /** When a change applies; see ApplySettings. */
   apply?: ApplySettings;
+  /** A pull request label to root globs: a pull request that carries one plans only the roots they match (./plan-labels.ts). Read from the config at base. */
+  labels?: Record<string, string[]>;
   /** When a pull request takes its root locks; see LOCKS. */
   locks?: Locks;
   /**
@@ -1697,6 +1699,7 @@ export const PROJECT_FILE_KEYS = [
   "reports",
   "approval",
   "approval_rules",
+  "labels",
   "gate",
   "roots",
   "backend_config",
@@ -1752,7 +1755,7 @@ export function findConfig(dir: string): string | undefined {
 // ── validation ───────────────────────────────────────────────────────────────
 
 export const SETTING_KEYS = new Set([
-  "roots", "binary", "version", "forge", "url", "forge_url", "gate", "approval", "approval_rules", "apply", "branches", "locks", "waves", "drift", "comments", "gitlab", "runtime",
+  "roots", "binary", "version", "forge", "url", "forge_url", "gate", "approval", "approval_rules", "apply", "branches", "labels", "locks", "waves", "drift", "comments", "gitlab", "runtime",
   "reports", "token_env", "env", "telemetry", "tips", "modules", "oidc", "identity", "parallelism", "terragrunt", "atmos", "policy", "sources", "comment_allow", "check", "evidence", "respond", "agent", "decide", "audit_region", "audit_log_group", "dashboards", "synth", "image", "notify", "cost", "rollouts", "control", "atlantis_comments", "generate", "review", "own_jobs", "ephemeral", "runner", "pass", "environments", "promotion", "risk", "replan_dependents", "config_sets", "release", "promote", "recheck", "secrets", "templates", "backend_config", "var_files", "instances", "prow",
 ]);
 
@@ -1866,6 +1869,13 @@ function checkSettings(s: unknown, where: string, problems: string[]): void {
   } else oneOf(s.approval, APPROVALS, `${where}.approval`, problems);
   const mode = isObject(s.approval) ? s.approval.mode : s.approval;
   if (s.apply !== undefined) checkApply(s.apply, `${where}.apply`, problems, s.forge, mode);
+  if (s.labels !== undefined) {
+    if (!isObject(s.labels) || Object.keys(s.labels).length === 0) problems.push(`${where}.labels must map pull request labels to lists of root globs, such as prod: ["envs/prod/**"]`);
+    else for (const [label, globs] of Object.entries(s.labels)) {
+      if (!PLAN_LABEL.test(label)) problems.push(`${where}.labels: ${JSON.stringify(label)} is not a label terragucci reads: one line, with no comma`);
+      else if (!Array.isArray(globs) || globs.length === 0 || !globs.every((g) => typeof g === "string" && g.trim() !== "" && !/[\s,;=']/.test(g))) problems.push(`${where}.labels.${label} must be a list of root globs, such as ["envs/prod/**"]`);
+    }
+  }
   if (s.approval_rules !== undefined) checkApprovalRules(s.approval_rules, `${where}.approval_rules`, problems, mode, isObject(s.apply) && s.apply.point !== undefined);
   if (s.forge === "gitlab") problems.push(...gitlabPrApplyProblems(s, where));
   oneOf(s.locks, LOCKS, `${where}.locks`, problems);
@@ -2644,6 +2654,9 @@ export const POINT_NAME = /^[a-z][a-z0-9-]*$/;
 
 /** A branch name `apply.branches` may name: what a forge's rule and the job's shell both take as it is. */
 export const APPLY_BRANCH = /^[A-Za-z0-9._][A-Za-z0-9._/-]*$/;
+
+/** A pull request label `labels` may name. GitLab hands a job its merge request's labels in one line, split by commas, so a label holds neither. */
+export const PLAN_LABEL = /^[^\s,](?:[^\r\n,]*[^\s,])?$/;
 
 /** Why `apply.branches` is refused with `apply.when: pull-request`. */
 export const BRANCHES_NOT_PR_APPLY = "apply.when: pull-request applies an open pull request into the default branch, and a push applies nothing, so no branch could apply its roots; leave apply.branches unset";

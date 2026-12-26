@@ -749,6 +749,17 @@ const { existsSync, readFileSync } = require("node:fs");
     expect(r.report.deferred).toEqual([{ unit: "live/dev/app", after: ["live/dev/vpc"], why: "depends on a changed unit", previewed: true }]);
   });
 
+  it("a merge request's label plans the units its globs match, previews included, by the map at base", async () => {
+    const repo = liveRepo({ "terragucci.yml": 'labels:\n  prod: ["live/prod/**"]\n' });
+    git(repo, "add", ".");
+    git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
+    const exec = fakeTerragrunt({ affected: { selected: ["live/dev/vpc", "live/prod/vpc"], files: ["live/dev/vpc/terragrunt.hcl", "live/prod/vpc/terragrunt.hcl"] } });
+    const r = await runStage("tf-plan", repo, { out: join(repo, "out"), binary: "tofu", terragrunt: true, base: "HEAD", terragruntExec: exec, env: { CI_MERGE_REQUEST_LABELS: "prod" } }, () => {});
+    expect(r.report.roots.map((u) => u.path)).toEqual(["live/prod/app", "live/prod/vpc"]);
+    expect(r.report.deferred?.map((d) => d.unit)).toEqual(["live/prod/app"]);
+    expect(readFileSync(join(repo, "out/note.md"), "utf-8")).toContain("Planned under the label prod, which leaves out `live/dev/app`, `live/dev/vpc`.");
+  });
+
   it("the blast radius holds the changed unit and every unit that depends on it, and the note lists them", async () => {
     // follow, so live/dev/app is not previewed and the note says it is not planned in this run.
     const repo = liveRepo({ "terragucci.yml": "terragrunt:\n  dependents: follow\n" });

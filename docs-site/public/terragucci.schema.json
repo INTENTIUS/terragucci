@@ -279,6 +279,23 @@
       },
       "description": "The roots a branch applies, by glob: the vocabulary's key for apply.branches, which stays accepted."
     },
+    "labels": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[^\\s,](?:[^\\r\\n,]*[^\\s,])?$"
+      },
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "type": "string",
+          "pattern": "^[^\\s,;=']+$"
+        }
+      },
+      "description": "Root globs by pull request label. A pull request that carries one of the labels plans only the roots they match; its apply plans every root the change reaches."
+    },
     "waves": {
       "type": "object",
       "properties": {
@@ -4210,6 +4227,23 @@
             }
           },
           "description": "The roots a branch applies, by glob: the vocabulary's key for apply.branches, which stays accepted."
+        },
+        "labels": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[^\\s,](?:[^\\r\\n,]*[^\\s,])?$"
+          },
+          "additionalProperties": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "pattern": "^[^\\s,;=']+$"
+            }
+          },
+          "description": "Root globs by pull request label. A pull request that carries one of the labels plans only the roots they match; its apply plans every root the change reaches."
         },
         "waves": {
           "type": "object",

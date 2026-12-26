@@ -91,6 +91,7 @@ export const PROW_REFUSED: Record<string, string> = {
   agent: "the agent jobs are forge workflows",
   ephemeral: "the ephemeral copies and their sweep are forge workflows",
   control: "the control dispatch is a forge workflow",
+  labels: "a ProwJob is told its pull request's number and commit, not its labels",
   comments: "the comments schedule is GitLab's",
   gitlab: "Prow serves GitHub",
   own_jobs: "own_jobs are written into a forge workflow",
