@@ -202,7 +202,7 @@ export function deferDeepSkips(entities: Map<string, unknown>): void {
 }
 import { ATMOS_WRITE } from "./atmos";
 import { ATMOS_DRIFT_PR, ATMOS_DRIFT_PR_SHORT, ATMOS_ROLLOUTS } from "./refusals";
-import { AGENT_LOGIN, APPLY_REQUIRES, BRANCHES_NOT_PR_APPLY, COMMENTS_GITLAB_ONLY, SYNTH_DRIFT_PR, SYNTH_DRIFT_PR_SHORT, SYNTH_ROLLOUTS, WAVE_JOBS_NOT_PR_APPLY, PR_APPLY_NEEDS_ON_GITLAB, NEEDS_COMMENTS_ON_GITLAB, NO_GITLAB_PLAN_LOCKS, ENVIRONMENTS_PR_APPLY, ENVIRONMENTS_RESUME, ENVIRONMENTS_EPHEMERAL, responseTo, type ApplyMerge, type ApplyRequire, type ApplyWhen, type Approval, type Binary, type ForgeName, type Gate, type GitLabToken, type OidcSettings, type RespondEvent, type RolePair, AGENT_DRIFT_RESPOND, EPHEMERAL_NOT_PROTECTED, passProblems, checksRunnerStart, requiresStartedRunner, runnerByStage, runnerProblems, type PassSettings, type RunnerSettings, type RunnerSpec, type RunnerStage, type AudienceStage } from "./config";
+import { AGENT_LOGIN, APPLY_REQUIRES, BRANCHES_NOT_PR_APPLY, COMMENTS_GITLAB_ONLY, SYNTH_DRIFT_PR, SYNTH_DRIFT_PR_SHORT, SYNTH_ROLLOUTS, WAVE_JOBS_NOT_PR_APPLY, PR_APPLY_NEEDS_ON_GITLAB, NEEDS_COMMENTS_ON_GITLAB, NO_GITLAB_PLAN_LOCKS, ENVIRONMENTS_PR_APPLY, ENVIRONMENTS_RESUME, ENVIRONMENTS_EPHEMERAL, responseTo, type ApplyMerge, type ApplyMergeMethod, type ApplyRequire, type ApplyWhen, type Approval, type Binary, type ForgeName, type Gate, type GitLabToken, type OidcSettings, type RespondEvent, type RolePair, AGENT_DRIFT_RESPOND, EPHEMERAL_NOT_PROTECTED, passProblems, checksRunnerStart, requiresStartedRunner, runnerByStage, runnerProblems, type PassSettings, type RunnerSettings, type RunnerSpec, type RunnerStage, type AudienceStage } from "./config";
 import { DEFAULT_TOKEN_ENV } from "./forge";
 import { RUNTIME_REFUSALS, runtimeVariables, waveRuntime, type ApplyRuntimeSettings } from "./apply-runtime";
 import type { ResolvedControl } from "./control-repo";
@@ -471,6 +471,8 @@ export interface PipelineInput {
   applyMerge?: ApplyMerge;
   /** `apply.merge_token_env`: the secret whose token the `pr-merge` job merges with, in place of the job's own. Only that job gets it; on GitLab the comments job too, which starts the waves' pipeline with it. */
   applyMergeTokenEnv?: string;
+  /** `apply.merge_method`: how the `pr-merge` job merges with `merge: auto`. */
+  applyMergeMethod?: ApplyMergeMethod;
   /** `apply.requires`: what an open pull request needs before it applies. Every requirement when unset. */
   applyRequires?: ApplyRequire[];
   /** `apply.runtime`: the op runtime a merge's waves apply on (./apply-runtime.ts). No job of the forge takes an apply identity then. */
@@ -1744,7 +1746,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
     ...(input.review ? { review: true } : {}),
     ...(forge !== "gitlab" && waveAgentFacts(input.agentApplyFailed, input.agentVerifyFailed) ? { agentFacts: waveAgentFacts(input.agentApplyFailed, input.agentVerifyFailed)! } : {}),
     branches: branchNames,
-    ...(prApply ? { beforeMerge: { merge: input.applyMerge ?? "manual", ...(input.applyMergeTokenEnv ? { tokenSecret: input.applyMergeTokenEnv } : {}) } } : {}),
+    ...(prApply ? { beforeMerge: { merge: input.applyMerge ?? "manual", ...(input.applyMergeTokenEnv ? { tokenSecret: input.applyMergeTokenEnv } : {}), ...(input.applyMergeMethod ? { method: input.applyMergeMethod } : {}) } } : {}),
     ...(input.resume ? { resume: resumeCron(input.resume) } : {}),
     ...(input.notify ? { notify: input.notify } : {}),
     ...(input.respond ? { respond: input.respond as Record<string, string> } : {}),

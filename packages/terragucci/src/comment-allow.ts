@@ -107,20 +107,23 @@ export function commentAllowProblems(v: unknown, where: string): string[] {
  * `apply.when: merge`, the pr-lock job's `lock` and `unlock` are terragucci's. The re-plan, the apply comment and the
  * agent are chant's jobs: from chant 0.124.98 ({@link COMMENT_ALLOW_CHANT_FLOOR}) they take the list terragucci
  * passes (`commentAllow` in chant's product pipeline), and with `apply.when: pull-request` chant's comment job
- * answers `lock` and `unlock` by the reach line, so those are limited too. On an older chant they check write access
+ * answers `lock` and `unlock` by the reach line, so those are limited too. With `promotion` chant's comment job answers
+ * `reject` there; a GitLab note records none, so a list for it is refused. On an older chant they check write access
  * alone, so a list for them would look like a limit and be none, and `config check` refuses it. `chant` is the
  * release terragucci is built on.
  */
-export function commentAllowForgeProblems(allow: CommentAllow, s: { forge?: string; locks?: unknown; apply?: { when?: unknown } }, where: string, chant: string = CHANT_PIN): string[] {
-  if (s.forge === "gitlab") return [];
+export function commentAllowForgeProblems(allow: CommentAllow, s: { forge?: string; locks?: unknown; promotion?: unknown; apply?: { when?: unknown } }, where: string, chant: string = CHANT_PIN): string[] {
+  const noReject = allow.reject === undefined ? [] : s.forge === "gitlab" ? ["a merge request note records no rejection; it is answered with the `terragucci reject` line"] : s.promotion === undefined ? ["a comment turns down the release a stage of promotion waits on, and promotion is not set"] : [];
+  const reject = noReject.map((why) => `${where}.reject is not read here: ${why}`);
+  if (s.forge === "gitlab") return reject;
   const carries = chantCarriesCommentAllow(chant);
-  const own = new Set<string>(["action", "skip-soak"]);
+  const own = new Set<string>(["action", "skip-soak", ...(reject.length > 0 || carries ? ["reject"] : [])]);
   if (s.locks === "plan" && s.apply?.when !== "pull-request") {
     own.add("lock");
     own.add("unlock");
   }
   if (carries) for (const k of ["plan", "apply", "agent", "default", ...(s.apply?.when === "pull-request" ? ["lock", "unlock"] : [])]) own.add(k);
-  const out: string[] = [];
+  const out: string[] = [...reject];
   for (const k of Object.keys(allow)) {
     if (own.has(k)) continue;
     const older = `chant ${chant} here checks write access alone for it, and chant ${COMMENT_ALLOW_CHANT_FLOOR} and later limit it`;
@@ -146,7 +149,7 @@ export function commentAllowForgeProblems(allow: CommentAllow, s: { forge?: stri
  */
 export function chantCommentAllow(allow: CommentAllow | undefined, s: { forge?: string; apply?: { when?: unknown } }, chant: string = CHANT_PIN): { allow: Record<string, string[]>; tokenSecret?: string } | undefined {
   if (!allow || s.forge === "gitlab" || !chantCarriesCommentAllow(chant)) return undefined;
-  const keys: Array<AllowCommand | "default"> = ["plan", "apply", "agent", "default", ...(s.apply?.when === "pull-request" ? (["lock", "unlock"] as const) : [])];
+  const keys: Array<AllowCommand | "default"> = ["plan", "apply", "agent", "reject", "default", ...(s.apply?.when === "pull-request" ? (["lock", "unlock"] as const) : [])];
   const picked = Object.fromEntries(keys.filter((k) => allow[k] !== undefined).map((k) => [k, [...allow[k]!]]));
   if (Object.keys(picked).length === 0) return undefined;
   return { allow: picked, ...(allowTeams(picked).length > 0 ? { tokenSecret: TEAM_TOKEN_ENV } : {}) };

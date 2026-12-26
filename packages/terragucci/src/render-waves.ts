@@ -35,7 +35,7 @@ import { WAVES_OP, WAVES_SPEC } from "./chant-waves";
 import { TERRAGUCCI_WORDS } from "./ci-words";
 import type { ResolvedControl } from "./control-repo";
 import type { ApplyGroup } from "./cloud-identity";
-import type { ApplyMerge, ApplyRequire, ForgeName, RunnerSpec } from "./config";
+import type { ApplyMerge, ApplyMergeMethod, ApplyRequire, ForgeName, RunnerSpec } from "./config";
 
 /** The status context the waves' status jobs post, which branch protection names. */
 export const APPLY_STATUS = "terragucci/apply";
@@ -187,8 +187,8 @@ export interface WavesInput {
   agentFacts?: { relayKeyEnv: string; triggers?: ("apply-failed" | "verify-failed")[] };
   /** `apply.branches`: the other branches whose pushes apply. */
   branches: string[];
-  /** `apply.when: pull-request`, with `apply.merge` and the merge token's secret. */
-  beforeMerge?: { merge: ApplyMerge; tokenSecret?: string };
+  /** `apply.when: pull-request`, with `apply.merge`, the merge token's secret and `apply.merge_method`. */
+  beforeMerge?: { merge: ApplyMerge; tokenSecret?: string; method?: ApplyMergeMethod };
   /** `apply.resume`: the schedule. */
   resume?: string;
   /** `notify`, as terragucci.yml names its secrets. */
@@ -370,11 +370,12 @@ function commonOptions(input: WavesInput, spec: OpWavesSpec, pipeline: WavesPipe
 }
 
 /** chant's before-merge settings for the product pipeline (`wavesBeforeMerge`), from apply.merge and its token, and apply.requires (unset: every one). */
-export function wavesBeforeMerge(forge: ForgeName, bm: { merge: ApplyMerge; tokenSecret?: string }, requires?: readonly ApplyRequire[]): ProductWavesBeforeMerge {
+export function wavesBeforeMerge(forge: ForgeName, bm: { merge: ApplyMerge; tokenSecret?: string; method?: ApplyMergeMethod }, requires?: readonly ApplyRequire[]): ProductWavesBeforeMerge {
   return {
     ...(requires ? { requires: [...requires] } : {}),
     merge: bm.merge,
     ...(bm.tokenSecret ? { mergeTokenSecret: bm.tokenSecret } : {}),
+    ...(bm.merge === "auto" && bm.method ? { mergeMethod: bm.method } : {}),
     ...(forge === "gitlab" ? { environment: MERGE_ENVIRONMENT } : { workflowFile: "terragucci.yml", dispatchInputs: { pr: WAVES_DISPATCH_INPUTS.pr, head: WAVES_DISPATCH_INPUTS.head, digest: WAVES_DISPATCH_INPUTS.digest } }),
   };
 }

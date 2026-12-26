@@ -195,6 +195,13 @@
           "type": "string",
           "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
         },
+        "merge_method": {
+          "enum": [
+            "merge",
+            "squash",
+            "rebase"
+          ]
+        },
         "requires": {
           "type": "array",
           "uniqueItems": true,
@@ -2373,6 +2380,14 @@
             "pattern": "^([A-Za-z0-9_][A-Za-z0-9_.@-]{0,99}|team:[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}(/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99})+)$"
           }
         },
+        "reject": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^([A-Za-z0-9_][A-Za-z0-9_.@-]{0,99}|team:[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}(/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99})+)$"
+          }
+        },
         "action": {
           "type": "array",
           "minItems": 1,
@@ -4181,6 +4196,13 @@
             "merge_token_env": {
               "type": "string",
               "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+            },
+            "merge_method": {
+              "enum": [
+                "merge",
+                "squash",
+                "rebase"
+              ]
             },
             "requires": {
               "type": "array",
@@ -6111,6 +6133,14 @@
               }
             },
             "agent": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "pattern": "^([A-Za-z0-9_][A-Za-z0-9_.@-]{0,99}|team:[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}(/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99})+)$"
+              }
+            },
+            "reject": {
               "type": "array",
               "minItems": 1,
               "items": {

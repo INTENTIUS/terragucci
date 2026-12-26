@@ -499,6 +499,15 @@ describe("apply before merge (apply.when: pull-request)", () => {
     expect(JSON.stringify(renderPr("github", "auto").jobs["pr-merge"])).not.toContain("secrets.");
   });
 
+  it("apply.merge_method reaches chant's pr-merge job on each forge, and no other job", () => {
+    for (const forge of ["github", "forgejo", "gitlab"] as const) {
+      const doc = body(renderPipeline({ forge, binary: "tofu", version: "1.13.1", image: "img:1", layers, env: {}, oidc: OIDC, applyWhen: "pull-request", applyMerge: "auto", applyMergeTokenEnv: "MERGE_TOKEN", applyMergeMethod: "squash", ...(forge === "gitlab" ? { comments: "*/5 * * * *" } : {}) }).content);
+      const jobs: Record<string, unknown> = forge === "gitlab" ? doc : doc.jobs;
+      const named = Object.entries(jobs).filter(([, job]) => JSON.stringify(job).includes("squash")).map(([name]) => name);
+      expect(named, forge).toEqual(["pr-merge"]);
+    }
+  });
+
   it.each(["github", "forgejo"] as const)("%s: a Terragrunt repo applies before merge: the waves of units run on a decided head, and the confirm job plans every unit after the plan prelude", (forge) => {
     const tgLayers = [["live/canary/one"], ["live/fleet/two"]];
     const doc = body(renderPipeline({ forge, binary: "tofu", version: "1.13.1", image: "img:1", layers: tgLayers, env: {}, gate: "always", terragrunt: { version: "0.99.0", parallelism: 4, exclude: [], installs: [] }, applyWhen: "pull-request", applyMerge: "auto", ...(forge === "forgejo" ? { applyMergeTokenEnv: "MERGE_TOKEN" } : {}) }).content);

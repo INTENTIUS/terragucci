@@ -178,6 +178,8 @@ export const DEFAULT_APPLY_WHEN = "release" as const;
 export const PROMOTE_APPROVALS = ["per-wave", "pull-request", "promotion"] as const;
 /** With `apply.when: pull-request`, who merges once every wave applied: a person (default), or terragucci. */
 export const APPLY_MERGE = ["manual", "auto"] as const;
+/** `apply.merge_method`: how `merge: auto` merges. GitLab's API has no rebase merge. Unset, the forge's own default. */
+export const APPLY_MERGE_METHODS = ["merge", "squash", "rebase"] as const;
 /**
  * With `apply.when: pull-request`, what an open pull request needs before a
  * comment applies it: a reviewer's approval of its head (`approved`), a
@@ -229,6 +231,7 @@ export function applyWhenOf(settings: Pick<ProjectSettings, "apply" | "promotion
 }
 export type Locks = (typeof LOCKS)[number];
 export type ApplyMerge = (typeof APPLY_MERGE)[number];
+export type ApplyMergeMethod = (typeof APPLY_MERGE_METHODS)[number];
 export type ApplyRequire = (typeof APPLY_REQUIRES)[number];
 
 /**
@@ -254,6 +257,8 @@ export interface ApplySettings {
   when?: ApplyWhen;
   merge?: ApplyMerge;
   merge_token_env?: string;
+  /** With `merge: auto`, how the merge is made (APPLY_MERGE_METHODS). */
+  merge_method?: ApplyMergeMethod;
   requires?: ApplyRequire[];
   /**
    * Minutes between runs of the resume job, which applies a waiting wave once
@@ -1958,7 +1963,7 @@ function checkSettings(s: unknown, where: string, problems: string[]): void {
   if (s.atlantis_comments !== undefined && typeof s.atlantis_comments !== "boolean") problems.push(`${where}.atlantis_comments must be true or false`);
   if (s.comment_allow !== undefined) {
     const own = commentAllowProblems(s.comment_allow, `${where}.comment_allow`);
-    problems.push(...own, ...(own.length === 0 ? commentAllowForgeProblems(s.comment_allow as CommentAllow, s as { forge?: string; locks?: unknown; apply?: { when?: unknown } }, `${where}.comment_allow`) : []));
+    problems.push(...own, ...(own.length === 0 ? commentAllowForgeProblems(s.comment_allow as CommentAllow, s as { forge?: string; locks?: unknown; promotion?: unknown; apply?: { when?: unknown } },`${where}.comment_allow`) : []));
   }
   if (s.synth !== undefined && !(typeof s.synth === "string" && s.synth.trim() !== "")) {
     problems.push(`${where}.synth must be the command that writes the roots, such as npx cdktn synth`);
@@ -2628,6 +2633,9 @@ function checkApply(a: unknown, where: string, problems: string[], forge?: unkno
     // On GitLab the token also starts the apply pipeline, so it is set with merge: manual too.
     else if (a.merge !== "auto" && forge !== "gitlab") problems.push(`${where}.merge_token_env is set, and only apply.merge: auto merges; set ${where}.merge to auto or drop merge_token_env (on GitLab, where the token also starts the apply pipeline, set forge: gitlab)`);
   }
+  oneOf(a.merge_method, APPLY_MERGE_METHODS, `${where}.merge_method`, problems);
+  if (a.merge_method !== undefined && a.merge !== "auto") problems.push(`${where}.merge_method is set, and only apply.merge: auto merges; set ${where}.merge to auto or drop merge_method`);
+  if (a.merge_method === "rebase" && forge === "gitlab") problems.push(`${where}.merge_method is rebase, and GitLab's API has no rebase merge; use merge or squash`);
   if (a.point !== undefined) {
     if (typeof a.point !== "string" || !POINT_NAME.test(a.point)) problems.push(`${where}.point must name a decision point the workspace declares: lower case letters, digits and hyphens, starting with a letter`);
     else if (approval !== undefined && approval !== "ledger") problems.push(`${where}.point is set, and a wave gate that asks a decision point takes its quorum from the point; set approval to ledger or drop ${where}.point`);
@@ -2678,7 +2686,7 @@ function checkEphemeral(e: unknown, where: string, problems: string[], s: Record
   if (s.forge === "gitlab" && isObject(s.gitlab) && s.gitlab.token === "protected") problems.push(`${where}: ${EPHEMERAL_NOT_PROTECTED}`);
 }
 
-export const APPLY_KEYS = ["when", "merge", "merge_token_env", "requires", "resume", "branches", "point", "runtime"];
+export const APPLY_KEYS = ["when", "merge", "merge_token_env", "merge_method", "requires", "resume", "branches", "point", "runtime"];
 
 /** A decision point's name, as chant's points file declares it. */
 export const POINT_NAME = /^[a-z][a-z0-9-]*$/;

@@ -157,7 +157,7 @@ comment_allow:
   skip-soak: ["team:acme/release"]
 ```
 
-A key is a command (`plan`, `apply`, `lock`, `unlock`, `agent`, `action` or `skip-soak`) or `default` for every command the map does not name. An entry is a login, or `team:` and the team's path: `team:<org>/<team>` on GitHub and Forgejo, `team:<group path>` on GitLab, where it means the group's members, inherited ones included. A command with no list keeps write access alone. An empty list is refused, since it would let nobody run the command.
+A key is a command (`plan`, `apply`, `lock`, `unlock`, `agent`, `action`, `reject` or `skip-soak`) or `default` for every command the map does not name. An entry is a login, or `team:` and the team's path: `team:<org>/<team>` on GitHub and Forgejo, `team:<group path>` on GitLab, where it means the group's members, inherited ones included. A command with no list keeps write access alone. An empty list is refused, since it would let nobody run the command.
 
 The list is read from `terragucci.yml` in the job's checkout, which is the default branch, so a pull request cannot add its author. Someone with write access who is on no list for the command gets a reply that names the list, and nothing runs.
 
@@ -167,9 +167,9 @@ Where it is read depends on who answers the comment.
 |---|---|---|
 | GitLab | `plan`, `apply`, `lock`, `unlock`, `agent` and `skip-soak`, in the comments job | |
 | GitHub and Forgejo | `action`, `skip-soak`, and `lock` and `unlock` under `locks: plan` with `apply.when: merge` | |
-| GitHub and Forgejo, chant's jobs | `plan`, `apply` and `agent`, and `lock` and `unlock` under `apply.when: pull-request`, with a terragucci built on chant 0.124.98 or newer | the same commands, with a terragucci built on an older chant |
+| GitHub and Forgejo, chant's jobs | `plan`, `apply` and `agent`, `reject` with `promotion`, and `lock` and `unlock` under `apply.when: pull-request`, with a terragucci built on chant 0.124.98 or newer | the same commands, with a terragucci built on an older chant |
 
-chant's jobs read the list in the workflow the generator wrote, which is the default branch's copy: the re-plan checks `plan` before it plans, the `apply-comment` job checks `apply` (and `lock` and `unlock` before merge), and the agent checks `agent`. A `default` covers them too. The re-plan and the `apply-comment` job reply to someone the list leaves out; the agent's push job does. With a terragucci built on an older chant, those commands check write access alone, so `config check` refuses a list for them and a `default`, naming the chant release, and a list that would limit nothing is never written. A dispatch of the re-plan asks no list, as it asks no permission.
+chant's jobs read the list in the workflow the generator wrote, which is the default branch's copy: the re-plan checks `plan` before it plans, the `apply-comment` job checks `apply` (and `lock` and `unlock` before merge), the `reject-comment` job checks `reject`, and the agent checks `agent`. A `default` covers them too. The re-plan and the `apply-comment` job reply to someone the list leaves out; the agent's push job does. With a terragucci built on an older chant, those commands check write access alone, so `config check` refuses a list for them and a `default`, naming the chant release, and a list that would limit nothing is never written. A dispatch of the re-plan asks no list, as it asks no permission.
 
 Team membership is read from the forge's API with a token, and the job's own token cannot read it on GitHub. Set a token that can and name it `TG_TEAM_TOKEN`; a job falls back to `TG_TOKEN` when it is unset.
 

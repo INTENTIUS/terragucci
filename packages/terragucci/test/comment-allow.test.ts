@@ -8,7 +8,7 @@ import { dependencies } from "../package.json";
 import { CHANT_PIN, chantAtLeast, chantCarriesCommentAllow, chantCommentAllow, COMMENT_ALLOW_CHANT_FLOOR, commentAllowAt, commentAllowForgeProblems, commentAllowProblems, mayRun, TeamReadError, teamReads, type TeamReads } from "../src/comment-allow";
 import { chantAgentFiles, chantAgentOptions } from "../src/render-chant-agent";
 import { agentCommentInput } from "../src/agent-comment";
-import { githubCommentJob, githubPlanJobs, type PlanJobsInput } from "../src/product-plan";
+import { githubCommentJob, githubPlanJobs, githubRejectJob, type PlanJobsInput } from "../src/product-plan";
 import { MARKER } from "../src/render";
 import { decideComment } from "../src/comment";
 import { pollGitLabComments } from "../src/comment-gitlab";
@@ -401,6 +401,22 @@ describe("comment_allow for chant's jobs, from the chant release that carries it
     expect(chantCommentAllow({ apply: ["alice"] }, {}, "0.124.97")).toBeUndefined();
     expect(chantCommentAllow({ apply: ["alice"] }, { forge: "gitlab" }, "0.124.98")).toBeUndefined();
     expect(chantCommentAllow(undefined, {}, "0.124.98")).toBeUndefined();
+  });
+
+  it("limits reject with promotion on GitHub and Forgejo, and refuses a list no job would read", () => {
+    const allow = { reject: ["team:acme/release"] };
+    for (const forge of ["github", "forgejo"]) {
+      expect(commentAllowForgeProblems(allow, { forge, promotion: {} }, "c", "0.124.98")).toEqual([]);
+      expect(commentAllowForgeProblems(allow, { forge }, "c", "0.124.98")).toEqual(["c.reject is not read here: a comment turns down the release a stage of promotion waits on, and promotion is not set"]);
+    }
+    expect(commentAllowForgeProblems(allow, { forge: "gitlab", promotion: {} }, "c", "0.124.98")).toEqual(["c.reject is not read here: a merge request note records no rejection; it is answered with the `terragucci reject` line"]);
+    expect(chantCommentAllow(allow, {}, "0.124.98")).toEqual({ allow, tokenSecret: "TG_TEAM_TOKEN" });
+    for (const forge of ["github", "forgejo"] as const) {
+      const job = JSON.stringify(githubRejectJob(planInput({ forge, planEnv: "dev", commentAllow: { allow, tokenSecret: "TG_TEAM_TOKEN" } })));
+      expect(job, forge).toContain("team:acme/release");
+      expect(job, forge).toContain("secrets.TG_TEAM_TOKEN");
+      expect(JSON.stringify(githubRejectJob(planInput({ forge, planEnv: "dev" }))), forge).not.toContain("TG_TEAM_TOKEN");
+    }
   });
 
   it("passes the agent's list and the team secret to chant's agent job, and none without a list for agent", () => {
