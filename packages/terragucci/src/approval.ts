@@ -21,8 +21,8 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { APPROVALS, approvalModeOf, ConfigError, requireSignedOf, type Approval, type ApprovalRuleSettings, type OverrideEntry, type PolicyOutcome, type TerragucciConfig } from "./config";
-import { quorumRuleLine, type GateQuorumRule, type GateQuorumRuleProgress } from "@intentius/chant/gate-decision";
+import { APPROVALS, approvalModeOf, ConfigError, requireSignedOf, type Approval, type ApprovalRuleNode,type OverrideEntry, type PolicyOutcome, type TerragucciConfig } from "./config";
+import { quorumRuleLine, quorumRules, quorumRulesFor, quorumTreeProgress, type GateQuorumNode, type GateQuorumRuleProgress } from "@intentius/chant/gate-decision";
 import { configAtBase } from "./report/policy";
 import type { ReportApprovalRule } from "./report/schema";
 import { baseCommit, sealRule, type SealRule } from "./seal";
@@ -51,7 +51,7 @@ export interface ApprovalRule extends ApprovalMode, SealRule {
   /** `agent.login` at base: the account the agent's token acts as, never an approver. */
   agentLogin?: string;
   /** `approval_rules` at base, as chant's `approvals.quorum` rules (quorumOf): more approvers, or approvers with a role, for the waves whose roots a glob names. */
-  approvalRules?: GateQuorumRule[];
+  approvalRules?: GateQuorumNode[];
   /** `policy.outcomes` at base: the outcomes besides deny the policy's rules have, which only the base can turn on. */
   policyOutcomes?: PolicyOutcome[];
 }
@@ -129,17 +129,51 @@ export async function approvalRule(repo: string, options: { at?: string; config?
 /**
  * `approval_rules` as chant's `approvals.quorum` rules
  * (`@intentius/chant/gate-decision`): `roots` are the rule's `targets`, a
- * wave's roots, and `not_author` is `notAuthor`.
+ * wave's roots, and `not_author` is `notAuthor`. An `all` or `any` group is
+ * chant's group of the same name.
  */
-export function quorumOf(rules: readonly ApprovalRuleSettings[]): GateQuorumRule[] {
-  return rules.map((r) => ({
-    targets: [...r.roots],
-    count: r.count ?? 1,
-    ...(r.roles?.length ? { roles: [...r.roles] } : {}),
-    ...(r.not_author ? { notAuthor: true } : {}),
-    ...(r.proven ? { proven: true } : {}),
-    ...(r.name ? { name: r.name } : {}),
-  }));
+export function quorumOf(rules: readonly ApprovalRuleNode[]): GateQuorumNode[] {
+  return rules.map((r) => {
+    const name = r.name ? { name: r.name } : {};
+    if ("all" in r) return { ...name, all: quorumOf(r.all) };
+    if ("any" in r) return { ...name, any: quorumOf(r.any) };
+    return {
+      targets: [...r.roots],
+      count: r.count ?? 1,
+      ...(r.roles?.length ? { roles: [...r.roles] } : {}),
+      ...(r.not_author ? { notAuthor: true } : {}),
+      ...(r.proven ? { proven: true } : {}),
+      ...name,
+    };
+  });
+}
+
+/** Whether a rule of `approval_rules`, inside a group too, names roles or `not_author`, which approval: ledger cannot prove. */
+export const rulesNeedProof = (rules: readonly GateQuorumNode[] | undefined): boolean => quorumRules(rules).some((r) => (r.roles?.length ?? 0) > 0 || r.notAuthor === true);
+
+/** The group each rule of `nodes` is in, in the order chant lists the rules: `any fast-path`, a nested one as `any fast-path > all 2`, undefined for a rule in none. */
+function ruleGroups(nodes: readonly GateQuorumNode[], within?: string): (string | undefined)[] {
+  return nodes.flatMap((n, i) => {
+    const kind = "all" in n ? "all" : "any" in n ? "any" : undefined;
+    if (!kind) return [within];
+    const own = `${kind} ${n.name ?? i + 1}`;
+    return ruleGroups("all" in n ? n.all : (n as { any: GateQuorumNode[] }).any, within ? `${within} > ${own}` : own);
+  });
+}
+
+/**
+ * Where each rule a wave of `roots` takes stands, for the report: `progress`
+ * as chant counted it, or with none (a plan) every rule unmet by nobody. Each
+ * rule in an `all` or `any` group names it.
+ */
+export function rulesReport(rules: readonly GateQuorumNode[] | undefined, roots: readonly string[], progress?: readonly GateQuorumRuleProgress[]): ReportApprovalRule[] {
+  const takes = quorumRulesFor(rules ?? [], roots);
+  const stands = progress ?? quorumTreeProgress(takes, []).rules;
+  const groups = ruleGroups(takes);
+  return stands.map((p, i) => {
+    const group = groups.length === stands.length ? groups[i] : undefined;
+    return { ...ruleReport(p), ...(group ? { group } : {}) };
+  });
 }
 
 /** Where a rule stands, as the report and the pending fact keep it: `roots` and `not_author`, as `approval_rules` spells them. */
@@ -156,15 +190,15 @@ export function ruleReport(p: GateQuorumRuleProgress): ReportApprovalRule {
 
 /** A rule the report or a pending fact keeps, in one line: `envs/prod/**: 1 of 2 approvals (alice), needs 1 more from platform`. */
 export function reportRuleLine(r: ReportApprovalRule): string {
-  return quorumRuleLine({ targets: r.roots, count: r.count, ...(r.roles?.length ? { roles: r.roles } : {}), ...(r.not_author ? { notAuthor: true } : {}), approvers: r.approvers, met: r.met });
+  return `${quorumRuleLine({ targets: r.roots, count: r.count, ...(r.roles?.length ? { roles: r.roles } : {}), ...(r.not_author ? { notAuthor: true } : {}), approvers: r.approvers, met: r.met })}${r.group ? ` (in ${r.group})` : ""}`;
 }
 
-/** What a rule asks for, in words: `2 approvals, from platform, one of them not the author`. */
-export function ruleAsks(rule: Pick<ReportApprovalRule, "count" | "roles" | "not_author">): string {
+/** What a rule asks for, in words: `2 approvals, from platform, one of them not the author`, and the group it is in. */
+export function ruleAsks(rule: Pick<ReportApprovalRule, "count" | "roles" | "not_author" | "group">): string {
   const n = `${rule.count} approval${rule.count === 1 ? "" : "s"}`;
   const from = rule.roles?.length ? `, from ${rule.roles.join(" or ")}` : "";
   const author = rule.not_author ? `, ${rule.count === 1 ? "not" : "one of them not"} the author` : "";
-  return `${n}${from}${author}`;
+  return `${n}${from}${author}${rule.group ? ` (in ${rule.group})` : ""}`;
 }
 
 /** The mode a repo's checkout holds, as `config check` reports it. */

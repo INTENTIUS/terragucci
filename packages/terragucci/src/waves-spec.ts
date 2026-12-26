@@ -43,9 +43,9 @@
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import type { OpWave, OpWaveCostHold, OpWaveHook, OpWaveHolds, OpWavesSpec } from "@intentius/chant/op";
-import type { GateQuorumRule } from "@intentius/chant/gate-decision";
+import type { GateQuorumNode } from "@intentius/chant/gate-decision";
 import { atmosStateReads as terraformAtmosReads } from "@intentius/chant-lexicon-terraform/state-reads";
-import { approvalRule } from "./approval";
+import { approvalRule, rulesNeedProof } from "./approval";
 import { atmosEdges } from "./atmos";
 import { WAVES_APPROVALS, WAVES_OP, WAVES_SPEC, waveCallArgv, wavesSpecText } from "./chant-waves";
 import { isComposeTarget, stepWavesWithRun, type Composition } from "./compose";
@@ -151,7 +151,7 @@ export async function wavesSpecReach(repo: string, o: WavesSpecAtOptions): Promi
   const rule = await approvalRule(repo, { at: sha, ...(o.config ? { config: o.config } : {}) });
   if (rule.point && rule.mode !== "ledger") throw new ConfigError(`apply.point is set at base and approval is ${rule.mode}; a wave gate that asks a decision point takes its quorum from the point, so set approval to ledger or drop apply.point`);
   if (rule.point && rule.approvalRules) throw new ConfigError("apply.point and approval_rules are both set at base; a wave gate that asks a decision point takes its deciders and quorum from the point, so drop one of them");
-  if (rule.mode === "ledger" && rule.approvalRules?.some((r) => r.roles?.length || r.notAuthor)) throw new ConfigError(`approval_rules at base names roles or not_author, and approval is ledger (${rule.source}): ${LEDGER_PROVES_NOBODY}`);
+  if (rule.mode === "ledger" && rulesNeedProof(rule.approvalRules)) throw new ConfigError(`approval_rules at base names roles or not_author, and approval is ledger (${rule.source}): ${LEDGER_PROVES_NOBODY}`);
   // allow_unattended at base: chant's gate is never, and terragucci's after-plan hook holds a wave its gate would hold.
   const unattended = rule.policyOutcomes?.includes("allow_unattended") === true;
 
@@ -205,7 +205,7 @@ export async function wavesSpecReach(repo: string, o: WavesSpecAtOptions): Promi
     agent = users.find((u) => u.which.startsWith("the agent's token") && u.login)?.login;
     if (!agent) log(`terragucci waves-spec: ${AGENT_NOT_EXCLUDED}`);
   }
-  const quorum: GateQuorumRule[] | undefined = rule.approvalRules?.length && !rule.point ? rule.approvalRules : undefined;
+  const quorum: GateQuorumNode[] | undefined = rule.approvalRules?.length && !rule.point ? rule.approvalRules : undefined;
   // chant's spend rules (chant issue 5047), with who counts at the gate.
   const approvals = rule.point ? { ...WAVES_APPROVALS } : { ...WAVES_APPROVALS, reviewLedger: WAVES_OP, involved: { ...(agent ? { agents: [agent] } : {}), exclude: true as const }, ...(quorum ? { quorum } : {}) };
 

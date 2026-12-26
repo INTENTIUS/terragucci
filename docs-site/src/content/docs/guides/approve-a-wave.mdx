@@ -120,6 +120,27 @@ wave 2 of 3: approval_rules: envs/prod/**: 1 of 2 approvals (alice), needs 1 mor
 
 `terragucci approve` prints where each rule stood when the wave recorded the pending fact it waits on, and the plan note says what each wave's approval will take. After the first approval the wave runs again, records a new pending fact and waits; approve it again, as a second person, and it applies. The wave's report lists each rule and the approvers it counted in `approval_rules`, and its `apply` entry in the [audit trail](/terragucci/guides/read-the-audit-trail/) lists every approval it applied under.
 
+### Rules that combine
+
+An entry can be a group of rules. An `all` group is met when every rule in it is, and an `any` group when one is. This asks a production wave for two approvals, or for one by a release manager:
+
+```yaml
+approval: sealed
+approval_rules:
+  - name: fast-path
+    any:
+      - roots: ["envs/prod/**"]
+        count: 2
+      - roots: ["envs/prod/**"]
+        roles: [release-manager]
+```
+
+Groups nest up to three deep, and each rule keeps its own `roots`. A wave takes the rules in a group its roots match, and skips a group none of whose rules it takes. `name` is optional. The wave's log, the plan note and the report name the group beside each rule in it:
+
+```text
+wave 2 of 3: approval_rules: envs/prod/**: 0 of 1 approval, needs 1 more from release-manager (in any fast-path)
+```
+
 ### A reviewer's roles
 
 A reviewer holds a role when `.chant/trust.json` grants it to their forge principal, spelled as chant spells one. The principal is lower-case, and it names the host from the job's server URL, port included, unless the host is the forge's own:

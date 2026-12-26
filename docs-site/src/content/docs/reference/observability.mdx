@@ -12,12 +12,14 @@ Nothing is sent until an endpoint is set; any backend with an OTLP endpoint work
 
 ## Turning it on
 
-terragucci reads the standard OpenTelemetry variables. Set the endpoint for every job in `terragucci.yml`:
+Set the endpoint for every job in `terragucci.yml`:
 
 ```yaml
-env:
-  OTEL_EXPORTER_OTLP_ENDPOINT: https://otel-collector.example.com:4318
+telemetry:
+  endpoint: https://otel-collector.example.com:4318
 ```
+
+The generated jobs get it as `OTEL_EXPORTER_OTLP_ENDPOINT`. terragucci reads the standard OpenTelemetry variables, so the same variable under `env` works too, and wins over `telemetry.endpoint`.
 
 ### Variables
 
@@ -192,8 +194,9 @@ Metrics carry only `terragucci.project` and `service.version` as resource attrib
 By default a project's gauge is one series, and each run overwrites the last. With `TERRAGUCCI_METRICS_PER_RUN=true`, every metric also carries `commit`, the commit the run is for, and `run`, the forge's run id (`GITHUB_RUN_ID`, or `CI_PIPELINE_ID` on GitLab). A reader can then show one run's waves, such as how long each root planned and applied in wave 2 of a given commit.
 
 ```yaml
+telemetry:
+  endpoint: https://otel-collector.example.com:4318
 env:
-  OTEL_EXPORTER_OTLP_ENDPOINT: https://otel-collector.example.com:4318
   TERRAGUCCI_METRICS_PER_RUN: "true"
 ```
 

@@ -32,8 +32,8 @@ import { version as VERSION } from "../../package.json";
 import { mapLimited } from "@intentius/chant/parallelism";
 import { remoteRepository } from "../remote";
 import { applyWaves, lockTimeoutArgs, readLedger } from "../apply";
-import { approvalRule, declaredGates, ruleReport } from "../approval";
-import { quorumRuleProgress, quorumRulesFor, trustRolesAt, type GateQuorumRule } from "@intentius/chant/gate-decision";
+import { approvalRule, declaredGates, rulesReport } from "../approval";
+import { trustRolesAt, type GateQuorumNode } from "@intentius/chant/gate-decision";
 import { decideOverride, OVERRIDE_LEDGER, overrideRule, overridersFor } from "../override";
 import { agentLoginWarning, approvalModeOf, CONFIG_NAMES, ConfigError, DEFAULT_DEPENDENTS, findConfig, loadConfig, resolveProject, resolveRepo, responseTo, sourceProxiesOf, type ForgeName, type PolicySettings, type ProjectSettings } from "../config";
 import { anyRootGate, environmentOf, GATE_ORDER, topGate, waveGate as rootsGate } from "../environments";
@@ -2009,7 +2009,7 @@ export async function planOverrides(repo: string, options: StageOptions, env: No
 }
 
 /** `approval_rules` in the config at base, for a plan's waves; none for a control repo's project, or when the base cannot be read. */
-async function baseApprovalRules(repo: string, options: StageOptions, env: NodeJS.ProcessEnv): Promise<GateQuorumRule[] | undefined> {
+async function baseApprovalRules(repo: string, options: StageOptions, env: NodeJS.ProcessEnv): Promise<GateQuorumNode[] | undefined> {
   if (options.project) return undefined;
   const base = options.base ?? baseRef(env);
   const configPath = options.config ?? findConfig(repo);
@@ -2148,8 +2148,8 @@ async function finish(
   // approval_rules at base: what each wave's approval will take, as the base's config has it.
   const approvalRules = drift ? undefined : await baseApprovalRules(repo, options, env);
   const ruled = <W extends { roots: string[] }>(w: W): W & { approvalRules?: ReportApprovalRule[] } => {
-    const rules = quorumRulesFor(approvalRules ?? [], w.roots);
-    return rules.length ? { ...w, approvalRules: rules.map((r) => ruleReport(quorumRuleProgress(r, []))) } : w;
+    const rules = rulesReport(approvalRules, w.roots);
+    return rules.length ? { ...w, approvalRules: rules } : w;
   };
   const report = buildReport({
     run: { ...runFacts(repo, env, options.forge ?? settings.forge), stage, binary, runtime: settings.runtime, started, finished: new Date().toISOString(), terragucci: VERSION },

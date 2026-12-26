@@ -25,9 +25,13 @@ import type { GatedRequestRules } from "@intentius/chant/lifecycle/gated-request
 export const stateOps: ChantStateOps = { ...gatedRequestLib, ...stateOpsLib, ...actionOpsLib };
 export type { ChantGatedStateOpResult, ChantStateOps };
 
-/** The rules a request is decided by: the mode at base and `approval_rules` as chant's quorum. */
+/**
+ * The rules a request is decided by: the mode at base and `approval_rules` as
+ * chant's quorum. chant hands the quorum to the gate it judges every wave
+ * with, `all` and `any` groups too, and its type names the rules alone.
+ */
 export function requestRules(rule: Pick<ApprovalRule, "mode" | "approvalRules">): GatedRequestRules {
-  return { mode: rule.mode as GatedRequestRules["mode"], ...(rule.approvalRules?.length ? { quorum: rule.approvalRules } : {}) };
+  return { mode: rule.mode as GatedRequestRules["mode"], ...(rule.approvalRules?.length ? { quorum: rule.approvalRules as GatedRequestRules["quorum"] } : {}) };
 }
 
 /** terragucci's synchronous exec, as the lexicon's operations take one. */

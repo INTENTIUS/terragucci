@@ -89,7 +89,7 @@ import { environmentSetsProblems, type EnvironmentSet, type EnvironmentSets } fr
 import { globMatch } from "./detect";
 import { WAVES_APPROVALS, WAVES_OP, WAVES_SPEC, waveName } from "./chant-waves";
 import { approveAbove, costHold, costHoldEnv } from "./cost";
-import { applyWhenOf, approvalModeOf, ConfigError, ENVIRONMENT_STAGE_KEYS, normalizeGate, type ApprovalRuleSettings, type Gate, type EnvironmentSetSettings, type ProjectSettings, type RiskSettings, type StageApprovalRule } from "./config";
+import { applyWhenOf, approvalModeOf, ConfigError, ENVIRONMENT_STAGE_KEYS, normalizeGate, type ApprovalRuleNode, type Gate, type EnvironmentSetSettings, type ProjectSettings, type RiskSettings, type StageApprovalRule } from "./config";
 import { environmentOf, topGate } from "./environments";
 
 /** The bin the release cut and the artifacts publish run as on the merge path: `terragucci release cut`, `terragucci pipeline artifacts publish`. */
@@ -108,8 +108,13 @@ function stageRule(r: StageApprovalRule): ApprovalRuleConfig | ApprovalGroupConf
 }
 
 /** The top-level `approval_rules` (each with `roots`, and one approval unless `count` says more) in chant's words. */
-function topRules(rules: readonly ApprovalRuleSettings[]): ApprovalRuleConfig[] {
-  return rules.map(({ roots, count = 1, ...rest }) => ({ ...rest, count, targets: [...roots] }));
+function topRules(rules: readonly ApprovalRuleNode[]): (ApprovalRuleConfig | ApprovalGroupConfig)[] {
+  return rules.map((r) => {
+    if ("all" in r) return { ...(r.name ? { name: r.name } : {}), all: topRules(r.all) };
+    if ("any" in r) return { ...(r.name ? { name: r.name } : {}), any: topRules(r.any) };
+    const { roots, count = 1, ...rest } = r;
+    return { ...rest, count, targets: [...roots] };
+  });
 }
 
 /** A `risk` map with its rules in chant's words. */

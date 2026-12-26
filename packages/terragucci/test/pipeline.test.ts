@@ -8,7 +8,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { FORGE_TOKEN_VARS } from "@intentius/chant/ci-handover";
 import { ciToolInstallLine } from "@intentius/chant/ci-image";
 import { parseYAML } from "@intentius/chant/yaml";
-import { validateConfig } from "../src/config";
+import { jobEnvOf, resolveRepo, validateConfig } from "../src/config";
 import { AGENT_COMMAND, AGENT_DIR, agentCommentInput } from "../src/agent-comment";
 import { CHANT_AGENT_PATHS } from "../src/render-chant-agent";
 import { cloudLoginSpec, LOGIN_SPEC_ENV } from "@intentius/chant/ci-login";
@@ -1560,6 +1560,16 @@ describe("telemetry headers secret", () => {
     expect(validateConfig({ telemetry: { headers_secret: "OTLP_HEADERS" } }, "t").telemetry).toEqual({ headers_secret: "OTLP_HEADERS" });
     expect(() => validateConfig({ telemetry: { headers_secret: "not a name" } }, "t")).toThrow(/headers_secret/);
     expect(() => validateConfig({ telemetry: {} }, "t")).toThrow(/headers_secret/);
+  });
+
+  it("telemetry.endpoint is the jobs' OTEL_EXPORTER_OTLP_ENDPOINT, which env still sets", () => {
+    const endpoint = "https://otel.example.com:4318";
+    const settings = (raw: Record<string, unknown>) => jobEnvOf(resolveRepo(validateConfig(raw, "t")));
+    expect(settings({ telemetry: { endpoint } })).toEqual({ OTEL_EXPORTER_OTLP_ENDPOINT: endpoint });
+    expect(settings({ telemetry: { endpoint }, env: { OTEL_EXPORTER_OTLP_ENDPOINT: "http://own:4318" } })).toEqual({ OTEL_EXPORTER_OTLP_ENDPOINT: "http://own:4318" });
+    expect(settings({})).toEqual({});
+    expect(() => validateConfig({ telemetry: { endpoint: "collector:4318" } }, "t")).toThrow(/telemetry\.endpoint must be the collector's OTLP\/HTTP base URL/);
+    expect(() => validateConfig({ telemetry: { endpoint: "https://u:p@otel.example.com" } }, "t")).toThrow(/telemetry\.endpoint carries a credential/);
   });
 
   it("validates trace_url and reports.url (#131)", () => {

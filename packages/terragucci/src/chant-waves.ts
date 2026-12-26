@@ -23,7 +23,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { OpWave, OpWaveCostHold, OpWaveDecision, OpWaveHook, OpWaveHolds, OpWavesSpec } from "@intentius/chant/op";
-import { isEmptyBase, type GateQuorumRule } from "@intentius/chant/gate-decision";
+import { isEmptyBase, type GateQuorumNode } from "@intentius/chant/gate-decision";
 import { ConfigError } from "./config";
 
 /** The op, and the spec's name: the waves' gates stay `tf-apply` / `wave-<k>`. */
@@ -131,7 +131,7 @@ export interface WavesStepInput extends WavesSpecInput {
   /** The directory each instance root (`<directory>@<name>`, ./root-config.ts) plans and applies in, where its name is not a path. */
   dirs?: Record<string, string>;
   /** Who counts at the gate (chant#4859): the pull request's review lines on terragucci's own ledger, the involved people left out, and `approval_rules`. */
-  approvals?: { reviewLedger?: string; involved?: { agents?: string[]; exclude: true }; quorum?: GateQuorumRule[] };
+  approvals?: { reviewLedger?: string; involved?: { agents?: string[]; exclude: true }; quorum?: GateQuorumNode[] };
   /** A pull request's base, for a choudoufu live root's cone plan. */
   cone?: string;
   /** How long a plan or an apply waits for a state lock. Default: the lexicon's 5m. */

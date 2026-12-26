@@ -4,7 +4,7 @@ description: Point the pipeline at your OpenTelemetry collector, get one trace p
 claims: [telemetry/traces, telemetry/metrics, telemetry/dash-pipeline, telemetry/dash-changes, telemetry/dash-waves, telemetry/dash-drift, telemetry/dash-estate, telemetry/dash-runs, telemetry/dash-slos, report/drill-down, telemetry/headers, telemetry/alerts]
 prompt: |
   Read https://intentius.io/terragucci/guides/send-traces-and-metrics/.
-  Add `OTEL_EXPORTER_OTLP_ENDPOINT` under `env:` in terragucci.yml, `telemetry.headers_secret` if the collector needs a key, and `dashboards: true`.
+  Set `telemetry.endpoint` in terragucci.yml, `telemetry.headers_secret` if the collector needs a key, and `dashboards: true`.
   Run `npx terragucci config check --json` and `npx terragucci init`, and open a pull request with terragucci.yml, the pipeline and observability/terragucci/.
   List the secret I must add for my forge; do not create it.
   Never apply, approve (a pull request review or `terragucci approve`), override a policy denial (`terragucci override`), use `--mode apply`, or merge; never touch `.chant/allowed_signers` or `chant/lifecycle`.
@@ -36,16 +36,17 @@ An unreachable collector never fails a stage, so you can turn this on before the
 1. Point every job at the collector in `terragucci.yml`.
 
    ```yaml
-   env:
-     OTEL_EXPORTER_OTLP_ENDPOINT: https://otel-collector.example.com:4318
+   telemetry:
+     endpoint: https://otel-collector.example.com:4318
    ```
 
-   Traces go to `/v1/traces` and metrics to `/v1/metrics` under it. `env` holds values only; a key goes in the next step. [Variables](/terragucci/reference/observability/#variables) lists the other OpenTelemetry variables the jobs read.
+   Traces go to `/v1/traces` and metrics to `/v1/metrics` under it. The jobs get it as `OTEL_EXPORTER_OTLP_ENDPOINT`, and a value under `env` wins over it. A key goes in the next step. [Variables](/terragucci/reference/observability/#variables) lists the other OpenTelemetry variables the jobs read.
 
 2. If the collector needs a key, name the secret that holds the headers.
 
    ```yaml
    telemetry:
+     endpoint: https://otel-collector.example.com:4318
      headers_secret: OTLP_HEADERS
    ```
 
@@ -85,6 +86,7 @@ An unreachable collector never fails a stage, so you can turn this on before the
 
    ```yaml
    telemetry:
+     endpoint: https://otel-collector.example.com:4318
      headers_secret: OTLP_HEADERS
      trace_url: "https://grafana.example.com/explore?left=%7B%22datasource%22:%22tempo%22,%22queries%22:%5B%7B%22query%22:%22{trace_id}%22%7D%5D%7D"
    ```

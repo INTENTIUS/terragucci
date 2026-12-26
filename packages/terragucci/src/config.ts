@@ -115,6 +115,17 @@ export interface ApprovalRuleSettings {
   /** The rule's name, shown in its progress line, the plan note and the pending fact. */
   name?: string;
 }
+/** The keys of an `approval_rules` group. */
+export const APPROVAL_GROUP_KEYS = ["name", "all", "any"] as const;
+/**
+ * A group of rules (chant's `GateQuorumAll` and `GateQuorumAny`): `all` is
+ * met when every rule in it is, `any` when one is. A wave takes the rules of
+ * the group its roots match, and a group none of whose rules it takes asks
+ * for nothing.
+ */
+export type ApprovalGroupSettings = { name?: string; all: ApprovalRuleNode[] } | { name?: string; any: ApprovalRuleNode[] };
+/** An `approval_rules` entry: a rule, or an `all`/`any` group of them. */
+export type ApprovalRuleNode = ApprovalRuleSettings | ApprovalGroupSettings;
 /** Where the stages run: the forge's CI, or ProwJobs on a Prow installation in front of a GitHub repository (./prow-config.ts). */
 export const RUNTIMES = ["forge", "prow"] as const;
 export const DEPENDENTS = ["follow", "plan"] as const;
@@ -1012,7 +1023,7 @@ export interface ProjectSettings {
   /** What counts as a waiting wave's approval; see APPROVALS, or a map with the mode and `require_signed` (ApprovalSettings). Read from the config at base, never the applied commit's own. */
   approval?: Approval | ApprovalSettings;
   /** More approvers, or approvers with a role, for the waves whose roots a glob names; see ApprovalRuleSettings. Read from the config at base. */
-  approval_rules?: ApprovalRuleSettings[];
+  approval_rules?: ApprovalRuleNode[];
   /** When a change applies; see ApplySettings. */
   apply?: ApplySettings;
   /** When a pull request takes its root locks; see LOCKS. */
@@ -1125,11 +1136,13 @@ export interface ProjectSettings {
    */
   secrets?: SecretSource[];
   /**
-   * The secret holding `OTEL_EXPORTER_OTLP_HEADERS`, such as a collector's API
+   * `endpoint`, the collector's OTLP/HTTP base URL, which the jobs get as
+   * `OTEL_EXPORTER_OTLP_ENDPOINT` ({@link jobEnvOf}); `headers_secret`, the
+   * secret holding `OTEL_EXPORTER_OTLP_HEADERS`, such as a collector's API
    * key, and `trace_url`: a link to a run's trace with `{trace_id}` in it
    * (Grafana's Explore, Tempo, Jaeger), which the report links.
    */
-  telemetry?: { headers_secret?: string; trace_url?: string };
+  telemetry?: { endpoint?: string; headers_secret?: string; trace_url?: string };
   tips?: boolean;
   modules?: ModulesSettings;
   /**
@@ -1961,10 +1974,15 @@ function checkSettings(s: unknown, where: string, problems: string[]): void {
   }
   if (s.telemetry !== undefined) {
     const t = s.telemetry;
-    if (!isObject(t)) problems.push(`${where}.telemetry must be a map (settings: headers_secret, trace_url)`);
+    if (!isObject(t)) problems.push(`${where}.telemetry must be a map (settings: ${TELEMETRY_KEYS.join(", ")})`);
     else {
-      for (const k of Object.keys(t)) if (!TELEMETRY_KEYS.includes(k)) problems.push(`${where}.telemetry.${k} is not a setting (settings: headers_secret, trace_url)`);
-      if (t.headers_secret === undefined && t.trace_url === undefined) problems.push(`${where}.telemetry must set headers_secret, trace_url or both`);
+      for (const k of Object.keys(t)) if (!TELEMETRY_KEYS.includes(k)) problems.push(`${where}.telemetry.${k} is not a setting (settings: ${TELEMETRY_KEYS.join(", ")})`);
+      if (TELEMETRY_KEYS.every((k) => t[k] === undefined)) problems.push(`${where}.telemetry must set one or more of ${TELEMETRY_KEYS.join(", ")}`);
+      if (t.endpoint !== undefined && !(typeof t.endpoint === "string" && OTLP_ENDPOINT.test(t.endpoint))) {
+        problems.push(`${where}.telemetry.endpoint must be the collector's OTLP/HTTP base URL, such as https://otel-collector.example.com:4318`);
+      } else if (typeof t.endpoint === "string" && /@|[?&](?:token|key)=/i.test(t.endpoint)) {
+        problems.push(`${where}.telemetry.endpoint carries a credential; put it in a secret and name the secret in ${where}.telemetry.headers_secret`);
+      }
       if (t.headers_secret !== undefined && (typeof t.headers_secret !== "string" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(t.headers_secret))) {
         problems.push(`${where}.telemetry.headers_secret must name the secret holding the OTLP headers, such as OTLP_HEADERS`);
       }
@@ -2092,7 +2110,18 @@ export const OIDC_KEYS = ["plan_role", "apply_role", "audience", "roles", "gcp",
 /** The stages `oidc.audience` takes as a map: the jobs that plan a change, the jobs that apply (confirm among them), and drift. */
 export const AUDIENCE_STAGES = ["plan", "apply", "drift"] as const;
 export type AudienceStage = (typeof AUDIENCE_STAGES)[number];
-export const TELEMETRY_KEYS = ["headers_secret", "trace_url"];
+export const TELEMETRY_KEYS = ["endpoint", "headers_secret", "trace_url"];
+/** A collector's base URL, as `telemetry.endpoint` takes one: http(s), with no space, quote or `$` a job's environment would read. */
+export const OTLP_ENDPOINT = /^https?:\/\/[^\s"'`$\\]+$/;
+
+/**
+ * The environment every generated job gets: `env`, with
+ * `OTEL_EXPORTER_OTLP_ENDPOINT` from `telemetry.endpoint` unless `env` sets
+ * it, the way configs named the collector before the key.
+ */
+export function jobEnvOf(settings: Pick<ResolvedSettings, "env" | "telemetry">): Record<string, string> {
+  return { ...(settings.telemetry?.endpoint ? { OTEL_EXPORTER_OTLP_ENDPOINT: settings.telemetry.endpoint } : {}), ...settings.env };
+}
 export const TOKEN_PROTECTION_KEYS = ["token"];
 export const COST_KEYS = ["key_secret", "command", "approve_above"];
 export const PASS_KEYS = ["secrets", "vars"];
@@ -2643,18 +2672,37 @@ export const LEDGER_PROVES_NOBODY = "approval: ledger does not prove who wrote a
 
 /** A rule's or group's name (chant's `GateQuorumNode.name`). */
 export const RULE_NAME = /^[a-z0-9_-]+$/;
+/** chant's deepest nesting of `all` and `any` groups (its `QUORUM_MAX_DEPTH`). */
+export const RULE_GROUP_DEPTH = 3;
 
 function checkApprovalRules(v: unknown, where: string, problems: string[], mode: unknown, point: boolean): void {
   if (!Array.isArray(v) || v.length === 0) {
-    problems.push(`${where} must be a list of rules, each with roots and count, roles or not_author, such as - roots: ["envs/prod/**"]`);
+    problems.push(`${where} must be a list of rules, each with roots and count, roles or not_author, such as - roots: ["envs/prod/**"], or of all or any groups of them`);
     return;
   }
   if (point) problems.push(`${where} is set, and apply.point is too: a wave gate that asks a decision point takes its deciders and quorum from the point; drop one of them`);
   const proves = mode === "sealed" || mode === "pr-review";
-  v.forEach((r, i) => {
-    const at = `${where}[${i}]`;
+  const names = new Set<string>();
+  const nameProblem = (r: Record<string, unknown>, at: string): void => {
+    if (r.name === undefined) return;
+    if (!(typeof r.name === "string" && RULE_NAME.test(r.name))) problems.push(`${at}.name must be lowercase letters, digits, "-" and "_"`);
+    else if (names.has(r.name)) problems.push(`${at}.name is ${r.name}, which another rule already names`);
+    else names.add(r.name);
+  };
+  const check = (r: unknown, at: string, depth: number): void => {
     if (!isObject(r)) {
-      problems.push(`${at} must be a map (keys: ${APPROVAL_RULE_KEYS.join(", ")})`);
+      problems.push(`${at} must be a map (keys: ${APPROVAL_RULE_KEYS.join(", ")}; or a group: ${APPROVAL_GROUP_KEYS.join(", ")})`);
+      return;
+    }
+    if (r.all !== undefined || r.any !== undefined) {
+      const kind = r.all !== undefined ? "all" : "any";
+      nameProblem(r, at);
+      for (const k of Object.keys(r)) if (!(APPROVAL_GROUP_KEYS as readonly string[]).includes(k)) problems.push(`${at}.${k} is not a key of an approval group (keys: ${APPROVAL_GROUP_KEYS.join(", ")})`);
+      if (r.all !== undefined && r.any !== undefined) problems.push(`${at} names both all and any; a group is one of them`);
+      const rules = r[kind];
+      if (depth >= RULE_GROUP_DEPTH) problems.push(`${at} nests groups deeper than ${RULE_GROUP_DEPTH}`);
+      else if (!Array.isArray(rules) || rules.length === 0) problems.push(`${at}.${kind} must be a list of rules or groups`);
+      else rules.forEach((n, i) => check(n, `${at}.${kind}[${i}]`, depth + 1));
       return;
     }
     for (const k of Object.keys(r)) if (!(APPROVAL_RULE_KEYS as readonly string[]).includes(k)) problems.push(`${at}.${k} is not a key of an approval rule (keys: ${APPROVAL_RULE_KEYS.join(", ")})`);
@@ -2667,11 +2715,12 @@ function checkApprovalRules(v: unknown, where: string, problems: string[], mode:
     }
     if (r.not_author !== undefined && typeof r.not_author !== "boolean") problems.push(`${at}.not_author must be true or false`);
     if (r.proven !== undefined && typeof r.proven !== "boolean") problems.push(`${at}.proven must be true or false`);
-    if (r.name !== undefined && !(typeof r.name === "string" && RULE_NAME.test(r.name))) problems.push(`${at}.name must be lowercase letters, digits, "-" and "_"`);
+    nameProblem(r, at);
     if (r.proven === true && !proves) problems.push(`${at}.proven: ${LEDGER_PROVES_NOBODY}`);
     if (r.count === undefined && r.roles === undefined && r.not_author !== true && r.proven !== true) problems.push(`${at} asks for nothing more than one approval; give count, roles or not_author: true`);
     if (!proves && (r.roles !== undefined || r.not_author === true)) problems.push(`${at}: ${LEDGER_PROVES_NOBODY}`);
-  });
+  };
+  v.forEach((r, i) => check(r, `${where}[${i}]`, 0));
 }
 
 /** Why an override's role needs `approval: sealed`. */

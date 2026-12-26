@@ -342,7 +342,7 @@ The [observability reference](/terragucci/reference/observability/#turning-it-on
 
 | Variable | Meaning |
 |---|---|
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | the collector's OTLP/HTTP base URL |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | the collector's OTLP/HTTP base URL; `telemetry.endpoint` sets it |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | one signal's full URL |
 | `OTEL_EXPORTER_OTLP_HEADERS` | headers sent with every request; `telemetry.headers_secret` maps a secret into it |
 | `OTEL_EXPORTER_OTLP_TRACES_HEADERS`, `OTEL_EXPORTER_OTLP_METRICS_HEADERS` | headers for one signal, added to the shared ones |

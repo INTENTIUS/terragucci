@@ -125,6 +125,11 @@ describe("the pipeline declaration", () => {
     expect(d.stages[0]!.gate?.quorum).toEqual([{ targets: ["envs/prod/**"], count: 2, proven: true }]);
   });
 
+  it("writes approval_rules groups as chant's", () => {
+    const d = pipelineDeclaration({ ...base, approval: "sealed", approval_rules: [{ name: "fast-path", any: [{ roots: ["envs/prod/**"], count: 2 }, { roots: ["envs/prod/**"], roles: ["sre"] }] }] }, LAYERS)!;
+    expect(d.stages[0]!.gate?.quorum).toEqual([{ name: "fast-path", any: [{ targets: ["envs/prod/**"], count: 2 }, { targets: ["envs/prod/**"], count: 1, roles: ["sre"] }] }]);
+  });
+
   it("refuses an environment of promotion with no roots in the waves", () => {
     expect(() => pipelineDeclaration({ ...base, promotion: ["dev", "qa"], environments: { ...base.environments, qa: { roots: ["envs/qa/**"] } } }, LAYERS)).toThrow(/environment qa has no root, so a release applies nothing there/);
   });

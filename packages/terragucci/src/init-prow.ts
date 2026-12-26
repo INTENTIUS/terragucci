@@ -7,7 +7,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { ForgeCiError, resolveForgeCi } from "@intentius/chant/ci-system";
-import { ConfigError, type ForgeName, type ResolvedSettings } from "./config";
+import { ConfigError, jobEnvOf, type ForgeName, type ResolvedSettings } from "./config";
 import { remoteRepository } from "./remote";
 import { PROW_CI } from "./prow-config";
 import { renderProwJobs, type ProwJobsInput, type RenderedProwJobs } from "./render-prow";
@@ -55,7 +55,7 @@ export function prowPipeline(
     repo: path,
     defaultBranch: prowDefaultBranch(repo),
     prow: settings.prow,
-    env: settings.env,
+    env: jobEnvOf(settings),
     ...(settings.drift ? { drift: settings.drift } : {}),
     ...(settings.promotion?.length ? { planEnv: planEnv(settings.promotion) } : {}),
   });

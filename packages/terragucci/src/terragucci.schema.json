@@ -171,51 +171,9 @@
       "type": "array",
       "minItems": 1,
       "items": {
-        "type": "object",
-        "properties": {
-          "roots": {
-            "type": "array",
-            "minItems": 1,
-            "items": {
-              "type": "string",
-              "pattern": "^[^\\s,;=']+$"
-            },
-            "description": "Root globs: a wave with a root one matches takes the rule."
-          },
-          "count": {
-            "type": "integer",
-            "minimum": 1,
-            "description": "How many distinct people approve the wave's set digest. Default 1."
-          },
-          "roles": {
-            "type": "array",
-            "minItems": 1,
-            "items": {
-              "type": "string",
-              "pattern": "^[a-z][a-z0-9-]*$"
-            },
-            "description": "Each approver counted holds one of these roles in .chant/trust.json at base."
-          },
-          "not_author": {
-            "type": "boolean",
-            "description": "At least one approver counted is not the change's author."
-          },
-          "proven": {
-            "type": "boolean",
-            "description": "Only approvers a seal or a review proves count toward count."
-          },
-          "name": {
-            "type": "string",
-            "pattern": "^[a-z0-9_-]+$",
-            "description": "The rule's name, shown in its progress line, the plan note and the pending fact."
-          }
-        },
-        "additionalProperties": false,
-        "required": [
-          "roots"
-        ]
+        "$ref": "#/$defs/approval_rule"
       },
-      "description": "More approvers, or approvers with a role, for the waves whose roots a glob names."
+      "description": "More approvers, or approvers with a role, for the waves whose roots a glob names, alone or in all and any groups."
     },
     "apply": {
       "type": "object",
@@ -1239,6 +1197,11 @@
     "telemetry": {
       "type": "object",
       "properties": {
+        "endpoint": {
+          "type": "string",
+          "pattern": "^https?:\\/\\/[^\\s\"'`$\\\\]+$",
+          "description": "The collector's OTLP/HTTP base URL. The jobs get it as OTEL_EXPORTER_OTLP_ENDPOINT, unless env sets that."
+        },
         "headers_secret": {
           "type": "string",
           "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
@@ -1250,7 +1213,7 @@
       },
       "additionalProperties": false,
       "minProperties": 1,
-      "description": "The secret holding OTLP headers, and a trace link with {trace_id}."
+      "description": "The collector the runs are sent to, the secret holding OTLP headers, and a trace link with {trace_id}."
     },
     "tips": {
       "type": "boolean",
@@ -4128,51 +4091,9 @@
           "type": "array",
           "minItems": 1,
           "items": {
-            "type": "object",
-            "properties": {
-              "roots": {
-                "type": "array",
-                "minItems": 1,
-                "items": {
-                  "type": "string",
-                  "pattern": "^[^\\s,;=']+$"
-                },
-                "description": "Root globs: a wave with a root one matches takes the rule."
-              },
-              "count": {
-                "type": "integer",
-                "minimum": 1,
-                "description": "How many distinct people approve the wave's set digest. Default 1."
-              },
-              "roles": {
-                "type": "array",
-                "minItems": 1,
-                "items": {
-                  "type": "string",
-                  "pattern": "^[a-z][a-z0-9-]*$"
-                },
-                "description": "Each approver counted holds one of these roles in .chant/trust.json at base."
-              },
-              "not_author": {
-                "type": "boolean",
-                "description": "At least one approver counted is not the change's author."
-              },
-              "proven": {
-                "type": "boolean",
-                "description": "Only approvers a seal or a review proves count toward count."
-              },
-              "name": {
-                "type": "string",
-                "pattern": "^[a-z0-9_-]+$",
-                "description": "The rule's name, shown in its progress line, the plan note and the pending fact."
-              }
-            },
-            "additionalProperties": false,
-            "required": [
-              "roots"
-            ]
+            "$ref": "#/$defs/approval_rule"
           },
-          "description": "More approvers, or approvers with a role, for the waves whose roots a glob names."
+          "description": "More approvers, or approvers with a role, for the waves whose roots a glob names, alone or in all and any groups."
         },
         "apply": {
           "type": "object",
@@ -4954,6 +4875,11 @@
         "telemetry": {
           "type": "object",
           "properties": {
+            "endpoint": {
+              "type": "string",
+              "pattern": "^https?:\\/\\/[^\\s\"'`$\\\\]+$",
+              "description": "The collector's OTLP/HTTP base URL. The jobs get it as OTEL_EXPORTER_OTLP_ENDPOINT, unless env sets that."
+            },
             "headers_secret": {
               "type": "string",
               "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
@@ -4965,7 +4891,7 @@
           },
           "additionalProperties": false,
           "minProperties": 1,
-          "description": "The secret holding OTLP headers, and a trace link with {trace_id}."
+          "description": "The collector the runs are sent to, the secret holding OTLP headers, and a trace link with {trace_id}."
         },
         "tips": {
           "type": "boolean",
@@ -7919,6 +7845,99 @@
         }
       },
       "additionalProperties": false
+    },
+    "approval_rule": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "roots": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "pattern": "^[^\\s,;=']+$"
+              },
+              "description": "Root globs: a wave with a root one matches takes the rule."
+            },
+            "count": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "How many distinct people approve the wave's set digest. Default 1."
+            },
+            "roles": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]*$"
+              },
+              "description": "Each approver counted holds one of these roles in .chant/trust.json at base."
+            },
+            "not_author": {
+              "type": "boolean",
+              "description": "At least one approver counted is not the change's author."
+            },
+            "proven": {
+              "type": "boolean",
+              "description": "Only approvers a seal or a review proves count toward count."
+            },
+            "name": {
+              "type": "string",
+              "pattern": "^[a-z0-9_-]+$",
+              "description": "The rule's name, shown in its progress line, the plan note and the pending fact."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "roots"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^[a-z0-9_-]+$",
+              "description": "The group's name, shown where its rules stand."
+            },
+            "all": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/approval_rule"
+              },
+              "description": "The rules and groups the wave needs, every one."
+            }
+          },
+          "required": [
+            "all"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^[a-z0-9_-]+$",
+              "description": "The group's name, shown where its rules stand."
+            },
+            "any": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/approval_rule"
+              },
+              "description": "The rules and groups the wave needs one of."
+            }
+          },
+          "required": [
+            "any"
+          ],
+          "additionalProperties": false
+        }
+      ]
     },
     "hcl_value": {
       "anyOf": [

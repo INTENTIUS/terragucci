@@ -142,7 +142,7 @@ import { uploadReport, writeReportDir } from "./report/store";
 import { uploadRosters, waveRosters, type Roster, type RosterWrite } from "./report/roster";
 import { nowNanos, telemetryFromEnv, type Attrs } from "./telemetry";
 import { version as VERSION } from "../package.json";
-import { approvalRule, chantApprovalMode, ruleReport, type ApprovalRule } from "./approval";
+import { approvalRule, chantApprovalMode, reportRuleLine, rulesNeedProof, rulesReport, type ApprovalRule } from "./approval";
 import { labelWave } from "./prow-labels";
 import { forgePrincipalOf } from "@intentius/chant/pr-forge";
 import { quorumRuleLine, quorumWaiting, trustRolesAt, type GateQuorumRuleProgress } from "@intentius/chant/gate-decision";
@@ -969,7 +969,7 @@ async function runWaves(repo: string, given: ApplyWaveOptions): Promise<number> 
     }
     if (rule?.point && rule.mode !== "ledger") throw new ConfigError(`apply.point is set at base and approval is ${rule.mode}; a wave gate that asks a decision point takes its quorum from the point, so set approval to ledger or drop apply.point`);
     if (rule?.point && rule.approvalRules) throw new ConfigError("apply.point and approval_rules are both set at base; a wave gate that asks a decision point takes its deciders and quorum from the point, so drop one of them");
-    if (rule?.mode === "ledger" && rule.approvalRules?.some((r) => r.roles?.length || r.notAuthor)) throw new ConfigError(`approval_rules at base names roles or not_author, and approval is ledger (${rule.source}): ${LEDGER_PROVES_NOBODY}`);
+    if (rule?.mode === "ledger" && rulesNeedProof(rule.approvalRules)) throw new ConfigError(`approval_rules at base names roles or not_author, and approval is ledger (${rule.source}): ${LEDGER_PROVES_NOBODY}`);
     // Each wave's gate: the stricter of the pipeline's --gate and the top-level gate at base, or with `environments` at base the
     // strictest gate of the wave's roots (./environments.ts). A composed run's wave takes the strictest gate of its own roots and the run's.
     const { gates, top } = await environmentWaveGates(repo, base, configPath, options, options.composition && typeof specWaves !== "number" ? wavesWithRun(applyWaves(options.layers, options.canary), options.composition, false) : specWaves);
@@ -3651,8 +3651,8 @@ async function gateCall(repo: string, options: ApplyWaveOptions, ctx: WavesConte
   if (ctx.rule?.note) console.log(`${label}: note: ${ctx.rule.note}`);
   // On chant's step chant counts approval_rules and reads the review (chant#4859): the report takes where each rule stands, and the review, from its decision.
   if (d?.quorumProgress?.length) {
-    w.approvalRules = d.quorumProgress.map(ruleReport);
-    for (const p of d.quorumProgress) console.log(`${label}: approval_rules: ${quorumRuleLine(p)}`);
+    w.approvalRules = rulesReport(ctx.rule?.approvalRules, w.roots ?? [], d.quorumProgress);
+    d.quorumProgress.forEach((p, i) => console.log(`${label}: approval_rules: ${quorumRuleLine(p)}${w.approvalRules![i]!.group ? ` (in ${w.approvalRules![i]!.group})` : ""}`));
   }
   if (!w.review && d?.review?.pr !== undefined && d.review.url) w.review = { pull_request: d.review.pr, url: d.review.url };
   if (status === "approved") {
@@ -3722,7 +3722,9 @@ async function gateCall(repo: string, options: ApplyWaveOptions, ctx: WavesConte
     return EXIT.applied;
   }
   const progress = d?.quorumProgress;
-  const rules = progress?.length && !rulesMet(progress) ? quorumWaiting(progress) : undefined;
+  // A rule in an all or any group names it, since one rule of an any group is enough.
+  const grouped = w.approvalRules?.some((r) => r.group) ? w.approvalRules.filter((r) => !r.met).map(reportRuleLine).join("; ") : undefined;
+  const rules = progress?.length && !rulesMet(progress) ? (grouped ?? quorumWaiting(progress)) : undefined;
   console.log(`${label} waits for ${rules ? "more approvals" : "an approval"} of digest ${digest}. Read its plans above, then approve it with:`);
   if (rules) console.log(`${label}: approval_rules at base: ${rules}`);
   if (w.excluded?.length) console.log(`${label}: approvals that do not count: ${w.excluded.map((e) => `${e.login} (${e.reason})`).join("; ")}`);

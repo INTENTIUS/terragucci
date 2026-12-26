@@ -70,6 +70,7 @@ import {
   MODULES_KEYS,
   NOTIFY_KEYS,
   OIDC_KEYS,
+  OTLP_ENDPOINT,
   OWN_JOB_NAME,
   PASS_KEYS,
   PASS_RESERVED,
@@ -420,6 +421,22 @@ const approvalRule = map(APPROVAL_RULE_KEYS, {
   name: { ...pat(RULE_NAME), description: "The rule's name, shown in its progress line, the plan note and the pending fact." },
 } satisfies Record<(typeof APPROVAL_RULE_KEYS)[number], JsonSchema>, { required: ["roots"] });
 
+/** An entry of `approval_rules`: a rule, or an `all`/`any` group of them. config.ts checks how deep groups nest. */
+const approvalNode: JsonSchema = {
+  anyOf: [
+    approvalRule,
+    ...["all", "any"].map((kind): JsonSchema => ({
+      type: "object",
+      properties: {
+        name: { ...pat(RULE_NAME), description: "The group's name, shown where its rules stand." },
+        [kind]: { type: "array", minItems: 1, items: { $ref: "#/$defs/approval_rule" }, description: kind === "all" ? "The rules and groups the wave needs, every one." : "The rules and groups the wave needs one of." },
+      },
+      required: [kind],
+      additionalProperties: false,
+    })),
+  ],
+};
+
 /** A stage's approval rule or `all`/`any` group, in chant's vocabulary; chant checks the nesting when it folds the pipeline. */
 const stageRule: JsonSchema = {
   type: "object",
@@ -551,7 +568,7 @@ function settings(top: boolean): Record<keyof ProjectSettings | (typeof VOCABULA
       ],
       description: "What counts as a waiting wave's approval: the mode, or a map with the mode and require_signed.",
     },
-    approval_rules: { type: "array", minItems: 1, items: approvalRule, description: "More approvers, or approvers with a role, for the waves whose roots a glob names." },
+    approval_rules: { type: "array", minItems: 1, items: ref("approval_rule"), description: "More approvers, or approvers with a role, for the waves whose roots a glob names, alone or in all and any groups." },
     apply: { ...apply, description: "When a change applies." },
     locks: {
       anyOf: [enumOf(LOCKS), map(["when"], { when: enumOf(LOCKS) }, { required: ["when"] })],
@@ -736,10 +753,11 @@ function settings(top: boolean): Record<keyof ProjectSettings | (typeof VOCABULA
     },
     telemetry: {
       ...map(TELEMETRY_KEYS, {
+        endpoint: { type: "string", pattern: OTLP_ENDPOINT.source, description: "The collector's OTLP/HTTP base URL. The jobs get it as OTEL_EXPORTER_OTLP_ENDPOINT, unless env sets that." },
         headers_secret: secret,
         trace_url: { type: "string", pattern: "^https?://\\S*\\{trace_id\\}\\S*$" },
       }, { minProperties: 1 }),
-      description: "The secret holding OTLP headers, and a trace link with {trace_id}.",
+      description: "The collector the runs are sent to, the secret holding OTLP headers, and a trace link with {trace_id}.",
     },
     tips: { ...bool, description: "Tips in the plan note." },
     modules: { ...modules, description: "Module publishing, attestation and the module registry." },
@@ -867,6 +885,7 @@ export function configSchema(): JsonSchema {
       generate: generateLevel(true),
       generate_level: generateLevel(false),
       stage_rule: stageRule,
+      approval_rule: approvalNode,
       hcl_value: {
         anyOf: [{ type: ["string", "number", "boolean"] }, { type: "array", items: ref("hcl_value") }, { type: "object", additionalProperties: ref("hcl_value") }],
       },

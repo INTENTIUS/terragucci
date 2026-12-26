@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { quorumRuleProgress, quorumRulesFor } from "@intentius/chant/gate-decision";
+import { quorumRuleProgress, quorumRulesFor, type GateQuorumRule } from "@intentius/chant/gate-decision";
 import { applyWave, reviewerPrincipal } from "../src/apply";
-import { quorumOf, reportRuleLine, ruleAsks, ruleReport } from "../src/approval";
+import { quorumOf, reportRuleLine, ruleAsks, rulesNeedProof, rulesReport, ruleReport } from "../src/approval";
 import { validateConfig } from "../src/config";
 import { gateSealPayload } from "../src/seal";
 import { T, approve, pending, setup } from "./apply-helpers";
@@ -35,10 +35,37 @@ describe("approval_rules as chant's quorum rules", () => {
 
   it("keeps a rule's progress in the report's terms, and says what it asks for", () => {
     const [rule] = quorumOf([prod]);
-    const p = ruleReport(quorumRuleProgress(rule!, [{ who: "alice", at: T(1), judged: { proven: true, roles: ["platform"], author: false } }]));
+    const p = ruleReport(quorumRuleProgress(rule as GateQuorumRule, [{ who: "alice", at: T(1), judged: { proven: true, roles: ["platform"], author: false } }]));
     expect(p).toEqual({ roots: ["envs/prod/**"], count: 2, roles: ["platform"], not_author: true, approvers: ["alice"], met: false });
     expect(reportRuleLine(p)).toBe("envs/prod/**: 1 of 2 approvals (alice), needs 1 more from platform, one of them not the author");
     expect(ruleAsks(p)).toBe("2 approvals, from platform, one of them not the author");
+  });
+});
+
+describe("all and any groups", () => {
+  const two = { roots: ["envs/prod/**"], count: 2 };
+  const lead = { roots: ["envs/prod/**"], roles: ["release-manager"] };
+  const group = { name: "fast-path", any: [two, lead] };
+
+  it("the config takes them nested up to three deep, and holds each rule to its checks", () => {
+    expect(() => validateConfig({ approval: "sealed", approval_rules: [group, { all: [staging, { any: [prod] }] }] }, "t")).not.toThrow();
+    expect(() => validateConfig({ approval_rules: [group] }, "t")).toThrow(/approval_rules\[0\]\.any\[1\]: approval: ledger does not prove/);
+    expect(() => validateConfig({ approval: "sealed", approval_rules: [{ all: [two], any: [lead] }] }, "t")).toThrow(/names both all and any/);
+    expect(() => validateConfig({ approval: "sealed", approval_rules: [{ any: [] }] }, "t")).toThrow(/approval_rules\[0\]\.any must be a list of rules or groups/);
+    expect(() => validateConfig({ approval: "sealed", approval_rules: [{ any: [{ count: 2 }] }] }, "t")).toThrow(/approval_rules\[0\]\.any\[0\]\.roots must be a list of root globs/);
+    expect(() => validateConfig({ approval: "sealed", approval_rules: [{ all: [{ all: [{ all: [{ all: [two] }] }] }] }] }, "t")).toThrow(/nests groups deeper than 3/);
+  });
+
+  it("are chant's groups, and a wave takes the rules in them its roots match", () => {
+    const nodes = quorumOf([group]);
+    expect(nodes).toEqual([{ name: "fast-path", any: [{ targets: ["envs/prod/**"], count: 2 }, { targets: ["envs/prod/**"], count: 1, roles: ["release-manager"] }] }]);
+    expect(rulesNeedProof(nodes)).toBe(true);
+    expect(rulesNeedProof(quorumOf([{ any: [two] }]))).toBe(false);
+    expect(rulesReport(nodes, ["envs/dev/app"])).toEqual([]);
+    const report = rulesReport(quorumOf([staging, group, { all: [{ any: [two] }] }]), ["envs/prod/app"]);
+    expect(report.map((r) => r.group)).toEqual(["any fast-path", "any fast-path", "all 2 > any 1"]);
+    expect(ruleAsks(report[1]!)).toBe("1 approval, from release-manager (in any fast-path)");
+    expect(reportRuleLine(report[0]!)).toBe("envs/prod/**: 0 of 2 approvals, needs 2 more (in any fast-path)");
   });
 });
 
@@ -91,5 +118,35 @@ describe("a wave under approval_rules", () => {
     lines.length = 0;
     expect(await applyWave(work, opts(bin, 6))).toBe(0);
     expect(lines.some((l) => l.includes("the approval rules at") && l.includes("are met by alice, bob"))).toBe(true);
+  });
+
+  it("applies once one rule of an any group is met", async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((l: string) => void lines.push(l));
+    const { work, origin, bin } = setup({
+      ...files,
+      "terragucci.yml": `approval: sealed\napproval_rules:\n  - name: fast-path\n    any:\n      - roots: ["a"]\n        count: 2\n      - roots: ["a"]\n        roles: [release-manager]\n`,
+      ".chant/trust.json": JSON.stringify({ schema: 1, roles: { "release-manager": ["bob"] } }),
+    });
+    expect(await applyWave(work, opts(bin, 0))).toBe(3);
+    const digest = digestOf(lines);
+    expect(lines.some((l) => l.includes("needs 1 more from release-manager (in any fast-path)"))).toBe(true);
+    approve(origin, sealedBy("alice", digest, 1));
+    expect(await applyWave(work, opts(bin, 2))).toBe(3);
+    approve(origin, sealedBy("bob", digest, 3));
+    expect(await applyWave(work, opts(bin, 4))).toBe(0);
+  });
+
+  it("applies on the one approval an any group's role gives", async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((l: string) => void lines.push(l));
+    const { work, origin, bin } = setup({
+      ...files,
+      "terragucci.yml": `approval: sealed\napproval_rules:\n  - any:\n      - roots: ["a"]\n        count: 2\n      - roots: ["a"]\n        roles: [release-manager]\n`,
+      ".chant/trust.json": JSON.stringify({ schema: 1, roles: { "release-manager": ["bob"] } }),
+    });
+    expect(await applyWave(work, opts(bin, 0))).toBe(3);
+    approve(origin, sealedBy("bob", digestOf(lines), 1));
+    expect(await applyWave(work, opts(bin, 2))).toBe(0);
   });
 });
