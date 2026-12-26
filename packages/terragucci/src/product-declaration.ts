@@ -75,7 +75,7 @@ const SUPPORT: Readonly<Record<string, Support>> = {
 
   ...configSupport("terragucci"),
   ...supported("config.image base", "config.control token", "config.identity roles", "config.audit log", "config.review agent", "config.review instructions", "config.lookup"),
-  ...gap(RELEASE, "config.release.first", "config.environments.<name>.targets.<member>"),
+  ...gap(RELEASE, "config.promote.approval", "config.release.first", "config.environments.<name>.targets.<member>"),
   ...gap(CAPABILITIES, "config.cost.format", "config.cost.currency", "config.risk.questions", "config.apply.merge_method", "config.labels.<label>"),
   ...gap(NAMES, "config.approval_rules.<rule>.all", "config.approval_rules.<rule>.any", "config.telemetry.endpoint"),
   "config.locks.grain": { refused: "a Terraform state locks as a whole, so one lock covers a root" },
