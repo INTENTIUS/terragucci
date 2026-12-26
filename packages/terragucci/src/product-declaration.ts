@@ -25,7 +25,7 @@ import { agentCommentInput } from "./agent-comment";
 import { quorumOf } from "./approval";
 import { TERRAGUCCI_WORDS } from "./ci-words";
 import { main } from "./cli";
-import { BUILT_IN, EPHEMERAL_TTL, LOCKS, RESPONSES, responseTo, type ForgeName, type RespondEvent } from "./config";
+import { applyWhenOf, BUILT_IN, EPHEMERAL_TTL, LOCKS, RESPONSES, responseTo, type ForgeName, type RespondEvent } from "./config";
 import { configSchema } from "./config-schema";
 import { envelope } from "./envelope";
 import { GUARD_SPEC } from "./guard";
@@ -45,7 +45,7 @@ const WORDS = { ...TERRAGUCCI_WORDS, commands: { ...ANSWERED, action: "action" a
 const SUPPORT: Readonly<Record<string, Support>> = {
   ...supported(
     "stage.plan", "stage.apply", "stage.check", "stage.drift", "stage.apply on-merge", "stage.apply before-merge", "stage.apply release",
-    "stage.approval coverage", "stage.approval source with rules", "stage.drift issue per", "stage.wave order",
+    "stage.approval coverage", "stage.merge approval coverage", "stage.approval source with rules", "stage.drift issue per", "stage.wave order",
   ),
   ...supported("stage.release plans", "stage.release targets"),
   ...supported(
@@ -193,13 +193,15 @@ export const declaration: ProductDeclaration = {
   words: WORDS,
   support: SUPPORT,
   configSchema: configSchema(),
-  defaults: () => ({
+  defaults: (config) => ({
     gate: BUILT_IN.gate,
     approval: "ledger",
     "approval_rules.<rule>.count": RULE.count,
     "approval_rules.<rule>.not_author": RULE.notAuthor ?? false,
-    // The value with no `promotion`, which is what a config that sets nothing has; with one it is release (applyWhenOf).
-    "apply.when": "merge",
+    // Release where `promotion` orders the environments, else the merge.
+    "apply.when": applyWhenOf(config),
+    // Each wave's gate decides its own plan when `promote.approval` is unset (chant's `promoteApprovalOf`).
+    "promote.approval": "per-wave",
     "apply.merge": "manual",
     "locks.when": LOCKS[0],
     "policy.engine": "conftest",
@@ -221,7 +223,7 @@ export const declaration: ProductDeclaration = {
     "exit.guard": GUARD_SPEC.rules.wrapperExit,
     "json.status of 0": envelope("config check", 0, {}).status,
   }),
-  // The default is per-wave, which the words carry (./ci-words.ts `approval`); promote.approval selects another.
+  // promote.approval selects another than its default, per-wave. A merge's approval is per-wave too, which the words carry (./ci-words.ts `approval`).
   choices: { "stage.approval coverage": ["per-wave", "pull-request", "promotion"] },
   cli: (argv, { cwd }) => run(argv, cwd),
   render: (forge, scenario) => render(forge as ForgeName, scenario),
