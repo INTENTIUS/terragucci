@@ -18,8 +18,8 @@ import type { ChantCatalogComponent } from "../chant-next";
 import { ConfigError, type ResolvedSettings } from "../config";
 import { findComponent } from "../publish/catalog";
 import { compareSemver, parseSemver } from "../publish/semver";
-import { appNameOf, attestedFor, changelogBetween, type VersionChangelog } from "../template-apps";
-import { readTemplatesCatalog, templateAddress, templatesSettings, templateName, versionTemplate } from "../templates";
+import { appNameOf, attestedFor, changelogBetween, templateAddress, templateName, versionTemplate, type VersionChangelog } from "@intentius/chant/template-request";
+import { readTemplatesCatalog, templatesSettings, TERRAFORM } from "../templates";
 
 export interface RolloutTemplate {
   /** The template's address without its host: `acme/bucket/aws`. */
@@ -53,8 +53,8 @@ export async function templateContext(dir: string, settings: ResolvedSettings, m
     return { note: `the release catalog could not be read (${(e as Error).message.split("\n", 1)[0]}), so this rollout names roots, not apps, and moves no yanked pin` };
   }
   const component = findComponent(catalog, module);
-  if (!component || !component.versions.some((v) => versionTemplate(v))) return {};
-  const template = templateAddress(component);
+  if (!component || !component.versions.some((v) => versionTemplate(v, TERRAFORM))) return {};
+  const template = templateAddress(component, TERRAFORM);
   const yanked = new Map(component.versions.filter((v) => v.status.state === "yanked" && v.version).map((v) => [v.version!, v.status.reason]));
   const t = templatesSettings(settings);
   return { context: { template, name: templateName(template), component, apps: t.apps, yanked, require: t.require } };

@@ -186,8 +186,8 @@ import { sourceChecker } from "./sources";
 import { describeEdge, planEdge } from "./publish/edge";
 import { describeCatalog, describeComponent, findComponent, readCatalog } from "./publish/catalog";
 import { describeTemplate, describeTemplates, findTemplate, listTemplates, readTemplatesCatalog, request as requestApp, REQUEST_VIA, templatesSettings, type RequestVia } from "./templates";
-import { loadHclParser } from "./rollout/parser";
-import { appRows, checkoutFiles, commitFiles, describeApps, findApps, onTemplate } from "./template-apps";
+import { checkoutFiles, commitFiles } from "@intentius/chant/template-request";
+import { describeApps, listApps } from "./template-apps";
 import { describeStatus, setReleaseStatus, STATUS_WORDS, type StatusWord } from "./publish/status";
 import { PROJECT_CONSUMERS, projectConsumersDocument } from "./publish/consumers";
 import { pinChecker } from "./publish/require";
@@ -954,7 +954,6 @@ export async function main(typed: string[]): Promise<number> {
             if (!commit) throw new ConfigError(`--ref ${ref} names no commit in this repository`);
             tree = commitFiles(cwd, commit);
           }
-          const roots = await findApps(tree, templatesSettings(settings).apps, await loadHclParser("terragucci templates apps reads the apps' roots"));
           let catalog;
           try {
             catalog = await readTemplatesCatalog(cwd, settings, registry ? { registry } : {});
@@ -962,7 +961,8 @@ export async function main(typed: string[]): Promise<number> {
             console.error(`terragucci: the release catalog could not be read (${(e as Error).message.split("\n", 1)[0]}), so templates are named by source and no actions are listed`);
           }
           const filter = str(flags, "template");
-          const rows = appRows(roots, catalog, templatesSettings(settings).require).filter((r) => !filter || onTemplate(r, filter));
+          const t = templatesSettings(settings);
+          const rows = await listApps(tree, t.apps, catalog, t.require, filter);
           if (json) return emit(envelope("templates", 0, rows));
           console.log(describeApps(rows));
           return 0;
