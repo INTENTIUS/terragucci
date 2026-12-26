@@ -548,11 +548,11 @@ promote:
   approval: per-wave
 ```
 
-Every promote plans again in the environment it applies to. `promote.approval` sets the plans one approval covers, and stops the promote with exit 4 when an approved plan moved:
+Every promote plans again in the environment it applies to. A wave nobody approved waits, and the promote stops with exit 3. A wave whose plan moved since its approval stops the promote with exit 4, and the message names the approved digest and the new one. `promote.approval` sets the plans one approval covers:
 
 | `promote.approval` | One approval covers | A plan that moved after the approval |
 |---|---|---|
-| `per-wave` (the default) | the plans of one wave | the promote stops, exit 4; running it again asks for an approval of the new plan |
+| `per-wave` (the default) | the plans of one wave | the promote stops at that wave, exit 4; approve the new plan and run the promote again |
 | `pull-request` | the plans of one wave, since terragucci records each approval for a wave's plan | the promote stops, exit 4 |
 | `promotion` | the plans of every wave in the environment | the promote stops before anything applies, exit 4 |
 
@@ -567,7 +567,9 @@ environments:
     targets: { envs-network: "envs/dev/network" }
 ```
 
-These settings belong to the waves of a merge: `apply.branches`, `apply.resume`, `waves.jobs` above 1, `control`, `agent.apply-failed`, `environments.<env>.runner` and `runtime: prow`. So do a `migrations/` directory, a root outside every environment in `promotion`, an environment whose roots use more than one cloud identity, and a `.chant/pipeline.ts` you wrote yourself. With one of them and `apply.when` left out, the repo applies on merge, and `init`, `ci` and `config check` print a notice that names it and [the way to releases](/terragucci/guides/choose-when-to-apply/#move-an-existing-repository-to-releases). With `apply.when: release` they refuse it.
+An environment's promote job runs on `environments.<env>.runner` when it is set, and on `runner.apply` or `runner.default` otherwise.
+
+These settings belong to the waves of a merge: `apply.branches`, `apply.resume`, `waves.jobs` above 1, `control`, `agent.apply-failed` and `runtime: prow`. So do a `migrations/` directory, a root outside every environment in `promotion`, an environment whose roots use more than one cloud identity, and a `.chant/pipeline.ts` you wrote yourself. With one of them and `apply.when` left out, the repo applies on merge, and `init`, `ci` and `config check` print a notice that names it and [the way to releases](/terragucci/guides/choose-when-to-apply/#move-an-existing-repository-to-releases). With `apply.when: release` they refuse it.
 
 A comment `/terragucci reject [--stage <stage>] <reason>` on a pull request turns down the release a stage's gate waits on, under the commenter's forge identity where the stage's approval mode takes one; a `sealed` stage answers with the `terragucci reject` line to run with `--sign`. `terragucci pause <env> --reason <text>` stops releases entering a stage, and `terragucci resume <env> --reason <text>` lets them in again.
 

@@ -54,9 +54,11 @@ A release holds the files of one commit for each environment. It moves through t
    From your machine, with your own credentials:
 
    ```bash
-   git fetch --tags && git checkout release/0.1.0
-   npx terragucci promote --to dev --release 0.1.0
+   git pull --tags
+   npx terragucci promote --to dev --release 0.1.0 --checkout-release
    ```
+
+   `--checkout-release` puts the checkout on the release's commit for the waves and back on your branch afterwards.
 
 3. Start the same job for `staging`. Its gate stops the job with exit 3:
 
@@ -73,7 +75,9 @@ A release holds the files of one commit for each environment. It moves through t
 
    The first approval lets the release into staging. Each wave then plans there and waits for an approval of its plans, given with the same line. Read the plans before you approve them.
 
-   With [`promote.approval: promotion`](/terragucci/reference/config/#apply-from-a-release), the promote plans every wave first and one approval covers them all. A plan that moved after its approval stops the promote with exit 4.
+   A wave whose plan moved since its approval stops the job with exit 4, and the message names the approved digest and the new one. Read the new plan, approve it with the same line and start the job again.
+
+   With [`promote.approval: promotion`](/terragucci/reference/config/#apply-from-a-release), the promote plans every wave first and one approval covers them all.
 
 5. Repeat for `prod`. A promote that skips an environment, such as `--to prod` while staging has not run the release, is refused; `--allow-skip` lets it through.
 
@@ -87,7 +91,7 @@ npx terragucci rollback prod --release 1.3.0 --dry-run
 npx terragucci rollback prod --release 1.3.0
 ```
 
-prod's waves apply the files of `1.3.0` again. The rollback waits for approvals like a promote: approve with `terragucci approve release prod` and run the same rollback again. The deploy record then names `1.3.0` as the version prod runs. With `pause_after_rollback` on prod, the rollback then pauses the stage until `terragucci resume prod`.
+prod's waves apply the files of `1.3.0` again. The rollback waits for approvals like a promote: approve with `terragucci approve release prod` and run the same rollback again. A wave prod applied `1.3.0` through before has an approval of its earlier plan, so it stops with exit 4 when it plans something else now, and the same line approves the new plan. The deploy record then names `1.3.0` as the version prod runs. With `pause_after_rollback` on prod, the rollback then pauses the stage until `terragucci resume prod`.
 
 ## The components
 
