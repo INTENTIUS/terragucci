@@ -170,6 +170,23 @@ describe("terragucci modules adopt", () => {
     expect(done.rollout?.status ?? "none").toBe("complete");
   }, 120_000);
 
+  it("continues a rollout whose first wave opened with the earlier marker, which holds `adopt` beside its other fields", async () => {
+    const { repo, bare } = estate();
+    const pub = publisher(MODULE, ["1.0.0"]);
+    const forge = new MemoryForge(bare);
+    await adoptModule(repo, "modules/x", { mode: "apply", source: pub.source, version: "1.0.0", rollout: { forge: () => forge } });
+    const w1 = waveBranch("modules/x", "1.0.0", 1, LOCAL_FROM);
+    const pr = forge.prs.get(w1)!;
+    const [whole, json] = /<!-- terragucci-rollout (\{.*\}) -->/.exec(pr.body)!;
+    const { carry, ...rest } = JSON.parse(json!) as { carry: { adopt: object } };
+    expect(carry.adopt).toMatchObject({ dir: "modules/x", kind: "git" });
+    forge.prs.set(w1, { ...pr, body: pr.body.replace(whole!, `<!-- terragucci-rollout ${JSON.stringify({ ...rest, adopt: carry.adopt })} -->`) });
+    forge.mergeAndApply(w1);
+    const next = await continueRollouts(repo, { mode: "apply", forge: () => forge });
+    expect(next.rollouts.map((x) => [x.action, x.result?.status])).toEqual([["ran", "opened"]]);
+    expect(git(bare, "show", `${waveBranch("modules/x", "1.0.0", 2, LOCAL_FROM)}:a2/main.tf`)).toContain("?ref=modules/x/v1.0.0");
+  }, 60_000);
+
   it("takes the newest published version when none is named", async () => {
     const { repo } = estate();
     const pub = publisher(MODULE, ["1.0.0", "1.2.0", "1.10.0"]);

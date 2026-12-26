@@ -144,12 +144,12 @@ On every exit but a usage error, `stage tf-apply` writes its wave's outcome to t
 | `template` | Set when the module is a template in the release catalog: its `template` address and short `name`. |
 | `notes` | Set when the run could not read something, such as the release catalog. |
 | `mode` | `dry-run` or `apply`. |
-| `status` | `complete`, `opened`, `would-open`, `waiting` or `stopped`, with `stop` saying why it stopped. |
-| `waves` | `wave`, `canary` and `parts`: `project`, `roots`, `branch`, `state`, `pullRequest`, `pending`, `failed`, `files`, and for a template `apps`, the apps the part moves. |
+| `status` | `complete`, `opened`, `would-open`, `waiting`, `soaking` or `stopped`, with `stop` saying why it stopped. |
+| `waves` | `wave`, `canary` and `parts`: `project`, `roots`, `branch`, `state`, `pullRequest`, `pending`, `failed`, `files`, and for a template `apps`, the apps the part moves. The wave that soaks has `soak`: `state` (`soaking`, `passed` or `skipped`), `duration` and `checks` (also given as `after` and `conditions`), `since`, `due`, `waitingFor`, `findings` and `skippedBy`. |
 | `roots` | `project`, `root`, `state` (`from`, `to`, `refused` or `elsewhere`), `version`, `reason`, and for a template `app` and `yanked` (true when the root moves from a yanked version). |
 | `tips` | Each refused root's tip, as `rule`, `project`, `root` and `message`. |
 
-A part's `state` is `applied`, `nothing-to-move`, `opened`, `would-open`, `open`, `waiting-apply`, `failed`, `closed` or `not-reached`. Exit 3 means waiting; 1 means stopped.
+A part's `state` is `applied`, `nothing-to-move`, `opened`, `would-open`, `open`, `waiting-apply`, `failed`, `closed`, `soaking` or `not-reached`. Exit 3 means waiting or soaking; 1 means stopped.
 
 ## respond
 

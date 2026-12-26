@@ -234,7 +234,33 @@ describe("what the soak's conditions read", () => {
   });
 });
 
+describe("the soak in the JSON output", () => {
+  it("keeps after, conditions and findings beside chant's duration and checks", async () => {
+    const { repo, bare } = pinnedRepo(SOAK("    after: 24h\n    conditions: [drift]"));
+    const forge = new MemoryForge(bare);
+    await rollout(repo, opts(forge, T0));
+    forge.mergeAndApply(b(1), T0);
+    const r = await rollout(repo, opts(forge, T0 + HOUR));
+    expect(r.waves[0]!.soak).toMatchObject({ after: "24h", conditions: ["drift"], findings: [], duration: "24h", checks: ["drift"] });
+  }, 30_000);
+});
+
 describe("the forge's reads for the soak", () => {
+  // A GitLab maintainer may edit another person's note, and its author stays.
+  it("GitLab: counts no skip from a note edited after it was posted", async () => {
+    const skips = async (updated: string) => {
+      const note = { id: 1, body: "/terragucci skip-soak", system: false, author: { id: 5, username: "dana" }, created_at: "2026-03-01T11:00:00Z", updated_at: updated };
+      const mr = { web_url: "l/7", iid: 7, title: "t", state: "merged", description: "b", source_branch: "w1", updated_at: "2026-03-01T10:05:00Z" };
+      const gitlab: Fetch = async (url) => {
+        const body = url.includes("/notes") ? [note] : url.includes("/merge_requests") ? [mr] : url.includes("/users") ? [{ id: 5, username: "dana" }] : url.includes("/members") ? { id: 5, username: "dana", access_level: 40 } : {};
+        return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) };
+      };
+      return fetchForge(gitlab, targetAt("gitlab", "https://gitlab.example.com", "acme/infra", "")).soakSkips!("w1");
+    };
+    expect(await skips("2026-03-01T11:00:00Z")).toEqual([{ by: "dana", url: "l/7" }]);
+    expect(await skips("2026-03-01T12:00:00Z")).toEqual([]);
+  });
+
   const answers: Record<string, unknown> = {
     "https://api.github.com/repos/acme/infra/pulls?state=all&sort=updated&direction=desc&per_page=100&page=1": [
       { html_url: "g/7", number: 7, title: "t", state: "closed", merged_at: "2026-03-01T10:00:00Z", updated_at: "2026-03-01T10:05:00Z", merge_commit_sha: "abc", body: "b", head: { ref: "terragucci/rollout/x-1.4.0/wave-1" } },

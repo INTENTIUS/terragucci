@@ -12,6 +12,7 @@
  * `min_age`.
  */
 import { modulesBase, parseRegistrySource, registryVersions } from "@intentius/chant-lexicon-terraform/registry";
+import { pickRelease as chantPickRelease } from "@intentius/chant/rollout";
 import type { FollowBump } from "../config";
 import type { Fetch } from "../publish/oci";
 import { bumpBetween, compareSemver, formatSemver, parseSemver, type Bump, type Semver } from "../publish/semver";
@@ -122,11 +123,10 @@ export interface Pick {
   held?: string;
 }
 
-/**
- * The release a rule moves `current` to: the newest one that is a bump the
- * rule follows and that is old enough. A newer release the rule does not
- * follow, or that is too young, does not stop an older one that qualifies.
- */
+/** chant's reason with the setting named as terragucci.yml spells it: `min_age`. */
+export const inMinAgeWords = (reason: string): string => reason.replace("under the rule's least age", "under min_age").replace("so its age cannot be counted", "so it cannot meet min_age");
+
+/** The release a rule moves `current` to, as chant's `pickRelease` picks it: the newest that is a bump the rule follows and that is old enough. */
 export async function pickRelease(
   current: string,
   releases: Semver[],
@@ -134,41 +134,8 @@ export async function pickRelease(
   published: (version: string) => Promise<string | undefined>,
   now: Date,
 ): Promise<Pick> {
-  const at = parseSemver(current);
-  if (!at) return {};
-  // A release too young resolves by waiting, so it is the reason given before one the rule does not follow.
-  let wrongBump: string | undefined;
-  let tooYoung: string | undefined;
-  for (const r of releases) {
-    if (compareSemver(r, at) <= 0) break;
-    const version = formatSemver(r);
-    const bump = bumpBetween(at, r);
-    if (!rule.follow.includes(bump)) {
-      wrongBump ??= `${version} is a ${bump} release and the rule follows ${rule.follow.join(", ")}`;
-      continue;
-    }
-    if (rule.minAgeMs !== undefined) {
-      const date = await published(version);
-      if (date === undefined) {
-        tooYoung ??= `${version} has no release date, so it cannot meet min_age`;
-        continue;
-      }
-      const age = now.getTime() - Date.parse(date);
-      if (age < rule.minAgeMs) {
-        tooYoung ??= `${version} was published ${days(age)} ago, under min_age`;
-        continue;
-      }
-    }
-    const held = tooYoung ?? wrongBump;
-    return { to: version, ...(held ? { held } : {}) };
-  }
-  const held = tooYoung ?? wrongBump;
-  return held ? { held } : {};
-}
-
-function days(ms: number): string {
-  const h = Math.max(0, Math.floor(ms / 3_600_000));
-  return h >= 48 ? `${Math.floor(h / 24)}d` : `${h}h`;
+  const pick = await chantPickRelease(current, releases.map(formatSemver), rule, published, now);
+  return pick.held === undefined ? pick : { ...pick, held: inMinAgeWords(pick.held) };
 }
 
 /** How far a version is behind a subject's releases. */
