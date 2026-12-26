@@ -391,7 +391,7 @@ export function planNoteOf(report: Report, options: NoteOptions = {}): PrPlanNot
     sections,
     groups,
     ...(plans ? { plans } : {}),
-    links: { ...(options.reportUrl ? { report: options.reportUrl } : {}), ...(artifacts ? { artifacts: true } : {}), ...(options.runUrl ? { run: options.runUrl } : {}), ...(options.expires ? { expires: options.expires } : {}) },
+    links: { ...(options.reportUrl ? { report: options.reportUrl } : {}), ...(artifacts ? { artifacts: true } : {}), ...(options.runUrl ? { run: options.runUrl } : {}), ...(report.run.trace_url ? { trace: report.run.trace_url } : {}), ...(options.expires ? { expires: options.expires } : {}) },
     ...(options.sealed ? { sealed: true } : {}),
   };
 }

@@ -201,7 +201,7 @@ Every run makes new series, so keep Prometheus's retention short. The dashboards
 
 ## Trace links
 
-`report.json` records the run's trace id as `run.trace_id`, and the HTML report shows it. Set `telemetry.trace_url` to a link with `{trace_id}` in it and the report links the trace instead:
+`report.json` records the run's trace id as `run.trace_id`, and the HTML report shows it. Set `telemetry.trace_url` to a link with `{trace_id}` in it, and the report links the trace instead. The plan note links it beside the full report:
 
 ```yaml
 telemetry:

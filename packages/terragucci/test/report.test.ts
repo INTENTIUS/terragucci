@@ -602,13 +602,15 @@ describe("drill down from every view (#131)", () => {
     expect(reportLinks(wave, {}).note).toEqual({});
   });
 
-  it("report.json carries the trace id; report.html links the trace with telemetry.trace_url, and shows the id without it", () => {
+  it("report.json carries the trace id; report.html and the plan note link the trace with telemetry.trace_url, and report.html shows the id without it", () => {
     const traced = reportLinks(small(), { traceId: TRACE, traceUrl: "https://grafana.example/explore?trace={trace_id}" });
     expect(traced.run).toEqual({ trace_id: TRACE, trace_url: `https://grafana.example/explore?trace=${TRACE}` });
     const html = renderHtml({ ...small(), run: { ...RUN, ...traced.run } });
     expect(html).toContain(`<a href="https://grafana.example/explore?trace=${TRACE}" id="trace">trace</a>`);
+    expect(renderNote({ ...small(), run: { ...RUN, ...traced.run } }, { reportUrl: REPORT_HTML })).toContain(`[Trace](https://grafana.example/explore?trace=${TRACE})`);
     const bare = reportLinks(small(), { traceId: TRACE });
     expect(bare.run).toEqual({ trace_id: TRACE });
+    expect(renderNote({ ...small(), run: { ...RUN, ...bare.run } }, { reportUrl: REPORT_HTML })).not.toContain("[Trace]");
     expect(renderHtml({ ...small(), run: { ...RUN, ...bare.run } })).toContain(`trace <code id="trace">${TRACE}</code>`);
     expect(renderHtml(small())).not.toContain('id="trace"');
     expect(validate(SCHEMA, { ...small(), run: { ...RUN, ...traced.run, report_url: REPORT_HTML, commit_url: "https://x/c", pull_request: "7", pull_request_url: "https://x/p" } })).toEqual([]);

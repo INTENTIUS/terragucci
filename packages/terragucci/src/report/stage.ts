@@ -89,6 +89,7 @@ import { readChanges } from "./history";
 import { markPerpetual, PERPETUAL_WAVES } from "./perpetual";
 import { costExec, costReason, costRule, estimateRoots, policyCostOf, reportCostOf, reportWaveCostOf, signed, waveCostVerdict, writeCostFiles, type CostRule, type CostRunner } from "../cost";
 import type { CostEstimate } from "@intentius/chant/ci-product";
+import { traceLink } from "@intentius/chant/otlp";
 import { isArtifactPage, noteLimit, type NoteOptions } from "./views";
 import { runBinary, runBinarySync, terragruntExec } from "../binary-env";
 import { asUpstreamCommands, withTerraformCommandHook } from "@intentius/chant-lexicon-terraform/engine-runner";
@@ -267,8 +268,8 @@ export interface ReportLinks {
  * URL the pipeline passed, which on GitHub and Forgejo is the run's page that
  * holds the report as an artifact; else the relative `report.html`. A
  * tf-apply wave is passed no URL; it gives `artifactReportUrl`, since its job
- * keeps the report as an artifact too. The trace is linked when
- * `telemetry.trace_url` is set.
+ * keeps the report as an artifact too. The report and the note link the trace
+ * when `telemetry.trace_url` is set (chant's `traceLink`).
  */
 export function reportLinks(
   report: Report,
@@ -279,7 +280,7 @@ export function reportLinks(
   // A run's page that holds no artifact: the note names the run and links no report.
   const noArtifact = !bucket && url !== undefined && isArtifactPage(url) && o.env !== undefined && !forgeArtifact(o.env);
   const note: NoteOptions = noArtifact ? { runUrl: url } : url ? { reportUrl: url, ...(isArtifactPage(url) ? { artifacts: true } : {}) } : {};
-  const traceUrl = o.traceId && o.traceUrl ? o.traceUrl.replaceAll("{trace_id}", o.traceId) : undefined;
+  const traceUrl = traceLink(o.traceUrl, o.traceId);
   return {
     run: { ...(bucket ? { report_url: bucket } : {}), ...(o.traceId ? { trace_id: o.traceId } : {}), ...(traceUrl ? { trace_url: traceUrl } : {}) },
     note,
