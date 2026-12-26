@@ -153,6 +153,21 @@ cost:
   command: node scripts/cost.mjs
 ```
 
+A program of your own can print chant's shorter form instead, with `format: chant`:
+
+```yaml
+cost:
+  command: node scripts/cost.mjs
+  format: chant
+  currency: EUR
+```
+
+```json
+{ "monthlyDelta": 20.0, "monthlyTotal": 120.0, "pastMonthlyTotal": 100.0 }
+```
+
+`monthlyDelta` is the change a month, and the other fields are optional. `currency` names the currency of the amounts, `approve_above` included. Unset, the estimate's own `currency` counts, else USD.
+
 | The command gets | Value |
 |---|---|
 | `TG_PLAN_JSON` | the path of the root's plan, `show -json` with sensitive values redacted |

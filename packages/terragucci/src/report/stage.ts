@@ -2118,7 +2118,7 @@ async function finish(
       }
     }
   }
-  const costWaves = estimate ? waves.map((w) => ({ ...w, cost: reportWaveCostOf(estimate!, w.roots, rule.approveAbove), ...(rule.approveAbove !== undefined ? { costMember: waveCostVerdict(estimate!, w.roots, rule.approveAbove).member } : {}) })) : waves;
+  const costWaves = estimate ? waves.map((w) => ({ ...w, cost: reportWaveCostOf(estimate!, w.roots, rule.approveAbove), ...(rule.approveAbove !== undefined ? { costMember: waveCostVerdict(estimate!, w.roots, rule.approveAbove, rule.setting).member } : {}) })) : waves;
   for (const w of costWaves) {
     if ("cost" in w && w.cost?.over) log(`cost: wave ${w.number}: ${costReason(w.cost, rule.source)}, so it waits for an approval when it applies`);
   }

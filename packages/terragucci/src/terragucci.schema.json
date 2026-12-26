@@ -527,6 +527,18 @@
               "type": "string",
               "pattern": "\\S"
             },
+            "format": {
+              "enum": [
+                "infracost",
+                "chant"
+              ],
+              "description": "The JSON cost.command prints: infracost (the default), or chant, { monthlyDelta, monthlyTotal?, pastMonthlyTotal?, currency? }. chant needs a command."
+            },
+            "currency": {
+              "type": "string",
+              "pattern": "^[A-Z]{3}$",
+              "description": "The currency the amounts are in, as a three-letter code. Unset, the estimate's own, else USD."
+            },
             "approve_above": {
               "type": "number",
               "minimum": 0
@@ -4446,6 +4458,18 @@
                 "command": {
                   "type": "string",
                   "pattern": "\\S"
+                },
+                "format": {
+                  "enum": [
+                    "infracost",
+                    "chant"
+                  ],
+                  "description": "The JSON cost.command prints: infracost (the default), or chant, { monthlyDelta, monthlyTotal?, pastMonthlyTotal?, currency? }. chant needs a command."
+                },
+                "currency": {
+                  "type": "string",
+                  "pattern": "^[A-Z]{3}$",
+                  "description": "The currency the amounts are in, as a three-letter code. Unset, the estimate's own, else USD."
                 },
                 "approve_above": {
                   "type": "number",

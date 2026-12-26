@@ -3041,7 +3041,7 @@ async function chantWaveCost(
   w.waveCost = reportWaveCostOf(estimate, names, rule.approveAbove);
   if (rule.approveAbove !== undefined) {
     w.approveAbove = rule.approveAbove;
-    const verdict = waveCostVerdict(estimate, names, rule.approveAbove);
+    const verdict = waveCostVerdict(estimate, names, rule.approveAbove, rule.setting);
     w.costMember = verdict.member;
     if (verdict.hold) w.costHold = verdict.hold;
   }

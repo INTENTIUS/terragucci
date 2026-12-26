@@ -1651,8 +1651,13 @@ export function passProblems(v: unknown, where: string, env?: unknown): string[]
   return out;
 }
 
-/** `cost: true`, or the secret holding the estimator's key and the command to run instead of Infracost. */
-export type CostSettings = true | { key_secret?: string; command?: string; approve_above?: number };
+/** The JSON a `cost.command` prints, as chant reads it: Infracost's document, or chant's own `{ monthlyDelta, monthlyTotal?, pastMonthlyTotal?, currency? }`. */
+export const COST_FORMATS = ["infracost", "chant"] as const;
+/** A currency's three-letter code. */
+export const CURRENCY = /^[A-Z]{3}$/;
+
+/** `cost: true`, or the secret holding the estimator's key, the command to run instead of Infracost and the JSON it prints (`format`, infracost by default), the currency its amounts are in, and the monthly change a wave waits over. */
+export type CostSettings = true | { key_secret?: string; command?: string; format?: (typeof COST_FORMATS)[number]; currency?: string; approve_above?: number };
 
 /** The secret Infracost's key is read from when `cost.key_secret` is unset; the job gets it as this variable too. */
 export const COST_KEY_SECRET = "INFRACOST_API_KEY";
@@ -1900,12 +1905,15 @@ function checkSettings(s: unknown, where: string, problems: string[]): void {
     }
   }
   if (s.cost !== undefined && s.cost !== true) {
-    if (!isObject(s.cost)) problems.push(`${where}.cost must be true or a map (settings: key_secret, command, approve_above)`);
+    if (!isObject(s.cost)) problems.push(`${where}.cost must be true or a map (settings: ${COST_KEYS.join(", ")})`);
     else {
-      for (const k of Object.keys(s.cost)) if (!COST_KEYS.includes(k)) problems.push(`${where}.cost.${k} is not a setting (settings: key_secret, command, approve_above)`);
+      for (const k of Object.keys(s.cost)) if (!COST_KEYS.includes(k)) problems.push(`${where}.cost.${k} is not a setting (settings: ${COST_KEYS.join(", ")})`);
+      oneOf(s.cost.format, COST_FORMATS, `${where}.cost.format`, problems);
+      if (s.cost.format === "chant" && s.cost.command === undefined) problems.push(`${where}.cost.format is chant, and with no cost.command the estimator is Infracost, which prints its own JSON; name the command that prints chant's, or drop format`);
+      if (s.cost.currency !== undefined && !(typeof s.cost.currency === "string" && CURRENCY.test(s.cost.currency))) problems.push(`${where}.cost.currency must be a three-letter currency code, such as USD`);
       if (s.cost.approve_above !== undefined && !(typeof s.cost.approve_above === "number" && Number.isFinite(s.cost.approve_above) && s.cost.approve_above >= 0)) problems.push(`${where}.cost.approve_above must be an amount of 0 or more, in the estimator's currency a month, such as 100`);
       if (s.cost.key_secret !== undefined && !(typeof s.cost.key_secret === "string" && /^[A-Za-z_][A-Za-z0-9_]*$/.test(s.cost.key_secret))) problems.push(`${where}.cost.key_secret must name the secret that holds the estimator's key, such as INFRACOST_API_KEY`);
-      if (s.cost.command !== undefined && !(typeof s.cost.command === "string" && s.cost.command.trim() !== "")) problems.push(`${where}.cost.command must be a command that prints Infracost's JSON`);
+      if (s.cost.command !== undefined && !(typeof s.cost.command === "string" && s.cost.command.trim() !== "")) problems.push(`${where}.cost.command must be a command that prints Infracost's JSON, or chant's with format: chant`);
     }
   }
   if (s.atlantis_comments !== undefined && typeof s.atlantis_comments !== "boolean") problems.push(`${where}.atlantis_comments must be true or false`);
@@ -2123,7 +2131,7 @@ export function jobEnvOf(settings: Pick<ResolvedSettings, "env" | "telemetry">):
   return { ...(settings.telemetry?.endpoint ? { OTEL_EXPORTER_OTLP_ENDPOINT: settings.telemetry.endpoint } : {}), ...settings.env };
 }
 export const TOKEN_PROTECTION_KEYS = ["token"];
-export const COST_KEYS = ["key_secret", "command", "approve_above"];
+export const COST_KEYS = ["key_secret", "command", "format", "currency", "approve_above"];
 export const PASS_KEYS = ["secrets", "vars"];
 export const AGENT_KEYS = ["via", "token_env", "login", "comment", "drift", "alert", "apply-failed", "verify-failed", "schedule", "wave-refused"];
 
