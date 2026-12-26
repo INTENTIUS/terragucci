@@ -95,7 +95,7 @@ export interface TemplateRow {
 }
 
 /** `templates`, its defaults filled in. */
-export function templatesSettings(settings: ResolvedSettings): { registry?: string; apps: string; require: "signed" | "any" } {
+export function templatesSettings(settings: Pick<ResolvedSettings, "templates">):{ registry?: string; apps: string; require: "signed" | "any" } {
   const t = settings.templates ?? {};
   return { ...(t.registry ? { registry: t.registry } : {}), apps: t.apps ?? TEMPLATES_APPS, require: t.require ?? "signed" };
 }

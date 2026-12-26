@@ -30,6 +30,7 @@ import { configSchema } from "./config-schema";
 import { envelope } from "./envelope";
 import { GUARD_SPEC } from "./guard";
 import { reviewInput } from "./review-agent";
+import { templatesSettings } from "./templates";
 
 const SRC = dirname(fileURLToPath(import.meta.url));
 const ISSUE = (n: number): string => `INTENTIUS/terragucci#${n}`;
@@ -67,10 +68,22 @@ const SUPPORT: Readonly<Record<string, Support>> = {
     "command.check", "command.check --base", "command.notify relay", "command.control init", "command.control init --forge",
     "command.control put", "command.control put settings", "command.control import", "command.control retire", "command.control list",
     "command.control reconcile", "command.control reconcile write",
+    "command.config identities --default-branch", "command.forge check --config",
+  ),
+  // Delivery: modules and templates other repositories use, and a version moved across many roots.
+  ...supported(
+    "command.publish", "command.publish --dry-run",
+    "command.packages", "command.packages --registry", "command.packages deprecate", "command.packages deprecate --reason", "command.packages deprecate --use",
+    "command.packages yank", "command.packages yank --reason", "command.packages yank --use", "command.packages restore", "command.packages consumers", "command.packages consumers --check",
+    "command.templates", "command.templates --registry", "command.templates apps", "command.templates apps --template",
+    "command.request", "command.request --name", "command.request --app", "command.request --version", "command.request --input", "command.request --dry-run",
+    "command.rollout", "command.rollout --from", "command.rollout write", "command.rollout --provider",
+    "command.registry edge", "command.image recipe",
+    "config.packages publish", "config.packages attest", "config.packages require", "config.registry protocol", "config.provider mirror", "config.unit versions",
   ),
 
   ...configSupport("terragucci"),
-  ...supported("config.image base", "config.control token", "config.identity roles", "config.audit log", "config.review agent", "config.review instructions", "config.lookup"),
+  ...supported("config.image.base", "config.apply runtime", "config.control token", "config.identity roles", "config.audit log", "config.review agent", "config.review instructions", "config.lookup"),
   ...supported("config.promote.approval", "config.release.first", "config.environments.<name>.targets.<member>"),
   ...supported("config.cost.format", "config.cost.currency"),
   ...supported("config.labels.<label>"),
@@ -212,6 +225,8 @@ export const declaration: ProductDeclaration = {
     "review.key_secret": REVIEW.keySecret,
     "review.timeout": REVIEW.timeout,
     "agent.key_secret": agentCommentInput({ agent: { token_env: "AGENT_TOKEN", comment: true } })?.keySecret,
+    "templates.apps": templatesSettings({}).apps,
+    "templates.require": templatesSettings({}).require,
     // Choices no key sets.
     "stage.approval source with rules": "ledger",
     "stage.drift issue per": "repository",
