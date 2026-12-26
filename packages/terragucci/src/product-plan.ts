@@ -28,6 +28,7 @@ import { resolveCloudIdentity, type CloudIdentityDeclaration, type CloudIdentity
 import type { CloudLoginSpec } from "@intentius/chant/ci-login";
 import type { ScheduledWatch } from "@intentius/chant/op/schedule-overdue";
 import type { PipelineEvidence } from "@intentius/chant/ci-evidence-jobs";
+import type { CiProductWordsInput, ProductPipelineOptions } from "@intentius/chant/product/api";
 import type { ForgeName, OidcSettings, RolePair } from "./config";
 import { TERRAGUCCI_WORDS } from "./ci-words";
 import { rootRoles } from "./cloud-identity";
@@ -108,7 +109,7 @@ export interface PlanJobsInput {
 }
 
 /** chant's `commentAllow` option for these jobs, or nothing. */
-const commentAllowOption = (input: Pick<PlanJobsInput, "commentAllow">): Record<string, unknown> => (input.commentAllow ? { commentAllow: input.commentAllow } : {});
+const commentAllowOption = (input: Pick<PlanJobsInput, "commentAllow">): Pick<ProductPipelineOptions, "commentAllow"> => (input.commentAllow ? { commentAllow: input.commentAllow } : {});
 
 /** The product plan's options for terragucci, on every forge. */
 export function planOptions(input: PlanJobsInput, o: { noReply?: boolean; reach?: string } = {}): ProductPlanOptions {
@@ -169,11 +170,11 @@ export function githubPlanJobs(input: PlanJobsInput): Array<[string, Record<stri
  * `waves` are the product pipeline's options for them: the waves' shape,
  * the spec file, the job names and the before-merge settings.
  */
-export function githubCommentJob(input: PlanJobsInput, waves: Record<string, unknown>, cond: string, reach?: string): Record<string, unknown> {
+export function githubCommentJob(input: PlanJobsInput, waves: Partial<ProductPipelineOptions>, cond: string, reach?: string): Record<string, unknown> {
   const forge = input.forge as "github" | "forgejo";
   // Before merge (`reach`) it answers lock and unlock too (chant issue 5061).
-  const words = { ...TERRAGUCCI_WORDS, commands: { plan: "plan", apply: "apply", ...(reach ? { lock: "lock", unlock: "unlock" } : {}) }, aliases: input.atlantis ? TERRAGUCCI_WORDS.aliases.filter((a) => a.command === "plan" || a.command === "apply") : [] };
-  const { doc } = buildProductPlanGithubDoc(forge, input.planEnv ?? PLAN_ENV, { words, image: input.image, productPlan: planOptions(input, { noReply: true, ...(reach ? { reach } : {}) }), ...commentAllowOption(input), ...waves } as never);
+  const words: CiProductWordsInput = { ...TERRAGUCCI_WORDS, commands: { plan: "plan", apply: "apply", ...(reach ? ({ lock: "lock", unlock: "unlock" } as const) : {}) }, aliases: input.atlantis ? TERRAGUCCI_WORDS.aliases.filter((a) => a.command === "plan" || a.command === "apply") : [] };
+  const { doc } = buildProductPlanGithubDoc(forge, input.planEnv ?? PLAN_ENV, { words, image: input.image, productPlan: planOptions(input, { noReply: true, ...(reach ? { reach } : {}) }), ...commentAllowOption(input), ...waves });
   const job = (doc.jobsDoc as Record<string, Record<string, unknown>>)["apply-comment"];
   if (!job) throw new Error("chant's product pipeline wrote no apply-comment job");
   const container = typeof job.container === "string" ? { image: job.container } : job.container;

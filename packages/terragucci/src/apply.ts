@@ -86,6 +86,8 @@
  * decided; 5 another run's apply holds a resource it changes; 6 a newer push
  * superseded it.
  */
+import type { AppliedGateLine, FinishedGateRecord } from "@intentius/chant/lifecycle/gate-applied";
+import type { GateResolutionRecord, PendingGateRecord } from "@intentius/chant/lifecycle/gate-ledger";
 import type { ChangeRisk } from "@intentius/chant/change-risk";
 import { firstStageRules, topLevelRules } from "./pipeline";
 import { CapabilityRegistry } from "@intentius/chant/components/capability";
@@ -283,66 +285,28 @@ export const decidedPath = (wave: number): string => `${DECIDED_DIR}/wave-${wave
 
 // ── the gate ledger ──────────────────────────────────────────────────────
 
-export interface PendingRecord {
-  version: 1;
-  kind: "pending";
-  op: string;
-  gate: string;
-  timestamp: string;
-  expiresAt: string;
-  planDigest?: string;
-  description?: string;
-  runId?: string;
-  url?: string;
-  /** Where chant recorded the job that waits, in CI (a wave's, a migration's, a decision point's): what `chant run resume` starts again. */
-  resume?: GateRunLocator;
-  /** terragucci's addition: the commit the wave planned, so an approval can find the run or pull request to resume. */
+/** A pending fact: chant's, with terragucci's additions. */
+export interface PendingRecord extends PendingGateRecord {
+  /** The commit the wave planned, so an approval can find the run or pull request to resume. */
   commit?: string;
-  /** terragucci's addition: each root's plan digest, so a later refusal can name the roots that moved. */
+  /** Each root's plan digest, so a later refusal can name the roots that moved. */
   members?: WaveMember[];
-  /**
-   * The gate is never resolved over MCP or ACP (chant#3485). tf-apply is no
-   * Op chant can discover, so the record carries the rule: `op-approve`
-   * refuses the gate whichever channel reached it.
-   */
-  neverOverMcp?: true;
-  /** The decision point question the wave waits on, when the gate asks one (./point-gate.ts). */
-  answer?: GateAnswerRef;
-  /** The approval mode the wave asked under, as chant writes it on the facts it records. */
-  approvalMode?: string;
-  /** terragucci's addition: on a fact a wave recorded because no approval of its digest counted under the rule (./involved.ts), the people it left out. */
+  /** On a fact a wave recorded because no approval of its digest counted under the rule (./involved.ts), the people it left out. */
   excluded?: Excluded[];
-  /** terragucci's addition: where each `approval_rules` entry the wave takes stood when it recorded the fact. */
+  /** Where each `approval_rules` entry the wave takes stood when it recorded the fact. */
   approval_rules?: ReportApprovalRule[];
-  /** The environment the fact was recorded in: a pipeline stage's gate names its stage (chant#5324). */
-  environment?: string;
 }
 
 /** The run a pending fact names: its `runId`, or, for one chant's op waves recorded, the run of its `resume` locator. */
 export const runOf = (p: Pick<PendingRecord, "runId" | "resume">): string | undefined => p.runId ?? p.resume?.run;
 
-export interface ResolutionRecord {
-  version: 1;
-  kind?: "resolution";
-  op: string;
-  gate: string;
-  resolvedBy: string;
-  timestamp: string;
-  planDigest?: string;
-  /** The fields below are what a seal covers or is (chant#3163). */
-  environment?: string;
-  relayedBy?: string;
-  seal?: { signer?: unknown; key?: unknown; signature?: unknown } | null;
-  /** `chant approve --note`: the reason a policy override gives. */
-  note?: string;
+/** An approval: chant's record, with terragucci's additions. */
+export interface ResolutionRecord extends GateResolutionRecord {
   /** Set when the apply job recorded the approval from a pull request's review (`approval: pr-review`), or a relay from a click in Slack or Teams (./relay.ts). */
   via?: "pr-review" | "slack" | "teams";
   pr?: number;
   head?: string;
   reviewers?: string[];
-  /** The answer record the wave passed its gate on, when the gate asks a decision point (./point-gate.ts). */
-  answer?: GateAnswerRef;
-  approver?: { kind: "human" | "agent" };
   /** The people the rule left out of this approval (./involved.ts): a review by someone who had a hand in the change. */
   excluded?: Excluded[];
 }
@@ -358,42 +322,17 @@ export interface ResolutionRecord {
  * only the `.jsonl` files directly under `_gates/` as ledgers, so
  * `chant approve` never sees these lines.
  */
-export interface AppliedRecord {
-  version: 1;
-  kind: "applied" | "changes";
-  op: string;
-  gate: string;
-  planDigest: string;
-  /** The approval's own timestamp, as the ledger holds it: every approval of this digest at or before it is spent. */
-  approvedAt: string;
-  approvedBy: string;
-  timestamp: string;
-  runId?: string;
-  commit?: string;
+export interface AppliedRecord extends AppliedGateLine {
   /** The run applying, as the rows name it (./apply-rows.ts), so the resume job can ask whether it is gone. */
   holder?: string;
-  /** Each change the approved plans make, as chant's line names them (or a `changes` line of a terragucci before chant issue 5047 did). */
-  changes?: Record<string, unknown>[];
   /** On a `changes` line of a terragucci before chant issue 5047: the digest of the approved plans whose stopped apply it resumed. */
   resumes?: unknown;
-  /** On a `changes` line: where the apply runs, in CI, so `chant run resume` starts it again once that run is gone (chant#3858). */
-  resume?: GateRunLocator;
   /** On a `changes` line: the people the rule left out of the wave's approval (./involved.ts). */
   excluded?: Excluded[];
 }
 
 /** How the apply an applied record with `changes` started ended, in the same file. A killed apply writes none. */
-export interface FinishedRecord {
-  version: 1;
-  kind: "finished";
-  op: string;
-  gate: string;
-  planDigest: string;
-  /** The applied record's timestamp. */
-  applied: string;
-  result: "applied" | "failed";
-  timestamp: string;
-}
+export type FinishedRecord = FinishedGateRecord;
 
 export interface GateLedger {
   pending: PendingRecord[];
@@ -597,7 +536,7 @@ export async function appendPending(repo: string, record: PendingRecord, files: 
  * go from `repo`, the same place its wave reads them, and honours
  * `--no-record`. Throws when the line does not reach the remote.
  */
-export async function writeWaveRecord(repo: string, record: PendingRecord | ResolutionRecord | AppliedRecord | FinishedRecord, message: string): Promise<void> {
+export async function writeWaveRecord(repo: string, record: PendingRecord | ResolutionRecord | AppliedGateLine | FinishedRecord, message: string): Promise<void> {
   // chant's writers append to the checkout's branch and push it with a lease: bring the branch up to origin first,
   // so a record made elsewhere since the wave last read the ledger is appended to, never pushed over.
   await requireLifecycleLedger({ cwd: repo });

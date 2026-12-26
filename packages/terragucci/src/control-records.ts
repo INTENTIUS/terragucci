@@ -17,22 +17,17 @@
  * whose `terragucci control records migrate` moves them onto the ledger.
  */
 import * as ciControl from "@intentius/chant/ci-control";
+import type { ControlEntryKind } from "@intentius/chant/product/api";
 import type { ChantCiControl, ChantControlEntry, ChantControlLedgerPort } from "./chant-next";
 import { ConfigError, parseProjectKey, validateConfig, type ProjectSettings, type TerragucciConfig } from "./config";
 
-export const ENTRY_KINDS = ["project", "defaults"] as const;
-export type EntryKind = (typeof ENTRY_KINDS)[number];
+export const ENTRY_KINDS = ["project", "defaults"] as const satisfies readonly ControlEntryKind[];
+export type EntryKind = ControlEntryKind;
 
 /** One control-repo entry as chant read it. */
-export interface ControlEntry {
-  id: string;
+export interface ControlEntry extends Omit<ChantControlEntry, "settings"> {
   path: string;
-  digest: string;
-  entry: EntryKind;
-  /** The project key; undefined for the defaults. */
-  project?: string;
   settings: ProjectSettings;
-  estates: string[];
 }
 
 /** The config the entries stand for: what a control repo's terragucci.yml held. */
@@ -110,15 +105,7 @@ export function validateSettings(entry: EntryKind, project: string | undefined, 
   }
 }
 
-const fromLedger = (e: ChantControlEntry): ControlEntry => ({
-  id: e.id,
-  path: LEDGER_PATH,
-  digest: e.digest,
-  entry: e.entry,
-  ...(e.project !== undefined ? { project: e.project } : {}),
-  settings: e.settings as ProjectSettings,
-  estates: e.estates,
-});
+const fromLedger = (e: ChantControlEntry): ControlEntry => ({ ...e, path: LEDGER_PATH, settings: e.settings as ProjectSettings });
 
 /** chant's errors as terragucci's, so the CLI reports them as config errors. */
 async function asConfig<T>(what: string, fn: () => Promise<T>): Promise<T> {

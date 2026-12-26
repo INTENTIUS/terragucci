@@ -3,6 +3,7 @@
  * Forgejo (see review-agent.ts for what each does and why there are two),
  * and the review job's script on GitLab (gitlab-agent.ts).
  */
+import type { Declarable } from "@intentius/chant/declarable";
 import { Job, Step, Workflow } from "@intentius/chant-lexicon-github/generated/index";
 import type { ForgeName } from "./config";
 import { READS_EXIT } from "./render";
@@ -78,7 +79,7 @@ export const PLAN_WAIT_MINUTES = 30;
  * prompt's step waits for the pipeline's plan. A pull request's edit of this
  * file does nothing until it merges.
  */
-export function reviewWorkflow(forge: Exclude<ForgeName, "gitlab">, image: string, review: ReviewInput, o: { pipelineName: string; env: Record<string, string> }): Map<string, never> {
+export function reviewWorkflow(forge: Exclude<ForgeName, "gitlab">, image: string, review: ReviewInput, o: { pipelineName: string; env: Record<string, string> }): Map<string, Declarable> {
   const upload = uploadArtifact(forge);
   const download = downloadArtifact(forge);
   const github = forge === "github";
@@ -134,5 +135,5 @@ export function reviewWorkflow(forge: Exclude<ForgeName, "gitlab">, image: strin
       new Step({ name: "Post the review as a note on the pull request", shell: "bash", run: `set -uo pipefail\nterragucci review post --dir ${REVIEW_OUT}` }),
     ],
   });
-  return new Map<string, never>([["workflow", workflow as never], ["review", run as never], ["review-note", note as never]]);
+  return new Map<string, Declarable>([["workflow", workflow], ["review", run], ["review-note", note]]);
 }

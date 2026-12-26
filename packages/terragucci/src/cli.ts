@@ -426,7 +426,7 @@ async function controlRecords(cwd: string, args: string[], flags: Record<string,
   }
   if (verb === "list") {
     const entries = await readEntriesAt(cwd);
-    return done("control records list", entries, entries.map((e) => `${e.id}  ${e.project ?? "defaults"}${e.estates.length ? `  estates: ${e.estates.join(", ")}` : ""}`).join("\n") || "no active entries");
+    return done("control records list", entries.map(({ at: _at, by: _by, ...e }) => e), entries.map((e) => `${e.id}  ${e.project ?? "defaults"}${e.estates.length ? `  estates: ${e.estates.join(", ")}` : ""}`).join("\n") || "no active entries");
   }
   throw new ConfigError("usage: terragucci control records import|put <project>|defaults|retire <project>|list");
 }

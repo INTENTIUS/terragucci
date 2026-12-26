@@ -107,7 +107,7 @@ export async function controlConsumers(
       fetchLifecycle(dir);
     }
     const entries = await readEntriesAt(dir);
-    return await readControlConsumers(entries as never, async (project) => {
+    return await readControlConsumers(entries.map((e) => ({ ...e, settings: { ...e.settings } })), async (project) => {
       if (!token) throw new Error(`${CONTROL_READ_TOKEN_ENV} is not set, so the project cannot be read`);
       const into = mkdtempSync(join(tmpdir(), "terragucci-consumers-"));
       scratch.push(into);

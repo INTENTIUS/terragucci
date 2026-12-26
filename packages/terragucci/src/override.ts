@@ -150,8 +150,8 @@ export type OverrideDecision =
 
 /** The ledger's lines as chant's override gate reads them: the same JSON lines, typed as chant's records. */
 const chantLedger = (ledger: GateLedger) => ({
-  pending: ledger.pending as unknown as PendingGateRecord[],
-  resolutions: ledger.resolutions as unknown as GateResolutionRecord[],
+  pending: ledger.pending,
+  resolutions: ledger.resolutions,
 });
 
 /**
@@ -183,7 +183,7 @@ export function decideOverride(ledger: GateLedger, rule: OverrideRule, root: str
 
 /** The pending fact a wave records for a root the policy denied, with the wave's own fields beside chant's. */
 export function overridePending(input: OverridePendingInput, extra: Pick<OverridePending, "members" | "neverOverMcp">): OverridePending {
-  return { ...(chantOverridePending(input)), ...extra };
+  return { ...chantOverridePending(input), ...extra };
 }
 
 /** The denials on the ledger: each root's newest pending fact, the plan and rules a run of its wave last refused. Sorted by root. */

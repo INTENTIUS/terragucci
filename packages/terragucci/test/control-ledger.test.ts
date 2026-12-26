@@ -79,7 +79,7 @@ describe("control entries on the ledger", () => {
     stand.in = chant;
     const dir = tmp();
     const entries = await readEntriesAt(dir);
-    expect(entries).toEqual([{ id: "ctl-001", path: LEDGER_PATH, digest: "d1", entry: "project", project: "github.com/acme/app", settings: {}, estates: ["net"] }]);
+    expect(entries).toEqual([{ id: "ctl-001", path: LEDGER_PATH, at: "2026-10-27T00:00:00Z", digest: "d1", entry: "project", project: "github.com/acme/app", settings: {}, estates: ["net"] }]);
     expect((await putEntryAt(dir, { entry: "project", project: "github.com/acme/web", settings: {} }, true)).path).toBe(LEDGER_PATH);
     expect((await retireEntryAt(dir, "github.com/acme/app")).status).toBe("updated");
     expect(calls).toEqual(["read validate=yes", "put github.com/acme/web product=terragucci dryRun=true", "retire github.com/acme/app"]);
