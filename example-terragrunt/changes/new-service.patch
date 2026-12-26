@@ -15,7 +15,7 @@ index c0dad4a..9bcf904 100644
          "live/dev/orders",
          "live/dev/payments",
 diff --git a/.forgejo/workflows/terragucci.yml b/.forgejo/workflows/terragucci.yml
-index 633057f..2993f7c 100644
+index e834051..a08835d 100644
 --- a/.forgejo/workflows/terragucci.yml
 +++ b/.forgejo/workflows/terragucci.yml
 @@ -197,7 +197,7 @@ jobs:
