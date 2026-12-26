@@ -23,7 +23,7 @@ The event is [chant](/terragucci/concepts/glossary/#chant)'s `chant.notify/v1`, 
   "wave": { "number": 2 },
   "targets": ["envs/prod/app", "envs/prod/db"],
   "digest": "jcs1-sha256:9f2c...",
-  "approve": { "command": "npx terragucci approve wave-2 --plan jcs1-sha256:9f2c..." },
+  "approve": { "command": "npx --no-install terragucci approve wave-2 --plan jcs1-sha256:9f2c..." },
   "status": "waiting",
   "exitCode": 3,
   "run": {

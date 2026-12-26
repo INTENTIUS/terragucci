@@ -118,9 +118,10 @@ export function waveNotice(event: WaveEvent, wave: number, opts: { outcome?: str
 /** The approval a person gives: the stage's own command for a waiting wave, `terragucci approve` for a refused one (it finds the new digest). */
 function approveText(event: WaveEvent, wave: number, result?: WaveOutcome): string {
   // The pinned form: terragucci approve refuses when the plans moved past the digest the message names.
-  const pinned = result?.set_digest ? `npx terragucci approve wave-${wave} --plan ${result.set_digest}` : `npx terragucci approve wave-${wave}`;
+  // --no-install (./ci-words.ts bin): npx runs the installed terragucci, and installs nothing from the registry where there is none.
+  const pinned = `${TERRAGUCCI_WORDS.bin} approve wave-${wave}${result?.set_digest ? ` --plan ${result.set_digest}` : ""}`;
   // The stage's command is terragucci approve; an outcome from an older stage, which printed another command, gets the pinned form.
-  if (event === "waiting") return result?.approve_command?.startsWith("terragucci approve ") ? `npx ${result.approve_command}` : pinned;
+  if (event === "waiting") return result?.approve_command?.startsWith("terragucci approve ") ? `npx --no-install ${result.approve_command}` : pinned;
   if (event === "refused" && result?.refused?.reason === "override") return "nothing to approve: the plans changed after the policy override; read the job log";
   if (event === "refused") return `read the plans that moved, then ${pinned}, or revert`;
   if (result?.policy_denied?.length) return "nothing to approve: the policy denied it; an override command is in the job log";

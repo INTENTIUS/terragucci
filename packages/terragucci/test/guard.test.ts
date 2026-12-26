@@ -113,6 +113,7 @@ describe("terragucci guard: the hook", () => {
       ["bash -c 'cd envs/dev/app; tofu apply'", repo],
       ["/usr/local/bin/tofu state rm aws_s3_bucket.b", join(repo, "envs/dev/app")],
       ["npx terragucci approve wave-1 --plan sha256:abc", repo],
+      ["npx --no-install terragucci approve wave-1 --plan sha256:abc", repo],
       ["npx -y @intentius/terragucci override envs/prod/app --rule r --reason x", repo],
       ["npx @intentius/terragucci@0.4.35 pr-merge --pr 7 --sha abc", repo],
       ["terragucci stage tf-apply --wave 1 --layers envs/prod/app", repo],

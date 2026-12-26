@@ -24,7 +24,7 @@ A message in your channel each time an apply job stops at a wave or the drift jo
 | The wave | Exit | The message says |
 |---|---|---|
 | waits for an approval | 3 | the wave, its roots, its plan digest, the [`terragucci approve`](/terragucci/reference/cli/#approve) command for that digest, and the run; under `approval: pr-review`, first a link to review the pull request ([below](#approve-from-the-message-by-review)) |
-| is refused: its plans changed after approval | 4 | the wave, its roots, the outcome line, `npx terragucci approve wave-<k> --plan <digest>` for the new digest, and the run |
+| is refused: its plans changed after approval | 4 | the wave, its roots, the outcome line, `npx --no-install terragucci approve wave-<k> --plan <digest>` for the new digest, and the run |
 | fails, or the policy denies it | 1 | the wave, its roots, the outcome line, that there is nothing to approve, and the run |
 
 ## Prerequisites
