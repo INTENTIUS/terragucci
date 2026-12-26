@@ -10,6 +10,7 @@
  */
 import { driftIssueBody, keepDriftIssue, type DriftIssueInput, type DriftIssueRecord, type DriftIssueWords } from "@intentius/chant/drift-issue";
 import type { PrForge } from "@intentius/chant/pr-forge";
+import { driftOutcome, type DriftOutcome, type DriftPolicy, type DriftRead } from "@intentius/chant/product/drift-policy";
 import { terraformPlanDriftCount, terraformPlanDriftNames } from "@intentius/chant-lexicon-terraform/drift-rows";
 import type { Attributed } from "../respond/attribute";
 import type { Report } from "./schema";
@@ -36,14 +37,6 @@ export function driftNames(plan: unknown): Map<string, string> {
   return terraformPlanDriftNames(plan);
 }
 
-/** Whether a report has anything for the tracking issue to say. */
-export function drifted(report: Report): { roots: number; failed: number } {
-  return {
-    roots: report.roots.filter((r) => r.status === "planned" && r.changes.length > 0).length,
-    failed: report.roots.filter((r) => r.status === "failed").length,
-  };
-}
-
 export interface IssueOptions {
   /** Where the full report is, when the run has a page for it. */
   reportUrl?: string;
@@ -67,41 +60,63 @@ function attributionLines(root: string, a: Attributed | undefined): string[] {
   return [...lines, ...a.notes.map((n) => `- ${code(root)} note: ${n}`)];
 }
 
+/** Why a failed root was not read: its error's first line. */
+const failure = (r: Pick<Report["roots"][number], "error">): string => (r.error ?? "did not plan").split("\n")[0]!;
+
 /**
- * The report's drift as chant's drift records (`@intentius/chant/drift-issue`):
- * one per changed resource of each planned root, the root as the member. An
- * object that no longer exists is `missing`, one outside the state
- * `undeclared`, and a change `drifted` with the paths that moved.
+ * Each root as chant's drift read (`@intentius/chant/product/drift-policy`),
+ * with a record per changed resource. An object that no longer exists is
+ * `missing`, one outside the state `undeclared`, and a change `drifted` with
+ * the paths that moved.
  */
-export function driftRecords(report: Report): DriftIssueRecord[] {
-  return report.roots
-    .filter((r) => r.status === "planned")
-    .flatMap((r) =>
-      r.changes.map((c): DriftIssueRecord => ({
-        member: r.path,
-        address: c.address,
-        resourceType: c.type,
-        status: c.action === "delete" ? "missing" : c.action === "create" ? "undeclared" : "drifted",
-        ...(c.action === "update" ? { attributes: c.attributes.map((x) => (x.sensitive ? { path: x.path, sensitive: true as const } : { path: x.path })) } : {}),
-      })),
-    );
+export function driftReads(report: Pick<Report, "roots">): DriftRead[] {
+  return report.roots.map((r) =>
+    r.status === "failed"
+      ? { target: r.path, records: [], failed: failure(r) }
+      : {
+          target: r.path,
+          records: r.changes.map((c): DriftIssueRecord => ({
+            member: r.path,
+            address: c.address,
+            resourceType: c.type,
+            status: c.action === "delete" ? "missing" : c.action === "create" ? "undeclared" : "drifted",
+            ...(c.action === "update" ? { attributes: c.attributes.map((x) => (x.sensitive ? { path: x.path, sensitive: true as const } : { path: x.path })) } : {}),
+          })),
+        },
+  );
 }
 
-/** The statuses that are drift for terragucci's issue: chant's, and an object outside the state. */
-const DRIFT_STATUSES = ["drifted", "missing", "undeclared"] as const;
+/**
+ * What terragucci does with drift: one issue for the repository, over
+ * objects that changed, went missing or are outside the state. A pull
+ * request for `respond.drift: pull-request` is `terragucci respond drift`'s,
+ * a step of its own, and the issue's notes are written below, since they name
+ * failed roots too.
+ */
+const DRIFT_POLICY: DriftPolicy = {
+  response: { issue: true, then: "nothing" },
+  grain: "repository",
+  statuses: ["drifted", "missing", "undeclared"],
+  attribute: false,
+};
+
+/** What a drift run's report comes to: the roots that drifted, the ones that failed, and the issue to keep. */
+export function reportDrift(report: Pick<Report, "roots">): DriftOutcome {
+  return driftOutcome(driftReads(report), DRIFT_POLICY);
+}
 
 /** chant's drift issue input for a report: terragucci's words, the records, and the lines below the table. */
 export function driftIssueInput(report: Report, options: IssueOptions = {}): DriftIssueInput {
   const { run } = report;
-  const d = drifted(report);
+  const { drifted, issues } = reportDrift(report);
   const at = `${code(run.commit.slice(0, 12))} on ${run.finished.slice(0, 10)}`;
   const link = options.reportUrl ? (options.artifacts ? ` The full report is in the artifacts of [this run](${options.reportUrl}).` : ` [Full report](${options.reportUrl})`) : "";
-  const roots = report.roots.filter((r) => r.status === "planned" && r.changes.length > 0).map((r) => code(r.path));
+  const roots = drifted.map(code);
   const failed = report.roots.filter((r) => r.status === "failed");
   const words: DriftIssueWords = {
     product: "terragucci",
     title: () => DRIFT_TITLE,
-    intro: () => `${d.roots} of ${report.roots.length} roots have drifted from what Terraform last applied, found at ${at}: ${roots.join(", ")}.${link}`,
+    intro: () => `${roots.length} of ${report.roots.length} roots have drifted from what Terraform last applied, found at ${at}: ${roots.join(", ")}.${link}`,
     advice: () => "A drift run only reads. Correct drift with a pull request, or by applying the code as it is.",
     cleared: () => `No drift at ${code(run.commit.slice(0, 12))}: all ${report.roots.length} roots match what Terraform last applied. Closing.`,
   };
@@ -110,18 +125,16 @@ export function driftIssueInput(report: Report, options: IssueOptions = {}): Dri
   const notes = [
     ...(named.length ? ["Real names:", "", ...named, ""] : []),
     ...(who.length ? ["Who changed it:", "", ...who, ""] : []),
-    ...(failed.length ? [`Roots that could not be planned (${failed.length}):`, "", ...failed.map((r) => `- ${code(r.path)}: ${(r.error ?? "did not plan").split("\n")[0]}`), ""] : []),
+    ...(failed.length ? [`Roots that could not be planned (${failed.length}):`, "", ...failed.map((r) => `- ${code(r.path)}: ${failure(r)}`), ""] : []),
   ];
   while (notes.at(-1) === "") notes.pop();
   return {
     words,
     environment: "the project",
-    records: driftRecords(report),
+    ...issues[0]!.input,
     marker: DRIFT_MARKER,
     match: { match: "anywhere" },
-    statuses: DRIFT_STATUSES,
     observedAt: run.finished,
-    ...(d.roots === 0 && d.failed > 0 ? { unknown: `${d.failed} root${d.failed === 1 ? "" : "s"} could not be planned` } : {}),
     ...(notes.length ? { notes } : {}),
   };
 }

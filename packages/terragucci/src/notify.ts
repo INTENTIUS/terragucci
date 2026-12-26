@@ -36,10 +36,13 @@
  */
 import { ciRun, makeNotifyEvent, sendNotify, slackMessage, teamsMessage, type NotifyConfig, type NotifyDelivery, type NotifyEvent, type NotifyMessageOptions, type SendNotifyOptions } from "@intentius/chant/notify";
 import { driftNotifyFields, productSendOptions } from "@intentius/chant/notify-product";
+import { driftNotice as productDriftNotice } from "@intentius/chant/product/drift-policy";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { OUTCOME_SCHEMA, waveGate, type WaveOutcome } from "./apply";
 import { productWords, TERRAGUCCI_WORDS } from "./ci-words";
+import { reportDrift } from "./report/drift";
+import type { Report } from "./report/schema";
 
 /** What the wave did. */
 export const NOTIFY_EVENTS = ["waiting", "refused", "failed"] as const;
@@ -268,7 +271,7 @@ export interface DriftNotice {
 
 interface DriftReportShape {
   run?: { project?: string; report_url?: string };
-  roots?: { path: string; status?: string; changes?: unknown[] }[];
+  roots?: Report["roots"];
 }
 
 /** The workflow file the job runs, from GITHUB_WORKFLOW_REF (`owner/repo/.github/workflows/<file>@<ref>`), else the pipeline's own name. */
@@ -293,9 +296,10 @@ export function driftNotice(reportDir: string, env: NodeJS.ProcessEnv = process.
   } catch {
     return undefined;
   }
-  const roots = (r.roots ?? []).filter((x) => x.status === "planned" && (x.changes?.length ?? 0) > 0).map((x) => x.path);
-  const failed = (r.roots ?? []).filter((x) => x.status === "failed").map((x) => x.path);
-  if (roots.length === 0 && failed.length === 0) return undefined;
+  // A repeat is sent too, and so is a run that only failed to read.
+  const plan = productDriftNotice(reportDrift({ roots: r.roots ?? [] }), { kept: [], repeats: "send", when: "drift-or-failed" });
+  if (!plan.send) return undefined;
+  const { changed: roots = [], failed = [] } = plan.input;
   const project = r.run?.project ?? env.GITHUB_REPOSITORY ?? env.CI_PROJECT_PATH ?? "this project";
   const run = runUrl(env);
   const replan = replanUrl(env);

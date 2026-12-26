@@ -69,7 +69,7 @@ import { driftOf, type Drifted } from "../respond/drift";
 import { terraformDriftPlan, terraformLivePlanDrift } from "@intentius/chant-lexicon-terraform/drift-rows";
 import { checkDriftSchedule } from "./overdue";
 import { DRIFT_ISSUE_FILE } from "../drift-agent";
-import { DRIFT_MARKER, drifted, driftCount, driftNames, renderDriftIssue, trackDrift, type DriftIssueResult } from "./drift";
+import { DRIFT_MARKER, driftCount, driftNames, renderDriftIssue, reportDrift, trackDrift, type DriftIssueResult } from "./drift";
 import { redactPlan } from "./redact";
 import { scrubPlanText } from "./plan-text";
 import { checkPlans, configAtBase, governingPolicy, type PolicyCost, type PolicyOptions, type PolicyRunContext, type TrustedOptions } from "./policy";
@@ -2246,7 +2246,7 @@ async function finish(
       log("no forge token or no forge in the environment, so the drift issue is left alone");
       // Its age can still be read: a public repo answers an issue search without a token.
       const reader = token ? undefined : jobForgeTarget({ forge: options.forge, tokenEnv: "TG_TOKEN" }, env, { tokenOptional: true });
-      if (reader && drifted(report).roots > 0) {
+      if (reader && reportDrift(report).drifted.length > 0) {
         try {
           const open = await forgeClient(reader,options.forgeFetch ?? (globalThis.fetch)).findIssue(DRIFT_MARKER, { match: "anywhere" });
           if (open?.created) observer.drift = { since: open.created };

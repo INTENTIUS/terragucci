@@ -39,6 +39,7 @@
  * Forgejo with oidc chant's job sets enable-openid-connect itself.
  */
 import { productDriftAgent } from "@intentius/chant/ci-product";
+import { CHANT_EXIT } from "@intentius/chant/exit-codes";
 import type { CiRunner, ScheduledOpSpec } from "@intentius/chant/product/api";
 import type { AgentCommentInput } from "./agent-comment";
 import { TERRAGUCCI_WORDS } from "./ci-words";
@@ -60,7 +61,7 @@ export const CHANT_DRIFT_PATHS: Record<ForgeName, string> = {
 export const CHANT_DRIFT_GITLAB_STAGE = "drift";
 
 /** chant's `drift` exit code (chant#4553), which starts the drift agent's jobs. */
-export const CHANT_DRIFT_EXIT = 2;
+export const CHANT_DRIFT_EXIT = CHANT_EXIT.drift;
 
 /** The script's last lines on chant's Op: exit `drift` when this run opened the drift issue (DRIFT_ISSUE_JS's `agent=1`). */
 export function chantDriftExitLines(issueJs: string, issueFile: string): string[] {

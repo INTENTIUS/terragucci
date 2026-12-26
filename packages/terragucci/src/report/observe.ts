@@ -16,7 +16,7 @@ import { METRIC } from "../dashboards/names";
 import { pinVersion } from "../rollout/pins";
 import { commandTrace, composeCommandHooks, type TerraformCommandHook } from "@intentius/chant-lexicon-terraform/engine-runner";
 import type { Report } from "./schema";
-import { drifted } from "./drift";
+import { reportDrift } from "./drift";
 import { waveGauges, waveResult, type WaveFacts } from "./wave-telemetry";
 import { rootTimings, runTimings, SpanReceiver } from "@intentius/chant-lexicon-terraform/engine-timings";
 
@@ -444,10 +444,10 @@ export class StageObserver {
     out.push(...this.initAndLockGauges(report, g));
     for (const x of report.timings?.resources ?? []) out.push(g(METRIC.resource, "s", "How long one of the run's slowest resources took", x.ms / 1000, { root: x.root, address: x.address }));
     if (report.run.stage === "tf-drift") {
-      const d = drifted(report);
-      out.push(g(METRIC.driftRoots, "{root}", "Roots the drift run found drifted", d.roots, {}));
-      if (d.roots > 0) out.push(g(METRIC.driftSince, "s", "When the open drift was first found, in Unix seconds", Date.parse(this.drift?.since ?? report.run.finished) / 1000, {}));
-      else if (d.failed === 0) out.push(g(METRIC.driftClear, "s", "When a drift run last found no drift, in Unix seconds", at, {}));
+      const d = reportDrift(report);
+      out.push(g(METRIC.driftRoots, "{root}", "Roots the drift run found drifted", d.drifted.length, {}));
+      if (d.drifted.length > 0) out.push(g(METRIC.driftSince, "s", "When the open drift was first found, in Unix seconds", Date.parse(this.drift?.since ?? report.run.finished) / 1000, {}));
+      else if (d.failed.length === 0) out.push(g(METRIC.driftClear, "s", "When a drift run last found no drift, in Unix seconds", at, {}));
     }
     return out;
   }
