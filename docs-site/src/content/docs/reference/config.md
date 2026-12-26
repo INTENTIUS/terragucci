@@ -213,7 +213,8 @@ dashboards: true
 | `risk` | none (off) | `approve_above`, a change risk score from 0 to 1 above which a wave needs an approval of its own, whatever its gate says; see [Change risk](#change-risk) |
 | `replan_dependents` | none (off) | root names or globs whose dependents are planned again when an output they read comes out changed after an apply; see [Planning dependents again](#planning-dependents-again) |
 | `config_sets` | none | shared sets of `config`, `secrets` and `imports` that environments import; see [Config and secret sets](#config-and-secret-sets) |
-| `release` | `cut: true` with `promotion` | `cut` (`true` or `false`) and `label` (a label, or `auto`, the default): with `promotion`, a merge applies the first stage and then cuts a release, which each later stage promotes; `cut: false` turns the cut off. A repo without `promotion` cuts no release; see [Stages](#stages) |
+| `release` | `cut: true` with `promotion` | `cut` (`true` or `false`), `label` (a label, or `auto`, the default) and `first` (the first release's label, `0.1.0` when unset): with `promotion`, a merge cuts a release, which each environment then promotes; `cut: false` turns the cut off. A repo without `promotion` cuts no release; see [Stages](#stages) |
+| `promote` | none | `approval`, the plans one approval of a promote covers: `per-wave`, `pull-request` or `promotion`; see [Apply from a release](#apply-from-a-release) |
 | `recheck` | none | `schedule`, a five-field cron line on which a promotion a soak holds is tried again |
 | `own_jobs` | none | jobs of your own that `init` and `reconcile` write into the generated pipeline after terragucci's, as they are: a map of job name to job in the forge's syntax, or the path of a YAML file in the repo that holds one; see [Jobs of your own](#jobs-of-your-own) |
 
@@ -310,7 +311,7 @@ With it, the roots a change reaches and every root they read plan as one plan an
 
 ```yaml
 apply:
-  when: pull-request   # default: merge
+  when: pull-request   # default: release with promotion, else merge
   merge: auto          # default: manual
   merge_token_env: MERGE_TOKEN   # the secret the merge is made with
   requires: [approved, mergeable, undiverged, checks]   # the default: all four
@@ -318,7 +319,8 @@ apply:
 
 | Setting | Does | Allowed on |
 |---|---|---|
-| `when: merge` | only merged code applies, and the apply role never meets a pull request's code | every forge |
+| `when: release` | a merge applies nothing and cuts a release; each environment of `promotion`, the first one included, applies it when a person promotes it there. The default with `promotion`, which it needs; see [Apply from a release](#apply-from-a-release) | every forge, plain roots |
+| `when: merge` | the default without `promotion`: only merged code applies, and the apply role never meets a pull request's code | every forge |
 | `when: pull-request` | a writer's `/terragucci apply [wave-<n>]` on the open pull request applies its head, and its roots stay [locked](/terragucci/guides/apply-before-merge/#locks) until merge or close; after the merge, `terragucci/apply` fails if any root still plans a change | every forge, plain roots and Terragrunt repos, not with `waves.jobs`; on GitLab it needs `comments` and `merge_token_env` ([GitLab](#apply-before-merge-on-gitlab)) |
 | `merge: manual` | a person merges | `when: pull-request` only; `config check` refuses `merge` without it |
 | `merge: auto` | `pr-merge` merges once every wave applied, never after a partial apply | `when: pull-request` only |
@@ -468,9 +470,9 @@ environments:
 promotion: [dev, staging, prod]
 ```
 
-`promotion` lists environments of `environments` in the order a release moves through them. Run `npx terragucci init` after setting it: it lists the same order under `environments` in `chant.config.ts`, and writes `terragucci.component.ts` with each environment's roots, which [`terragucci promote`](/terragucci/reference/cli/#promote-and-rollback) and `rollback` deploy. An environment's `gate` decides whether a promote into it waits for [`terragucci approve release <env>`](/terragucci/reference/cli/#approve), once, at the stage's gate in `.chant/pipeline.ts`. The pipeline a merge runs is the same with or without `promotion`.
+`promotion` lists environments of `environments` in the order a release moves through them. Run `npx terragucci init` after setting it: it lists the same order under `environments` in `chant.config.ts`, and writes `terragucci.component.ts` with each environment's roots, which [`terragucci promote`](/terragucci/reference/cli/#promote-and-rollback) and `rollback` deploy. An environment's `gate` decides whether a promote into it waits for [`terragucci approve release <env>`](/terragucci/reference/cli/#approve), at the stage's gate in `.chant/pipeline.ts`. With `promotion` set, a merge cuts a release and each environment applies it on a promote; `apply: { when: merge }` keeps the apply on merge ([Choose when to apply](/terragucci/guides/choose-when-to-apply/)).
 
-`terragucci config check` refuses a list of fewer than two names, a name listed twice, a name that is not one of `environments`, and `promotion` beside `terragrunt` or `atmos`. `init` refuses it in a Terramate repo, two roots of one environment that make the same component, and an environment whose globs match no root. [Promote a release through environments](/terragucci/guides/promote-a-release/) walks through it.
+`terragucci config check` refuses a list of fewer than two names, a name listed twice, a name that is not one of `environments`, and `promotion` beside `terragrunt` or `atmos`. `init` refuses it in a Terramate repo, two roots of one environment that make the same component, and an environment whose globs match no root. [`targets`](#apply-from-a-release) names the root when two make the same component. [Promote a release through environments](/terragucci/guides/promote-a-release/) walks through it.
 
 ## Stages
 
@@ -530,9 +532,43 @@ The keys under `environments.<name>` that set the stage are the keys of chant's 
 | `replan_dependents` | the stage's own list, in place of the top-level one |
 | `config`, `secrets`, `imports` | the stage's config and secret set; see [Config and secret sets](#config-and-secret-sets) |
 
-`config check` asks chant about each of these: their words, and with `promotion` the declaration they make, folded as chant folds it. A merge applies the waves as before, and the merge path's waves take the first stage's risk hold, `replan_dependents`, canary soak and `failure_tolerance` from `.chant/pipeline.ts` at base.
+`config check` asks chant about each of these: their words, and with `promotion` the declaration they make, folded as chant folds it. With `apply.when: merge`, the merge's waves take the first stage's risk hold, `replan_dependents`, canary soak and `failure_tolerance` from `.chant/pipeline.ts` at base.
 
-With `promotion`, the merge applies the first stage, and its last wave then cuts a release with `terragucci release cut`, labelled `release.label` or the next version. When the first stage sets `publish`, the same wave publishes its artifacts for that release. Each later stage takes the release through [`terragucci promote`](/terragucci/reference/cli/#promote-and-rollback). `init` writes `release: { green: "forge-checks" }` into `chant.config.ts`, so the cut waits for the merge commit's checks on the forge and cuts once they pass. `release: { cut: false }` leaves the cut to a person, who runs `chant release cut` as [Promote a release through environments](/terragucci/guides/promote-a-release/) shows.
+With `apply.when: merge`, the merge applies the first stage, and its last wave then cuts a release with `terragucci release cut`, labelled `release.label` or the next version. When the first stage sets `publish`, the same wave publishes its artifacts for that release. Each later stage takes the release through [`terragucci promote`](/terragucci/reference/cli/#promote-and-rollback). `init` writes `release: { green: "forge-checks" }` into `chant.config.ts`, so the cut waits for the merge commit's checks on the forge and cuts once they pass. `release: { cut: false }` leaves the cut to a person, who runs `chant release cut` as [Promote a release through environments](/terragucci/guides/promote-a-release/) shows.
+
+### Apply from a release
+
+With `promotion` set, `apply.when` is `release`. A merge applies nothing. Its `release-cut` job cuts a release of the merge commit once the commit's checks passed. A promote then applies that release to one environment, wave by wave, from the commit the release was cut from.
+
+```yaml
+promotion: [dev, staging, prod]
+release:
+  first: 1.0.0
+promote:
+  approval: per-wave
+```
+
+Every promote plans again in the environment it applies to. `promote.approval` sets the plans one approval covers, and stops the promote with exit 4 when an approved plan moved:
+
+| `promote.approval` | One approval covers | A plan that moved after the approval |
+|---|---|---|
+| unset | the plans of one wave | the promote waits for an approval of the new plan, exit 3 |
+| `per-wave` | the plans of one wave | the promote stops, exit 4; running it again asks for an approval of the new plan |
+| `pull-request` | the plans of one wave, since terragucci records each approval for a wave's plan | the promote stops, exit 4 |
+| `promotion` | the plans of every wave in the environment | the promote stops before anything applies, exit 4 |
+
+`promotion` plans every wave before the first one applies. Where a root reads the state of a root in an earlier wave, that state has to exist, so roll the first release out with another value.
+
+A component keeps one name in every environment, such as `envs-network` for `envs/dev/network` and `envs/prod/network`. When two roots of one environment make the same name, name the root the component applies there:
+
+```yaml
+environments:
+  dev:
+    roots: ["envs/dev/**", "sandbox/dev/**"]
+    targets: { envs-network: "envs/dev/network" }
+```
+
+These settings belong to the waves of a merge, so `init`, `ci` and `config check` refuse them with `apply.when: release`: `apply.branches`, `apply.resume`, `waves.jobs` above 1, `control`, `agent.apply-failed`, `environments.<env>.runner` and `runtime: prow`.
 
 A comment `/terragucci reject [--stage <stage>] <reason>` on a pull request turns down the release a stage's gate waits on, under the commenter's forge identity where the stage's approval mode takes one; a `sealed` stage answers with the `terragucci reject` line to run with `--sign`. `terragucci pause <env> --reason <text>` stops releases entering a stage, and `terragucci resume <env> --reason <text>` lets them in again.
 

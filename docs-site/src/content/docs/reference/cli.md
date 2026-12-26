@@ -975,7 +975,7 @@ terragucci approve release <env> [--plan <digest>] [--sign]
 | `unlock <root>` | the release of the lock [`unlock-state`](#unlock-state) found on `<root>` |
 | `ephemeral <pr>` | the plans of pull request `<pr>`'s [ephemeral environment](#ephemeral): it approves gate `pr-env` of op `pr-<pr>` for the digest the job printed |
 | `ephemeral <pr>` | pull request `<pr>`'s [ephemeral environment](#ephemeral) |
-| `release <env>` | the gate a [promote or rollback](#promote-and-rollback) into `<env>` waits at: the stage's gate in `.chant/pipeline.ts`, for that release in `<env>`, or the components' release gate beside a pipeline the repo wrote itself. With `--plan`, only that digest |
+| `release <env>` | the gate a [promote or rollback](#promote-and-rollback) into `<env>` waits at: the stage's gate in `.chant/pipeline.ts`, for that release in `<env>`, then with `apply.when: release` the gate of each wave that waits, for the plans it printed, or the components' release gate beside a pipeline the repo wrote itself. With `--plan`, only that digest |
 | `--dry-run` | print what it would approve and record nothing |
 | `--no-resume` | record the approval only; by default it then starts the wave again with your forge token ([Resume after an approval](/terragucci/reference/pipeline/#resume-after-an-approval)) |
 
@@ -1014,6 +1014,8 @@ Deploy a release to one environment of [`promotion`](/terragucci/reference/confi
 | `--json` | chant's plan and result as JSON |
 
 An environment whose gate is not `never` stops once, at its stage's gate, before it applies and exits 3, naming `terragucci approve release <env>`; run the same command again once it is approved. Each command first reads `.chant/pipeline.ts` on the default branch and exits 1 unless it gates that environment. A rollback into such an environment deploys the earlier release through the stage's gate, and pauses the stage afterwards when it sets `pause_after_rollback`. Each deploy records the release the environment runs on `chant/lifecycle`. Both commands need `terragucci.component.ts`, which [`init`](#init) writes from `promotion`, and `@intentius/chant-lexicon-terraform` installed beside terragucci; without either they exit 1 and say what to do.
+
+With [`apply.when: release`](/terragucci/reference/config/#apply-from-a-release), the default with `promotion`, a promote runs the environment's waves, and each wave under a gate waits for an approval of its own plans after the stage's gate. `--to` takes the first environment too. The waves plan the files checked out, so the command runs in a checkout of the release's commit and exits 1 anywhere else, naming the `git checkout release/<label>` to run. The generated `promote-<env>` job checks it out itself. Exit 4 means a plan moved after its approval.
 
 ## migrate
 

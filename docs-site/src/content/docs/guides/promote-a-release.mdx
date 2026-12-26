@@ -1,10 +1,10 @@
 ---
 title: Promote a release through environments
-description: Cut a release from one commit, deploy it to the first environment, promote it to each next one behind that environment's gate, and roll an environment back to an earlier release.
+description: Merge a change, let the release be cut from its commit, promote it to each environment behind that environment's gate, and roll an environment back to an earlier release.
 prompt: |
   Read https://intentius.io/terragucci/guides/promote-a-release/.
   Read terragucci.yml, chant.config.ts and terragucci.component.ts in this repo, and tell me the promotion order, the root each component applies in each environment, and which environments wait for an approval.
-  Read only: do not run terragucci promote, terragucci rollback or chant release cut.
+  Read only: do not run terragucci promote, terragucci rollback or terragucci release cut.
   Never apply, approve (a pull request review or `terragucci approve`), override a policy denial (`terragucci override`), use `--mode apply`, or merge; never touch `.chant/allowed_signers` or `chant/lifecycle`.
 ---
 
@@ -12,7 +12,7 @@ import { Steps } from '@astrojs/starlight/components';
 
 ## Result
 
-A release holds the files of one commit for each environment. It moves through the environments in the order `promotion` lists. Staging gets the staging roots' files only, never dev's. A person approves each release once for an environment with a gate. `terragucci rollback` puts an earlier release back in one environment, behind the same gate.
+A release holds the files of one commit for each environment. It moves through the environments in the order `promotion` lists. Staging gets the staging roots' files only, never dev's. A person approves each release for an environment with a gate. `terragucci rollback` puts an earlier release back in one environment, behind the same gate.
 
 [`chant/lifecycle`](/terragucci/concepts/glossary/#chantlifecycle) records each deploy with the release, the person who ran it and the approver.
 
@@ -22,7 +22,7 @@ A release holds the files of one commit for each environment. It moves through t
 |---|---|
 | A repo of plain roots, with one root per environment for each part, such as `envs/dev/network` and `envs/prod/network` | each environment applies its own roots. Terragrunt units and Atmos instances are not deployed this way |
 | [`environments`](/terragucci/reference/config/#environments) naming each environment's roots | `promotion` lists environments by name |
-| A backend that is not `local` for each root | a release deploys a recorded copy of the root's files, which reads its state from the backend |
+| A backend that is not `local` for each root | each environment's job reads the root's state from the backend |
 | `@intentius/chant-lexicon-terraform` installed beside terragucci, at the version `terragucci promote` names when it finds none | a deploy applies each root with the terraform lexicon's `terraform-apply` step |
 
 ## Steps
@@ -41,77 +41,73 @@ A release holds the files of one commit for each environment. It moves through t
 
    Run `npx terragucci init` and commit what it writes. `chant.config.ts` lists the environments in that order, `terragucci.component.ts` holds each root as a component ([The components](#the-components)), and `.chant/pipeline.ts` has one stage per environment. After a change to `terragucci.yml`, `npx terragucci ci` writes the pipeline again.
 
-   From then on, each merge applies dev and then cuts a release of the merge commit, labelled with the next version; the apply job's log names it.
+   A merge now cuts a release and applies nothing. The `release-cut` job waits for the commit's checks on the forge. Its log names the label, which is the next version. The first release is `0.1.0`, or the label [`release.first`](/terragucci/reference/config/#apply-from-a-release) gives.
 
-   `chant.config.ts` also sets `release: { green: "forge-checks" }`. The cut's green gate is then the merge commit's checks on the forge, among them the `check` job and the earlier wave jobs of the run that applies: it waits while they run and cuts once they pass, reading them with the apply job's forge token, so the repository needs no `ci/green` tag. On GitHub the apply jobs get read access to checks, statuses and actions for it. When `chant.config.ts` is the repo's own, `init` names the line to add. Steps 2 and 3 are for `release: { cut: false }`, or a release of another commit.
+   On GitLab, `init` also writes `.gitlab/terragucci-release.yml` and `.gitlab/terragucci-promote.yml`, which the pipeline includes. On GitHub and Forgejo they are the workflows `terragucci-release` and `terragucci-promote`.
 
-2. Cut a release from a commit of the default branch whose checks passed, in a clean checkout of that commit:
+   `chant.config.ts` sets `release: { green: "forge-checks" }`, so the repository needs no `ci/green` tag. When `chant.config.ts` is the repo's own, `init` names the line to add.
 
-   ```bash
-   GH_TOKEN=$(gh auth token) npx chant release cut v1.4.0 --yes
-   git push origin release/v1.4.0
-   ```
+2. Promote the release to the first environment. Start `terragucci-promote` on the forge with the environment `dev` and the release's label. On GitLab, start a pipeline from the web with two variables: `CHANT_PROMOTE_STAGE`, here `dev`, and `CHANT_PROMOTE_RELEASE`, the label.
 
-   The cut records each environment's roots as they are at that commit. Without `--yes` it prints what it would record and records nothing.
+   The `promote-dev` job runs dev's waves on the release's commit.
 
-3. Deploy the release to the first environment:
+   From your machine, with your own credentials:
 
    ```bash
-   npx chant run --components all --env dev --release v1.4.0
+   git fetch --tags && git checkout release/0.1.0
+   npx terragucci promote --to dev --release 0.1.0
    ```
 
-4. Promote it to the next environment:
-
-   ```bash
-   npx terragucci promote --to staging --release v1.4.0 --dry-run
-   npx terragucci promote --to staging --release v1.4.0
-   ```
-
-   `--dry-run` prints the plan and changes nothing. Under a gate, the promote stops at the staging stage and exits 3:
+3. Start the same job for `staging`. Its gate stops the job with exit 3:
 
    ```text
    error: tf-apply staging waits for an approval of jcs1-sha256:fc692c3f… [pipeline-gate-waiting]
      Approve it with: terragucci approve release staging
    ```
 
-5. A reviewer approves the release for staging. Then the same promote applies:
+4. A reviewer approves. Then start the job again:
 
    ```bash
    npx terragucci approve release staging
-   npx terragucci promote --to staging --release v1.4.0
    ```
 
-   The approval holds for that release in staging, and the promote spends it. Nothing else waits, so the promote applies straight after it.
+   The first approval lets the release into staging. Each wave then plans there and waits for an approval of its plans, given with the same line. Read the plans before you approve them.
 
-6. Repeat for `prod`. A promote that skips an environment, such as `--to prod` while staging has not run the release, is refused; `--allow-skip` lets it through.
+   With [`promote.approval: promotion`](/terragucci/reference/config/#apply-from-a-release), the promote plans every wave first and one approval covers them all. A plan that moved after its approval stops the promote with exit 4.
+
+5. Repeat for `prod`. A promote that skips an environment, such as `--to prod` while staging has not run the release, is refused; `--allow-skip` lets it through.
 
 </Steps>
 
 ## Roll an environment back
 
 ```bash
-npx terragucci rollback prod --release v1.3.0 --dry-run
-npx terragucci rollback prod --release v1.3.0
+git checkout release/1.3.0
+npx terragucci rollback prod --release 1.3.0 --dry-run
+npx terragucci rollback prod --release 1.3.0
 ```
 
-prod gets the files `v1.3.0` recorded for it. The rollback waits for one approval like a promote: approve it with `terragucci approve release prod` and run the same rollback again. The deploy record then names `v1.3.0` as the version prod runs. With `pause_after_rollback` on prod, the rollback then pauses the stage until `terragucci resume prod`.
+prod's waves apply the files of `1.3.0` again. The rollback waits for approvals like a promote: approve with `terragucci approve release prod` and run the same rollback again. The deploy record then names `1.3.0` as the version prod runs. With `pause_after_rollback` on prod, the rollback then pauses the stage until `terragucci resume prod`.
 
 ## The components
 
-`init` names each root's component by its path with the segment that names its environment taken out: `envs/dev/network` and `envs/prod/network` are both `envs-network`. A promote to staging takes `envs-network` as dev recorded it and applies `envs/staging/network`. A root whose path has no segment named for its environment keeps its whole path as its name, and `init` says so when a later environment has a component the one before it lacks.
+`init` names each root's component by its path with the segment that names its environment taken out: `envs/dev/network` and `envs/prod/network` are both `envs-network`. A promote to staging takes `envs-network` as dev recorded it and applies `envs/staging/network`. When two roots of one environment make the same name, [`environments.<name>.targets`](/terragucci/reference/config/#apply-from-a-release) names the one to apply. A root whose path has no segment named for its environment keeps its whole path as its name, and `init` says so when a later environment has a component the one before it lacks.
 
-An environment waits for one approval unless its gate is `never`. With no gate of its own, it takes the top-level `gate`. That approval belongs to the environment's stage in `.chant/pipeline.ts`. `init` writes the pipeline and the components from one `terragucci.yml`, so they agree on which environments wait. A promote asks before it plans, so `on-destructive` asks on every promote.
+An environment whose gate is not `never` waits at its stage's gate in `.chant/pipeline.ts`. With no gate of its own, it takes the top-level `gate`. The stage's gate asks before the promote plans, so `on-destructive` asks there on every promote.
 
-A promote or rollback reads `.chant/pipeline.ts` on the default branch first, as chant does, so push the pipeline with the components. When `.chant/pipeline.ts` is the repo's own, `init` keeps it and adds a gate step to the components for each environment that waits.
+A promote or rollback reads `.chant/pipeline.ts` on the default branch first, as chant does, so push the pipeline with the components.
 
-## Keep later environments to promotes
+## Apply on merge as well
 
-The pipeline a merge runs is the same with or without `promotion`: it applies what a pull request changed in every environment. To have staging and prod change only through a promote, route their roots to a branch nobody pushes with [`apply.branches`](/terragucci/reference/config/#apply-from-other-branches), so a merge applies dev alone:
+`apply: { when: merge }` applies a merge's roots in every environment and cuts a release after the first one applied. To have staging and prod change through a promote there, route their roots to a branch nobody pushes with [`apply.branches`](/terragucci/reference/config/#apply-from-other-branches):
 
 ```yaml
 apply:
+  when: merge
   branches:
     release: ["envs/staging/**", "envs/prod/**"]
 ```
+
+[Choose when to apply](/terragucci/guides/choose-when-to-apply/) compares the ways.
 
 [`terragucci promote`](/terragucci/reference/cli/#promote-and-rollback) lists every flag.
