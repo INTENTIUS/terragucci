@@ -12,7 +12,7 @@ import { describe, expect, it } from "vitest";
 import { planNoteHandoffNote, readPlanNoteHandoff } from "@intentius/chant/pr-post";
 import { PR_PLAN_NOTE_FILE } from "@intentius/chant/pr-plan-note";
 import { prNoteMarker } from "@intentius/chant/pr-loop";
-import { planCounts, rootsMarker, writePlanHandoff } from "../src/plan-handoff";
+import { noteTraceUrl, planCounts, rootsMarker, writePlanHandoff } from "../src/plan-handoff";
 import { PLAN_ENV, PLAN_PRODUCT_MARKER } from "../src/product-plan";
 import { NOTE_DATA_FILE } from "../src/report/store";
 import { NOTE_WORDS, planNoteOf } from "../src/report/views";
@@ -39,6 +39,31 @@ describe("terragucci plan-handoff", () => {
     if (!("handoff" in read)) throw new Error(read.refused);
     expect(read.handoff).toMatchObject({ kind: "plan-note-handoff", pr: 7, head: REPORT.run.commit, env: "default", state: "success", description: planCounts(REPORT as never), marker: "roots=envs/dev/orders,envs/dev/search,envs/prod/orders,envs/prod/search" });
     expect(planCounts(REPORT as never)).toMatch(/^1 failed: 4 roots, 2 groups, \d+ destroys$/);
+  });
+
+  it("hands on the trace's id and leaves its address to the note job", () => {
+    const trace = "4bf92f3577b34da6a3ce929d0e0e4736";
+    const dir = reportDir({ ...REPORT, run: { ...REPORT.run, trace_id: trace, trace_url: `https://change.example/${trace}` } });
+    writePlanHandoff({ report: dir, env: PLAN_ENV, exit: 0, vars: { TG_PR: "7" } });
+    const text = readFileSync(join(dir, PR_PLAN_NOTE_FILE), "utf-8");
+    expect(JSON.parse(text).trace).toBe(trace);
+    expect(text).not.toContain("change.example");
+    const read = readPlanNoteHandoff({ dir, pr: 7, head: REPORT.run.commit, env: PLAN_ENV });
+    expect("handoff" in read && read.handoff.trace).toBe(trace);
+    // A run that sent no trace hands on none.
+    const bare = reportDir();
+    writePlanHandoff({ report: bare, env: PLAN_ENV, exit: 0, vars: { TG_PR: "7" } });
+    expect(JSON.parse(readFileSync(join(bare, PR_PLAN_NOTE_FILE), "utf-8"))).not.toHaveProperty("trace");
+  });
+
+  it("the note job reads telemetry.trace_url from its own checkout", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "note-trace-"));
+    expect(await noteTraceUrl(dir)).toEqual({});
+    writeFileSync(join(dir, "terragucci.yml"), 'telemetry: { trace_url: "https://traces.example/{trace_id}" }\n');
+    expect(await noteTraceUrl(dir)).toEqual({ traceUrl: "https://traces.example/{trace_id}" });
+    // A config that does not read posts the note without the link.
+    writeFileSync(join(dir, "terragucci.yml"), "telemetry: [\n");
+    expect(await noteTraceUrl(dir)).toEqual({});
   });
 
   it("a plan that failed hands off a failure and keeps the step's exit", () => {

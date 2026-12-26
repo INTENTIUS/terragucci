@@ -115,7 +115,7 @@ import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CHANT_EXIT } from "@intentius/chant/exit-codes";
-import { runChantInProcess } from "@intentius/chant/ci-product";
+import { configureOtlp, runChantInProcess } from "@intentius/chant/ci-product";
 import { runWave } from "./run-wave";
 import { printWavesSpec } from "./waves-spec";
 import { actorOf } from "@intentius/chant/actor";
@@ -142,7 +142,7 @@ import { postGitLabReview, pushGitLabAgentChange, readGitLabAgentAsk, writeGitLa
 import { approvalStatus, reviewForge as reviewForgeOf } from "./review";
 import { writePlanNoteNotices } from "./plan-note";
 import { pipelineCommand } from "./pipeline";
-import { writePlanHandoff } from "./plan-handoff";
+import { noteTraceUrl, writePlanHandoff } from "./plan-handoff";
 import { forgePost, statusSent } from "./forge-post";
 import { approve, approveGate, approveRelease, isGateKeyword, overrideDenial } from "./approve";
 import { releasePipeline, runRelease } from "./release-run";
@@ -1459,6 +1459,7 @@ export async function main(typed: string[]): Promise<number> {
       case "components": {
         // chant's note job runs `pr-post` through terragucci's bin (the product plan's words), answered in terragucci's words.
         const line = ["components", ...argv.slice(argv.indexOf("components") + 1)];
+        if (args[0] === "pr-post") configureOtlp({ prefix: TERRAGUCCI_WORDS.product, ...(await noteTraceUrl(cwd)) });
         // The generated promote jobs run `terragucci components promote` (./render-release.ts).
         const released = args[0] === "promote" ? releasePipeline(cwd) : undefined;
         return released ? await runRelease(cwd, line, released) : runChantInProcess(line, TERRAGUCCI_WORDS);

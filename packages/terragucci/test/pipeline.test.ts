@@ -938,6 +938,32 @@ describe("the plan stage", () => {
     }
   });
 
+  it("the posted note links the plan's trace with the note job's own telemetry.trace_url", async () => {
+    const { repo, env } = await planRepo();
+    const api = await stubApi(() => []);
+    const otel = await stubApi(() => ({}));
+    try {
+      // The pull request's checkout names an address of its own.
+      writeFileSync(join(repo, "terragucci.yml"), 'telemetry: { trace_url: "https://change.example/{trace_id}" }\n');
+      const r = await run(`cd ${JSON.stringify(repo)}\n${planVerbScript("tofu", [["network"], ["app", "cache"]], "github")}`, {
+        ...env, OTEL_EXPORTER_OTLP_ENDPOINT: otel.url, TG_SHA: HEAD, TG_PR: "7", GITHUB_SERVER_URL: "http://forge", GITHUB_REPOSITORY: "acme/infra", GITHUB_RUN_ID: "9", GITHUB_BASE_REF: "",
+      });
+      expect(r.status, r.out).toBe(0);
+      const { trace } = JSON.parse(readFileSync(join(repo, "terragucci-report/pr-plan-note.json"), "utf-8"));
+      expect(trace).toMatch(/^[0-9a-f]{32}$/);
+      // The note job is on the target branch's commit.
+      writeFileSync(join(repo, "terragucci.yml"), 'telemetry: { trace_url: "https://traces.example/{trace_id}" }\n');
+      const posted = await postNote(repo, api.url, env);
+      expect(posted.status, posted.out).toBe(0);
+      const note = api.hits.find((h) => h.method === "POST" && h.url === "/repos/acme/infra/issues/7/comments")!;
+      expect(note.body.body).toContain(`[Trace](https://traces.example/${trace})`);
+      expect(note.body.body).not.toContain("change.example");
+    } finally {
+      api.close();
+      otel.close();
+    }
+  });
+
   it("gitlab: the plan job holds no forge token, and chant's plan-note job posts from the plan notes pipeline", () => {
     const doc = body(render("gitlab"));
     expect(doc.plan.variables.TG_TOKEN).toBeUndefined();
