@@ -9,42 +9,31 @@
  * `terragucci modules deprecate | yank | restore` write sit beside them. The
  * registry's own `versions` and `release.json` are never read here.
  *
- * chant builds and renders the catalog (`lifecycle/release-catalog`,
- * chant#4595), and the terraform lexicon reads each version's docs, its
- * changelog's commits and the roots that call it (chant#4597, #4598, #4599).
- * terragucci decides where the files go and how terraform-docs is found: on
- * the PATH, run on a scratch copy of the module at the release's commit and
- * printing to stdout, so the module's own README is never written.
+ * chant reads the ledger, builds the catalog and writes the files that
+ * changed (`writeReleaseCatalog`), and the terraform lexicon reads each
+ * version's docs and the roots that call it (chant#4598, #4599). This file
+ * says what a module version is: its docs, its template.yml and its actions,
+ * its attestation, and who calls it. terraform-docs is found on the PATH and
+ * prints to stdout, so the module's own README is never written.
  *
- * A version already in the catalog keeps the docs and changelog it was
- * written with, and a file whose bytes are already in the store is not
- * written again, so a rerun with nothing new writes nothing. Every key is
- * under `catalog/`, clear of `_headers` and `providers/`.
+ * Every key is under `catalog/`, clear of `_headers` and `providers/`.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
 import type { Hcl2Json } from "@intentius/chant/terraform/parse";
+import { writeReleaseCatalog, type CatalogDescription, type CatalogExtraFile, type ReleasedVersion, type WriteReleaseCatalogOptions } from "@intentius/chant/lifecycle/release-catalog-write";
+import { findTemplateComponent, parseTemplateSpec } from "@intentius/chant/template-request";
 import { ConfigError, type ControlSettings, type RegistrySettings } from "../config";
 import { controlConsumers } from "./consumers";
 import { findRoots } from "../detect";
 import { registryCatalog as tf, releaseCatalog as core } from "../chant-catalog";
-import {
-  type ChantCatalogVersion,
-  type ChantModuleConsumer,
-  type ChantReleaseCatalogDoc,
-  type ChantReleaseStatusRecord,
-  type ChantTerraformDocsRunner,
-} from "../chant-next";
-import { parseTemplateSpec } from "@intentius/chant/template-request";
+import type { ChantModuleConsumer, ChantReleaseCatalogDoc, ChantTerraformDocsRunner } from "../chant-next";
 import { loadHclParser } from "../rollout/parser";
-import { moduleTarAt, tarEntries } from "./archive";
-import { tryGit, hasCommit } from "./git";
-import { attestDir, ATTEST_FILES, readModuleLedger } from "./ledger";
-import type { CatalogAttestationInput, CatalogChangelogInput, CatalogConsumersInput, ReleaseRecord } from "@intentius/chant/product/api";
+import { tryGit } from "./git";
+import { attestDir, ATTEST_FILES, LEDGER_ENV, ledgerRefusal } from "./ledger";
+import type { CatalogConsumersInput } from "@intentius/chant/product/api";
 import { keyFor, registryAddress, tarballName, type RegistryStore } from "./registry";
-import { compareSemver, parseSemver } from "./semver";
 
 /** Where the catalog sits under the registry's root. */
 export const CATALOG_DIR = "catalog";
@@ -108,7 +97,7 @@ export const TEMPLATE_FILE = "template.yml";
  * `fields.terraform.template`: read from the release's own files, so it is
  * the file the release signed. Checked with chant's reader; a file that does not pass is left out, with a note.
  */
-async function templateField(dir: string): Promise<{ spec?: unknown; note?: string }> {
+function templateField(dir: string): { spec?: unknown; note?: string } {
   const file = join(dir, TEMPLATE_FILE);
   if (!existsSync(file)) return {};
   const text = readFileSync(file, "utf-8");
@@ -142,134 +131,37 @@ async function moduleActions(dir: string, parser: Hcl2Json | undefined): Promise
   return out;
 }
 
-/** The module's files at `commit`, in a scratch directory the caller removes; undefined when the checkout lacks the commit. */
-function moduleAt(repo: string, commit: string, rel: string): string | undefined {
-  if (!hasCommit(repo, commit)) return undefined;
-  const tar = moduleTarAt(repo, commit, rel);
-  if (!tar) return undefined;
-  const dir = mkdtempSync(join(tmpdir(), "terragucci-catalog-"));
-  for (const e of tarEntries(tar)) {
-    mkdirSync(dirname(join(dir, e.path)), { recursive: true });
-    writeFileSync(join(dir, e.path), e.data);
-  }
-  return dir;
-}
-
-/** The commits between two releases that touched the module, oldest first, each with its full message. */
-function commitsBetween(repo: string, from: string | undefined, to: string, rel: string): { sha: string; message: string }[] | undefined {
-  if (!hasCommit(repo, to) || (from && !hasCommit(repo, from))) return undefined;
-  const out = tryGit(repo, ["log", "--reverse", "--format=%H%x1f%B%x1e", from ? `${from}..${to}` : to, "--", rel]);
-  if (out === undefined) return undefined;
-  return out
-    .split("\x1e")
-    .map((c) => c.trim())
-    .filter(Boolean)
-    .map((c) => {
-      const [sha, ...rest] = c.split("\x1f");
-      return { sha: sha.trim(), message: rest.join("\x1f").trim() };
-    });
-}
-
 const bare = (v: string): string => v.replace(/^v(?=\d)/, "");
 
-/**
- * Build the catalog from the ledger and write the files that changed. A dry
- * run reads nothing and writes nothing.
- */
-export async function publishCatalog(repo: string, reg: RegistrySettings, store: RegistryStore, o: CatalogOptions): Promise<CatalogResult> {
-  if (o.dryRun) return { status: "published", detail: `dry run: would write the release catalog under ${CATALOG_DIR}/ from the ledger` };
+/** What the catalog says of one module version: its docs, its template.yml and its actions. */
+async function describeVersion(dir: string, address: string, o: CatalogOptions): Promise<CatalogDescription> {
+  const docs = await tf.moduleDocs(dir, { ...(o.parser ? { parser: o.parser } : {}), terraformDocs: o.terraformDocs ?? terraformDocsRunner(), ...(o.binary ? { binary: o.binary } : {}) });
+  const template = templateField(dir);
+  const actions = await moduleActions(dir, o.parser);
+  return {
+    fields: { ...tf.terraformCatalogFields(docs, address), ...(template.spec ? { template: template.spec } : {}), ...(actions.length > 0 ? { actions } : {}) },
+    notes: [docs.note, template.note].filter((n): n is string => !!n),
+  };
+}
 
-  const ledger = await readModuleLedger(repo, core.RELEASE_STATUS_FILE);
-  const byRel = new Map(o.modules.map((m) => [m.rel, m]));
-  const releases = ledger.records.filter((r) => byRel.has(r.component));
-  if (releases.length === 0) return { status: "unchanged", detail: "the ledger holds no release of these modules yet" };
-  const statuses: ChantReleaseStatusRecord[] = core.parseReleaseStatus(ledger.status).records.filter((s) => byRel.has(s.component));
+/** The command that checks a version's signature, when its bundle is on the ledger. */
+function attestationOf(repo: string, reg: RegistrySettings, o: CatalogOptions): NonNullable<WriteReleaseCatalogOptions["attestation"]> {
+  return (r, prefix) => {
+    const signature = `${prefix}${attestDir(r.digest)}/${ATTEST_FILES.signature}`;
+    if (tryGit(repo, ["cat-file", "-e", `refs/heads/chant/lifecycle:${signature}`]) === undefined) return undefined;
+    const v = r.version;
+    const addr = registryAddress(reg, r.component);
+    const tarball = v && (reg.download ?? "tarball") === "tarball" ? `${reg.url.replace(/\/+$/, "")}/${addr.path}/${v}/${tarballName(addr, v)}` : undefined;
+    const verify = tarball && o.attestKey
+      ? `git show origin/chant/lifecycle:${signature} > signature.bundle && curl -sfL ${tarball} | gunzip > module.tar && cosign verify-blob --key ${o.attestKey} --bundle signature.bundle --insecure-ignore-tlog=true module.tar`
+      : `terragucci verify-release ${r.component} ${v ?? r.digest}`;
+    return { state: "signed", verify };
+  };
+}
 
-  // What an earlier run wrote: a version there keeps its docs and changelog.
-  const indexKey = catalogKey(reg, "index.json");
-  const before = new Map<string, ChantCatalogVersion>();
-  const held = (await store.read(indexKey)).body;
-  if (held) {
-    try {
-      for (const c of core.parseReleaseCatalog(held).components) for (const v of c.versions) before.set(`${c.name}\0${v.version ?? v.digest}`, v);
-    } catch {
-      // A catalog this chant cannot read is written again from the ledger.
-    }
-  }
-
+/** Who calls each module: this repo's roots, read from their source files and never a plan, and with `control` every project's. */
+async function consumersOf(repo: string, reg: RegistrySettings, o: CatalogOptions, versions: readonly ReleasedVersion[]): Promise<{ consumers: CatalogConsumersInput[]; files: CatalogExtraFile[]; notes: string[] }> {
   const notes: string[] = [];
-  const runner = o.terraformDocs ?? terraformDocsRunner();
-  const fields: { component: string; version?: string; digest?: string; engine: string; fields: Record<string, unknown> }[] = [];
-  const changelogs: CatalogChangelogInput[] = [];
-  const attestations: CatalogAttestationInput[] = [];
-
-  // One entry per version: the first record of it, as the catalog keys it.
-  const versions = new Map<string, ReleaseRecord>();
-  for (const r of [...releases].sort((a, b) => (a.timestamp < b.timestamp ? -1 : a.timestamp > b.timestamp ? 1 : 0))) {
-    const key = `${r.component}\0${r.releaseVersion ?? r.digest}`;
-    if (!versions.has(key)) versions.set(key, r);
-  }
-  for (const mod of o.modules) {
-    const addr = registryAddress(reg, mod.rel);
-    fields.push({ component: mod.rel, engine: "terraform", fields: { address: addr.source } });
-    const own = [...versions.values()]
-      .filter((r) => r.component === mod.rel)
-      .sort((a, b) => {
-        const va = a.releaseVersion ? parseSemver(a.releaseVersion) : undefined;
-        const vb = b.releaseVersion ? parseSemver(b.releaseVersion) : undefined;
-        return va && vb ? compareSemver(va, vb) : a.timestamp < b.timestamp ? -1 : 1;
-      });
-    own.forEach((r, i) => {
-      const at = r.releaseVersion ? { version: r.releaseVersion } : { digest: r.digest };
-      const kept = before.get(`${mod.rel}\0${r.releaseVersion ?? r.digest}`);
-      if (kept?.fields.terraform) {
-        fields.push({ component: mod.rel, ...at, engine: "terraform", fields: kept.fields.terraform });
-        changelogs.push({ component: mod.rel, ...at, entries: kept.changelog.entries, ...(kept.changelog.bump ? { bump: kept.changelog.bump } : {}) });
-        return;
-      }
-      const commits = commitsBetween(repo, own[i - 1]?.gitSha, r.gitSha, mod.rel);
-      if (commits) {
-        const log = core.releaseChangelog(commits);
-        changelogs.push({ component: mod.rel, ...at, entries: log.entries, bump: log.bump });
-      }
-    });
-    for (const r of own) {
-      if (before.get(`${mod.rel}\0${r.releaseVersion ?? r.digest}`)?.fields.terraform) continue;
-      const at = r.releaseVersion ? { version: r.releaseVersion } : { digest: r.digest };
-      const dir = moduleAt(repo, r.gitSha, mod.rel);
-      if (!dir) {
-        notes.push(`${mod.rel} ${r.releaseVersion ?? r.digest}: this checkout lacks ${r.gitSha.slice(0, 8)}, so its page has no docs`);
-        continue;
-      }
-      try {
-        const docs = await tf.moduleDocs(dir, { ...(o.parser ? { parser: o.parser } : {}), terraformDocs: runner, ...(o.binary ? { binary: o.binary } : {}) });
-        if (docs.note) notes.push(`${mod.rel} ${r.releaseVersion ?? ""}: ${docs.note}`.replace(/ :/, ":"));
-        const template = await templateField(dir);
-        if (template.note) notes.push(`${mod.rel} ${r.releaseVersion ?? r.digest}: ${template.note}`);
-        const actions = await moduleActions(dir, o.parser);
-        fields.push({ component: mod.rel, ...at, engine: "terraform", fields: { ...tf.terraformCatalogFields(docs, addr.source), ...(template.spec ? { template: template.spec } : {}), ...(actions.length > 0 ? { actions } : {}) } });
-      } finally {
-        rmSync(dir, { recursive: true, force: true });
-      }
-    }
-  }
-
-  if (o.attestKey || o.attestKeyless) {
-    const prefix = ledger.prefix;
-    for (const r of versions.values()) {
-      const bundle = tryGit(repo, ["cat-file", "-e", `refs/heads/chant/lifecycle:${prefix}${attestDir(r.digest)}/${ATTEST_FILES.signature}`]);
-      if (bundle === undefined) continue;
-      const v = r.releaseVersion;
-      const addr = registryAddress(reg, r.component);
-      const tarball = v && (reg.download ?? "tarball") === "tarball" ? `${reg.url.replace(/\/+$/, "")}/${addr.path}/${v}/${tarballName(addr, v)}` : undefined;
-      const verify = tarball && o.attestKey
-        ? `git show origin/chant/lifecycle:${prefix}${attestDir(r.digest)}/${ATTEST_FILES.signature} > signature.bundle && curl -sfL ${tarball} | gunzip > module.tar && cosign verify-blob --key ${o.attestKey} --bundle signature.bundle --insecure-ignore-tlog=true module.tar`
-        : `terragucci verify-release ${r.component} ${v ?? r.digest}`;
-      attestations.push({ component: r.component, digest: r.digest, state: "signed", verify });
-    }
-  }
-
-  // Who calls each module, from this repo's roots: the source files, never a plan.
   let calls: ChantModuleConsumer[] = [];
   const moduleDirs = o.modules.map((m) => m.rel);
   const roots = findRoots(repo, o.roots).filter((root) => !moduleDirs.some((m) => root === m || root.startsWith(`${m}/`)));
@@ -279,16 +171,19 @@ export async function publishCatalog(repo: string, reg: RegistrySettings, store:
     notes.push(`consumers left out: ${(e as Error).message.split("\n", 1)[0]}`);
   }
   const consumers: CatalogConsumersInput[] = [];
-  const callsOf = new Map<string, ChantModuleConsumer[]>();
+  const files: CatalogExtraFile[] = [];
   for (const mod of o.modules) {
-    const source = tf.normalizeModuleSource(registryAddress(reg, mod.rel).source);
-    const mine = calls.filter((c) => c.module === source);
-    callsOf.set(mod.rel, mine);
-    for (const r of versions.values()) {
-      if (r.component !== mod.rel || !r.releaseVersion) continue;
-      const on = mine.filter((c) => c.pin !== null && bare(c.pin) === bare(r.releaseVersion!));
-      if (on.length) consumers.push({ component: mod.rel, version: r.releaseVersion, consumers: on.map((c) => ({ root: c.root, file: c.file, address: c.address })) });
+    const own = versions.filter((v) => v.component === mod.rel);
+    if (own.length === 0) continue;
+    const address = registryAddress(reg, mod.rel).source;
+    const mine = calls.filter((c) => c.module === tf.normalizeModuleSource(address));
+    for (const { version } of own) {
+      if (!version) continue;
+      const on = mine.filter((c) => c.pin !== null && bare(c.pin) === bare(version));
+      if (on.length) consumers.push({ component: mod.rel, version, consumers: on.map((c) => ({ root: c.root, file: c.file, address: c.address })) });
     }
+    const list = mine.map((c) => ({ root: c.root, file: c.file, address: c.address, kind: c.kind, source: c.source, pin: c.pin }));
+    files.push({ path: `${core.componentPath(mod.rel)}/${CONSUMERS_FILE}`, contentType: "application/json", text: `${JSON.stringify({ module: mod.rel, source: address, consumers: list }, null, 2)}\n` });
   }
 
   // Across a control repo: each project's consumers.json, joined by chant (chant#4600), on the versions this repo publishes.
@@ -299,7 +194,7 @@ export async function publishCatalog(repo: string, reg: RegistrySettings, store:
         const byAddress = new Map(o.modules.map((m) => [tf.normalizeModuleSource(registryAddress(reg, m.rel).source), m.rel]));
         for (const j of joined.consumers) {
           const rel = byAddress.get(j.component);
-          if (rel && j.version && versions.has(`${rel}\0${j.version}`)) consumers.push({ component: rel, version: j.version, consumers: j.consumers });
+          if (rel && j.version && versions.some((v) => v.component === rel && v.version === j.version)) consumers.push({ component: rel, version: j.version, consumers: j.consumers });
         }
         if (joined.problems.length) notes.push(`consumers: ${joined.problems.join("; ")}`);
       }
@@ -307,31 +202,29 @@ export async function publishCatalog(repo: string, reg: RegistrySettings, store:
       notes.push(`consumers across the control repo left out: ${(e as Error).message.split("\n", 1)[0]}`);
     }
   }
+  return { consumers, files, notes };
+}
 
-  // The newest time on the ledger, so the same ledger gives the same bytes.
-  const generatedAt = [...releases.map((r) => r.timestamp), ...statuses.map((s) => s.timestamp)].sort().at(-1)!;
-  const catalog: ChantReleaseCatalogDoc = core.buildReleaseCatalog(
-    { releases, statuses: core.catalogStatusInputs(statuses), changelogs, consumers, attestations, fields },
-    { generatedAt },
-  );
-  const files = core.renderCatalogSite(catalog, tf.terraformCatalogSections(), { title: `${new URL(reg.url).host} modules` }).map((f) => ({ path: f.path, contentType: f.contentType, text: new TextDecoder().decode(f.bytes) }));
-  for (const mod of o.modules) {
-    if (!catalog.components.some((c) => c.name === mod.rel)) continue;
-    const list = (callsOf.get(mod.rel) ?? []).map((c) => ({ root: c.root, file: c.file, address: c.address, kind: c.kind, source: c.source, pin: c.pin }));
-    files.push({ path: `${core.componentPath(mod.rel)}/${CONSUMERS_FILE}`, contentType: "application/json", text: `${JSON.stringify({ module: mod.rel, source: registryAddress(reg, mod.rel).source, consumers: list }, null, 2)}\n` });
-  }
-
-  const written: string[] = [];
-  // The index last, so a reader never finds it naming a page not yet written.
-  for (const f of [...files.filter((f) => f.path !== "index.json"), ...files.filter((f) => f.path === "index.json")]) {
-    const key = catalogKey(reg, f.path);
-    if ((await store.read(key)).body === f.text) continue;
-    await store.put(key, f.text, f.contentType);
-    written.push(key);
-  }
-  const said = notes.length ? `; ${notes.join("; ")}` : "";
-  if (written.length === 0) return { status: "unchanged", detail: `the release catalog under ${CATALOG_DIR}/ matches the ledger${said}`, written };
-  return { status: "published", detail: `wrote ${written.length} of ${files.length} files of the release catalog under ${CATALOG_DIR}/${said}`, written };
+/**
+ * Build the catalog from the ledger and write the files that changed. A dry
+ * run reads nothing and writes nothing.
+ */
+export async function publishCatalog(repo: string, reg: RegistrySettings, store: RegistryStore, o: CatalogOptions): Promise<CatalogResult> {
+  return ledgerRefusal(() => writeReleaseCatalog({
+    repo,
+    env: LEDGER_ENV,
+    store,
+    prefix: keyFor(reg, CATALOG_DIR),
+    components: o.modules.map((m) => ({ name: m.rel })),
+    engine: "terraform",
+    describe: (dir, mod) => describeVersion(dir, registryAddress(reg, mod.name).source, o),
+    componentFields: (mod) => ({ address: registryAddress(reg, mod.name).source }),
+    ...(o.attestKey || o.attestKeyless ? { attestation: attestationOf(repo, reg, o) } : {}),
+    consumers: (versions) => consumersOf(repo, reg, o, versions),
+    sections: tf.terraformCatalogSections(),
+    title: `${new URL(reg.url).host} modules`,
+    ...(o.dryRun ? { dryRun: true } : {}),
+  }));
 }
 
 /** Where `terragucci modules` reads a catalog: another registry's URL, or this repo's `modules.registry`. */
@@ -364,17 +257,8 @@ export async function readCatalog(src: CatalogSource): Promise<ChantReleaseCatal
   return catalog;
 }
 
-/** The component `name` names: its path, its last segment or its registry address. */
-export function findComponent(catalog: ChantReleaseCatalogDoc, name: string): ChantReleaseCatalogDoc["components"][number] | undefined {
-  const want = name.replace(/\/+$/, "");
-  return (
-    catalog.components.find((c) => c.name === want) ??
-    catalog.components.find((c) => (c.fields.terraform as { address?: string } | undefined)?.address === want) ??
-    // The address without its host: `acme/bucket/aws` for `modules.example.com/acme/bucket/aws`.
-    catalog.components.find((c) => (c.fields.terraform as { address?: string } | undefined)?.address?.split("/").slice(1).join("/") === want) ??
-    catalog.components.find((c) => c.name.split("/").pop() === want)
-  );
-}
+/** The component `name` names: its path, its registry address with or without the host, or its last segment. */
+export const findComponent = (catalog: ChantReleaseCatalogDoc, name: string): ChantReleaseCatalogDoc["components"][number] | undefined => findTemplateComponent(catalog, "terraform", name);
 
 /** One line per module: its path, address, newest active version and how many versions are marked. */
 export function describeCatalog(catalog: ChantReleaseCatalogDoc): string {

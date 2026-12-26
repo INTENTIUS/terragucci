@@ -14,15 +14,15 @@
  * the mark: a deprecated pin gets a tip and a yanked one is refused by
  * `modules.require` (./require.ts).
  */
-import { spawnSync } from "node:child_process";
 import type { ResolvedSettings } from "../config";
 import { ConfigError } from "../config";
-import { releaseCatalog as core } from "../chant-catalog";
 import { type ChantReleaseState, type ChantReleaseStatusRecord } from "../chant-next";
 import { publishCatalog } from "./catalog";
 import { findModules } from "./index";
 import { actorOf } from "@intentius/chant/actor";
-import { LEDGER_ENV, LIFECYCLE, readModuleLedger } from "./ledger";
+import { LifecyclePushLostError } from "@intentius/chant/lifecycle/git";
+import { ReleaseCatalogWriteError, setComponentStatus } from "@intentius/chant/lifecycle/release-catalog-write";
+import { LEDGER_ENV, LIFECYCLE } from "./ledger";
 import { registryStore, type RegistryStore } from "./registry";
 import { parseSemver, formatSemver } from "./semver";
 
@@ -67,34 +67,30 @@ export async function setReleaseStatus(repo: string, settings: Pick<ResolvedSett
   const mod = modules.find((m) => m.rel === change.module.replace(/\/+$/, "")) ?? modules.find((m) => m.name === change.module);
   if (!mod) throw new ConfigError(`no module ${change.module} under ${settings.modules?.path ?? "modules/*"}`);
 
-  const ledger = await readModuleLedger(repo);
-  const releases = ledger.records.filter((r) => r.component === mod.rel && r.releaseVersion);
-  const release = releases.find((r) => r.releaseVersion === version);
-  if (!release) {
-    const known = [...new Set(releases.map((r) => r.releaseVersion!))].sort();
-    throw new ConfigError(`${mod.rel} ${version} has no release record on ${LIFECYCLE}${known.length ? `; its recorded versions are ${known.join(", ")}` : ", and no version of it is recorded yet: publish records each version"}`);
-  }
-  let replacement: string | undefined;
-  if (change.use !== undefined) {
-    const use = parseSemver(change.use);
-    replacement = use ? formatSemver(use) : undefined;
-    if (!replacement || !releases.some((r) => r.releaseVersion === replacement)) throw new ConfigError(`--use ${change.use} is not a recorded version of ${mod.rel}`);
-    if (replacement === version) throw new ConfigError(`--use names ${version} itself; name the version to move to`);
-  }
+  const use = change.use !== undefined ? parseSemver(change.use) : undefined;
+  if (change.use !== undefined && !use) throw new ConfigError(`--use ${change.use} is not a recorded version of ${mod.rel}`);
+  const replacement = use ? formatSemver(use) : undefined;
+  if (replacement === version) throw new ConfigError(`--use names ${version} itself; name the version to move to`);
 
   const env = opts.env ?? process.env;
-  const input: Omit<ChantReleaseStatusRecord, "version"> = {
-    component: mod.rel,
-    env: LEDGER_ENV,
-    digest: release.digest,
-    releaseVersion: version,
-    status,
-    ...(change.reason?.trim() ? { reason: change.reason.trim() } : {}),
-    ...(replacement ? { replacement } : {}),
-    actor: actorOf({ env, fallback: "terragucci" }),
-    timestamp: (opts.now?.() ?? new Date()).toISOString(),
-  };
-  const pushed = await pushStatus(repo, () => core.appendReleaseStatus(input, { cwd: repo }));
+  let set: Awaited<ReturnType<typeof setComponentStatus>>;
+  try {
+    set = await setComponentStatus({
+      repo,
+      env: LEDGER_ENV,
+      component: mod.rel,
+      version,
+      status,
+      ...(change.reason?.trim() ? { reason: change.reason.trim() } : {}),
+      ...(replacement ? { replacement } : {}),
+      actor: actorOf({ env, fallback: "terragucci" }),
+      ...(opts.now ? { now: opts.now } : {}),
+    });
+  } catch (e) {
+    if (e instanceof ReleaseCatalogWriteError) throw new ConfigError(e.code === "unknown-replacement" ? `--use ${change.use} is not a recorded version of ${mod.rel}` : e.message);
+    if (e instanceof LifecyclePushLostError) throw new ConfigError(`could not push the release status record to ${LIFECYCLE}; check that you may push to it: ${e.message}`);
+    throw e;
+  }
 
   let catalog: string | undefined;
   const reg = settings.modules?.registry;
@@ -103,33 +99,7 @@ export async function setReleaseStatus(repo: string, settings: Pick<ResolvedSett
     const written = await publishCatalog(repo, reg, store, { modules, ...(settings.roots ? { roots: settings.roots } : {}), ...(settings.binary ? { binary: settings.binary } : {}), ...(settings.control ? { control: settings.control } : {}), env });
     catalog = written.detail;
   }
-  return { record: pushed.record, pushed: pushed.pushed, ...(catalog ? { catalog } : {}) };
-}
-
-/** The local ledger branch's tip, or undefined. */
-function branchTip(repo: string): string | undefined {
-  const r = spawnSync("git", ["-C", repo, "rev-parse", "--verify", "--quiet", `refs/heads/${LIFECYCLE}`], { encoding: "utf-8" });
-  return r.status === 0 ? r.stdout.trim() || undefined : undefined;
-}
-
-/** Fetch, append with chant's writer, then push; a push another writer beat is retried on the new tip. */
-async function pushStatus(repo: string, append: () => Promise<{ record: ChantReleaseStatusRecord }>): Promise<{ record: ChantReleaseStatusRecord; pushed: boolean }> {
-  const chantGit = await import("@intentius/chant/lifecycle/git");
-  let last = "";
-  for (let attempt = 0; attempt < 5; attempt++) {
-    await chantGit.fetchLifecycleStatus({ cwd: repo });
-    const before = branchTip(repo);
-    const { record } = await append();
-    const push = await chantGit.pushLifecycleStatus({ cwd: repo });
-    if (push.status === "pushed") return { record, pushed: true };
-    if (push.status === "no-remote" || push.status === "not-recorded") return { record, pushed: false };
-    last = push.stderr;
-    // The branch goes back to the tip it had, so the next attempt writes on the remote's new one.
-    if (before) spawnSync("git", ["-C", repo, "update-ref", `refs/heads/${LIFECYCLE}`, before]);
-    else spawnSync("git", ["-C", repo, "update-ref", "-d", `refs/heads/${LIFECYCLE}`]);
-    if (push.status !== "stale") break;
-  }
-  throw new ConfigError(`could not push the release status record to ${LIFECYCLE}; check that you may push to it${last ? `: ${last.split("\n")[0]}` : ""}`);
+  return { record: set.record, pushed: set.pushed, ...(catalog ? { catalog } : {}) };
 }
 
 /** One line for a person: the version, its new status, and the catalog. */

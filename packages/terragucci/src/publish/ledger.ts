@@ -22,6 +22,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import type { ReleaseRecord, RunOrigin } from "@intentius/chant/lifecycle/release-ledger";
 import { parseReleaseLedger, releaseLedgerLines } from "@intentius/chant/lifecycle/release-ledger";
+import { readComponentLedger, ReleaseCatalogWriteError, type ComponentLedger } from "@intentius/chant/lifecycle/release-catalog-write";
 import { actorOf } from "@intentius/chant/actor";
 import { ConfigError } from "../config";
 
@@ -151,21 +152,17 @@ export async function recordRelease(repo: string, w: ReleaseWrite): Promise<{ co
   throw new ConfigError(`could not push the ledger record (${w.message}) to ${LIFECYCLE}${refs.length ? ` with ${refs.join(", ")}` : ""}; check that the job may push to it${last ? `: ${last.split("\n")[0]}` : ""}`);
 }
 
-/**
- * The `modules` ledger as this checkout holds it after a fetch from origin
- * (when there is one): every release record, and the lines of `statusFile`
- * (chant#4596's `release-status.jsonl`) when one is named. Read through
- * chant's reader, under the member prefix chant resolves for the repo.
- */
-export async function readModuleLedger(repo: string, statusFile?: string): Promise<{ records: ReleaseRecord[]; status: string | null; prefix: string }> {
-  const chantGit = await import("@intentius/chant/lifecycle/git");
-  const chantLedger = await import("@intentius/chant/lifecycle/release-ledger");
-  if (gitRun(repo, ["remote", "get-url", "origin"]).ok) await chantGit.fetchLifecycleStatus({ cwd: repo });
-  if (!tip(repo, LOCAL_BRANCH)) return { records: [], status: null, prefix: "" };
-  const { records } = await chantLedger.readReleaseLedger(LEDGER_ENV, { cwd: repo });
-  const status = statusFile ? await chantGit.readBlobFromPath(LEDGER_ENV, statusFile, { cwd: repo }) : null;
-  return { records: records, status, prefix: await chantGit.ledgerDir("", { cwd: repo }) };
+/** chant's refusal to read or write the catalog or a status, as a config error. */
+export async function ledgerRefusal<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (e) {
+    throw e instanceof ReleaseCatalogWriteError ? new ConfigError(e.message) : e;
+  }
 }
+
+/** The `modules` ledger after a fetch: every release and status record, and the prefix its directory sits under. */
+export const readModuleLedger = (repo: string): Promise<ComponentLedger> => ledgerRefusal(() => readComponentLedger(repo, LEDGER_ENV));
 
 /** The records of the ledger text, skipping lines that are not records. */
 export function parseLedger(text: string): ReleaseRecord[] {
