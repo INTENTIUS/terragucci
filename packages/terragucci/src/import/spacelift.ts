@@ -14,34 +14,20 @@
  * stacks that wait for a confirmation `gate: always`. Policies, managed state
  * and everything else are named with what to do instead. The runtime config
  * overrides a resource's setting, as it does on Spacelift.
+ *
+ * chant reads the files and the stacks (`@intentius/chant/product/import/spacelift`);
+ * this file turns them into terragucci's settings.
  */
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { parseYAML } from "@intentius/chant/yaml";
+import { addressOf, literalString, refTo, shown, stringList, type HclResource, type HclValue } from "@intentius/chant/product/import/hcl";
+import { readSpacelift as readSetup, SPACELIFT_FILES, SPACELIFT_HOOKS, spaceliftStacks, type SpaceliftStack } from "@intentius/chant/product/import/spacelift";
 import { ConfigError } from "../config";
-import { literalString, refTo, resourcesOf, shown, stringList, type HclResource, type HclValue } from "./hcl";
-import { isMap, rootOf } from "./notes";
+import { isMap } from "./notes";
 import { notePlatformOnly, noteUnknown } from "./spacelift-env0-guide";
-import { Build, finish, hookMoment, type FlowStage, type PlatformConverted, type PlatformOptions, type Unit } from "./platform";
+import { Build, finish, hookMoment, stageOf, type FlowStage, type PlatformConverted, type PlatformOptions, type Unit } from "./platform";
 
-export const SPACELIFT_FILES = [".spacelift/config.yml", ".spacelift/config.yaml"];
+export { SPACELIFT_FILES };
 
-/** Each hook and the moment it runs at; undefined for the hooks with no counterpart. */
-const HOOKS: Record<string, { before?: FlowStage; after?: FlowStage } | undefined> = {
-  before_init: { before: "init" },
-  after_init: { after: "init" },
-  before_plan: { before: "plan" },
-  after_plan: { after: "plan" },
-  before_apply: { before: "apply" },
-  after_apply: { after: "apply" },
-  before_perform: undefined,
-  after_perform: undefined,
-  before_destroy: undefined,
-  after_destroy: undefined,
-  after_run: undefined,
-};
-
-const CONFIG_STACK_KEYS = new Set([...Object.keys(HOOKS), "environment", "project_root", "runner_image", "terraform_version", "opentofu_version", "terraform_workflow_tool", "git_sparse_checkout_paths", "terragrunt"]);
+const CONFIG_STACK_KEYS = new Set([...Object.keys(SPACELIFT_HOOKS), "environment", "project_root", "runner_image", "terraform_version", "opentofu_version", "terraform_workflow_tool", "git_sparse_checkout_paths", "terragrunt"]);
 
 /** A stack's settings with nothing to carry over. */
 const STACK_PLATFORM_ONLY = new Set([
@@ -51,55 +37,29 @@ const STACK_PLATFORM_ONLY = new Set([
   "raw_git", "origin", "spacelift_repo", "showcase",
 ]);
 
-/** Spacelift's ID for a stack name: lower case, runs of other characters as one dash. */
-export function slugOf(name: string): string {
-  return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-}
-
-interface Stack extends Unit {
-  res?: HclResource;
-  conf?: Record<string, unknown>;
-  confKey?: string;
-  labels: string[];
-}
+type Stack = Unit & SpaceliftStack;
 
 /** The attribute or block a resource sets: an attribute's value, `true` for a block. */
 function has(r: HclResource, k: string): boolean {
   return k in r.body.attrs || r.body.blocks.some((b) => b.type === k);
 }
 
-const ADDR = (r: HclResource): string => `${r.type}.${r.name}`;
-
 /** Read `.spacelift/config.yml` (when there is one) and the repo's `spacelift_*` resources. */
 export function readSpacelift(repo: string, o: PlatformOptions & { file?: string } = {}): PlatformConverted {
-  const file = o.file ?? SPACELIFT_FILES.find((f) => existsSync(join(repo, f)));
-  let doc: Record<string, unknown> = {};
-  const read: string[] = [];
-  if (file !== undefined) {
-    if (!existsSync(join(repo, file))) throw new ConfigError(`import spacelift reads ${file}, and there is none in ${repo}`);
-    let parsed: unknown;
-    try {
-      parsed = parseYAML(readFileSync(join(repo, file), "utf-8"));
-    } catch (e) {
-      throw new ConfigError(`${file} is not YAML: ${(e as Error).message}`);
-    }
-    if (parsed !== null && parsed !== undefined && !isMap(parsed)) throw new ConfigError(`${file} is not a map of settings`);
-    doc = (parsed ?? {}) as Record<string, unknown>;
-    read.push(file);
-  }
-  const resources = resourcesOf(repo, "spacelift_");
-  for (const r of resources) if (!read.includes(r.file)) read.push(r.file);
+  const { files, problems, file, doc, resources } = readSetup(repo, { ...(o.file !== undefined ? { file: o.file } : {}), resources: true });
+  const problem = problems[0];
+  if (problem) throw new ConfigError(problem.kind === "missing" ? `import spacelift reads ${problem.file}, and there is none in ${repo}` : problem.message);
   if (file === undefined && !resources.length) {
     throw new ConfigError(`import spacelift reads ${SPACELIFT_FILES[0]} or spacelift_stack resources, and there are neither in ${repo}`);
   }
-  return { ...convertSpacelift(doc, resources, o), read };
+  return { ...convertSpacelift(doc, resources, o), read: files };
 }
 
 /** Turn a parsed `.spacelift/config.yml` and the `spacelift_*` resources into terragucci settings and a note per setting. */
 export function convertSpacelift(doc: Record<string, unknown>, resources: HclResource[], o: PlatformOptions = {}): Omit<PlatformConverted, "read"> {
   const b = new Build("Spacelift");
   const { notes } = b;
-  const byAddr = new Map(resources.map((r) => [ADDR(r), r]));
+  const byAddr = new Map(resources.map((r) => [addressOf(r), r]));
   const ofType = (t: string): HclResource[] => resources.filter((r) => r.type === t);
 
   for (const k of Object.keys(doc)) {
@@ -107,52 +67,33 @@ export function convertSpacelift(doc: Record<string, unknown>, resources: HclRes
     else if (k === "module_version" || k === "tests") b.note("unmapped", k, "Module registry", "a module's version and tests are the module's own release");
     else if (k !== "stack_defaults" && k !== "stacks") noteUnknown(notes, k);
   }
-  const defaults = isMap(doc.stack_defaults) ? doc.stack_defaults : {};
+  const read = spaceliftStacks(doc, resources);
+  const { defaults } = read;
   if (doc.stack_defaults !== undefined && !isMap(doc.stack_defaults)) noteUnknown(notes, "stack_defaults");
-  const confStacks = isMap(doc.stacks) ? doc.stacks : {};
   if (doc.stacks !== undefined && !isMap(doc.stacks)) noteUnknown(notes, "stacks");
 
-  // Stacks: resources first, then config entries matched to them by ID.
-  const stacks: Stack[] = [];
-  const byId = new Map<string, Stack>();
-  for (const r of ofType("spacelift_stack")) {
-    const name = literalString(r.body.attrs.name);
-    const id = literalString(r.body.attrs.slug) ?? (name ? slugOf(name) : r.name);
-    const st: Stack = { id, key: ADDR(r), res: r, labels: stringList(r.body.attrs.labels) ?? [] };
-    stacks.push(st);
-    byId.set(id, st);
-  }
-  for (const [id, conf] of Object.entries(confStacks)) {
-    const st = byId.get(id) ?? { id, key: `stacks.${id}`, labels: [] };
-    if (!byId.has(id)) {
-      stacks.push(st);
-      byId.set(id, st);
-    }
-    st.conf = isMap(conf) ? conf : {};
-    st.confKey = `stacks.${id}`;
+  const stacks: Stack[] = read.stacks.map((s) => ({ ...s, root: s.dir }));
+  const byId = new Map(stacks.map((s) => [s.id, s]));
+  for (const [id, conf] of Object.entries(isMap(doc.stacks) ? doc.stacks : {})) {
     if (!isMap(conf) && conf !== null) noteUnknown(notes, `stacks.${id}`);
-    for (const k of Object.keys(st.conf)) if (!CONFIG_STACK_KEYS.has(k)) noteUnknown(notes, `stacks.${id}.${k}`);
+    for (const k of Object.keys(isMap(conf) ? conf : {})) if (!CONFIG_STACK_KEYS.has(k)) noteUnknown(notes, `stacks.${id}.${k}`);
   }
   for (const k of Object.keys(defaults)) if (!CONFIG_STACK_KEYS.has(k)) noteUnknown(notes, `stack_defaults.${k}`);
   if (!stacks.length && isMap(doc.stack_defaults)) {
     // Defaults alone: the repo's root is the one stack's root.
-    stacks.push({ id: "the repo's stack", key: "stack_defaults", labels: [] });
+    const [own] = spaceliftStacks({ stack_defaults: defaults, stacks: { "the repo's stack": {} } }, []).stacks;
+    stacks.push({ ...own!, key: "stack_defaults", root: own!.dir });
   }
 
   /** A setting as the stack runs it: its runtime config entry, the defaults, then the resource. */
   const setting = (st: Stack, k: string): { v: unknown; key: string } | undefined => {
-    if (st.conf && st.conf[k] !== undefined) return { v: st.conf[k], key: `${st.confKey}.${k}` };
-    if (defaults[k] !== undefined) return { v: defaults[k], key: `stack_defaults.${k}` };
-    const a = st.res?.body.attrs[k];
-    if (a !== undefined) return { v: a, key: `${st.key}.${k}` };
-    return undefined;
+    const s = st.settings[k];
+    return s && { v: s.value, key: s.key };
   };
 
   // Roots.
   for (const st of stacks) {
     const pr = setting(st, "project_root");
-    const raw = pr === undefined ? "." : typeof pr.v === "string" ? literalString(pr.v as HclValue) : undefined;
-    st.root = raw === undefined ? undefined : rootOf(raw === "" ? "." : raw);
     if (pr && st.root === undefined) b.note("unmapped", pr.key, "Root", `${shown(pr.v as HclValue)} is not a directory inside the repo`);
     b.units.push(st);
   }
@@ -160,7 +101,7 @@ export function convertSpacelift(doc: Record<string, unknown>, resources: HclRes
   // Binary and version.
   for (const st of stacks) {
     const tool = setting(st, "terraform_workflow_tool");
-    const tofuBlock = st.res && st.res.body.blocks.some((x) => x.type === "opentofu");
+    const tofuBlock = st.resource && st.resource.body.blocks.some((x) => x.type === "opentofu");
     let tofu = false;
     if (tool) {
       if (tool.v === "OPEN_TOFU") {
@@ -180,10 +121,10 @@ export function convertSpacelift(doc: Record<string, unknown>, resources: HclRes
 
   // Contexts and what they attach to.
   const contexts = ofType("spacelift_context");
-  const attached = new Map<string, Set<Stack>>(contexts.map((c) => [ADDR(c), new Set<Stack>()]));
+  const attached = new Map<string, Set<Stack>>(contexts.map((c) => [addressOf(c), new Set<Stack>()]));
   const stackOf = (v: HclValue | undefined): Stack | undefined => {
     const ref = refTo(v);
-    if (ref) return stacks.find((s) => s.res && ADDR(s.res) === ref);
+    if (ref) return stacks.find((s) => s.resource && addressOf(s.resource) === ref);
     const id = literalString(v);
     return id ? byId.get(id) : undefined;
   };
@@ -192,24 +133,25 @@ export function convertSpacelift(doc: Record<string, unknown>, resources: HclRes
     const st = stackOf(a.body.attrs.stack_id);
     if (ctx && attached.has(ctx) && st) {
       attached.get(ctx)!.add(st);
-      notePlatformOnly(notes, ADDR(a), "Spacelift", `attaches ${ctx} to ${st.id}`);
-    } else b.note("unmapped", ADDR(a), "Variables", "the import cannot tell which context and stack it joins");
+      notePlatformOnly(notes, addressOf(a), "Spacelift", `attaches ${ctx} to ${st.id}`);
+    } else b.note("unmapped", addressOf(a), "Variables", "the import cannot tell which context and stack it joins");
   }
   for (const c of contexts) {
     for (const label of stringList(c.body.attrs.labels) ?? []) {
       const m = /^autoattach:(.+)$/.exec(label);
       if (!m) continue;
-      for (const st of stacks) if (m[1] === "*" || st.labels.includes(m[1])) attached.get(ADDR(c))!.add(st);
+      for (const st of stacks) if (m[1] === "*" || st.labels.includes(m[1])) attached.get(addressOf(c))!.add(st);
     }
     for (const k of Object.keys(c.body.attrs)) {
-      if (!(k in HOOKS) && k !== "name" && k !== "labels" && k !== "description" && k !== "space_id") noteUnknown(notes, `${ADDR(c)}.${k}`);
+      if (!(k in SPACELIFT_HOOKS) && k !== "name" && k !== "labels" && k !== "description" && k !== "space_id") noteUnknown(notes, `${addressOf(c)}.${k}`);
     }
   }
   const everyStack = (set: Set<Stack>): boolean => stacks.every((s) => set.has(s));
 
   // Hooks: each stack's own list (runtime config, defaults, resource), with its contexts' around it.
   const groups = new Map<string, { stage: { before?: FlowStage; after?: FlowStage }; hook: string; script: string; roots: Set<string>; keys: Set<string>; stacks: Set<Stack> }>();
-  for (const [hook, stage] of Object.entries(HOOKS)) {
+  for (const [hook, moment] of Object.entries(SPACELIFT_HOOKS)) {
+    const stage = moment && stageOf(moment);
     for (const st of stacks) {
       const own = setting(st, hook);
       const ownLines = own ? (Array.isArray(own.v) ? stringList(own.v as HclValue[]) : undefined) : [];
@@ -217,10 +159,10 @@ export function convertSpacelift(doc: Record<string, unknown>, resources: HclRes
         b.note("unmapped", own.key, "Hooks", "it is not a list of commands");
         continue;
       }
-      const ctxs = contexts.filter((c) => attached.get(ADDR(c))!.has(st) && c.body.attrs[hook] !== undefined);
+      const ctxs = contexts.filter((c) => attached.get(addressOf(c))!.has(st) && c.body.attrs[hook] !== undefined);
       const ctxLines = ctxs.flatMap((c) => stringList(c.body.attrs[hook]) ?? []);
       const lines = hook.startsWith("before") ? [...ctxLines, ...ownLines!] : [...ownLines!, ...ctxLines];
-      const keys = [...(own ? [own.key] : []), ...ctxs.map((c) => `${ADDR(c)}.${hook}`)];
+      const keys = [...(own ? [own.key] : []), ...ctxs.map((c) => `${addressOf(c)}.${hook}`)];
       if (!lines.length) continue;
       if (!stage) {
         for (const k of keys) b.note("unmapped", k, "Hooks", hook.includes("destroy") ? "a destroy is a reviewed change that removes the code" : hook.includes("perform") ? "a task has no counterpart: state changes come from a reviewed commit" : "after_run runs whatever the run's outcome; a step after a stage runs when the stage succeeded");
@@ -253,13 +195,13 @@ export function convertSpacelift(doc: Record<string, unknown>, resources: HclRes
     }
   }
   for (const st of stacks) {
-    if (!st.conf || !isMap(st.conf.environment)) continue;
-    for (const name of Object.keys(st.conf.environment)) {
-      b.note("unmapped", `${st.confKey}.environment.${name}`, "Variables", `it is ${st.id}'s alone, and env is every root's; a TF_VAR_ value goes in ${st.root ?? "its root"}'s terraform.tfvars`);
+    if (!st.own || !isMap(st.own.environment)) continue;
+    for (const name of Object.keys(st.own.environment)) {
+      b.note("unmapped", `stacks.${st.id}.environment.${name}`, "Variables", `it is ${st.id}'s alone, and env is every root's; a TF_VAR_ value goes in ${st.root ?? "its root"}'s terraform.tfvars`);
     }
   }
   for (const v of ofType("spacelift_environment_variable")) {
-    const key = ADDR(v);
+    const key = addressOf(v);
     const name = literalString(v.body.attrs.name);
     if (!name) {
       b.note("unmapped", key, "Variables", "its name is not a plain string");
@@ -283,12 +225,12 @@ export function convertSpacelift(doc: Record<string, unknown>, resources: HclRes
   }
   for (const f of ofType("spacelift_mounted_file")) {
     const path = literalString(f.body.attrs.relative_path) ?? shown(f.body.attrs.relative_path);
-    b.note("unmapped", ADDR(f), "Files", f.body.attrs.write_only === false ? `commit ${path} in the root` : `${path} is secret: keep it in a CI secret and write it in a step before init`);
+    b.note("unmapped", addressOf(f), "Files", f.body.attrs.write_only === false ? `commit ${path} in the root` : `${path} is secret: keep it in a CI secret and write it in a step before init`);
   }
 
   // Dependencies.
   for (const d of ofType("spacelift_stack_dependency")) {
-    const key = ADDR(d);
+    const key = addressOf(d);
     const down = stackOf(d.body.attrs.stack_id);
     const up = stackOf(d.body.attrs.depends_on_stack_id);
     if (!down || !up) b.note("unmapped", key, "Order", `${!down ? shown(d.body.attrs.stack_id) : shown(d.body.attrs.depends_on_stack_id)} names no stack the import read`);
@@ -299,12 +241,12 @@ export function convertSpacelift(doc: Record<string, unknown>, resources: HclRes
   for (const r of ofType("spacelift_stack_dependency_reference")) {
     const input = literalString(r.body.attrs.input_name) ?? shown(r.body.attrs.input_name);
     const output = literalString(r.body.attrs.output_name) ?? shown(r.body.attrs.output_name);
-    b.note("unmapped", ADDR(r), "Order", `read ${output} through a terraform_remote_state block of the upstream root in place of the input ${input}`);
+    b.note("unmapped", addressOf(r), "Order", `read ${output} through a terraform_remote_state block of the upstream root in place of the input ${input}`);
   }
 
   // Drift detection.
   for (const d of ofType("spacelift_drift_detection")) {
-    const key = ADDR(d);
+    const key = addressOf(d);
     const st = stackOf(d.body.attrs.stack_id);
     const crons = stringList(d.body.attrs.schedule);
     if (!crons?.length) b.note("unmapped", `${key}.schedule`, "Drift", "it is not a list of cron schedules");
@@ -316,7 +258,7 @@ export function convertSpacelift(doc: Record<string, unknown>, resources: HclRes
 
   // The rest of each stack resource.
   for (const st of stacks) {
-    const r = st.res;
+    const r = st.resource;
     if (!r) continue;
     const key = st.key;
     b.approvals.push({ key: `${key}.autodeploy`, waits: r.body.attrs.autodeploy !== true });
@@ -330,7 +272,7 @@ export function convertSpacelift(doc: Record<string, unknown>, resources: HclRes
     if (has(r, "terragrunt")) b.note("default", `${key}.terragrunt`, "Root", "Terragrunt is detected from the repo's root.hcl or terragrunt.hcl");
     for (const k of Object.keys(r.body.attrs)) {
       if (STACK_PLATFORM_ONLY.has(k)) notePlatformOnly(notes, `spacelift_stack.*.${k}`, "Spacelift");
-      else if (!["project_root", "terraform_version", "terraform_workflow_tool", "autodeploy", "manage_state", "terraform_workspace", "worker_pool_id", "additional_project_globs", "administrative", "runner_image"].includes(k) && !(k in HOOKS)) noteUnknown(notes, `${key}.${k}`);
+      else if (!["project_root", "terraform_version", "terraform_workflow_tool", "autodeploy", "manage_state", "terraform_workspace", "worker_pool_id", "additional_project_globs", "administrative", "runner_image"].includes(k) && !(k in SPACELIFT_HOOKS)) noteUnknown(notes, `${key}.${k}`);
     }
     for (const blk of r.body.blocks) if (!STACK_PLATFORM_ONLY.has(blk.type) && !["opentofu", "terragrunt", "pulumi", "kubernetes", "cloudformation", "ansible"].includes(blk.type)) noteUnknown(notes, `${key}.${blk.type}`);
   }
@@ -338,11 +280,11 @@ export function convertSpacelift(doc: Record<string, unknown>, resources: HclRes
     const img = setting(st, "runner_image");
     if (img) b.note("unmapped", img.key, "Runner image", "build an image FROM terragucci's with what the hooks need, and set image");
   }
-  if (isMap(defaults.terragrunt) || stacks.some((s) => s.conf && s.conf.terragrunt !== undefined)) b.note("default", "terragrunt", "Root", "Terragrunt is detected from the repo's root.hcl or terragrunt.hcl, with terragrunt.version for its release");
+  if (isMap(defaults.terragrunt) || stacks.some((s) => s.own && s.own.terragrunt !== undefined)) b.note("default", "terragrunt", "Root", "Terragrunt is detected from the repo's root.hcl or terragrunt.hcl, with terragrunt.version for its release");
 
   // Policies.
   for (const p of ofType("spacelift_policy")) {
-    const key = ADDR(p);
+    const key = addressOf(p);
     const type = literalString(p.body.attrs.type) ?? "";
     const body = p.body.attrs.body;
     const from = body && typeof body === "object" && "file" in body ? ` in ${body.file.replace(/^\$\{path\.module\}\//, "")}` : "";
@@ -358,7 +300,7 @@ export function convertSpacelift(doc: Record<string, unknown>, resources: HclRes
   const handled = new Set(["spacelift_stack", "spacelift_context", "spacelift_context_attachment", "spacelift_environment_variable", "spacelift_mounted_file", "spacelift_stack_dependency", "spacelift_stack_dependency_reference", "spacelift_drift_detection", "spacelift_policy"]);
   for (const r of resources) {
     if (handled.has(r.type)) continue;
-    const key = ADDR(r);
+    const key = addressOf(r);
     if (r.type === "spacelift_policy_attachment") notePlatformOnly(notes, key, "Spacelift", "the policy's own note says where it goes");
     else if (/_(integration|integration_attachment|aws_role)$/.test(r.type) || r.type.startsWith("spacelift_aws_") || r.type.startsWith("spacelift_gcp_") || r.type.startsWith("spacelift_azure_")) b.note("unmapped", key, "Cloud credentials", "name a read-only plan role and an apply role under oidc");
     else if (r.type === "spacelift_worker_pool") b.note("unmapped", key, "Workers");

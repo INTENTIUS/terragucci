@@ -53,6 +53,11 @@ export interface ImportedStep {
   roots?: string[];
 }
 
+/** The stage a hook runs around, from chant's reading of the platform's hooks. */
+export function stageOf(m: { side: "before" | "after"; phase: FlowStage }): Pick<ImportedStep, "before" | "after"> {
+  return m.side === "before" ? { before: m.phase } : { after: m.phase };
+}
+
 /** The `ci.hooks` moment an imported hook runs at: `before.observe` before init, `before.plan` after it. */
 export function hookMoment(s: Pick<ImportedStep, "before" | "after">): string {
   if (s.before === "init") return "before.observe";

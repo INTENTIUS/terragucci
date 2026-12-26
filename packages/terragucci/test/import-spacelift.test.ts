@@ -3,9 +3,9 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config";
 import { describeImport, importConfig, type ImportNote } from "../src/import";
-import { parseHcl, resourcesOf } from "../src/import/hcl";
+import { spaceliftId } from "@intentius/chant/product/import/spacelift";
+import { parseHcl, resourcesOf } from "@intentius/chant/product/import/hcl";
 import { SPACELIFT_ENV0_TABLE } from "../src/import/spacelift-env0-guide";
-import { slugOf } from "../src/import/spacelift";
 import { backend, remoteState, tmp, write } from "./helpers";
 
 const GUIDE = join(__dirname, "../../../docs-site/src/content/docs/guides/coming-from-spacelift-or-env-zero.mdx");
@@ -67,7 +67,7 @@ resource "spacelift_policy" "plan" {
   });
 
   it("makes stack IDs as Spacelift does", () => {
-    expect(slugOf("Prod Network (eu)")).toBe("prod-network-eu");
+    expect(spaceliftId("Prod Network (eu)")).toBe("prod-network-eu");
   });
 });
 

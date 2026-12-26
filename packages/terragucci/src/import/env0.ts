@@ -14,46 +14,36 @@
  * environment with a TTL, or in a project whose policy gives one, becomes
  * `ephemeral`; a sensitive variable's name goes under `pass.secrets`, to
  * create as a CI secret.
+ *
+ * chant reads the files and the environments (`@intentius/chant/product/import/env0`);
+ * this file turns them into terragucci's settings.
  */
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
-import { parseYAML } from "@intentius/chant/yaml";
+import { dirname } from "node:path";
+import { ENV0_DISCOVERY_FILES, env0Environments, env0Moment, env0Ttl, readEnv0 as readSetup } from "@intentius/chant/product/import/env0";
+import { addressOf, literalString, refTo, shown, type HclBody, type HclResource, type HclValue } from "@intentius/chant/product/import/hcl";
 import { ConfigError, ttlMs } from "../config";
-import { literalString, refTo, resourcesOf, shown, type HclBody, type HclResource, type HclValue } from "./hcl";
 import { isMap, list, rootOf } from "./notes";
 import { notePlatformOnly, noteUnknown } from "./spacelift-env0-guide";
-import { Build, finish, hookMoment, type FlowStage, type PlatformConverted, type PlatformOptions, type Unit } from "./platform";
+import { Build, finish, hookMoment, stageOf, type FlowStage, type PlatformConverted, type PlatformOptions, type Unit } from "./platform";
 
-export const ENV0_DISCOVERY_FILES = ["env0-discovery.yml", "env0-discovery.yaml"];
-const FLOW_FILES = new Set(["env0.yml", "env0.yaml"]);
+export { ENV0_DISCOVERY_FILES };
 
 const ENV_KEYS = new Set([
   "name", "templateId", "templateName", "projectId", "projectName", "workspaceName", "revision", "variableFiles", "requiresApproval", "isRemoteBackend",
   "continuousDeployment", "autoDeployOnPathChangesOnly", "autoDeployByCustomGlob", "pullRequestPlanDeployments", "vcsPrCommentsEnabled", "vcsCommandsAlias", "driftDetectionCron",
 ]);
 
-/** The custom flow's deploy steps and the moment each hook runs at. */
-const FLOW_STEPS: Record<string, { before?: { before?: FlowStage; after?: FlowStage }; after?: { before?: FlowStage; after?: FlowStage } }> = {
-  setupVariables: { after: { before: "init" } },
-  terraformInit: { before: { before: "init" }, after: { after: "init" } },
-  opentofuInit: { before: { before: "init" }, after: { after: "init" } },
-  terraformPlan: { before: { before: "plan" }, after: { after: "plan" } },
-  opentofuPlan: { before: { before: "plan" }, after: { after: "plan" } },
-  terraformApply: { before: { before: "apply" }, after: { after: "apply" } },
-  opentofuApply: { before: { before: "apply" }, after: { after: "apply" } },
-  storeState: { before: { after: "apply" }, after: { after: "apply" } },
-  terraformOutput: { before: { after: "apply" }, after: { after: "apply" } },
-  opentofuOutput: { before: { after: "apply" }, after: { after: "apply" } },
-};
+/** A custom flow's step terragucci's stages have a moment for: Terraform's and OpenTofu's, and env zero's own. */
+function carried(step: string): boolean {
+  const { engine, moment } = env0Moment(step, "after");
+  return moment !== undefined && (engine === undefined || engine === "terraform" || engine === "opentofu");
+}
 const OTHER_ENGINES = /^(pulumi|cf|k8s|helm|ansible)/;
 
 /** env zero's TTL (`12-h`, `3-d`, `1-w`, `1-M`) as terragucci's; undefined for Infinite, inherit or anything else. */
 export function ttlOf(v: string): string | undefined {
-  const m = /^([1-9]\d*)-([hdwM])$/.exec(v.trim());
-  if (!m) return undefined;
-  const n = Number(m[1]);
-  const out = m[2] === "h" ? `${n}h` : m[2] === "d" ? `${n}d` : m[2] === "w" ? `${n * 7}d` : `${n * 30}d`;
-  return ttlMs(out) ? out : undefined;
+  const out = env0Ttl(v);
+  return out && ttlMs(out) ? out : undefined;
 }
 
 interface Env extends Unit {
@@ -67,58 +57,15 @@ interface Env extends Unit {
   confKey?: string;
 }
 
-const ADDR = (r: HclResource): string => `${r.type}.${r.name}`;
-
-/** Every env0.yml in the repo, as paths relative to it. */
-function flowFiles(repo: string): string[] {
-  const out: string[] = [];
-  const walk = (dir: string): void => {
-    let names: string[];
-    try {
-      names = readdirSync(dir).sort();
-    } catch {
-      return;
-    }
-    for (const n of names) {
-      if (n.startsWith(".") || n === "node_modules") continue;
-      const abs = join(dir, n);
-      try {
-        if (statSync(abs).isDirectory()) walk(abs);
-        else if (FLOW_FILES.has(n)) out.push(relative(repo, abs));
-      } catch {
-        continue;
-      }
-    }
-  };
-  walk(repo);
-  return out;
-}
-
-function yamlOf(repo: string, file: string): Record<string, unknown> {
-  let parsed: unknown;
-  try {
-    parsed = parseYAML(readFileSync(join(repo, file), "utf-8"));
-  } catch (e) {
-    throw new ConfigError(`${file} is not YAML: ${(e as Error).message}`);
-  }
-  if (parsed === null || parsed === undefined) return {};
-  if (!isMap(parsed)) throw new ConfigError(`${file} is not a map of settings`);
-  return parsed;
-}
-
 /** Read env0-discovery.yml, every env0.yml and the repo's `env0_*` resources. */
 export function readEnv0(repo: string, o: PlatformOptions & { file?: string } = {}): PlatformConverted {
-  const file = o.file ?? ENV0_DISCOVERY_FILES.find((f) => existsSync(join(repo, f)));
-  if (o.file !== undefined && !existsSync(join(repo, o.file))) throw new ConfigError(`import env0 reads ${o.file}, and there is none in ${repo}`);
-  const discovery = file !== undefined ? yamlOf(repo, file) : undefined;
-  const flows = flowFiles(repo).map((f) => ({ file: f, doc: yamlOf(repo, f) }));
-  const resources = resourcesOf(repo, "env0_");
-  if (discovery === undefined && !flows.length && !resources.length) {
+  const { files, problems, discovery, flows, resources } = readSetup(repo, { ...(o.file !== undefined ? { discovery: o.file } : {}), workflow: false, flows: "tree", resources: true });
+  const problem = problems[0];
+  if (problem) throw new ConfigError(problem.kind === "missing" ? `import env0 reads ${problem.file}, and there is none in ${repo}` : problem.message);
+  if (!files.length) {
     throw new ConfigError(`import env0 reads ${ENV0_DISCOVERY_FILES[0]}, env0.yml custom flows or env0_* resources, and there are none in ${repo}`);
   }
-  const read = [...(file ? [file] : []), ...flows.map((f) => f.file)];
-  for (const r of resources) if (!read.includes(r.file)) read.push(r.file);
-  return { ...convertEnv0({ discovery, flows, resources }, o), read };
+  return { ...convertEnv0({ ...(discovery ? { discovery: discovery.doc } : {}), flows, resources }, o), read: files };
 }
 
 export interface Env0Input {
@@ -144,7 +91,7 @@ export function convertEnv0(input: Env0Input, o: PlatformOptions = {}): Omit<Pla
   const templates = ofType("env0_template");
   const templatePath = new Map<string, string | undefined>();
   for (const t of templates) {
-    const key = ADDR(t);
+    const key = addressOf(t);
     const path = t.body.attrs.path;
     const p = path === undefined ? "." : literalString(path);
     const root = p === undefined ? undefined : rootOf(p.replace(/^\/+/, "") || ".");
@@ -153,39 +100,29 @@ export function convertEnv0(input: Env0Input, o: PlatformOptions = {}): Omit<Pla
   }
 
   // Environments: resources, then the discovery file's, matched by name.
-  const envs: Env[] = [];
-  for (const r of ofType("env0_environment")) {
-    const id = literalString(r.body.attrs.name) ?? r.name;
-    const env: Env = { id, key: ADDR(r), res: r, template: refTo(r.body.attrs.template_id), project: refTo(r.body.attrs.project_id) };
-    const wt = r.body.blocks.find((x) => x.type === "without_template_settings");
-    if (wt) {
-      const p = wt.body.attrs.path === undefined ? "." : literalString(wt.body.attrs.path);
-      env.root = p === undefined ? undefined : rootOf(p.replace(/^\/+/, "") || ".");
-      readTemplate(b, `${env.key}.without_template_settings`, wt.body, [env]);
-    } else if (env.template && templatePath.has(env.template)) env.root = templatePath.get(env.template);
-    envs.push(env);
-  }
   const discovery = input.discovery ?? {};
+  const envs = env0Environments({ discovery, resources }).map((e): Env => {
+    const r = e.resource;
+    const confKey = e.discovery && `environments.${e.discovery.key}`;
+    return {
+      id: e.id,
+      key: r ? addressOf(r) : confKey!,
+      ...(r ? { res: r, project: refTo(r.body.attrs.project_id) } : {}),
+      ...(e.discovery ? { conf: e.discovery.entry, confKey } : {}),
+      template: e.template,
+      root: e.dir,
+    };
+  });
+  for (const env of envs) {
+    const wt = env.res?.body.blocks.find((x) => x.type === "without_template_settings");
+    if (wt) readTemplate(b, `${env.key}.without_template_settings`, wt.body, [env]);
+  }
   for (const k of Object.keys(discovery)) if (k !== "environments") noteUnknown(notes, k);
-  const declared = isMap(discovery.environments) ? discovery.environments : {};
   if (discovery.environments !== undefined && !isMap(discovery.environments)) noteUnknown(notes, "environments");
-  for (const [k, raw] of Object.entries(declared)) {
-    const conf = isMap(raw) ? raw : {};
-    const at = `environments.${k}`;
-    const id = typeof conf.name === "string" ? conf.name : k;
-    const same = envs.find((e) => e.id === id);
-    const env: Env = same ?? { id, key: at };
-    env.conf = conf;
-    env.confKey = at;
-    if (!same) envs.push(env);
+  for (const env of envs) {
+    const { conf, confKey: at } = env;
+    if (!conf || !at) continue;
     for (const x of Object.keys(conf)) if (!ENV_KEYS.has(x)) noteUnknown(notes, `${at}.${x}`);
-    if (env.root === undefined && typeof conf.templateName === "string") {
-      const t = templates.find((t) => literalString(t.body.attrs.name) === conf.templateName);
-      if (t) {
-        env.template = ADDR(t);
-        env.root = templatePath.get(ADDR(t));
-      }
-    }
     if (env.root === undefined && repoRoots) {
       const first = list(conf.variableFiles).find((f) => isMap(f) && typeof f.path === "string") as { path: string } | undefined;
       const under = first ? rootHolding(repoRoots, dirname(first.path.replace(/^\.?\//, ""))) : undefined;
@@ -203,9 +140,9 @@ export function convertEnv0(input: Env0Input, o: PlatformOptions = {}): Omit<Pla
 
   // Each template's type and version, for the environments that use it.
   for (const t of templates) {
-    const users = envs.filter((e) => e.template === ADDR(t));
-    readTemplate(b, ADDR(t), t.body, users);
-    if (!users.length) notes.own(ADDR(t), "default", "no environment the import read deploys this template, so it is not a root of its own");
+    const users = envs.filter((e) => e.template === addressOf(t));
+    readTemplate(b, addressOf(t), t.body, users);
+    if (!users.length) notes.own(addressOf(t), "default", "no environment the import read deploys this template, so it is not a root of its own");
   }
 
   // Projects and their policies: TTL, drift, approval and cost defaults.
@@ -213,7 +150,7 @@ export function convertEnv0(input: Env0Input, o: PlatformOptions = {}): Omit<Pla
   for (const p of ofType("env0_project_policy")) {
     const proj = refTo(p.body.attrs.project_id);
     if (proj) policyOf.set(proj, p);
-    const key = ADDR(p);
+    const key = addressOf(p);
     for (const [k, v] of Object.entries(p.body.attrs)) {
       const at = `${key}.${k}`;
       if (k === "project_id") continue;
@@ -315,10 +252,10 @@ export function convertEnv0(input: Env0Input, o: PlatformOptions = {}): Omit<Pla
 
   // Variables declared on their own.
   for (const v of ofType("env0_configuration_variable")) {
-    const key = ADDR(v);
+    const key = addressOf(v);
     const env = refTo(v.body.attrs.environment_id);
     const tpl = refTo(v.body.attrs.template_id);
-    const scoped = env ? envs.find((e) => e.res && ADDR(e.res) === env) : undefined;
+    const scoped = env ? envs.find((e) => e.res && addressOf(e.res) === env) : undefined;
     const users = tpl ? envs.filter((e) => e.template === tpl) : undefined;
     const every = !env && (!tpl || (users !== undefined && users.length === envs.length));
     variable(b, key, v.body, every, scoped ?? (users?.length === 1 ? users[0] : undefined));
@@ -328,10 +265,10 @@ export function convertEnv0(input: Env0Input, o: PlatformOptions = {}): Omit<Pla
   for (const d of ofType("env0_environment_drift_detection")) {
     const env = refTo(d.body.attrs.environment_id);
     const cron = literalString(d.body.attrs.cron);
-    if (cron) b.drift.push({ cron, key: `${ADDR(d)}.cron`, unit: envs.find((e) => e.res && ADDR(e.res) === env)?.id ?? ADDR(d) });
-    else b.note("unmapped", `${ADDR(d)}.cron`, "Drift", "it is not a plain cron schedule");
+    if (cron) b.drift.push({ cron, key: `${addressOf(d)}.cron`, unit: envs.find((e) => e.res && addressOf(e.res) === env)?.id ?? addressOf(d) });
+    else b.note("unmapped", `${addressOf(d)}.cron`, "Drift", "it is not a plain cron schedule");
     const rem = d.body.attrs.auto_drift_remediation;
-    if (rem !== undefined && rem !== "DISABLED") b.note("unmapped", `${ADDR(d)}.auto_drift_remediation`, "Drift", "a drift run never applies; respond.drift opens a pull request for it");
+    if (rem !== undefined && rem !== "DISABLED") b.note("unmapped", `${addressOf(d)}.auto_drift_remediation`, "Drift", "a drift run never applies; respond.drift opens a pull request for it");
   }
 
   // Custom flows.
@@ -341,7 +278,7 @@ export function convertEnv0(input: Env0Input, o: PlatformOptions = {}): Omit<Pla
   const handled = new Set(["env0_template", "env0_environment", "env0_project_policy", "env0_configuration_variable", "env0_environment_drift_detection"]);
   for (const r of resources) {
     if (handled.has(r.type)) continue;
-    const key = ADDR(r);
+    const key = addressOf(r);
     if (r.type === "env0_project" || r.type === "env0_template_project_assignment") notePlatformOnly(notes, key, "env zero", "a project's environments are this repo's roots");
     else if (r.type.includes("credentials")) b.note("unmapped", key, r.type.startsWith("env0_cost_") ? "Cost" : "Cloud credentials", r.type.startsWith("env0_cost_") ? "Infracost prices on your INFRACOST_API_KEY" : "name a read-only plan role and an apply role under oidc");
     else if (r.type.startsWith("env0_variable_set")) b.note("unmapped", key, "Variables", "set its values by hand: env for values, pass for secrets");
@@ -448,8 +385,7 @@ function readFlow(b: Build, file: string, doc: Record<string, unknown>, envs: En
     else if (k === "steps" && isMap(v)) {
       for (const [step, hooks] of Object.entries(v)) {
         const sat = `${file}: deploy.steps.${step}`;
-        const m = FLOW_STEPS[step];
-        if (!m) {
+        if (!carried(step)) {
           if (OTHER_ENGINES.test(step)) b.note("unmapped", sat, "Root", "terragucci runs Terraform, OpenTofu and Terragrunt");
           else noteUnknown(notes, sat);
           continue;
@@ -459,9 +395,9 @@ function readFlow(b: Build, file: string, doc: Record<string, unknown>, envs: En
           continue;
         }
         for (const [when, cmds] of Object.entries(hooks)) {
-          const stage = when === "before" ? m.before : when === "after" ? m.after : undefined;
-          if (!stage) noteUnknown(notes, `${sat}.${when}`);
-          else push(`${sat}.${when}`, stage, cmds);
+          const { moment } = env0Moment(step, when);
+          if (!moment) noteUnknown(notes, `${sat}.${when}`);
+          else push(`${sat}.${when}`, stageOf(moment), cmds);
         }
       }
     } else noteUnknown(notes, at);
