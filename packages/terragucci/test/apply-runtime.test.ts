@@ -202,7 +202,11 @@ describe("the machine's identity", () => {
     const { dir } = await rendered("gitlab", IDENTITY + issuer(FLY), { profiles: { name: "fly", settings: FLY_PROFILE } });
     const spec = JSON.parse(readFileSync(join(dir, WAVES_SPEC), "utf-8")) as OpWavesSpec;
     const [m] = opWaveMachines(spec, "https://gitlab.com/acme/infra.git");
-    expect((await ids(dir)).environments[0]!.stages.apply!.token).toMatchObject({ subject: `acme:acme-apply:${m!.machine}`, placeholders: [] });
+    const c = await ids(dir);
+    expect(c.environments[0]!.stages.apply!.token).toMatchObject({ subject: `acme:acme-apply:${m!.machine}`, placeholders: [] });
+    // One name with and without .git, and the text says to read the subject again after an upgrade.
+    expect(opWaveMachines(spec, "https://gitlab.com/acme/infra")[0]!.machine).toBe(m!.machine);
+    expect(describeIdentities(c)).toContain("after an upgrade of terragucci, compare these subjects with the role's trust");
   });
 
   it("says a subject it cannot settle is not compared, and calls it no mismatch", async () => {

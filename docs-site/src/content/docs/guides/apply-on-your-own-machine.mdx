@@ -92,6 +92,7 @@ Each applying job starts one machine and waits for it. The machine ends with the
      forge environment prod
      runtime fly profile prod, issuer https://oidc.fly.io/acme
      machine chant-tf-apply-wave-1-prod-2759ff57 (wave 1 prod): sub acme:acme-apply:chant-tf-apply-wave-1-prod-2759ff57
+     the trust names each machine: after an upgrade of terragucci, compare these subjects with the role's trust before a merge applies
      aws arn:aws:iam::111111111111:role/apply aud sts.amazonaws.com
    ```
 
@@ -109,7 +110,7 @@ Each applying job starts one machine and waits for it. The machine ends with the
 | `k8s` | `system:serviceaccount:<namespace>:<account>` | the cluster's |
 | `aws` | the CodeBuild project's service role | none; the role trusts `codebuild.amazonaws.com` |
 
-A Fly machine's name is the same on every run. It is made from the repository's URL and the applying job's name. Print the identities again whenever `init` adds or renames an applying job.
+A Fly machine's name is the same on every run. It is made from the repository's URL, without a trailing `.git`, and the applying job's name. Print the identities again whenever `init` adds or renames an applying job, and after each upgrade of terragucci. When a subject differs from the one in the role's trust, update the trust before the next merge applies.
 
 On `aws`, `apply.runtime.role` names the role the applying job takes to start the build. Allow it to start and follow builds of that one project.
 

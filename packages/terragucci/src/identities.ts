@@ -654,6 +654,8 @@ export function describeIdentities(c: Identities): string {
         out.push(`    runtime ${st.runtime.name}${st.runtime.profile ? ` profile ${st.runtime.profile}` : ""}, issuer ${st.runtime.project ? "none" : st.token.issuer}`);
         if (st.runtime.project) out.push(`    applies with the service role of CodeBuild project ${st.runtime.project}, which trusts codebuild.amazonaws.com; the subject above starts the build`);
         else for (const m of st.runtime.machines) out.push(`    machine ${m.name} (wave ${m.wave}${m.group ? ` ${m.group}` : ""}${m.share ? ` share ${m.share}` : ""}): sub ${m.subject}`);
+        // The trust names the machine, and chant sets the name: a release may change it, as it did for a clone URL that ends in .git.
+        if (st.runtime.machines.some((m) => m.subject?.endsWith(`:${m.name}`))) out.push("    the trust names each machine: after an upgrade of terragucci, compare these subjects with the role's trust before a merge applies");
       }
       if (st.runner) out.push(`    runner ${st.runner.group ? `group ${st.runner.group} ` : ""}${st.runner.labels.join(", ")}`);
       if (st.aws) out.push(`    aws ${st.aws.role ?? "(by root)"} aud ${st.aws.audience}`);
