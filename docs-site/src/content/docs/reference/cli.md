@@ -922,6 +922,8 @@ environment prod: envs/prod/app, envs/prod/net
     aws arn:aws:iam::222222222222:role/prod-apply aud terragucci-apply
 ```
 
+With [`apply.runtime`](/terragucci/reference/config/#apply-on-a-runtime), the apply entry holds the machine's subject in place of the forge job's, and a line for each machine. It reads the profile from `chant.config.ts` and the waves `init` committed. A part it cannot settle is printed as `<org>`, `<app>` or `<machine>`. On `aws` it names the CodeBuild project whose service role applies.
+
 ## forge check
 
 ```bash
@@ -953,6 +955,8 @@ Each row's status is one of these.
 | `mismatch` | `no` | different, missing or wider |
 | `unknown` | `unknown` | could not be read: the row names the scope it needs, or that the edition has no such setting (GitLab protected environments are Premium) |
 | `not-checked` | `not checked` | no credentials for that cloud |
+
+With [`apply.runtime`](/terragucci/reference/config/#apply-on-a-runtime), the apply role's trust is compared with each machine's subject. A subject with a part `config identities` could not settle, and a CodeBuild project's service role, are `unknown`.
 
 Only a `mismatch` exits 1, and with `--require-clouds` a cloud row that is `not-checked`. A GitLab variable defined only at the group or instance is `unknown`, since the check reads the project's variables.
 

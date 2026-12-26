@@ -158,6 +158,7 @@ export default defineConfig({
 								{ label: 'Handle secrets', slug: 'guides/keep-secrets-out-of-notes' },
 								{ label: 'Keep each environment\'s roles to its own state', slug: 'guides/scope-state-access' },
 								{ label: 'Separate environments', slug: 'guides/separate-environments' },
+								{ label: 'Apply on a machine of your own', slug: 'guides/apply-on-your-own-machine' },
 							],
 						},
 						{

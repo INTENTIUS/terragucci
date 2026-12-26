@@ -154,7 +154,7 @@ dashboards: true
 | `gate` | `on-destructive` | `always`, `on-destructive` or `never`; see [Gate policy](/terragucci/reference/stages/#gate-policy). Under `always` and `on-destructive` a wave also waits when a root of it that changes something read an upstream output that was known only once the upstream applied, so nobody reviewed the plan it applies; under `never` it does not ([Linked roots](/terragucci/concepts/waves-and-approvals/#linked-roots)). `on-destroy` is accepted as an older name for `on-destructive`, the name SQL Yodeler and chant use. `init` writes it into the pipeline as `--gate`, and it is read at base too: each wave takes the stricter of the two, so a change that loosens `gate` applies its own merge under the old gate and the new one from the merge after it, and one that tightens it takes effect on its own merge ([Everything that waits for a person](/terragucci/concepts/waves-and-approvals/#everything-that-waits-for-a-person)) |
 | `approval` | `ledger`; `sealed` when [`chant.workspace.json`](/terragucci/concepts/glossary/#chantworkspacejson) lists gates and the key is unset | what counts as a waiting wave's approval: `ledger`, any approval of its digest; `pr-review`, also a review of the merged head; `sealed`, only a sealed one; `prow-labels`, with `runtime: prow` and `prow.plan_before_merge`, also the merged pull request's `lgtm` and `approved` labels when its plan note showed the same plans. Or a map: `mode`, one of the four; `require_signed`, `true` to refuse every unsigned approval on the ledger, `false` when unset. In every mode an approval counts only from someone who had no hand in the change ([Eligible approvers](/terragucci/guides/approve-a-wave/#eligible-approvers)). Read at base; see [Approval modes](/terragucci/guides/approve-a-wave/#approval-modes) |
 | `approval_rules` | none | a list of rules, each `roots` (root globs) and one or more of `count` (distinct approvers, 1 when unset), `roles` (roles in `.chant/trust.json` at base, not under `approval: ledger`) and `not_author` (`true`: an approver who is not the change's author, not under `approval: ledger`), and optionally `proven` and `name`. An entry can also be a group: `all` or `any` over a list of rules or groups, nested up to three deep. A wave takes every rule its roots match. Not with `apply.point`. Read at base; see [More than one approver](/terragucci/guides/approve-a-wave/#more-than-one-approver) |
-| `apply` | `when: merge` | `when`, `merge`, `merge_token_env` and `requires`; see [Apply before merge](#apply-before-merge). `resume`: the minutes, 5 to 60, between runs of the [resume job](/terragucci/reference/pipeline/#resume-after-an-approval), which applies a waiting wave once its approval is on `chant/lifecycle`; off when unset. `point`: a workspace decision point every wave gate asks instead of waiting for an approval, read at base, with `approval: ledger`; see [A gate that asks a decision point](/terragucci/guides/approve-a-wave/#a-gate-that-asks-a-decision-point) |
+| `apply` | `when: merge` | `when`, `merge`, `merge_token_env` and `requires`; see [Apply before merge](#apply-before-merge). `resume`: the minutes, 5 to 60, between runs of the [resume job](/terragucci/reference/pipeline/#resume-after-an-approval), which applies a waiting wave once its approval is on `chant/lifecycle`; off when unset. `point`: a workspace decision point every wave gate asks instead of waiting for an approval, read at base, with `approval: ledger`; see [A gate that asks a decision point](/terragucci/guides/approve-a-wave/#a-gate-that-asks-a-decision-point). `runtime`: the machine in your own account a merge's waves apply on; off when unset, see [Apply on a runtime](#apply-on-a-runtime) |
 | `branches` | none | roots that apply from a branch other than the default, by branch and root glob; see [Apply from other branches](#apply-from-other-branches). `apply.branches` is the earlier spelling, still read |
 | `labels` | none | the roots a labelled pull request plans, by label and root glob; see [Plan by label](#plan-by-label) |
 | `locks` | `apply` | `locks.when`, when a pull request locks the roots it reaches: `apply`, when `/terragucci apply` decides its head before merge; `plan`, from its first plan (GitHub and Forgejo); see [Plan locks](#plan-locks). `locks: plan` and `locks: apply`, with the value alone, are the earlier spelling, still read |
@@ -398,6 +398,29 @@ Drift checks run each root from the branch that applies it, so the difference be
 The [resume job](/terragucci/reference/pipeline/#resume-after-an-approval) applies the default branch's waiting waves only. A wave waiting on a branch named here applies when its run runs again: `terragucci approve` re-runs it on GitHub and GitLab, and on Forgejo the branch's next push runs it.
 
 Each root applies from one branch. `config check` refuses a glob listed under two branches, a root or unit that two branches' globs match, and `apply.branches` with `apply.when: pull-request`, where a push applies nothing. The apply job refuses such a root too. Run `npx terragucci init` after a change to the map: the apply jobs carry it. The fmt job never commits to a branch named here.
+
+## Apply on a runtime
+
+```yaml
+apply:
+  runtime:
+    name: fly
+    profile: prod
+    secrets: [FLY_API_TOKEN]
+    issuer: https://oidc.fly.io/acme
+```
+
+With `apply.runtime`, each applying job of a merge starts a machine in your own account, and the machine applies with the identity of its profile. No job of the forge takes an apply identity. Unset, the waves apply in the forge's jobs. [Apply on a machine of your own](/terragucci/guides/apply-on-your-own-machine/) has the steps and the settings it does not go with.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `name` | required | `fly` (a Fly machine), `k8s` (a Kubernetes job) or `aws` (a CodeBuild build) |
+| `profile` | the runtime's `defaultProfile` | the profile in `chant.config.ts`, under the key `name` gives: the machine's image, place and identity |
+| `secrets` | none | the CI secrets the applying jobs alone get to start a machine, each under its own name, such as `FLY_API_TOKEN`. On GitLab every job has the variables already, so scope the variable to the applying jobs' environment |
+| `role` | none | with `aws`: the role the applying jobs take to start the build |
+| `issuer` | none | with `fly` and `k8s`: the issuer of the machine's token, `https://oidc.fly.io/<organization>` or the cluster's. `config identities` and `forge check` read it; without it they cannot settle the subject |
+
+Each run starts a machine of its own and ends it with the run, so `runner.apply.require: ephemeral` is accepted beside `apply.runtime` on a forge's hosted runners, with no provisioner. The applying jobs then run no `check-runner`; on runners of your own they keep it.
 
 ## Plan by label
 
@@ -643,7 +666,7 @@ runner:
 
 With `require: ephemeral`, every job that applies starts with [`terragucci check-runner`](/terragucci/reference/cli/#check-runner). The provisioner that starts your runners signs a statement naming the job it started each one for. A job with no such statement, or one for another job, exits 9 before it checks out code or trades a token with a cloud. That covers the wave jobs, a release's promote jobs, the ephemeral job and its sweep, and the day-2 action.
 
-It needs runners of your own: `config check` refuses the key with a forge's hosted runners. `labels` and `group` place the jobs as they do elsewhere in `runner`; with neither, they run on `default`. Set it at the top level, where it covers every environment's apply jobs.
+It needs runners of your own: `config check` refuses the key with a forge's hosted runners, unless [`apply.runtime`](#apply-on-a-runtime) starts a machine for each apply. `labels` and `group` place the jobs as they do elsewhere in `runner`; with neither, they run on `default`. Set it at the top level, where it covers every environment's apply jobs.
 
 1. Add the provisioner's public key to `.chant/trust.json` and merge that first. For a push, the keys that count are those in the commit the branch was at before it; for any other job, those on the default branch.
 
