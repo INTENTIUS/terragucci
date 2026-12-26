@@ -538,7 +538,7 @@ With `apply.when: merge`, the merge applies the first stage, and its last wave t
 
 ### Apply from a release
 
-With `promotion` set, `apply.when` is `release`. A merge applies nothing. Its `release-cut` job cuts a release of the merge commit once the commit's checks passed. A promote then applies that release to one environment, wave by wave, from the commit the release was cut from.
+With `promotion` set, `apply.when` defaults to `release`. A merge applies nothing. Its `release-cut` job cuts a release of the merge commit once the commit's checks passed. A promote then applies that release to one environment, wave by wave, from the commit the release was cut from.
 
 ```yaml
 promotion: [dev, staging, prod]
@@ -568,7 +568,7 @@ environments:
     targets: { envs-network: "envs/dev/network" }
 ```
 
-These settings belong to the waves of a merge, so `init`, `ci` and `config check` refuse them with `apply.when: release`: `apply.branches`, `apply.resume`, `waves.jobs` above 1, `control`, `agent.apply-failed`, `environments.<env>.runner` and `runtime: prow`.
+These settings belong to the waves of a merge: `apply.branches`, `apply.resume`, `waves.jobs` above 1, `control`, `agent.apply-failed`, `environments.<env>.runner` and `runtime: prow`. So do a `migrations/` directory, a root outside every environment in `promotion`, an environment whose roots use more than one cloud identity, and a `.chant/pipeline.ts` you wrote yourself. With one of them and `apply.when` left out, the repo applies on merge, and `init`, `ci` and `config check` print a notice that names it and [the way to releases](/terragucci/guides/choose-when-to-apply/#move-an-existing-repository-to-releases). With `apply.when: release` they refuse it.
 
 A comment `/terragucci reject [--stage <stage>] <reason>` on a pull request turns down the release a stage's gate waits on, under the commenter's forge identity where the stage's approval mode takes one; a `sealed` stage answers with the `terragucci reject` line to run with `--sign`. `terragucci pause <env> --reason <text>` stops releases entering a stage, and `terragucci resume <env> --reason <text>` lets them in again.
 

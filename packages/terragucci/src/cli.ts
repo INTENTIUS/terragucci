@@ -129,7 +129,7 @@ import { SHARED_SUBJECT_TIP, sharedSubjectTip } from "./environment-tips";
 import { runCheckJob, type JobExpectation } from "./check-job";
 import { checkRunner } from "./check-runner";
 import { environmentTips, planApplyRunnerTip } from "./environment-tips";
-import { agentLoginWarning, configWarnings, releaseModeProblems, APPLY_REQUIRES, APPLY_WHEN, APPROVALS, BINARIES, checkMode, ConfigError, FORGES, findConfig, forgeFromHost, GATES, gitlabPrApplyProblems, imageBase, imageMirror, loadConfig, normalizeGate, parseProjectKey, resolveProject, resolveRepo, responseTo, type ApplyRequire, type ApplyWhen, type Approval, type Binary, type ForgeName, type Gate, type GateName, type ProjectSettings, type TerragucciConfig } from "./config";
+import { agentLoginWarning, configWarnings, APPLY_REQUIRES, APPLY_WHEN, APPROVALS, BINARIES, checkMode, ConfigError, FORGES, findConfig, forgeFromHost, GATES, gitlabPrApplyProblems, imageBase, imageMirror, loadConfig, normalizeGate, parseProjectKey, resolveProject, resolveRepo, responseTo, type ApplyRequire, type ApplyWhen, type Approval, type Binary, type ForgeName, type Gate, type GateName, type ProjectSettings, type TerragucciConfig } from "./config";
 import { configSchemaProblems } from "./config-schema";
 import { checkoutApproval, type ApprovalMode } from "./approval";
 import { decideComment, writeDecision } from "./comment";
@@ -146,7 +146,7 @@ import { writePlanHandoff } from "./plan-handoff";
 import { forgePost, statusSent } from "./forge-post";
 import { approve, approveGate, approveRelease, isGateKeyword, overrideDenial } from "./approve";
 import { releasePipeline, runRelease } from "./release-run";
-import { deliveryChange } from "./delivery";
+import { delivery, deliveryChange, pipelineRoots } from "./delivery";
 import { promoteAgentFactsEnv, releaseApproval, releaseArgv, releaseRefusal, releaseWords, stageRollbackArgv } from "./promotion";
 import { decidePlanLock, reached } from "./comment-apply";
 import { pushAgentChange, writePrompt } from "./agent-comment";
@@ -1456,11 +1456,11 @@ export async function main(argv: string[]): Promise<number> {
           const path = str(flags, "config") ?? findConfig(cwd);
           if (!path) throw new ConfigError("terragucci ci writes .chant/pipeline.ts from terragucci.yml, and there is none here");
           const settings = resolveRepo(await loadConfig(resolve(path)));
-          const refused = releaseModeProblems(settings);
-          if (refused.length) throw new ConfigError(refused.join("; "), refused);
-          // How the committed workflows deliver changes with these settings: said before the file is written or checked.
-          for (const l of deliveryChange(cwd, settings)?.lines ?? []) console.log(`terragucci ci: ${l}`);
-          return pipelineCommand(cwd, settings, { check: flags.check === true });
+          const delivered = delivery(cwd, settings, pipelineRoots(cwd));
+          if (delivered.problems.length) throw new ConfigError(delivered.problems.join("; "), delivered.problems);
+          // How the committed workflows deliver changes with these settings, or what keeps them on merge: said before the file is written or checked.
+          for (const l of [...delivered.kept, ...(deliveryChange(cwd, delivered.settings)?.lines ?? [])]) console.log(`terragucci ci: ${l}`);
+          return pipelineCommand(cwd, delivered.settings, { check: flags.check === true });
         }
         if (args[0] !== "check") throw new ConfigError("usage: terragucci ci [--check], terragucci ci check [--base <ref>] [--output <dir>] [--summary <file>] [<target>...], or terragucci ci evidence sign ...");
         const base = rest.some((a) => a === "--base" || a.startsWith("--base=")) ? [] : ["--base", ciBaseRef(process.env, { base: process.env.TG_BASE, defaultBranch: process.env.TG_BRANCH }) ?? "HEAD"];
@@ -1734,9 +1734,11 @@ export async function main(argv: string[]): Promise<number> {
           }
           // apply.when: release: what a release cannot carry, and whether the committed workflows deliver another way.
           if (!config.projects) {
-            problems.push(...releaseModeProblems(resolveRepo(config)));
-            const change = deliveryChange(repoDir, resolveRepo(config));
-            if (change) warnings.push(...change.lines.map((l) => l.trim()));
+            const plain = shape && problems.length === 0 && shape.kind !== "terragrunt" && shape.kind !== "atmos";
+            const delivered = delivery(repoDir, resolveRepo(config), plain ? findRoots(repoDir, config.roots) : undefined);
+            problems.push(...delivered.problems);
+            const change = deliveryChange(repoDir, delivered.settings);
+            warnings.push(...[...delivered.kept, ...(change?.lines ?? [])].map((l) => l.trim()));
           }
           // The approval mode this checkout holds, and where it comes from; a wave reads it at base.
           approval = checkoutApproval(dirname(resolve(path)), config);

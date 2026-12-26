@@ -154,7 +154,7 @@ export const LOCKS = ["apply", "plan"] as const;
  * merges.
  */
 export const APPLY_WHEN = ["release", "merge", "pull-request"] as const;
-/** `apply.when` where `promotion` is set and the key is not. A repo with no `promotion` applies on merge. */
+/** `apply.when` where `promotion` is set and the key is not. A repo with no `promotion` applies on merge, and so does one that uses a setting only a merge carries (./delivery.ts). */
 export const DEFAULT_APPLY_WHEN = "release" as const;
 /**
  * `promote.approval`: what one approval of a promote covers. `per-wave`: each
@@ -3301,18 +3301,22 @@ function checkPromote(v: unknown, where: string, problems: string[]): void {
   oneOf(v.approval, PROMOTE_APPROVALS, `${where}.approval`, problems);
 }
 
+/** Something only the waves of a merge do: the setting or file, the work they do for it, and what moves the repo to releases. */
+export interface MergeOnly {
+  at: string;
+  why: string;
+  move: string;
+}
+
 /**
- * What a release cannot carry: settings whose work the merge's waves do.
- * `terragucci init`, `terragucci ci` and `terragucci config check` refuse
- * them and name the key that keeps them, and a job that reads the config
- * does not, so a workflow committed before keeps running until init writes it
- * again.
+ * The settings a release cannot carry, whose work the merge's waves do. Beside
+ * `apply.when: release` they are refused; with `promotion` and no
+ * `apply.when` they keep the repo on merge (./delivery.ts, which adds what
+ * the repo's files and roots say).
  */
-export function releaseModeProblems(s: ProjectSettings, where = "config"): string[] {
-  if (applyWhenOf(s) !== "release") return [];
-  const keep = "set apply.when to merge to keep it";
-  const out: string[] = [];
-  const no = (key: string, why: string): void => void out.push(`${where}.${key}: ${why}, and with ${s.apply?.when ? "apply.when: release" : "promotion set apply.when is release, where"} a merge applies nothing; ${keep}, or drop ${key}`);
+export function mergeOnlySettings(s: ProjectSettings): MergeOnly[] {
+  const out: MergeOnly[] = [];
+  const no = (key: string, why: string): void => void out.push({ at: `config.${key}`, why, move: `drop ${key}` });
   if (s.apply?.branches && Object.keys(s.apply.branches).length > 0) no("apply.branches", "a push to a named branch applies its roots");
   if (s.apply?.resume !== undefined) no("apply.resume", "the resume job applies a waiting wave of a merge");
   if ((s.waves?.jobs ?? 1) > 1) no("waves.jobs", "a wide wave of a merge applies in several jobs");

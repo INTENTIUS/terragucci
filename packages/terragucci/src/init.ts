@@ -13,7 +13,7 @@ import { emitYAML, parseYAMLDocument } from "@intentius/chant/yaml";
 import { applyWaves, waveGate } from "./apply";
 import { CHANT_CONFIG, chantConfigText, chantConfigWrittenByTerragucci } from "./chant-config";
 import { foldPipelineSource, PIPELINE_FILE } from "@intentius/chant/pipeline";
-import { deliveryChange, NO_PROMOTION_NOTE } from "./delivery";
+import { delivery, deliveryChange, NO_PROMOTION_NOTE } from "./delivery";
 import { RELEASE_PATHS, releaseFiles } from "./render-release";
 import { environmentSetsOf, pipelineTextFromSpec, pipelineWrittenByTerragucci } from "./pipeline";
 import { PROMOTION_COMPONENTS, promotionComponentsText, promotionComponentsWrittenByTerragucci, promotionPlan } from "./promotion";
@@ -22,7 +22,7 @@ import { MIGRATIONS_DIR } from "./migrate";
 import { declaredGates } from "./approval";
 import { allowTeams, chantCommentAllow } from "./comment-allow";
 import { SIGNERS_PATH } from "./seal";
-import { applyWhenOf, releaseModeProblems,
+import { applyWhenOf,
   approvalModeOf,
   ConfigError,
   COST_KEY_SECRET,
@@ -444,13 +444,12 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
   // chant's re-plan, apply comment and agent take the list for plan, apply and agent (and lock and unlock before merge) once the chant terragucci is built on carries it.
   const chantAllow = chantCommentAllow(settings.comment_allow, { forge: forgeChoice.value, ...(settings.apply?.when ? { apply: { when: settings.apply.when } } : {}) });
   // apply.when: release (./render-release.ts): a merge cuts a release and each environment of promotion takes it by a promote.
-  const applyWhen = applyWhenOf(settings);
-  const releaseProblems = [
-    ...releaseModeProblems(settings),
-    ...(applyWhen === "release" && existsSync(join(repo, MIGRATIONS_DIR)) ? [`${MIGRATIONS_DIR}: state migrations run in the first wave of a merge, and with apply.when: release a merge applies nothing; set apply.when to merge to run them`] : []),
-  ];
-  if (releaseProblems.length) throw new ConfigError(releaseProblems.join("; "), releaseProblems);
-  const change = options.settings ? undefined : deliveryChange(repo, settings);
+  // With the key unset, something only a merge carries keeps the repo on merge (./delivery.ts).
+  const delivered = delivery(repo, settings, layers.flat(), { force: options.force });
+  if (delivered.problems.length) throw new ConfigError(delivered.problems.join("; "), delivered.problems);
+  notes.push(...delivered.kept);
+  const applyWhen = applyWhenOf(delivered.settings);
+  const change = options.settings ? undefined : deliveryChange(repo, delivered.settings);
   if (change) notes.push(...change.lines);
   else if (settings.apply?.when === undefined && !settings.promotion?.length && settings.environments) notes.push(NO_PROMOTION_NOTE);
   if (applyWhen === "release" && evidence) notes.push("evidence: a promote's waves sign no plan and policy checks of their own; the pull request's plan and policy checks are signed as before");
@@ -575,7 +574,7 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
     // A pipeline the repo wrote itself stays, and the components keep a gate of their own in every gated environment.
     const pipelineFile = join(repo, PIPELINE_FILE);
     const ownPipeline = existsSync(pipelineFile) && !options.force && !pipelineWrittenByTerragucci(readFileSync(pipelineFile, "utf-8"));
-    const pipelineContent = ownPipeline || !stepSpec ? undefined : pipelineTextFromSpec(settings, stepSpec);
+    const pipelineContent = ownPipeline || !stepSpec ? undefined : pipelineTextFromSpec(delivered.settings, stepSpec);
     if (ownPipeline) notes.push(`${PIPELINE_FILE} is the repo's own, so terragucci left it, and each gated environment's components keep a gate of their own`);
     const plan = promotionPlan({ promotion: settings.promotion, roots, settings, order: found.order, pipeline: pipelineContent !== undefined });
     if (plan.problems.length) throw new ConfigError(`promotion cannot be written as components:\n  ${plan.problems.join("\n  ")}`, plan.problems);

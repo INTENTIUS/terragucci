@@ -15,7 +15,7 @@ import { Steps } from '@astrojs/starlight/components';
 | `apply.when` | Roots change | Default for |
 |---|---|---|
 | `release` | when a person promotes the release cut from its merge, one environment at a time | a repo with [`promotion`](/terragucci/reference/config/#promotion) |
-| `merge` | in the waves the merge starts | a repo without `promotion` |
+| `merge` | in the waves the merge starts | a repo without `promotion`, or with a setting [that needs a merge](#apply-on-merge) |
 | `pull-request` | from the open pull request, on `/terragucci apply` | set it yourself |
 
 ## Apply from a release
@@ -42,7 +42,7 @@ apply:
   when: merge
 ```
 
-The push to the default branch starts the waves of every environment it changed. These settings need it:
+The push to the default branch starts the waves of every environment it changed. These need it:
 
 - `apply.branches` and `apply.resume`
 - `waves.jobs` above 1
@@ -51,6 +51,11 @@ The push to the default branch starts the waves of every environment it changed.
 - `environments.<env>.runner`
 - `runtime: prow`
 - a `migrations/` directory of state moves
+- a root outside every environment in `promotion`
+- an environment whose roots use more than one cloud identity
+- a `.chant/pipeline.ts` you wrote yourself
+
+A repo with `promotion` and one of these applies on merge when `apply.when` is left out. `init`, `ci` and `config check` print a notice that names each one and the way to releases. With `apply: { when: release }` they stop with an error that names it.
 
 ## Apply before the merge
 
@@ -65,7 +70,7 @@ This one goes in a `terragucci.yml` without `environments`. [Apply a pull reques
 
 With `promotion` set and `apply.when` left out, the next `init` writes the release workflows. `terragucci ci`, `terragucci ci --check` and `terragucci config check` print that beforehand. Until you commit new workflows, the old ones keep running.
 
-Set `apply: { when: merge }` to stay as you are; `init` then writes the same workflows as before.
+A repo that uses something from the [list above](#apply-on-merge) stays on merge, and `init` writes the same workflows as before. Set `apply: { when: merge }` to stay on merge in any repo.
 
 To move:
 
@@ -73,9 +78,9 @@ To move:
 
 1. Let the waves that are running finish, and approve or reject the ones that wait.
 
-2. Run `npx terragucci config check`. It names each setting that belongs to the merge. Take those out first.
+2. Run `npx terragucci config check`. Its notice names everything that keeps the repo on merge, with the change that moves each one. Make those changes first.
 
-3. Give every root an environment in `promotion`. A root outside them has no promote that applies it, and `init` names it.
+3. Set `apply: { when: release }`. From then on, a setting that needs a merge is an error.
 
 4. Run `npx terragucci init` and commit every file it writes in one pull request.
 

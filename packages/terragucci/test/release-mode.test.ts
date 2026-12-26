@@ -3,9 +3,10 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseYAML as parse } from "@intentius/chant/yaml";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { waitingStageWave } from "../src/approve";
-import { applyWhenOf, ConfigError, type ForgeName, promotionNeeds, releaseModeProblems, validateConfig } from "../src/config";
+import { main } from "../src/cli";
+import { applyWhenOf, ConfigError, type ForgeName, mergeOnlySettings, promotionNeeds, validateConfig } from "../src/config";
 import { committedDelivery, deliveryChange } from "../src/delivery";
 import { init } from "../src/init";
 import { committedPipeline, deliversByRelease } from "../src/pipeline";
@@ -53,11 +54,90 @@ describe("the config of a release", () => {
     expect(promotionNeeds({ environments, apply: { when: "release" } } as never, "config").join()).toContain("config.apply.when");
   });
 
-  it("refuses the settings only a merge's waves carry, naming the key that keeps them", () => {
-    const s = { environments, promotion, waves: { jobs: 3 }, apply: { resume: true } } as never;
-    expect(releaseModeProblems(s).join("\n")).toMatch(/config\.apply\.resume: .*set apply\.when to merge/);
-    expect(releaseModeProblems(s).join("\n")).toContain("config.waves.jobs");
-    expect(releaseModeProblems({ ...(s as object), apply: { when: "merge", resume: true } } as never)).toEqual([]);
+});
+
+describe("a repo with promotion that uses something only a merge's waves carry", () => {
+  const TWO_ROLES = 'environments:\n  dev: { roots: ["envs/dev/**"] }\n  prod: { roots: ["envs/prod/**"] }\noidc:\n  roles:\n    "envs/prod/net": { plan: "arn:aws:iam::111111111111:role/p", apply: "arn:aws:iam::111111111111:role/a" }\n    "envs/prod/db": { plan: "arn:aws:iam::222222222222:role/p", apply: "arn:aws:iam::222222222222:role/a" }\n    "envs/dev/**": { plan: "arn:aws:iam::333333333333:role/p", apply: "arn:aws:iam::333333333333:role/a" }\n';
+  const RUNNERS = 'environments:\n  dev: { roots: ["envs/dev/**"] }\n  prod: { roots: ["envs/prod/**"], runner: prod-runners }\n';
+  /** [the place the messages name, terragucci.yml beside promotion, its environments, the files the repo has] */
+  const CASES: [string, string, string, Record<string, string>][] = [
+    ["config.apply.branches", 'apply: { branches: { release: ["envs/prod/**"] } }\n', ENVIRONMENTS, {}],
+    ["config.waves.jobs", "waves: { jobs: 3 }\n", ENVIRONMENTS, {}],
+    ["config.environments.prod.runner", "", RUNNERS, {}],
+    ["migrations/", "", ENVIRONMENTS, { "migrations/README.md": "moves\n" }],
+    [".chant/pipeline.ts", "", ENVIRONMENTS, { ".chant/pipeline.ts": "export default {};\n" }],
+    ["tools/dns", "", ENVIRONMENTS, { "tools/dns/main.tf": TF }],
+    ["config.environments.prod", "", TWO_ROLES, { "envs/prod/db/main.tf": TF }],
+  ];
+  const repo = (config: string, envs: string, files: Record<string, string>) => {
+    const dir = tmp();
+    write(dir, { "terragucci.yml": `forge: github\n${envs}${PROMOTED}${config}`, "envs/dev/net/main.tf": TF, "envs/prod/net/main.tf": TF, ...files });
+    git(dir, "init", "-q", "-b", "main");
+    return dir;
+  };
+  /** The config with apply.when written into it. */
+  const withWhen = (config: string, when: string) => (config.startsWith("apply: { ") ? config.replace("apply: { ", `apply: { when: ${when}, `) : `${config}apply: { when: ${when} }\n`);
+  /** Every file init left in the repo but terragucci.yml, by path. */
+  const written = (dir: string) => {
+    const files = git(dir, "ls-files", "--others", "--cached").split("\n").filter((f) => f && f !== "terragucci.yml").sort();
+    return Object.fromEntries(files.map((f) => [f, readFileSync(join(dir, f), "utf-8")]));
+  };
+
+  it.each(CASES)("stays on merge for %s, says so, and writes the files apply.when: merge writes", async (at, config, envs, files) => {
+    const unset = repo(config, envs, files);
+    const said = (await init(unset, { binary: "tofu" })).notes.join("\n");
+    expect(said).toContain("delivery stays on merge: apply.when is not set");
+    expect(said).toContain(`  ${at}: `);
+    expect(said).toContain("to move to releases, ");
+    expect(said).not.toContain("delivery changes");
+    const merge = repo(withWhen(config, "merge"), envs, files);
+    expect((await init(merge, { binary: "tofu" })).notes.join("\n")).not.toContain("delivery stays");
+    expect(written(unset)).toEqual(written(merge));
+    expect(written(unset)[WORKFLOW.github]).toContain("apply-wave-1");
+  });
+
+  it.each(CASES)("is refused for %s once it sets apply.when: release", async (at, config, envs, files) => {
+    const refused = await init(repo(withWhen(config, "release"), envs, files), { binary: "tofu" }).then(() => "", (e: Error) => e.message);
+    expect(refused).toContain(`${at}: `);
+    expect(refused).toContain("with apply.when: release a merge applies nothing; set apply.when to merge to keep it, or ");
+  });
+
+  it("names apply.resume, control, agent.apply-failed and Prow too", () => {
+    const at = (s: object) => mergeOnlySettings({ environments, promotion, ...s } as never).map((m) => m.at);
+    expect(at({ apply: { resume: 15 } })).toEqual(["config.apply.resume"]);
+    expect(at({ control: {} })).toEqual(["config.control"]);
+    expect(at({ agent: { "apply-failed": {} } })).toEqual(["config.agent.apply-failed"]);
+    expect(at({ runtime: "prow" })).toEqual(["config.runtime"]);
+    expect(at({})).toEqual([]);
+  });
+
+  it("reads the same from ci, ci --check and config check", async () => {
+    const dir = repo("waves: { jobs: 3 }\n", ENVIRONMENTS, {});
+    await init(dir, { binary: "tofu" });
+    const cwd = process.cwd();
+    const out: string[] = [];
+    const spies = (["log", "error", "warn"] as const).map((k) => vi.spyOn(console, k).mockImplementation((...a: unknown[]) => void out.push(a.join(" "))));
+    const run = async (...argv: string[]) => {
+      out.length = 0;
+      const code = await main(argv);
+      return { code, text: out.join("\n") };
+    };
+    process.chdir(dir);
+    try {
+      for (const argv of [["ci"], ["ci", "--check"], ["config", "check"]]) {
+        const r = await run(...argv);
+        expect(r.text, argv.join(" ")).toContain("delivery stays on merge: apply.when is not set, and config.waves.jobs needs the waves of a merge");
+        expect(r.text).toContain("to move to releases, drop waves.jobs");
+        expect(r.code, r.text).toBe(0);
+      }
+      write(dir, { "terragucci.yml": `forge: github\n${ENVIRONMENTS}${PROMOTED}waves: { jobs: 3 }\napply: { when: release }\n` });
+      const refused = await run("config", "check");
+      expect(refused.code).not.toBe(0);
+      expect(refused.text).toContain("config.waves.jobs: ");
+    } finally {
+      process.chdir(cwd);
+      for (const s of spies) s.mockRestore();
+    }
   });
 });
 

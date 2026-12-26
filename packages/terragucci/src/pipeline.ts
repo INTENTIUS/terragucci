@@ -133,6 +133,12 @@ export function rootTargets(promotion: readonly string[], roots: readonly string
   });
 }
 
+/** The roots no environment of `promotion` applies, which only a merge's waves reach. */
+export function rootsOutsidePromotion(map: ReleaseTargets, roots: readonly string[]): string[] {
+  const held = new Set(map.components.flatMap((c) => Object.values(c.byEnvironment)));
+  return roots.filter((r) => !held.has(r));
+}
+
 /**
  * Each stage's waves, by chant's `wavesPerStage`: `layers` (the merge path's
  * waves, canary first) cut to the stage's roots, renumbered from 1. The first
@@ -150,8 +156,7 @@ function stageWaves(promotion: readonly string[], layers: readonly string[][], s
   const at = releaseTargetRun(map);
   if (released) {
     // A merge applies nothing, so a root no stage holds would never apply.
-    const held = new Set(map.components.flatMap((c) => Object.values(c.byEnvironment)));
-    const left = layers.flat().filter((r) => !held.has(r));
+    const left = rootsOutsidePromotion(map, layers.flat());
     if (left.length) throw new ConfigError(`promotion: ${left.join(", ")} ${left.length === 1 ? "is" : "are"} in no environment of promotion, and with apply.when: release each root applies in its environment's promote; put ${left.length === 1 ? "it" : "them"} in an environment promotion lists, or set apply: { when: merge } in terragucci.yml to apply every root on merge`);
   }
   return wavesPerStage({
