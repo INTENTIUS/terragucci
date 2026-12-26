@@ -176,17 +176,17 @@ export function decideOverride(ledger: GateLedger, rule: OverrideRule, root: str
     const o = d.override;
     return { status: "overridden", override: { by: o.by, at: o.at, rules: o.rules, reason: o.reason, plan_digest: o.planDigest, digest: o.digest, sealed: o.sealed } };
   }
-  const standing = d.standing ? { standing: d.standing as unknown as PendingRecord } : {};
+  const standing = d.standing ? { standing: d.standing } : {};
   if (d.status === "moved") return { status: "moved", by: d.by, was: d.was, refusals: d.refusals, ...standing };
   return { status: "none", refusals: d.refusals, ...standing, ...(d.spent ? { spent: { digest: d.spent.digest, by: d.spent.by } } : {}) };
 }
 
 /** The pending fact a wave records for a root the policy denied, with the wave's own fields beside chant's. */
 export function overridePending(input: OverridePendingInput, extra: Pick<OverridePending, "members" | "neverOverMcp">): OverridePending {
-  return { ...(chantOverridePending(input) as unknown as OverridePending), ...extra };
+  return { ...(chantOverridePending(input)), ...extra };
 }
 
 /** The denials on the ledger: each root's newest pending fact, the plan and rules a run of its wave last refused. Sorted by root. */
 export function recordedDenials(ledger: GateLedger): OverridePending[] {
-  return chantRecordedDenials(chantLedger(ledger).pending) as unknown as OverridePending[];
+  return chantRecordedDenials(chantLedger(ledger).pending);
 }

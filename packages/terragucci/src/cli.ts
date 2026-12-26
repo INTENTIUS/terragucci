@@ -1760,7 +1760,7 @@ export async function main(argv: string[]): Promise<number> {
             noRoots: flags["no-roots"] === true,
             requireClouds: flags["require-clouds"] === true,
           },
-          { fetch: globalThis.fetch as unknown as Fetch, env: process.env },
+          { fetch: globalThis.fetch, env: process.env },
         );
         const code = forgeCheckExit(result);
         if (json) return emit(envelope("forge check", code, result));

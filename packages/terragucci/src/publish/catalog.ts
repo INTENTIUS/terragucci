@@ -41,7 +41,8 @@ import { parseTemplateSpec } from "@intentius/chant/template-request";
 import { loadHclParser } from "../rollout/parser";
 import { moduleTarAt, tarEntries } from "./archive";
 import { tryGit, hasCommit } from "./git";
-import { attestDir, ATTEST_FILES, readModuleLedger, type VersionedReleaseRecord } from "./ledger";
+import { attestDir, ATTEST_FILES, readModuleLedger } from "./ledger";
+import type { CatalogAttestationInput, CatalogChangelogInput, CatalogConsumersInput, ReleaseRecord } from "@intentius/chant/product/api";
 import { keyFor, registryAddress, tarballName, type RegistryStore } from "./registry";
 import { compareSemver, parseSemver } from "./semver";
 
@@ -199,11 +200,11 @@ export async function publishCatalog(repo: string, reg: RegistrySettings, store:
   const notes: string[] = [];
   const runner = o.terraformDocs ?? terraformDocsRunner();
   const fields: { component: string; version?: string; digest?: string; engine: string; fields: Record<string, unknown> }[] = [];
-  const changelogs: { component: string; version?: string; digest?: string; entries: unknown[]; bump?: string }[] = [];
-  const attestations: { component: string; digest: string; state: string; verify?: string }[] = [];
+  const changelogs: CatalogChangelogInput[] = [];
+  const attestations: CatalogAttestationInput[] = [];
 
   // One entry per version: the first record of it, as the catalog keys it.
-  const versions = new Map<string, VersionedReleaseRecord>();
+  const versions = new Map<string, ReleaseRecord>();
   for (const r of [...releases].sort((a, b) => (a.timestamp < b.timestamp ? -1 : a.timestamp > b.timestamp ? 1 : 0))) {
     const key = `${r.component}\0${r.releaseVersion ?? r.digest}`;
     if (!versions.has(key)) versions.set(key, r);
@@ -277,7 +278,7 @@ export async function publishCatalog(repo: string, reg: RegistrySettings, store:
   } catch (e) {
     notes.push(`consumers left out: ${(e as Error).message.split("\n", 1)[0]}`);
   }
-  const consumers: { component: string; version: string; consumers: unknown[] }[] = [];
+  const consumers: CatalogConsumersInput[] = [];
   const callsOf = new Map<string, ChantModuleConsumer[]>();
   for (const mod of o.modules) {
     const source = tf.normalizeModuleSource(registryAddress(reg, mod.rel).source);

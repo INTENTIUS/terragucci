@@ -69,7 +69,7 @@ async function labelsOf(env: NodeJS.ProcessEnv, doFetch: Fetch, pr: number): Pro
 
 /** Decide one wave by the merged pull request's Prow labels. Never throws: a forge it cannot read leaves the wave waiting, with the reason. */
 export async function labelWave(o: { env: NodeJS.ProcessEnv; fetch?: Fetch; sha: string; wave: number; digest: string | null; covered?: string; involved?: Involved }): Promise<ReviewOutcome> {
-  const doFetch: Fetch = o.fetch ?? (fetch as unknown as Fetch);
+  const doFetch: Fetch = o.fetch ?? (fetch);
   try {
     const f = jobForge("github", o.env, doFetch);
     const pr = await pullOf(f, o.env, o.sha);

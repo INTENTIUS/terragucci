@@ -79,8 +79,8 @@ import * as registryLib from "@intentius/chant-lexicon-terraform/registry";
 import type { ChantRegistryProxies, ChantRegistryProxy, ChantSourceForms } from "./chant-next";
 
 /** The terraform lexicon's source reading and forms (chant#3924) and registry proxies (chant#4606). */
-const forms = registryLib as unknown as ChantSourceForms;
-const proxyLib = registryLib as unknown as ChantRegistryProxies;
+const forms: ChantSourceForms = registryLib;
+const proxyLib: ChantRegistryProxies = registryLib;
 import { configAtBase, type TrustedOptions } from "./report/policy";
 import { loadHclParser } from "./rollout/parser";
 import { baseCommit } from "./seal";

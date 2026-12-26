@@ -130,7 +130,7 @@ function stageConfig(e: NonNullable<ProjectSettings["environments"]>[string]): P
     ...picked,
     ...(e.gate !== undefined ? { gate: normalizeGate(e.gate) } : {}),
     ...(e.forge_environment !== undefined ? { forge_environment: e.forge_environment } : {}),
-    ...(e.approval_rules ? { approval_rules: e.approval_rules.map(stageRule) as unknown as PipelineEnvironmentConfig["approval_rules"] } : {}),
+    ...(e.approval_rules ? { approval_rules: e.approval_rules.map(stageRule) } : {}),
   } as PipelineEnvironmentConfig;
 }
 

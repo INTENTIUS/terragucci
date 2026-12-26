@@ -129,9 +129,9 @@ export async function unlockState(repo: string, root: string, options: UnlockOpt
     const target = forgeOf(repo, settings, env);
     const tokenEnv = settings.token_env ?? DEFAULT_TOKEN_ENV[target.kind];
     if (!target.token) throw new ConfigError(`${tokenEnv} is not set; unlock-state reads the forge's runs with it, to know no run holding the lock is alive`);
-    return forgeTargetLiveRuns(target, fetchFn as never);
+    return forgeTargetLiveRuns(target, fetchFn);
   };
-  const fetchFn = options.fetch ?? (globalThis.fetch as unknown as Fetch);
+  const fetchFn = options.fetch ?? (globalThis.fetch);
   const now = options.now ?? new Date().toISOString();
   const rule = await approvalRule(repo, { at: "HEAD", ...(configPath ? { config: configPath } : {}) });
   const sealed = rule.mode === "sealed";

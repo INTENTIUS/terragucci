@@ -79,7 +79,7 @@ export async function resumeAfterApproval(o: { origin: Origin; wave: { wave: num
     if (forge === "github" || forge === "gitlab") {
       // chant starts the job that waited again, from the run locator it recorded on the pending fact, and leaves alone a run still going, that succeeded or that was resumed already.
       if (!o.wave.resume) return `not resumed from here: the pending fact names no CI job; ${later}`;
-      const out = await resumeGateRun(o.wave.resume, { token, ...(o.fetch ? { fetch: o.fetch as never } : {}) });
+      const out = await resumeGateRun(o.wave.resume, { token, ...(o.fetch ? { fetch: o.fetch } : {}) });
       if (out.status !== "resumed") return `not resumed from here: ${"reason" in out ? out.reason : out.how}; ${later}`;
       return `resumed: ${out.how}, so wave ${o.wave.wave} runs again and its gate decides`;
     }

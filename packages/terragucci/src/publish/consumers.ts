@@ -24,6 +24,7 @@ import { join } from "node:path";
 import type { Hcl2Json } from "@intentius/chant/terraform/parse";
 import { registryCatalog as tf } from "../chant-catalog";
 import { consumersDocument, readControlConsumers } from "@intentius/chant/ci-control";
+import type { CatalogConsumersInput } from "@intentius/chant/product/api";
 import type { ChantModuleConsumer } from "../chant-next";
 import { CONTROL_READ_TOKEN_ENV, ConfigError, parseProjectKey, type ControlSettings } from "../config";
 import { readEntriesAt } from "../control-records";
@@ -34,13 +35,8 @@ export const PROJECT_CONSUMERS = "consumers.json";
 /** The variable naming a checkout of the control repo (estate ownership reads it too). */
 const CONTROL_DIR_ENV = "TERRAGUCCI_CONTROL_DIR";
 
-/** One version's consumers, as chant's join takes and gives them (`CatalogConsumersInput`). */
-export interface VersionConsumers {
-  component: string;
-  version?: string;
-  digest?: string;
-  consumers: { repo?: string; root: string; file?: string; address?: string }[];
-}
+/** One version's consumers, as chant's join takes and gives them. */
+export type VersionConsumers = CatalogConsumersInput;
 
 const bare = (v: string): string => v.replace(/^v(?=\d)/, "");
 
@@ -62,7 +58,7 @@ export async function projectConsumersDocument(repo: string, o: { roots?: string
   const skip = o.skip ?? [];
   const roots = findRoots(repo, o.roots).filter((r) => !skip.some((m) => r === m || r.startsWith(`${m}/`)));
   const consumers = consumersOf(await tf.moduleConsumers(repo, roots, o.parser));
-  return { text: consumersDocument(consumers as never), consumers };
+  return { text: consumersDocument(consumers), consumers };
 }
 
 /** Clones a repo, shallow; tests pass a fake. */

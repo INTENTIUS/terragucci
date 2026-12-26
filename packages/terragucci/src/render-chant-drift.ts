@@ -38,11 +38,12 @@
  * issue 4753), so no project adds a variable to its drift schedule. On
  * Forgejo with oidc chant's job sets enable-openid-connect itself.
  */
+import { productDriftAgent } from "@intentius/chant/ci-product";
+import type { CiRunner, ScheduledOpSpec } from "@intentius/chant/product/api";
 import type { AgentCommentInput } from "./agent-comment";
-import { CHANT_AGENT_JOB, type ChantAgentJob, type ChantScheduledOpSpec } from "./chant-next";
 import { TERRAGUCCI_WORDS } from "./ci-words";
 import type { ForgeName } from "./config";
-import { chantAgentOptions } from "./render-chant-agent";
+import { chantAgentOptions, opWorkflow } from "./render-chant-agent";
 
 /** The drift Op's name: its workflow, its jobs, and its agent's runs on the ledger. */
 export const CHANT_DRIFT_OP = "terragucci-drift";
@@ -107,26 +108,26 @@ export interface ChantDriftInput {
   /** What the job keeps after its run: the drift report, and respond.drift: agent's input (chant issue 4622). */
   artifacts: { name: string; paths: string[] }[];
   /** Steps before the script, such as a Terragrunt repo's cache. */
-  setup?: Record<string, unknown>[];
+  setup?: ScheduledOpSpec["setup"];
   /** The roots of a plain repo, for the TerraformWatchOp file; absent for another shape. */
   roots?: readonly string[];
   marker: string;
-  runner?: unknown;
+  runner?: CiRunner;
   /** GitLab: the drift stage's id_tokens, a Terragrunt repo's cache, and the rule that picks drift's schedule (chant issue 4753). */
-  gitlab?: { idTokens?: Record<string, unknown>; cache?: unknown; scheduleRule: string };
+  gitlab?: { idTokens?: NonNullable<ScheduledOpSpec["gitlab"]>["idTokens"]; cache?: NonNullable<ScheduledOpSpec["gitlab"]>["cache"]; scheduleRule: string };
 }
 
-/** The drift Op's files, or undefined when the installed chant has no Op generator. */
-export function chantDriftFiles(i: ChantDriftInput, chant: ChantAgentJob = CHANT_AGENT_JOB): { path: string; content: string }[] | undefined {
-  let agent: object | undefined;
+/** The drift Op's files, or undefined when chant writes none. */
+export function chantDriftFiles(i: ChantDriftInput): { path: string; content: string }[] | undefined {
+  let agent: ScheduledOpSpec["agent"];
   if (i.agent) {
     const { name: _name, ...settings } = chantAgentOptions(i.agent);
-    agent = chant.productDriftAgent(TERRAGUCCI_WORDS, CHANT_DRIFT_OP, settings);
+    agent = productDriftAgent(TERRAGUCCI_WORDS, CHANT_DRIFT_OP, settings);
   }
   const gitlab = i.forge === "gitlab";
   // GitLab has no permissions block: the script keeps the drift issue with the project's token, and the id_tokens are the spec's own.
   const variables = gitlab ? { ...i.workflowEnv, ...i.jobEnv } : i.jobEnv;
-  const spec: ChantScheduledOpSpec = {
+  const spec: ScheduledOpSpec = {
     name: CHANT_DRIFT_OP,
     trigger: { kind: "cron", schedule: i.schedule },
     // The script keeps the drift issue itself; the mode names the token's scopes.
@@ -141,13 +142,7 @@ export function chantDriftFiles(i: ChantDriftInput, chant: ChantAgentJob = CHANT
   };
   // On GitLab a file-level variables block would reach every job of the including pipeline, so the job carries them all.
   const options = { image: i.image, runCommand: ["bash", CHANT_DRIFT_SCRIPT_FILE], ...(gitlab ? { opsStage: CHANT_DRIFT_GITLAB_STAGE } : Object.keys(i.workflowEnv).length ? { variables: i.workflowEnv } : {}) };
-  const was = chant.setActiveProductWords(TERRAGUCCI_WORDS);
-  let yaml: string | undefined;
-  try {
-    yaml = chant.generate[i.forge]([spec], options).files[0]?.yaml;
-  } finally {
-    chant.setActiveProductWords(was as object | undefined);
-  }
+  const yaml = opWorkflow(i.forge, TERRAGUCCI_WORDS, spec, options);
   if (!yaml) return undefined;
   const header = `${i.marker} The drift job is a chant drift Op (terragucci#1305), from ${CHANT_DRIFT_SPEC_FILE}: edit terragucci.yml's drift${i.agent ? " and agent.drift" : ""} and run terragucci init.\n`;
   return [

@@ -22,12 +22,12 @@ import type { ApprovalRule } from "./approval";
 import type { GatedRequestRules } from "@intentius/chant/lifecycle/gated-request";
 
 /** The terraform lexicon's state operations (chant#4618), its day-2 action (chant#4653) and chant's gated requests (chant#4551). */
-export const stateOps = { ...gatedRequestLib, ...stateOpsLib, ...actionOpsLib } as unknown as ChantStateOps;
+export const stateOps: ChantStateOps = { ...gatedRequestLib, ...stateOpsLib, ...actionOpsLib };
 export type { ChantGatedStateOpResult, ChantStateOps };
 
 /** The rules a request is decided by: the mode at base and `approval_rules` as chant's quorum. */
 export function requestRules(rule: Pick<ApprovalRule, "mode" | "approvalRules">): GatedRequestRules {
-  return { mode: rule.mode as GatedRequestRules["mode"], ...(rule.approvalRules?.length ? { quorum: rule.approvalRules as unknown as GatedRequestRules["quorum"] } : {}) };
+  return { mode: rule.mode as GatedRequestRules["mode"], ...(rule.approvalRules?.length ? { quorum: rule.approvalRules } : {}) };
 }
 
 /** terragucci's synchronous exec, as the lexicon's operations take one. */

@@ -77,7 +77,7 @@ export async function notCountingNotice(reportText: string | undefined, pr: numb
 /** Write the notice for the note, when there is one. A forge call that fails is said and never fails the job. */
 export async function writePlanNoteNotices(o: PlanNoteOptions): Promise<string[]> {
   const env = o.env ?? process.env;
-  const doFetch: Fetch = o.fetch ?? (globalThis.fetch as unknown as Fetch);
+  const doFetch: Fetch = o.fetch ?? (globalThis.fetch);
   const said: string[] = [];
   const log = o.log ?? ((l: string) => said.push(l));
   const pr = (env.TG_PR ?? "").trim();

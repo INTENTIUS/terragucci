@@ -602,7 +602,7 @@ export async function writeWaveRecord(repo: string, record: PendingRecord | Reso
   // so a record made elsewhere since the wave last read the ledger is appended to, never pushed over.
   await requireLifecycleLedger({ cwd: repo });
   const port = gitGateLedgerPort({ cwd: repo });
-  const line = record as unknown as Record<string, unknown>;
+  const line = record;
   const { version: _version, ...input } = line;
   let push: { pushed: boolean; pushWarning?: string };
   if (record.kind === "pending") {
@@ -1183,7 +1183,7 @@ function waveCapabilities(repo: string, binaries: RootBinaries, cache: WaveCache
   // The composed run takes the project's binary by name, and the job's environment less its forge tokens.
   const composed = terraform;
   const group = composed ? composeGroup({ project: async () => ({ projectRoot: repo, terraform: composed }), identity: async () => undefined, env: binaryEnv({ ...job, TF_PLUGIN_CACHE_DIR: cache.dir }), log: (l) => console.log(l) }) : undefined;
-  registry.register((group ? { ...cap, ...group } : cap) as never);
+  registry.register((group ? { ...cap, ...group } : cap));
   return registry;
 }
 
@@ -1347,7 +1347,7 @@ function unitCapabilities(s: StepContext, u: StepUnits): CapabilityRegistry {
       } else console.log(`wave ${k} of ${u.cut.length}: planning ${found.targets.join(", ")}`);
       return found;
     },
-  } as never);
+  });
   return registry;
 }
 
@@ -2003,7 +2003,7 @@ async function runStepWave(
     ...((options.shares !== undefined || at.grouped) && options.share === undefined && options.group === undefined ? { decide: true } : {}),
     ...(options.group !== undefined ? { group: options.group } : {}),
     ...(options.share !== undefined ? { share: options.share } : {}),
-    capabilities: (s.units ? unitCapabilities(s, s.units) : waveCapabilities(repo, binaries, cache, ctx.work, s.jobOf(options.wave).w.observer, c, env)) as never,
+    capabilities: (s.units ? unitCapabilities(s, s.units) : waveCapabilities(repo, binaries, cache, ctx.work, s.jobOf(options.wave).w.observer, c, env)),
     // The migration and gate hooks run in this process by their names (chant issue 4994); any other hook's command runs without blocking it.
     hookExec: at.chant.spawnExecAsync,
     inProcessHooks: servedHooks(repo, options, ctx, jobOf),
@@ -2274,7 +2274,7 @@ function waveJobHook(s: StepContext, work: string): import("@intentius/chant/op"
   const c = stepComposition(options.composition);
   return {
     afterPlan: stepAfterPlan(s),
-    capabilities: (s.units ? unitCapabilities(s, s.units) : waveCapabilities(repo, s.binaries, s.cache, work, jobOf(options.wave).w.observer, c, options.env)) as never,
+    capabilities: (s.units ? unitCapabilities(s, s.units) : waveCapabilities(repo, s.binaries, s.cache, work, jobOf(options.wave).w.observer, c, options.env)),
     hookExec: s.chant.spawnExecAsync,
     runHooks: [report, stepRunHooks(s)],
     hooks: servedHooks(repo, options, ctx, jobOf),

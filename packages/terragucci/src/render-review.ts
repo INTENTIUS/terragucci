@@ -97,7 +97,7 @@ export function reviewWorkflow(forge: Exclude<ForgeName, "gitlab">, image: strin
     permissions: { contents: "read" },
     // A pull_request_target run's ref is the default branch's, so each pull request gets a group of its own, and a later push waits.
     ...(github ? {} : { concurrency: { group: "terragucci-review-${{ github.event.pull_request.number }}", "cancel-in-progress": false } }),
-  } as never);
+  });
   // The model runs here. The job's token reads the repository and the runs' artifacts; the model's key is in the command's step alone.
   // No oidc, no role, no forge token in the command's step: Forgejo ignores `permissions:`, so the step also drops the runner's token variables.
   const run = new Job({
@@ -120,7 +120,7 @@ export function reviewWorkflow(forge: Exclude<ForgeName, "gitlab">, image: strin
       // The verdict a tf-apply wave's policy reads comes from this artifact, once the forge says this workflow's run kept it (reviewOfPull).
       new Step({ name: "Keep the review", if: "always() && steps.prompt.outcome == 'success'", uses: upload, with: { name: `${REVIEW_ARTIFACT}-${head}`, path: `${REVIEW_OUT}/`, "if-no-files-found": "error" } }),
     ],
-  } as never);
+  });
   // A fresh container that never ran the model: it posts the review as a note, and nothing else.
   const note = new Job({
     "runs-on": "ubuntu-latest",
@@ -133,6 +133,6 @@ export function reviewWorkflow(forge: Exclude<ForgeName, "gitlab">, image: strin
       new Step({ name: "Fetch the review", uses: download, with: { name: `${REVIEW_ARTIFACT}-${head}`, path: REVIEW_OUT } }),
       new Step({ name: "Post the review as a note on the pull request", shell: "bash", run: `set -uo pipefail\nterragucci review post --dir ${REVIEW_OUT}` }),
     ],
-  } as never);
+  });
   return new Map<string, never>([["workflow", workflow as never], ["review", run as never], ["review-note", note as never]]);
 }

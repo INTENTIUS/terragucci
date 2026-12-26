@@ -255,7 +255,7 @@ export async function respond(event: string, repo: string, o: RespondOptions = {
   } else if (ev === "description") {
     const dir = resolve(repo, o.report ?? "terragucci-report");
     need(existsSync(join(dir, "report.json")), "--report, the directory terragucci stage tf-plan wrote");
-    const pr = o.title !== undefined || o.description !== undefined ? { title: o.title ?? "", description: o.description ?? "" } : (pullRequestText(env) ?? (await pullRequestFromForge(env, o.fetch ?? (globalThis.fetch as unknown as Fetch))));
+    const pr = o.title !== undefined || o.description !== undefined ? { title: o.title ?? "", description: o.description ?? "" } : (pullRequestText(env) ?? (await pullRequestFromForge(env, o.fetch ?? (globalThis.fetch))));
     if (!pr || (!pr.title && !pr.description)) return { event: ev, response, skipped: "no pull request title or description to read", text: "no pull request title or description to read; the note is unchanged" };
     const c = await checkDescription({ dir, ...pr, decide: settings.decide, write: mode === "apply", env, fetch: o.decideFetch });
     // The stage copied the report to the bucket before this ran: copy what the check changed over it.

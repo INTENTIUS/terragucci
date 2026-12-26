@@ -88,7 +88,7 @@ export async function propose(repo: string, settings: ResolvedSettings, proposal
   const env = options.env ?? process.env;
   const target = forgeOf(repo, settings, env);
   if (!target.token) throw new ConfigError(`${settings.token_env ?? DEFAULT_TOKEN_ENV[target.kind]} is not set; it holds the forge token`);
-  const fetch = options.fetch ?? (globalThis.fetch as unknown as Fetch);
+  const fetch = options.fetch ?? (globalThis.fetch);
   let main: string | undefined;
   const out: Proposed[] = [];
   for (const p of proposals) {

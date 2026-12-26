@@ -392,7 +392,7 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
   // check.pre_commit: tf-check runs the repo's pre-commit hooks as a chant check hook (./pre-commit.ts). The check
   // job also runs chant's ci check when the declaration already names check hooks of its own.
   const preCommitOn = settings.check?.pre_commit === true;
-  const chantHooks = checkHooksLib as unknown as ChantCheckHooks;
+  const chantHooks: ChantCheckHooks = checkHooksLib;
   const declFile = declarationFile(repo) ?? declPath;
   const declText = existsSync(declFile) ? readFileSync(declFile, "utf-8") : undefined;
   const checkHooksInput = preCommitOn || namesCheckHooks(declText) ? { checkHooks: { preCommit: preCommitOn } } : {};

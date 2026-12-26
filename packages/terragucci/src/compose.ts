@@ -42,6 +42,7 @@ import * as composeRunLib from "@intentius/chant-lexicon-terraform/compose/run";
 import * as composeEstateLib from "@intentius/chant-lexicon-terraform/compose/estate";
 import * as composeRootLib from "@intentius/chant-lexicon-terraform/compose/root";
 import * as composeSliceLib from "@intentius/chant-lexicon-terraform/compose/slice";
+import type { StateRunPlan } from "@intentius/chant-lexicon-terraform/product";
 import { type ChantCompose, type ChantComposedRoot, type ChantComposeRun, type ChantComposition, type ChantFallbackKind, type ChantMemberRead, type ChantRunner, type ChantStateRunApply } from "./chant-next";
 import type { TerraformConfig } from "@intentius/chant-lexicon-terraform/config";
 import type { DriverComponent } from "@intentius/chant/components";
@@ -60,7 +61,7 @@ export const UNWRITTEN_REPORT_DIR = "terragucci-report";
 export const DEFAULT_COMPOSE_MAX = 10;
 /** chant's composition (`/compose`) and its composed and estate runs (`/compose/run`, `/estate`, `/root`, `/slice`). */
 const chantCompose: ChantCompose = composeLib;
-const chantComposeRun = { ...composeSliceLib, ...composeRootLib, ...composeEstateLib, ...composeRunLib } as unknown as ChantComposeRun;
+const chantComposeRun: ChantComposeRun = { ...composeSliceLib, ...composeRootLib, ...composeEstateLib, ...composeRunLib };
 
 /** The run target a wave's composed run is to chant: one run, one digest, in place of its roots. */
 export const composeTarget = (wave: number): string => `compose:wave-${wave}`;
@@ -555,7 +556,7 @@ export class ComposedRun {
       texts.set(r, p.texts[r] ?? "");
       if (m?.reads.length) reads.set(r, m.reads.map(reportRead));
     }
-    const unknown = p.unknownReads ?? this.c.order.filter((r) => (p.members[r]?.reads ?? []).some((x) => x.unknown.length > 0)).sort();
+    const unknown = (p as Partial<StateRunPlan>).unknownReads ?? this.c.order.filter((r) => (p.members[r]?.reads ?? []).some((x) => x.unknown.length > 0)).sort();
     const planned: ComposedPlan = { plan: p.plan, planFile: p.planFile, text: p.text, digest: p.digest, generated: p.generated, slices, texts, reads, unknown, changes: p.counts.changes, destroys: p.counts.destroys, summary: p.summary };
     this.planned = planned;
     return planned;

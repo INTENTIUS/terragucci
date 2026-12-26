@@ -453,7 +453,7 @@ export function gitlabWaves(input: WavesInput & { forge: "gitlab"; tokenEnv?: st
     ...(input.cache !== undefined ? { cache: input.cache } : {}),
     ...(input.control ? { controlGroup: "terragucci-control" } : {}),
     ...(input.resume ? { resumeGroup: "terragucci-resume" } : {}),
-  } as never) as unknown as { files: { yaml: string }[]; jobs: unknown });
+  } as never));
   const doc = parseYAML(gen.files[0]!.yaml) as Record<string, unknown>;
   const stages = Array.isArray(doc.stages) ? (doc.stages as string[]) : [];
   // The project token under chant's name, in the waves' jobs alone: the plan jobs never see it.

@@ -176,7 +176,7 @@ function fakeChant(transport: Transport) {
       seen.argv = argv;
       seen.hook = options?.mcp;
       const propose = argv.includes("--propose");
-      const tools = (options?.mcp?.tools({ cwd: "/", readOnly: true, propose }) ?? []).filter((t) => t.readOnly === true || (propose && t.forgeWrite === true));
+      const tools = (options?.mcp?.tools({ cwd: "/", readOnly: true, propose, reports: async () => undefined }) ?? []).filter((t) => t.readOnly === true || (propose && t.forgeWrite === true));
       const server = new Server({ name: "chant", version: "0" }, { capabilities: { tools: {} } });
       server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: tools.map((t) => ({ name: `terragucci:${t.name}`, description: t.description, inputSchema: t.inputSchema })) }));
       server.setRequestHandler(CallToolRequestSchema, async () => ({ content: [] }));
@@ -209,7 +209,7 @@ describe("terragucci mcp --propose: which server", () => {
       expect(names).toEqual(expect.arrayContaining(["terragucci:templates", "terragucci:request_from_template", "terragucci:propose", "terragucci:request_plan", "terragucci:plan_result"]));
       expect(chant.seen.argv).toEqual(["serve", "mcp", "--read-only", "--propose", "--lexicon", "terraform"]);
       expect(chant.seen.hook?.propose).toBe(true);
-      const tools = chant.seen.hook!.tools({ cwd: "/", readOnly: true, propose: true });
+      const tools = chant.seen.hook!.tools({ cwd: "/", readOnly: true, propose: true, reports: async () => undefined });
       expect(tools.filter((t) => t.forgeWrite === true).map((t) => t.name).sort()).toEqual(PROPOSE_TOOLS.map((t) => t.name).sort());
       expect(tools.filter((t) => t.readOnly === true).map((t) => t.name)).toEqual(TOOLS.map((t) => t.name));
     } finally {
@@ -238,7 +238,7 @@ describe("terragucci mcp --propose: which server", () => {
 
   it("the hook without propose contributes no forgeWrite tool", () => {
     const hook = productHook({ cwd: "/repo", config: {} });
-    expect(hook.tools({ cwd: "/repo", readOnly: true }).some((t) => t.forgeWrite === true)).toBe(false);
+    expect(hook.tools({ cwd: "/repo", readOnly: true, propose: false, reports: async () => undefined }).some((t) => t.forgeWrite === true)).toBe(false);
   });
 
 });

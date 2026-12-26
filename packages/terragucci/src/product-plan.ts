@@ -126,7 +126,7 @@ export function planOptions(input: PlanJobsInput, o: { noReply?: boolean; reach?
     ...(input.trade ? { trade: input.trade } : {}),
     ...(input.login && Object.keys(input.login).length > 0 ? { login: input.login } : {}),
     ...(github ? { pending: true } : {}),
-    ...(input.control ? { controlRead: chantControlTarget(input.control) as never } : {}),
+    ...(input.control ? { controlRead: chantControlTarget(input.control) } : {}),
     ...(input.setup.length > 0 ? { setup: input.setup } : {}),
     ...(input.watches?.length ? { watches: input.watches } : {}),
     // GitLab's re-plan stays the comments poll's, which plans the merge request again in its own pipeline.
@@ -148,7 +148,7 @@ function planWords(atlantis: boolean): typeof TERRAGUCCI_WORDS {
 /** GitHub and Forgejo: chant's plan, plan-note, replan and replan-note jobs, as the workflow's jobs. */
 export function githubPlanJobs(input: PlanJobsInput): Array<[string, Record<string, unknown>]> {
   const forge = input.forge as "github" | "forgejo";
-  const { doc } = buildProductPlanGithubDoc(forge, input.planEnv ?? PLAN_ENV, { words: planWords(input.atlantis === true), image: input.image, productPlan: planOptions(input), ...(input.evidence ? { evidence: input.evidence } : {}), ...commentAllowOption(input) } as never);
+  const { doc } = buildProductPlanGithubDoc(forge, input.planEnv ?? PLAN_ENV, { words: planWords(input.atlantis === true), image: input.image, productPlan: planOptions(input), ...(input.evidence ? { evidence: input.evidence } : {}), ...commentAllowOption(input) });
   const jobs = doc.jobsDoc as Record<string, Record<string, unknown>>;
   const names = PLAN_NAMES.jobNames;
   const out: Array<[string, Record<string, unknown>]> = [];

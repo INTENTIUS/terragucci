@@ -143,7 +143,7 @@ async function reconcileWithChant(config: TerragucciConfig, options: ReconcileOp
         words: TERRAGUCCI_WORDS,
         generate,
         env: options.env ?? process.env,
-        ...(options.fetch ? { fetch: options.fetch as unknown as (url: string, init?: RequestInit) => Promise<Response> } : {}),
+        ...(options.fetch ? { fetch: options.fetch } : {}),
       })
     : [];
   const byKey = new Map(outcomes.map((o) => [o.key, o]));

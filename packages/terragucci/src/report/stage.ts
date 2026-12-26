@@ -2223,7 +2223,7 @@ async function finish(
     const forge = options.forge ?? settings.forge;
     const chantReader = jobForgeTarget({ forge, token, tokenEnv: "TG_TOKEN" }, env, { tokenOptional: true });
     const reader = chantReader && supportedTarget(chantReader);
-    const late = reader ? await checkDriftSchedule(repo, settings.drift, reader, options.forgeFetch ?? (globalThis.fetch as unknown as Fetch), options.now ?? new Date(), log) : undefined;
+    const late = reader ? await checkDriftSchedule(repo, settings.drift, reader, options.forgeFetch ?? (globalThis.fetch), options.now ?? new Date(), log) : undefined;
     if (late) report.overdue = [late];
   }
   // A waiting wave's command in the note asks for --sign when the repo seals its approvals.
@@ -2250,7 +2250,7 @@ async function finish(
       const reader = token ? undefined : jobForgeTarget({ forge: options.forge, tokenEnv: "TG_TOKEN" }, env, { tokenOptional: true });
       if (reader && drifted(report).roots > 0) {
         try {
-          const open = await forgeClient(reader,options.forgeFetch ?? (globalThis.fetch as unknown as Fetch)).findIssue(DRIFT_MARKER, { match: "anywhere" });
+          const open = await forgeClient(reader,options.forgeFetch ?? (globalThis.fetch)).findIssue(DRIFT_MARKER, { match: "anywhere" });
           if (open?.created) observer.drift = { since: open.created };
         } catch (e) {
           if (!(e instanceof ForgeApiError) && !(e instanceof TypeError)) throw e;
@@ -2258,7 +2258,7 @@ async function finish(
       }
     } else {
       try {
-        issue = await trackDrift(forgeClient(target,options.forgeFetch ?? (globalThis.fetch as unknown as Fetch)), report, issueOptions);
+        issue = await trackDrift(forgeClient(target,options.forgeFetch ?? (globalThis.fetch)), report, issueOptions);
         if (issue.action !== "none") log(`drift issue ${issue.action}: ${issue.issue.url}`);
       } catch (e) {
         if (!(e instanceof ForgeApiError) && !(e instanceof TypeError)) throw e;

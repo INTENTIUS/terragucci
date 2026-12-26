@@ -403,16 +403,8 @@ describe("comment_allow for chant's jobs, from the chant release that carries it
     expect(chantAgentOptions(agent, { allow: { default: ["carol"] } })).not.toHaveProperty("commentAllowTokenEnv");
     expect(chantAgentOptions(agent, { allow: { apply: ["x"] } })).not.toHaveProperty("commentAllow");
     expect(chantAgentOptions(agent)).not.toHaveProperty("commentAllow");
-    const seen: unknown[] = [];
-    const chant = {
-      CI_AGENT_FLOOR: "0.124.55",
-      productPipelineJobs: (_f: string, _e: string, o: { agent: Record<string, unknown> }) => (seen.push(o.agent), { agent: { comment: "/terragucci agent", name: "terragucci-agent", spec: { name: "terragucci-agent", agent: { on: "comment" } } } }),
-      productDriftAgent: () => ({}),
-      setActiveProductWords: () => undefined,
-      generate: { github: () => ({ files: [{ name: "a.yml", yaml: "x: 1\n" }] }), gitlab: () => ({ files: [] }), forgejo: () => ({ files: [{ name: "a.yml", yaml: "x: 1\n" }] }) },
-    };
-    chantAgentFiles("github", "img", agent, MARKER, chant as never, { allow: { agent: ["bob"] }, tokenSecret: "TG_TEAM_TOKEN" });
-    expect(seen[0]).toMatchObject({ commentAllow: { agent: ["bob"] }, commentAllowTokenEnv: "TG_TEAM_TOKEN" });
+    const files = chantAgentFiles("github", "img", agent, MARKER, { allow: { agent: ["bob"] }, tokenSecret: "TG_TEAM_TOKEN" })!.files;
+    expect(JSON.parse(files[0]!.content).ops[0].agent).toMatchObject({ commentAllow: { agent: ["bob"] }, commentAllowTokenEnv: "TG_TEAM_TOKEN" });
   });
 
   const planInput = (extra: Partial<PlanJobsInput> = {}): PlanJobsInput => ({ forge: "github", image: "img", command: "terragucci plan", env: {}, setup: [], others: [], ...extra });

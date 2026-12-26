@@ -43,13 +43,13 @@ describe("terragucci mcp on chant's product tool hook", () => {
     const hook = productHook({ cwd: "/repo", config: {} });
     expect(hook.product).toBe("terragucci");
     expect(hook.readOnly).toBe(true);
-    const tools = hook.tools({ cwd: "/repo", readOnly: true });
+    const tools = hook.tools({ cwd: "/repo", readOnly: true, propose: false, reports: async () => undefined });
     expect(tools.map((t) => t.name)).toEqual(TOOLS.map((t) => t.name));
     expect(tools.every((t) => t.readOnly === true)).toBe(true);
   });
 
   test("a tool still refuses an argument it does not list", async () => {
-    const [tool] = productHook({ cwd: "/repo", config: {} }).tools({ cwd: "/repo", readOnly: true });
+    const [tool] = productHook({ cwd: "/repo", config: {} }).tools({ cwd: "/repo", readOnly: true, propose: false, reports: async () => undefined });
     await expect(tool!.handler({ token: "x" })).rejects.toThrow(/credentials from its own environment/);
   });
 });

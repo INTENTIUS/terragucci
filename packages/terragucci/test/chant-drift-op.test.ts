@@ -2,28 +2,12 @@
 import { describe, expect, it } from "vitest";
 import { parseYAML } from "@intentius/chant/yaml";
 import { agentDriftInput } from "../src/agent-comment";
-import { type ChantAgentJob, type ChantScheduledOpSpec } from "../src/chant-next";
 import { validateConfig } from "../src/config";
 import { AGENT_RUN_LEDGERS } from "../src/report/audit";
 import { CHANT_DRIFT_EXIT, CHANT_DRIFT_OP, CHANT_DRIFT_OP_FILE, CHANT_DRIFT_PATHS, CHANT_DRIFT_SCRIPT_FILE, CHANT_DRIFT_SPEC_FILE, chantDriftFiles, chantDriftOpFile, rootDriftOpName } from "../src/render-chant-drift";
 import { driftScript, MARKER, renderPipeline } from "../src/render";
 
 const agent = agentDriftInput(validateConfig({ drift: "0 6 * * *", respond: { drift: "off" }, agent: { via: "forge", token_env: "AGENT_FORGE_TOKEN", drift: { max_cost_usd: 2 } } }, "t"))!;
-
-function fakeAgentJob(seen: { specs?: ChantScheduledOpSpec[]; options?: unknown[] } = {}): ChantAgentJob {
-  return {
-    CI_AGENT_FLOOR: "0.124.55",
-    productPipelineJobs: () => ({}),
-    productDriftAgent: (_w, _op, o) => ({ on: "drift", ...(o ?? {}) }),
-    setActiveProductWords: () => undefined,
-    generate: Object.fromEntries(["github", "gitlab", "forgejo"].map((f) => [f, (ops: ChantScheduledOpSpec[], options?: unknown) => {
-      (seen.specs ??= []).push(...ops);
-      (seen.options ??= []).push(options);
-      return { files: [{ name: `${ops[0]!.name}.yml`, yaml: `# ${f} drift op\n` }] };
-    }])) as ChantAgentJob["generate"],
-  };
-}
-
 
 const input = { forge: "github" as const, binary: "tofu" as const, version: "1.13.1", image: "img:1", layers: [["net"], ["app/web"]], env: {}, drift: "0 6 * * *", respond: { drift: "off" as const }, agentDrift: agent };
 
@@ -70,9 +54,8 @@ describe("the drift job as a chant drift Op", () => {
   });
 
   it("asks for pull request scopes with respond.drift: pull-request, and id-token with oidc", () => {
-    const seen: { specs?: ChantScheduledOpSpec[] } = {};
-    chantDriftFiles({ forge: "github", image: "img:1", schedule: "0 6 * * *", script: "true", workflowEnv: {}, jobEnv: {}, pullRequest: true, oidc: true, agent, artifacts: [], marker: MARKER }, fakeAgentJob(seen));
-    expect(seen.specs![0]).toMatchObject({ findingMode: "pull-request", permissions: { issues: "write", "id-token": "write" } });
+    const files = chantDriftFiles({ forge: "github", image: "img:1", schedule: "0 6 * * *", script: "true", workflowEnv: {}, jobEnv: {}, pullRequest: true, oidc: true, agent, artifacts: [], marker: MARKER })!;
+    expect(JSON.parse(files.find((f) => f.path === CHANT_DRIFT_SPEC_FILE)!.content).ops[0]).toMatchObject({ findingMode: "pull-request", permissions: { issues: "write", "id-token": "write" } });
   });
 
   const plain = { forge: "github" as const, binary: "tofu" as const, version: "1.13.1", image: "img:1", layers: [["net"], ["app/web"]], env: {}, drift: "0 6 * * *", respond: { drift: "off" as const } };

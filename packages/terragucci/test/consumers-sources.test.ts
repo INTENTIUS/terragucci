@@ -5,7 +5,7 @@ import { sourceAllowed } from "../src/sources";
 
 describe("consumers.json entries (chant#4600)", () => {
   it("groups pinned registry calls by module address and version, leaving unpinned calls out", () => {
-    const call = (root: string, module: string, pin: string | null) => ({ root, file: `${root}/main.tf`, address: "module.net", kind: "terraform" as const, source: module, module, pin });
+    const call = (root: string, module: string, pin: string | null) => ({ root, file: `${root}/main.tf`, address: "module.net", kind: "terraform" as const, source: module, module, pin, at: "version" as const });
     expect(
       consumersOf([call("live/dev", "modules.test/acme/net/generic", "v1.2.0"), call("live/prod", "modules.test/acme/net/generic", "1.2.0"), call("live/qa", "modules.test/acme/net/generic", null), call("live/dev", "modules.test/acme/db/generic", "0.3.0")]),
     ).toEqual([

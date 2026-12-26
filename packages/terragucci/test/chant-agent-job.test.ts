@@ -4,7 +4,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { AGENT_COMMAND, agentCommentInput } from "../src/agent-comment";
-import { type ChantAgentJob, type ChantScheduledOpSpec } from "../src/chant-next";
+import { activeProductWords } from "@intentius/chant/ci-product-words";
 import { validateConfig } from "../src/config";
 import { CHANT_CONTROL_DIR_ENV, CONTROL_DIR_ENV, controlClaimsAt } from "../src/estate-ownership";
 import { doneMigrations, finishedMigrationLines as chantFinishedLines } from "@intentius/chant-lexicon-terraform/migration-history";
@@ -13,33 +13,11 @@ import { MIGRATE_OP, migrationDetail, revertFile } from "../src/migrate";
 /** chant's finished lines of terragucci's migration op, in done.jsonl's line form. */
 const finishedMigrationLines = (applied: string): string[] => chantFinishedLines(applied, MIGRATE_OP).map((l) => JSON.stringify(l));
 import { MIGRATE_APPLIED_FILE, ledgerEntries } from "../src/report/audit";
-import { CHANT_AGENT_PATHS, CHANT_AGENT_SPEC_FILE, chantAgentCommand, chantAgentFiles, chantAgentOptions } from "../src/render-chant-agent";
+import { CHANT_AGENT_PATHS, CHANT_AGENT_SPEC_FILE, agentWords, chantAgentCommand, chantAgentFiles, chantAgentOptions } from "../src/render-chant-agent";
 import { commentsScript, MARKER, renderPipeline } from "../src/render";
 import { tmp } from "./helpers";
 
 const agent = agentCommentInput(validateConfig({ agent: { via: "forge", token_env: "AGENT_FORGE_TOKEN", comment: { max_turns: 12, timeout: 20, max_cost_usd: 3 } }, policy: { path: "rego" } }, "t"))!;
-
-/** A chant with the agent job: the spec as productPipelineJobs builds it, and a generator that names the jobs it was given. */
-function fakeAgentJob(seen: { words?: unknown[]; options?: unknown[] } = {}): ChantAgentJob {
-  let active: unknown;
-  const gen = (forge: string) => (ops: ChantScheduledOpSpec[], options?: Record<string, unknown>) => {
-    (seen.options ??= []).push(options);
-    (seen.words ??= []).push(active);
-    return { files: [{ name: forge === "gitlab" ? "terragucci-agent.yml" : `${ops[0]!.name}.yml`, yaml: `# ${forge} agent jobs for ${ops[0]!.name}\nagent-job: {}\n` }] };
-  };
-  return {
-    CI_AGENT_FLOOR: "0.124.55",
-    productPipelineJobs: (_forge, _env, o) => ({ agent: { comment: "/terragucci agent", name: String((o.agent as Record<string, unknown>).name), spec: { name: String((o.agent as Record<string, unknown>).name), trigger: { kind: "pull_request" }, agent: { on: "comment", comment: "/terragucci agent", ...(o.agent as object) } } } }),
-    productDriftAgent: (_w, _op, o) => ({ on: "drift", ...(o ?? {}) }),
-    setActiveProductWords: (w) => {
-      const was = active;
-      active = w;
-      return was;
-    },
-    generate: { github: gen("github"), gitlab: gen("gitlab"), forgejo: gen("forgejo") },
-  };
-}
-
 
 describe("agent.comment on chant's agent job", () => {
   it("keeps the per-run budget on the default command and maps max_cost_usd to chant's daily maxCostUsd", () => {
@@ -54,13 +32,15 @@ describe("agent.comment on chant's agent job", () => {
   });
 
   it("writes the spec and the agent's workflow in terragucci's words, and puts the active words back", () => {
-    const seen: { words?: unknown[] } = {};
-    const out = chantAgentFiles("github", "img:1", agent, MARKER, fakeAgentJob(seen))!;
+    const was = activeProductWords();
+    const out = chantAgentFiles("github", "img:1", agent, MARKER)!;
+    expect(activeProductWords()).toEqual(was);
     expect(out.files.map((f) => f.path)).toEqual([CHANT_AGENT_SPEC_FILE, CHANT_AGENT_PATHS.github]);
     expect(JSON.parse(out.files[0]!.content).ops[0].agent).toMatchObject({ on: "comment", maxCostUsd: 3 });
     expect(out.files[1]!.content.startsWith(MARKER)).toBe(true);
-    expect((seen.words![0] as { product: string; commands: Record<string, string> }).product).toBe("terragucci");
-    expect(Object.values((seen.words![0] as { commands: Record<string, string> }).commands).sort()).toEqual(["agent", "plan"]);
+    expect(out.files[1]!.content).toContain("npx --no-install terragucci agent prepare");
+    expect(agentWords().product).toBe("terragucci");
+    expect(Object.values(agentWords().commands!).sort()).toEqual(["agent", "plan"]);
   });
 
   it("writes the agent's jobs on chant's job, never terragucci's own, in the GitHub pipeline", () => {
@@ -71,9 +51,8 @@ describe("agent.comment on chant's agent job", () => {
   });
 
   it("includes chant's GitLab agent file on the comments stage and starts it with CHANT_AGENT_PR", () => {
-    const seen: { options?: unknown[] } = {};
-    chantAgentFiles("gitlab", "img:1", agent, MARKER, fakeAgentJob(seen));
-    expect(seen.options![0]).toMatchObject({ opsStage: "comments", opsFileName: "terragucci-agent.yml" });
+    const out = chantAgentFiles("gitlab", "img:1", agent, MARKER)!;
+    expect(JSON.parse(out.files[0]!.content).options).toMatchObject({ opsStage: "comments", opsFileName: "terragucci-agent.yml" });
     const gl = renderPipeline({ forge: "gitlab", binary: "tofu", version: "1.13.1", image: "img:1", layers: [["a"]], env: {}, agentComment: agent, comments: { schedule: "*/5 * * * *" } as never });
     expect(gl.content).toContain(`- local: ${CHANT_AGENT_PATHS.gitlab}`);
     expect(gl.content).toContain("$CHANT_AGENT_PR == null");

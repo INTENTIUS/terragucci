@@ -259,19 +259,21 @@ describe("terragucci approve action", () => {
 });
 
 describe("the resume job's list", () => {
+  const at = { version: 1 as const, op: "tf-action", gate: `apps/orders:${ADDRESS}` };
+  const approval = (by: string) => ({ ...at, resolvedBy: by, timestamp: T(2) });
   const read = (over: Partial<ChantGatedRequestRead> = {}): ChantGatedRequestRead => ({
     op: "tf-action",
     gate: `apps/orders:${ADDRESS}`,
     digest: D,
     request: { kind: "action", subject: `apps/orders:${ADDRESS}`, by: "alice", at: T(1), fields: { address: ADDRESS } },
-    pending: { timestamp: T(1), expiresAt: T(100) },
-    approvals: [{ resolvedBy: "bob", timestamp: T(2) }],
+    pending: { ...at, kind: "pending", timestamp: T(1), expiresAt: T(100) },
+    approvals: [approval("bob")],
     ...over,
   });
   it("is each request approved by someone else, not spent and not expired", () => {
     expect(resumableActions([read()], T(3))).toEqual([{ root: "apps/orders", address: ADDRESS, digest: D, requester: "alice", approvedBy: "bob" }]);
-    expect(resumableActions([read({ approvals: [{ resolvedBy: "alice", timestamp: T(2) }] })], T(3))).toEqual([]);
-    expect(resumableActions([read({ applied: { timestamp: T(4) } })], T(5))).toEqual([]);
+    expect(resumableActions([read({ approvals: [approval("alice")] })], T(3))).toEqual([]);
+    expect(resumableActions([read({ applied: { ...at, kind: "applied", planDigest: D, approvedBy: "bob", approvedAt: T(2), timestamp: T(4) } })], T(5))).toEqual([]);
     expect(resumableActions([read()], T(101))).toEqual([]);
     expect(resumableActions([read({ approvals: [] })], T(3))).toEqual([]);
   });

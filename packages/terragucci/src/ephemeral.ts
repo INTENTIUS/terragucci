@@ -471,7 +471,7 @@ async function chantAppendPrEnv(repo: string, record: PrEnvRecord, log: (line: s
  * the forge. Nothing is posted on the pull request; the job's log says it.
  */
 async function ports(repo: string, r: Ready, options: EphemeralOptions, gate = false): Promise<PrEnvPorts> {
-  const fetchFn = options.fetch ?? (globalThis.fetch as unknown as Fetch);
+  const fetchFn = options.fetch ?? (globalThis.fetch);
   const rule = gate ? await approvalRule(repo, { at: options.base ?? "HEAD", ...(r.configPath ? { config: r.configPath } : {}) }) : undefined;
   r.sealed = rule?.mode === "sealed";
   return {

@@ -80,7 +80,7 @@ let withAction: CiProductWords | null | undefined;
 export function commentProductWords(): CiProductWords | null {
   if (withAction !== undefined) return withAction;
   const commands = CI_PRODUCT_COMMANDS as readonly string[];
-  withAction = commands.includes("action") ? assertProductWords({ ...TERRAGUCCI_WORDS, commands: { ...TERRAGUCCI_WORDS.commands, action: "action" } as never }) : null;
+  withAction = commands.includes("action") ? assertProductWords({ ...TERRAGUCCI_WORDS, commands: { ...TERRAGUCCI_WORDS.commands, action: "action" } }) : null;
   return withAction;
 }
 

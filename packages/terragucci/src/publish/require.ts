@@ -34,7 +34,7 @@ import { pinFiles, pinVersion } from "../rollout/pins";
 import { moduleTarAt } from "./archive";
 import { attestKey } from "./attest";
 import { keylessSetting, ownKeylessTrust, trustedKeylessTrust, trustedRootPath } from "./keyless";
-import { fetchLedger, shown, type Ledger, type VersionedReleaseRecord } from "./ledger";
+import { fetchLedger, shown, type Ledger } from "./ledger";
 import { releaseCatalog } from "../chant-catalog";
 import type { ChantReleaseCatalog } from "../chant-next";
 import { Registry, installable, notInstallable, parseOci, type Fetch, type Manifest } from "./oci";
@@ -243,7 +243,7 @@ export function yankedPin(ledger: Ledger, module: string, pin: string, core: Pic
   if (!ledger.status) return undefined;
   const statuses = core.parseReleaseStatus(ledger.status).records;
   const names = (component: string): boolean => component === module || posix.basename(component) === module;
-  const releases = (ledger.records as VersionedReleaseRecord[]).filter((r) => r.releaseVersion && names(r.component));
+  const releases = ledger.records.filter((r) => r.releaseVersion && names(r.component));
   for (const r of releases.filter((x) => bareVersion(x.releaseVersion!) === bareVersion(pin))) {
     const { status, record } = core.statusOf(statuses, r.component, r.digest);
     if (status !== "yanked") continue;
@@ -356,7 +356,7 @@ export async function checkRootPins(repo: string, root: string, sources: Checked
       if (reg) {
         // Where the registry says the version is, checked as that kind of source.
         const location = proxied
-          ? await proxied.lib.registryLocation(base, pin.pin, { proxies: proxied.list, ...(options.fetch ? { fetch: options.fetch as never } : {}) })
+          ? await proxied.lib.registryLocation(base, pin.pin, { proxies: proxied.list, ...(options.fetch ? { fetch: options.fetch } : {}) })
           : await registryLocation(base, pin.pin, options.fetch);
         const query = new URLSearchParams(location.split("?")[1] ?? "");
         if (location.startsWith("oci://")) {
@@ -369,7 +369,7 @@ export async function checkRootPins(repo: string, root: string, sources: Checked
           if (!at || !ref) throw new AttestationError(`the registry points ${pin.pin} at ${location}, which names no tag`);
           verifyGit(at.url, at.subdir, ref);
         } else {
-          const bytes = proxied ? Buffer.from(await proxied.lib.fetchTarball(location, options.fetch ? { fetch: options.fetch as never } : {})) : await fetchTarball(location, options.fetch);
+          const bytes = proxied ? Buffer.from(await proxied.lib.fetchTarball(location, options.fetch ? { fetch: options.fetch } : {})) : await fetchTarball(location, options.fetch);
           verifyRelease({ module, version: pin.pin, bytes, byName: true }, ledger, source.key);
         }
       } else if (git) verifyGit(git.url, module, pin.pin);

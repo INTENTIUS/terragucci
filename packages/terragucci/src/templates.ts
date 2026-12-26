@@ -239,10 +239,13 @@ export interface RequestOptions {
   footer?: string;
 }
 
+/** One refusal of a request: chant's codes, and terragucci's own for the files it reads and writes. */
+export type RequestRefusal = Omit<ChantTemplateRequestRefusal, "code"> & { code: string };
+
 export type RequestResult =
   | { ok: true; dryRun: true; branch: string; files: string[] }
   | { ok: true; dryRun: false; branch: string; files: string[]; title: string; pull_request: number; url: string; existing: boolean; request: ChantTemplateRequest }
-  | { ok: false; code: string; refusals: ChantTemplateRequestRefusal[] };
+  | { ok: false; code: string; refusals: RequestRefusal[] };
 
 /** A value typed on the command line, read by its input's kind: a string input takes it as it is, any other as JSON. */
 function typed(value: string, input: ChantTemplateInput | undefined): unknown {
@@ -269,7 +272,7 @@ async function requestBase(o: RequestOptions, env: NodeJS.ProcessEnv): Promise<R
   const token = env.TG_TOKEN || forge.token;
   if (!token) throw new ConfigError(`${o.settings.token_env ?? DEFAULT_TOKEN_ENV[forge.kind]} (or TG_TOKEN) is not set; it holds the forge token the pull request is opened with`);
   const target = { ...forge, token };
-  const fetch = o.fetch ?? (globalThis.fetch as unknown as Fetch);
+  const fetch = o.fetch ?? (globalThis.fetch);
   const base = await defaultBranch(fetch, target);
   git(o.cwd, ["fetch", "-q", "origin", base], env);
   const tip = git(o.cwd, ["rev-parse", "FETCH_HEAD"], env);
@@ -286,8 +289,8 @@ type Planned = { ok: true; files: Map<string, string>; title: string } | Extract
  * refusal pushes nothing.
  */
 export async function request(o: RequestOptions): Promise<RequestResult> {
-  const core = templateRequestLib as unknown as ChantTemplateRequests;
-  const render = templateRenderLib as unknown as ChantTemplateRender;
+  const core: ChantTemplateRequests = templateRequestLib;
+  const render: ChantTemplateRender = templateRenderLib;
   const addon = o.app !== undefined;
   const env = o.env ?? process.env;
   const log = o.log ?? ((l: string) => console.error(l));

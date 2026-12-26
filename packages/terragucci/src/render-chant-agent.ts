@@ -1,8 +1,6 @@
 /**
  * `agent.comment` on chant's agent job (chant#4616, #4619, terragucci#1282
- * part i). When the installed chant has the job (`CI_AGENT_FLOOR`, loaded by
- * init through ./chant-next.ts `chantAgentJob`), the comment agent's jobs are
- * chant's: `productPipelineJobs(..., { agent })` gives the agent's Op spec,
+ * part i). The comment agent's jobs are chant's: `productPipelineJobs(..., { agent })` gives the agent's Op spec,
  * which is written to `.chant/ops/terragucci-agent.spec.json`, and the forge
  * lexicon's Op generator writes its workflow in terragucci's words. Its
  * commands run as `npx --no-install terragucci agent prepare|run|land`,
@@ -20,12 +18,13 @@
  * maxCostUsd, the most a day's runs may cost, and the default command still
  * passes Claude Code `--max-budget-usd` with the same figure, so one run is
  * held to it as before. A command of the repo's own gets no budget flag.
- *
- * Without the job, terragucci's own agent and agent-push jobs
- * (./render-agent.ts) are rendered as before.
  */
+import type { CiProductWordsInput, ComponentPipelineOptions, ProductAgentOptions, ScheduledOpSpec } from "@intentius/chant/product/api";
+import { productPipelineJobs, setActiveProductWords } from "@intentius/chant/ci-product";
+import { generateForgejoOpPipeline } from "@intentius/chant-lexicon-forgejo/components/generate-op-pipeline";
+import { generateGithubOpPipeline } from "@intentius/chant-lexicon-github/components/generate-op-pipeline";
+import { generateGitlabOpPipeline } from "@intentius/chant-lexicon-gitlab/components/generate-op-pipeline";
 import { AGENT_COMMAND, CLAUDE_CODE_VERSION, type AgentCommentInput } from "./agent-comment";
-import { CHANT_AGENT_JOB, type ChantAgentJob, type ChantScheduledOpSpec } from "./chant-next";
 import { TERRAGUCCI_WORDS } from "./ci-words";
 import { CONFIG_NAMES, type ForgeName } from "./config";
 
@@ -77,7 +76,7 @@ export function chantAgentGuarded(policyDir: string): string[] {
 }
 
 /** chant's agent settings from `agent.comment` (chant `ProductAgentOptions`). terragucci's default command becomes {@link chantAgentCommand}. */
-export function chantAgentOptions(agent: AgentCommentInput, allow?: { allow: Record<string, string[]>; tokenSecret?: string }): Record<string, unknown> {
+export function chantAgentOptions(agent: AgentCommentInput, allow?: { allow: Record<string, string[]>; tokenSecret?: string }): ProductAgentOptions & { name: string } {
   // chant's agent checks the list for `agent`, else `default`, in its prepare step; the token is the secret a team is read with.
   const limited = allow && (allow.allow.agent !== undefined || allow.allow.default !== undefined);
   return {
@@ -94,10 +93,25 @@ export function chantAgentOptions(agent: AgentCommentInput, allow?: { allow: Rec
 }
 
 /** terragucci's words with the commands this spec has jobs for, the plan, which every pipeline has, and the agent, and the aliases of those alone (chant refuses an alias of a command no word names). */
-export function agentWords(): object {
+export function agentWords(): CiProductWordsInput {
   const keep = (c: string): boolean => c === "plan" || c === "agent";
   const commands = Object.fromEntries(Object.entries(TERRAGUCCI_WORDS.commands).filter(([, c]) => keep(c)));
   return { ...TERRAGUCCI_WORDS, commands, aliases: TERRAGUCCI_WORDS.aliases.filter((a) => keep(a.command)) };
+}
+
+const GENERATE = { github: generateGithubOpPipeline, gitlab: generateGitlabOpPipeline, forgejo: generateForgejoOpPipeline };
+
+/**
+ * The workflow the forge lexicon's Op generator writes for one spec. The generator reads the active words for the bin and
+ * the product's name, so `words` are active while it runs and what was active before is put back.
+ */
+export function opWorkflow(forge: ForgeName, words: CiProductWordsInput, spec: ScheduledOpSpec, options: ComponentPipelineOptions): string | undefined {
+  const was = setActiveProductWords(words);
+  try {
+    return GENERATE[forge]([spec], options).files[0]?.yaml;
+  } finally {
+    setActiveProductWords(was);
+  }
 }
 
 /** What {@link chantAgentFiles} writes: the spec, the agent's workflow, and the comment it answers. */
@@ -110,22 +124,14 @@ export interface ChantAgentFiles {
  * The agent's files on chant's job, or undefined when chant writes none. `image` is the pipeline's, which carries terragucci; `marker` is
  * the first line every file terragucci writes starts with.
  */
-export function chantAgentFiles(forge: ForgeName, image: string, agent: AgentCommentInput, marker: string, chant: ChantAgentJob = CHANT_AGENT_JOB, allow?: { allow: Record<string, string[]>; tokenSecret?: string }): ChantAgentFiles | undefined {
+export function chantAgentFiles(forge: ForgeName, image: string, agent: AgentCommentInput, marker: string, allow?: { allow: Record<string, string[]>; tokenSecret?: string }): ChantAgentFiles | undefined {
   const words = agentWords();
-  const jobs = chant.productPipelineJobs(forge, "default", { words, agent: chantAgentOptions(agent, allow) });
+  const jobs = productPipelineJobs(forge, "default", { words, agent: chantAgentOptions(agent, allow) });
   if (!jobs.agent) return undefined;
-  const spec: ChantScheduledOpSpec = jobs.agent.spec;
+  const spec = jobs.agent.spec;
   const options = { image, ...(forge === "gitlab" ? { opsStage: COMMENTS_STAGE, opsFileName: "terragucci-agent.yml" } : {}) };
   const specText = JSON.stringify({ ops: [spec], options }, null, 2) + "\n";
-  // The generator reads the active words for the bin and the product's name; put back what was active after.
-  const was = chant.setActiveProductWords(words);
-  let generated: { name: string; yaml: string }[];
-  try {
-    generated = chant.generate[forge]([spec], options).files;
-  } finally {
-    chant.setActiveProductWords(was as object | undefined);
-  }
-  const yaml = generated[0]?.yaml;
+  const yaml = opWorkflow(forge, words, spec, options);
   if (!yaml) return undefined;
   const header = `${marker} The agent's jobs are chant's (chant#4616), from ${CHANT_AGENT_SPEC_FILE}: edit terragucci.yml's agent.comment and run terragucci init.\n`;
   return {

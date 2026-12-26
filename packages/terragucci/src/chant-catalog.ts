@@ -11,7 +11,7 @@ import * as registry from "@intentius/chant-lexicon-terraform/registry";
 import type { ChantRegistryCatalog, ChantReleaseCatalog } from "./chant-next";
 
 /** Core's release catalog model, site, status records and changelog (chant#4595 to #4597). */
-export const releaseCatalog = { ...changelog, ...status, ...site, ...model } as unknown as ChantReleaseCatalog;
+export const releaseCatalog: ChantReleaseCatalog = { ...changelog, ...status, ...site, ...model };
 
 /** The terraform lexicon's docs extractor, consumer scan, catalog reader and deprecated-version check (chant#4598, #4599). */
-export const registryCatalog = registry as unknown as ChantRegistryCatalog;
+export const registryCatalog: ChantRegistryCatalog = registry;

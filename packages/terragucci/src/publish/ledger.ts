@@ -68,12 +68,9 @@ export function releaseRecord(component: string, digest: string, gitSha: string,
   return { version: 1, component, env: LEDGER_ENV, digest, gitSha, ...runOf(env), timestamp, actor: actorOf({ env, fallback: "terragucci" }) };
 }
 
-/** A release record with the version it names (chant#4595's optional `releaseVersion`, terragucci#1289 ruling A). */
-export type VersionedReleaseRecord = ReleaseRecord & { releaseVersion?: string };
-
 /** What one release adds to the ledger: its record, the files beside it, and the tags pushed with it. */
 export interface ReleaseWrite {
-  record: VersionedReleaseRecord;
+  record: ReleaseRecord;
   /** Paths from the ledger's root, such as `modules/attest/<digest>/signature.bundle`. */
   files?: Record<string, string>;
   message: string;
@@ -160,14 +157,14 @@ export async function recordRelease(repo: string, w: ReleaseWrite): Promise<{ co
  * (chant#4596's `release-status.jsonl`) when one is named. Read through
  * chant's reader, under the member prefix chant resolves for the repo.
  */
-export async function readModuleLedger(repo: string, statusFile?: string): Promise<{ records: VersionedReleaseRecord[]; status: string | null; prefix: string }> {
+export async function readModuleLedger(repo: string, statusFile?: string): Promise<{ records: ReleaseRecord[]; status: string | null; prefix: string }> {
   const chantGit = await import("@intentius/chant/lifecycle/git");
   const chantLedger = await import("@intentius/chant/lifecycle/release-ledger");
   if (gitRun(repo, ["remote", "get-url", "origin"]).ok) await chantGit.fetchLifecycleStatus({ cwd: repo });
   if (!tip(repo, LOCAL_BRANCH)) return { records: [], status: null, prefix: "" };
   const { records } = await chantLedger.readReleaseLedger(LEDGER_ENV, { cwd: repo });
   const status = statusFile ? await chantGit.readBlobFromPath(LEDGER_ENV, statusFile, { cwd: repo }) : null;
-  return { records: records as VersionedReleaseRecord[], status, prefix: await chantGit.ledgerDir("", { cwd: repo }) };
+  return { records: records, status, prefix: await chantGit.ledgerDir("", { cwd: repo }) };
 }
 
 /** The records of the ledger text, skipping lines that are not records. */
@@ -177,7 +174,7 @@ export function parseLedger(text: string): ReleaseRecord[] {
     if (!line.trim()) continue;
     try {
       const r = JSON.parse(line) as ReleaseRecord;
-      if (["component", "env", "digest", "gitSha", "runId", "timestamp", "actor"].every((k) => typeof (r as unknown as Record<string, unknown>)[k] === "string")) out.push(r);
+      if ((["component", "env", "digest", "gitSha", "runId", "timestamp", "actor"] as const).every((k) => typeof r[k] === "string")) out.push(r);
     } catch {
       // a malformed line is not a record, as chant reads it
     }
@@ -212,7 +209,7 @@ export function ledgerPrefixes(paths: readonly string[]): string[] {
 
 /** The records of one ledger file's text, with chant's release record reader. */
 function recordsOf(text: string): ReleaseRecord[] {
-  return parseReleaseLedger(releaseLedgerLines(text)).records as unknown as ReleaseRecord[];
+  return parseReleaseLedger(releaseLedgerLines(text)).records;
 }
 
 /**
