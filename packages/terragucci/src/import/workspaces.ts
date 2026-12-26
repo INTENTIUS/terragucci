@@ -22,6 +22,7 @@ import { join, relative } from "node:path";
 import { emitYAML } from "@intentius/chant/yaml";
 import { ConfigError, findConfig, RELEASE_VERSION, validateConfig, type ForgeName, type ProjectSettings } from "../config";
 import { detectForge, findRoots, rootDependencies, stateOf } from "../detect";
+import { remoteRepository } from "../remote";
 import { Notes, rootOf, wavesAfterOf, type ImportNote } from "./notes";
 import { conceptCell, PLATFORM_GUIDE_URL, type ConceptRow } from "./platform-guide";
 
@@ -296,15 +297,9 @@ export function convertWorkspaces(read: PlatformRead, o: WorkspaceImportOptions 
   return { settings: s, notes: notes.list, tfvars };
 }
 
-/** This repo as a VCS connection names it, `owner/name`, from a git remote URL. */
-export function repoOfRemote(remote: string): string | undefined {
-  const path = remote.trim().replace(/^[a-z+]+:\/\/[^/]+\//i, "").replace(/^[^@/]+@[^:/]+:/, "").replace(/\.git$/, "").replace(/\/$/, "");
-  return /^[^/\s:]+(\/[^/\s:]+)+$/.test(path) ? path : undefined;
-}
-
 function originRepo(repo: string): string | undefined {
   try {
-    return repoOfRemote(execFileSync("git", ["-C", repo, "remote", "get-url", "origin"], { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"] }));
+    return remoteRepository(execFileSync("git", ["-C", repo, "remote", "get-url", "origin"], { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"] }))?.path;
   } catch {
     return undefined;
   }

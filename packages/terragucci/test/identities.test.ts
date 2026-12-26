@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { main } from "../src/cli";
 import type { ProjectSettings } from "../src/config";
-import { awsTrustPolicy, gcpCondition, identities, pathOfRemote, tokenOf, type Identities, type Repository } from "../src/identities";
+import { awsTrustPolicy, gcpCondition, identities, tokenOf, type Identities, type Repository } from "../src/identities";
 import { tmp } from "./helpers";
 
 // chant#4553: on chant's exit-code table a usage error is 1; terragucci's own table made it 2.
@@ -313,12 +313,5 @@ describe("identities", () => {
 
   it("uses GitHub Enterprise Server's own issuer", () => {
     expect(tokenOf("github", { ...repo, host: "github.example.com" }, "drift", null).issuer).toBe("https://github.example.com/_services/token");
-  });
-
-  it("reads a repository's path from its remote", () => {
-    expect(pathOfRemote("https://github.com/acme/infra.git")).toBe("acme/infra");
-    expect(pathOfRemote("git@gitlab.com:acme/platform/infra.git")).toBe("acme/platform/infra");
-    expect(pathOfRemote("ssh://git@git.example.com:2222/acme/infra.git")).toBe("acme/infra");
-    expect(pathOfRemote("")).toBeUndefined();
   });
 });

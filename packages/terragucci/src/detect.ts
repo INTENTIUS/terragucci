@@ -8,8 +8,9 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { matchesUnitGlob } from "@intentius/chant-lexicon-terraform/terragrunt/units";
 import { estateOf, estateOutputReads } from "@intentius/chant-lexicon-terraform/live-roots";
 import { parseYAMLDocument } from "@intentius/chant/yaml";
-import { ConfigError, findConfig, forgeFromHost, type Binary, type ForgeName } from "./config";
+import { ConfigError, findConfig, type Binary, type ForgeName } from "./config";
 import { atmosStateReads } from "./atmos";
+import { originForge } from "./remote";
 import { literal, stateAddress, type Attr } from "./state-address";
 import { instanceRoot, instancesOf, rootBackendConfigs, rootDir } from "./root-config";
 
@@ -272,26 +273,10 @@ export function detectForge(repo: string): Detected<ForgeName> | undefined {
   if (existsSync(join(repo, ".forgejo", "workflows"))) return { value: "forgejo", reason: ".forgejo/workflows" };
   if (existsSync(join(repo, ".gitea", "workflows"))) return { value: "forgejo", reason: ".gitea/workflows" };
   if (existsSync(join(repo, ".gitlab-ci.yml"))) return { value: "gitlab", reason: ".gitlab-ci.yml" };
-  let remote = "";
-  try {
-    remote = execFileSync("git", ["-C", repo, "remote", "get-url", "origin"], { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-  } catch {
-    /* no git, or no origin */
-  }
-  const host = hostOfRemote(remote);
-  const fromHost = host ? forgeFromHost(host) : undefined;
-  if (fromHost) return { value: fromHost, reason: `the origin remote (${host})` };
+  const origin = originForge(repo);
+  if (origin) return { value: origin.forge, reason: `the origin remote (${origin.host})` };
   if (existsSync(join(repo, ".github", "workflows"))) return { value: "github", reason: ".github/workflows" };
   return undefined;
-}
-
-/** The host of a git remote URL, in https, ssh or scp form. */
-export function hostOfRemote(remote: string): string | undefined {
-  if (!remote) return undefined;
-  const url = remote.match(/^[a-z+]+:\/\/(?:[^@/]+@)?([^/]+)/i);
-  if (url) return url[1];
-  const scp = remote.match(/^(?:[^@]+@)?([^:/]+):/);
-  return scp ? scp[1] : undefined;
 }
 
 // ── order ────────────────────────────────────────────────────────────────────

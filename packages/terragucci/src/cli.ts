@@ -132,6 +132,7 @@ import { configSchemaProblems } from "./config-schema";
 import { checkoutApproval, type ApprovalMode } from "./approval";
 import { decideComment, writeDecision } from "./comment";
 import { commentAllowAt } from "./comment-allow";
+import { originForge } from "./remote";
 import { describeAction, noActionReply, readActionDecision, resumeActions, runAction } from "./action";
 import { jobReads, poster } from "./forge";
 import { pollGitLabComments } from "./comment-gitlab";
@@ -464,17 +465,6 @@ export function profilesFor(config: TerragucciConfig, repo?: string): string[] {
 function gitRevParse(dir: string, ref: string): string | undefined {
   try {
     return execFileSync("git", ["-C", dir, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"] }).trim() || undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/** The forge the repo's origin remote is on, when its host says. */
-function originForge(dir: string): ForgeName | undefined {
-  try {
-    const url = execFileSync("git", ["-C", dir, "remote", "get-url", "origin"], { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-    const host = /^[a-z+]+:\/\/(?:[^@/]*@)?([^/:]+)/i.exec(url)?.[1] ?? /^[^@]+@([^:]+):/.exec(url)?.[1];
-    return host ? forgeFromHost(host) : undefined;
   } catch {
     return undefined;
   }
@@ -1563,7 +1553,7 @@ export async function main(argv: string[]): Promise<number> {
         if (args[0] !== "init") throw new ConfigError("usage: terragucci control init [--forge github|gitlab|forgejo] [--dry-run] | terragucci control records import|put|defaults|retire|list");
         const cfg = await controlConfig(cwd, str(flags, "config"));
         if (!cfg?.projects || Object.keys(cfg.projects).length === 0) throw new ConfigError("control init needs a control repo that lists projects, in terragucci.yml or in records");
-        const forge = (str(flags, "forge") as ForgeName | undefined) ?? cfg.forge ?? originForge(cwd);
+        const forge = (str(flags, "forge") as ForgeName | undefined) ?? cfg.forge ?? originForge(cwd)?.forge;
         if (!forge || !(FORGES as readonly string[]).includes(forge)) throw new ConfigError("control init cannot tell which forge this repo is on; pass --forge github|gitlab|forgejo");
         // The forge lexicon's control pipeline in terragucci's words when the installed chant has it (chant#4568).
         const pipeline = chantControlPipelineFile(forge);

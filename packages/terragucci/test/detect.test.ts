@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyLayers, detectBinary, detectForge, detectVersion, findRoots, findRootsWithReasons, globMatch, hostOfRemote, modulesLeftOut } from "../src/detect";
+import { applyLayers, detectBinary, detectForge, detectVersion, findRoots, findRootsWithReasons, globMatch, modulesLeftOut } from "../src/detect";
 import { backend, git, remoteState, tmp, twoRootRepo, write } from "./helpers";
 
 describe("roots", () => {
@@ -119,16 +119,6 @@ describe("binary and version", () => {
 });
 
 describe("forge", () => {
-  it.each([
-    ["https://github.com/acme/infra.git", "github.com"],
-    ["git@gitlab.example.com:platform/net.git", "gitlab.example.com"],
-    ["ssh://git@codeberg.org:22/acme/edge.git", "codeberg.org:22"],
-    ["http://user:tok@localhost:3300/a/b.git", "localhost:3300"],
-    ["", undefined],
-  ])("%s has host %s", (remote, host) => {
-    expect(hostOfRemote(remote)).toBe(host);
-  });
-
   it.each([
     ["https://github.com/acme/infra.git", "github"],
     ["git@gitlab.com:acme/infra.git", "gitlab"],

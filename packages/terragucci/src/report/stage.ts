@@ -30,6 +30,7 @@ import { changedRoots } from "@intentius/chant-lexicon-terraform/changed-roots";
 // A named import, so the bundle carries the version and not the whole package.json.
 import { version as VERSION } from "../../package.json";
 import { mapLimited } from "@intentius/chant/parallelism";
+import { remoteRepository } from "../remote";
 import { applyWaves, lockTimeoutArgs, readLedger } from "../apply";
 import { approvalRule, declaredGates, ruleReport } from "../approval";
 import { quorumRuleProgress, quorumRulesFor, trustRolesAt, type GateQuorumRule } from "@intentius/chant/gate-decision";
@@ -178,10 +179,10 @@ function git(repo: string, ...args: string[]): string | undefined {
   return r.status === 0 ? r.stdout.trim() || undefined : undefined;
 }
 
-/** `host/path` from a git remote URL, https or ssh. */
+/** `host/path` from a git remote URL, https or ssh, with no port. */
 export function projectFromRemote(url: string): string | undefined {
-  const m = /^(?:[a-z+]+:\/\/)?(?:[^@/]+@)?([^/:]+)(?::\d+)?[/:](.+?)(?:\.git)?\/?$/.exec(url.trim());
-  return m ? `${m[1]}/${m[2]}` : undefined;
+  const at = remoteRepository(url);
+  return at && `${at.host.replace(/:\d+$/, "")}/${at.path}`;
 }
 
 type RunFacts = Pick<ReportRun, "project" | "commit" | "base" | "job_url" | "commit_url" | "pull_request" | "pull_request_url">;

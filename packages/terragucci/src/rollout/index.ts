@@ -37,7 +37,8 @@ import { terragruntDependencies } from "@intentius/chant-lexicon-terraform/pin";
 import { ATMOS_ROLLOUTS } from "../refusals";
 import { detectShape } from "../shape";
 import { checkMode, ConfigError, findConfig, forgeFromHost, loadConfig, parseProjectKey, resolveProject, resolveRepo, rolloutsSoak, SYNTH_ROLLOUTS, type ForgeName, type ResolvedSettings, type SoakSettings, type TerragucciConfig } from "../config";
-import { detectBinary, detectForge, findRoots, hostOfRemote, rootDependencies } from "../detect";
+import { detectBinary, detectForge, findRoots, rootDependencies } from "../detect";
+import { remoteRepository } from "../remote";
 import { DEFAULT_TOKEN_ENV, targetAt, type Fetch, type ForgeTarget } from "../forge";
 import type { Fetch as RegistryFetch } from "../publish/oci";
 import { parseRegistrySource } from "../publish/registry";
@@ -219,12 +220,8 @@ function pusher(dir: string, token?: string): Project["push"] {
 
 /** The forge API target for a remote URL: its host's origin and its path. */
 export function targetOfRemote(remote: string): { origin: string; path: string; host: string } | undefined {
-  const host = hostOfRemote(remote);
-  if (!host) return undefined;
-  const http = /^(https?):\/\/(?:[^@/]+@)?[^/]+\/(.+?)(?:\.git)?\/?$/.exec(remote);
-  if (http) return { origin: `${http[1]}://${host}`, path: http[2]!, host };
-  const other = /^(?:[a-z+]+:\/\/)?(?:[^@]+@)?[^:/]+[:/](.+?)(?:\.git)?\/?$/.exec(remote);
-  return other ? { origin: `https://${host.replace(/:\d+$/, "")}`, path: other[1]!.replace(/^\d+\//, ""), host } : undefined;
+  const at = remoteRepository(remote);
+  return at && { origin: at.web, path: at.path, host: at.host };
 }
 
 interface Target {

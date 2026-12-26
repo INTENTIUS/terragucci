@@ -28,7 +28,7 @@ import type { PlannedFile } from "@intentius/chant/planned-files";
 import { trustPlan as chantTrustPlan, type TrustNote } from "@intentius/chant/product/trust-plan";
 import { TRUST_CONFIG_PATH } from "@intentius/chant/workspace/trust/policy";
 import type { ForgeName } from "./config";
-import { pathOfRemote } from "./identities";
+import { remoteRepository } from "./remote";
 
 export const TRUST_FILE = TRUST_CONFIG_PATH;
 
@@ -82,7 +82,7 @@ function noteLine({ kind, text }: TrustNote): string {
  * Throws when the result is not a trust config chant reads.
  */
 export function trustPlan(repo: string, input: TrustInput): TrustPlan {
-  const repository = pathOfRemote(git(repo, ["remote", "get-url", "origin"]) ?? "");
+  const repository = remoteRepository(git(repo, ["remote", "get-url", "origin"]))?.path;
   const plan = chantTrustPlan(repo, {
     ...input,
     ...(repository ? { repository } : {}),

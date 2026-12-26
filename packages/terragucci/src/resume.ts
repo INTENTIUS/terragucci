@@ -27,13 +27,13 @@
 import { spawnSync } from "node:child_process";
 import { resumeGateRun, type GateRunLocator } from "@intentius/chant/gate-resume-run";
 import { forgejoForge } from "@intentius/chant/pr-forge";
+import { FORGES, type ForgeName } from "./config";
 import type { Fetch } from "./forge";
-
-export type ForgeKind = "github" | "forgejo" | "gitlab";
+import { remoteRepository } from "./remote";
 
 /** The forge's API, read from the checkout's origin and the approver's environment. */
 interface Origin {
-  forge: ForgeKind;
+  forge: ForgeName;
   host: string;
   /** Scheme, host and port of the forge's web address: the origin's own for http(s), https and the host for ssh. */
   web: string;
@@ -41,19 +41,15 @@ interface Origin {
   path: string;
 }
 
-/** The checkout's origin: its host and path, and the forge it is (github.com and gitlab.com by name; `forge` from the config for any other host). */
+/** The checkout's origin: its host and path, and the forge it is, from the config, else from the host's name. Undefined when neither says. */
 export function originOf(url: string, configured?: string): Origin | undefined {
-  const m = /^(?:([a-z+]+):\/\/)?(?:[^@/]+@)?([^/:]+)(:\d+)?[/:](.+?)(?:\.git)?\/?$/.exec(url.trim());
-  if (!m) return undefined;
-  const scheme = m[1];
-  const host = m[2]!;
-  const web = scheme === "http" || scheme === "https" ? `${scheme}://${host}${m[3] ?? ""}` : `https://${host}`;
-  const forge: ForgeKind | undefined = host === "github.com" ? "github" : host === "gitlab.com" ? "gitlab" : configured === "github" || configured === "gitlab" || configured === "forgejo" ? configured : undefined;
-  return forge ? { forge, host, web, path: m[4]! } : undefined;
+  const at = remoteRepository(url);
+  const forge = FORGES.find((f) => f === configured) ?? at?.forge;
+  return at && forge ? { forge, host: at.host.replace(/:\d+$/, ""), web: at.web, path: at.path } : undefined;
 }
 
 /** The approver's token for the forge, from the environment, else from `gh auth token` on GitHub. */
-function tokenFor(forge: ForgeKind, env: NodeJS.ProcessEnv): string | undefined {
+function tokenFor(forge: ForgeName, env: NodeJS.ProcessEnv): string | undefined {
   if (forge === "gitlab") return env.GITLAB_TOKEN || undefined;
   if (forge === "forgejo") return env.FORGEJO_TOKEN || undefined;
   if (env.GH_TOKEN || env.GITHUB_TOKEN) return env.GH_TOKEN || env.GITHUB_TOKEN;
@@ -61,7 +57,7 @@ function tokenFor(forge: ForgeKind, env: NodeJS.ProcessEnv): string | undefined 
   return r.status === 0 && r.stdout.trim() ? r.stdout.trim() : undefined;
 }
 
-const TOKEN_ENV: Record<ForgeKind, string> = { github: "GH_TOKEN (or gh auth login)", forgejo: "FORGEJO_TOKEN", gitlab: "GITLAB_TOKEN" };
+const TOKEN_ENV: Record<ForgeName, string> = { github: "GH_TOKEN (or gh auth login)", forgejo: "FORGEJO_TOKEN", gitlab: "GITLAB_TOKEN" };
 
 /**
  * After an approval of `wave`, start its apply again with the approver's

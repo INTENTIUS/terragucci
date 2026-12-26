@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config";
 import { readScalr } from "../src/import/scalr";
 import { readTfe } from "../src/import/tfe";
-import { convertWorkspaces, describeWorkspaceImport, importWorkspaces, repoOfRemote, type PlatformRead, type PlatformWorkspace } from "../src/import/workspaces";
+import { convertWorkspaces, describeWorkspaceImport, importWorkspaces, type PlatformRead, type PlatformWorkspace } from "../src/import/workspaces";
 import { CONCEPTS_TABLE } from "../src/import/platform-guide";
 import type { StoreFetch } from "@intentius/chant/object-store";
 import { backend, remoteState, tmp, write } from "./helpers";
@@ -235,14 +235,5 @@ describe("convertWorkspaces", () => {
   it("writes no version when the workspaces mix OpenTofu and Terraform", () => {
     const c = convertWorkspaces(read([ws("a", { version: "1.10.6", binary: "tofu" }), ws("b", { version: "1.13.1", binary: "terraform" })]));
     expect([c.settings.binary, c.settings.version]).toEqual([undefined, undefined]);
-  });
-});
-
-describe("repoOfRemote", () => {
-  it("reads owner/name from https, ssh and scp remotes", () => {
-    expect(repoOfRemote("https://github.com/acme/shop.git")).toBe("acme/shop");
-    expect(repoOfRemote("ssh://git@forgejo.local:2222/acme/shop.git\n")).toBe("acme/shop");
-    expect(repoOfRemote("git@gitlab.com:acme/infra/shop.git")).toBe("acme/infra/shop");
-    expect(repoOfRemote("")).toBeUndefined();
   });
 });

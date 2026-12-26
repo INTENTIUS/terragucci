@@ -53,7 +53,8 @@
 import { execFileSync } from "node:child_process";
 import { dirname } from "node:path";
 import { atmosInstances, describeStacks } from "./atmos";
-import { globMatch, findRoots, hostOfRemote } from "./detect";
+import { globMatch, findRoots } from "./detect";
+import { remoteRepository } from "./remote";
 import { settingsForRoot, withEnvironmentRoles, type RootSettings } from "./environments";
 import { ConfigError, COST_KEY_SECRET, FORGES, forgeFromHost, loadConfig, parseProjectKey, resolveProject, resolveRepo, type EnvironmentSettings, type ForgeName, type OidcSettings, type ProjectSettings, type RolePair, type RunnerSettings, type RunnerSpec } from "./config";
 import { AZURE_AUDIENCE, gcpAudience, runnerOf, stageAudience } from "./render";
@@ -224,14 +225,6 @@ function originUrl(dir: string): string {
   }
 }
 
-/** The repository path of a git remote URL, in https, ssh or scp form: owner/name, or a GitLab project's full path. */
-export function pathOfRemote(remote: string): string | undefined {
-  const url = remote.match(/^[a-z+]+:\/\/(?:[^@/]+@)?[^/]+\/(.+)$/i);
-  const scp = url ? undefined : remote.match(/^(?:[^@]+@)?[^:/]+:(.+)$/);
-  const p = (url?.[1] ?? scp?.[1])?.replace(/\.git$/, "").replace(/\/+$/, "");
-  return p && p.includes("/") ? p : undefined;
-}
-
 const DEFAULT_HOST: Record<ForgeName, string> = { github: "github.com", gitlab: "gitlab.com", forgejo: "codeberg.org" };
 
 /** The host of `url`, a forge origin such as https://git.example.com:8443. */
@@ -392,15 +385,14 @@ export async function foundRoots(repoDir: string, settings: ProjectSettings & { 
 /** Where the repository's forge, host, path and branch come from: the flags, the project's key, the config, the origin remote. */
 export function repositoryOf(settings: ProjectSettings, opts: IdentitiesOptions): { forge: ForgeName; repository: Repository } {
   const key = opts.projectKey ? parseProjectKey(opts.projectKey) : undefined;
-  const remote = opts.repoDir ? originUrl(opts.repoDir) : "";
+  const remote = opts.repoDir ? remoteRepository(originUrl(opts.repoDir)) : undefined;
   const configHost = settings.url ? hostOfUrl(settings.url) : undefined;
-  const remoteHost = hostOfRemote(remote);
-  const forge = opts.forge ?? settings.forge ?? (key ? forgeFromHost(key.host) : undefined) ?? (configHost ? forgeFromHost(configHost) : undefined) ?? (remoteHost ? forgeFromHost(remoteHost) : undefined);
+  const forge = opts.forge ?? settings.forge ?? (key ? forgeFromHost(key.host) : undefined) ?? (configHost ? forgeFromHost(configHost) : undefined) ?? remote?.forge;
   if (!forge) throw new ConfigError("config identities cannot tell the forge: set forge in the config, or pass --forge github|gitlab|forgejo");
   // The origin remote names the repository only when it is on the forge's kind of host (or a host that names none).
-  const fromRemote = remoteHost !== undefined && (forgeFromHost(remoteHost) ?? forge) === forge;
-  const host = configHost ?? key?.host ?? (fromRemote ? remoteHost : undefined) ?? DEFAULT_HOST[forge];
-  const path = opts.repo ?? key?.path ?? (fromRemote ? pathOfRemote(remote) : undefined) ?? "<owner>/<repo>";
+  const fromRemote = remote !== undefined && (remote.forge ?? forge) === forge;
+  const host = configHost ?? key?.host ?? (fromRemote ? remote.host : undefined) ?? DEFAULT_HOST[forge];
+  const path = opts.repo ?? key?.path ?? (fromRemote ? remote.path : undefined) ?? "<owner>/<repo>";
   if (!/^[^/\s]+(\/[^/\s]+)+$/.test(path)) throw new ConfigError(`--repo is ${JSON.stringify(path)}; give owner/name, or a GitLab project's full path`);
   return {
     forge,
