@@ -8,6 +8,7 @@ url: http://forgejo:3000/terragucci-admin/hs-tg-stage-canary
 token_env: TERRAGUCCI_FORGEJO_TOKEN
 roots: ["envs/*/net", "envs/*/app"]
 apply:
+  when: merge
   branches:
     release: ["envs/prod/**"]
 waves:

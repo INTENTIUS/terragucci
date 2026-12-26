@@ -8,6 +8,7 @@ url: http://forgejo:3000/terragucci-admin/hs-tg-stage-promote
 token_env: TERRAGUCCI_FORGEJO_TOKEN
 roots: ["envs/*/net"]
 apply:
+  when: merge
   branches:
     release: ["envs/staging/**", "envs/prod/**"]
 environments:
