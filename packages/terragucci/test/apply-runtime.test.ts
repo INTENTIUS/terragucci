@@ -198,6 +198,13 @@ describe("the machine's identity", () => {
     expect(JSON.parse(apply.aws!.assume_role_policy).Statement).toHaveLength(2);
   });
 
+  it("names a GitLab job's machine after the URL GitLab clones", async () => {
+    const { dir } = await rendered("gitlab", IDENTITY + issuer(FLY), { profiles: { name: "fly", settings: FLY_PROFILE } });
+    const spec = JSON.parse(readFileSync(join(dir, WAVES_SPEC), "utf-8")) as OpWavesSpec;
+    const [m] = opWaveMachines(spec, "https://gitlab.com/acme/infra.git");
+    expect((await ids(dir)).environments[0]!.stages.apply!.token).toMatchObject({ subject: `acme:acme-apply:${m!.machine}`, placeholders: [] });
+  });
+
   it("says a subject it cannot settle is not compared, and calls it no mismatch", async () => {
     const { dir } = await rendered("github", IDENTITY + FLY, { profiles: { name: "fly", settings: FLY_PROFILE } });
     const c = await ids(dir);

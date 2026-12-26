@@ -2131,7 +2131,8 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
     // The agent's jobs on chant's job are in a file of their own, included here; they share the comments stage.
     const included = [...(chantAgent ? [CHANT_AGENT_PATHS.gitlab] : []), ...(glDrift ? [CHANT_DRIFT_PATHS.gitlab] : []), ...(release ? [...(input.releaseCut ? [RELEASE_PATHS.gitlab.release] : []), RELEASE_PATHS.gitlab.promote] : [])];
     const agentInclude = included.length ? `include:\n${included.map((f) => `  - local: ${f}\n`).join("")}` : "";
-    const glExtra = [...(chantAgent ? chantAgent.files : []), ...(glDrift ?? [])];
+    // The waves' spec, which every wave job reads at base: without it committed a merge has nothing to run and exits 1.
+    const glExtra = [...(input.wavesSpec ? [{ path: WAVES_SPEC, content: input.wavesSpec }] : []), ...(chantAgent ? chantAgent.files : []), ...(glDrift ?? [])];
     const glNeeds = new Map(glWaves.jobs.map(([n, j]) => [n, needsOf(j.needs)]));
     const glApplyJobs = applyJobs.map((j) => ({ name: j.name, needs: glNeeds.get(j.name) ?? [], wave: j.wave, applies: j.applies }));
     return { path: PIPELINE_PATHS.gitlab, content: header(image, input.imageFromConfig) + agentInclude + out + ownJobsYAML(input.ownJobs, [...jobs.keys()], forge), applyJobs: glApplyJobs, ...(glExtra.length ? { extra: glExtra } : {}), ...(release ? { release: release.jobs } : {}) };
