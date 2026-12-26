@@ -8,31 +8,68 @@
  * they do in the waves of a merge.
  *
  * The waves plan the files of the checkout, so the checkout has to be the
- * commit the release was cut from. The generated promote job checks it out;
- * here a promote refuses anywhere else and prints the line that does.
+ * commit the release was cut from. With `--checkout-release`, which the
+ * generated promote and recheck jobs pass, chant puts it there for the waves
+ * and back afterwards, and the wave reports are written on the release's
+ * files too. Without it a promote refuses anywhere else (exit 1) and prints
+ * the line that does.
+ *
+ * Where a command writes the roots (`synth`), git holds none of them, so a
+ * checkout of another commit keeps the roots already on disk. There the flag
+ * moves nothing: the promote runs on the release's commit, with its roots
+ * written, or refuses.
  */
 import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { runChantInProcess } from "@intentius/chant/ci-product";
+import { opWaveReleaseCommitPath } from "@intentius/chant/op/op-waves";
 import { stageWavesSpec, type PipelineSpec } from "@intentius/chant/pipeline";
 import { runWaveJob } from "./apply";
 import { TERRAGUCCI_WORDS } from "./ci-words";
-import { ConfigError } from "./config";
+import { ConfigError, findConfig, loadConfig, resolveRepo } from "./config";
 import { deliversByRelease, promotePipeline } from "./pipeline";
 import { stageRollbackArgv } from "./promotion";
+import { detectShape } from "./shape";
+
+const MOVE = "--checkout-release";
 
 const flag = (argv: readonly string[], name: string): string | undefined => {
   const i = argv.indexOf(name);
   return i >= 0 ? argv[i + 1] : argv.find((a) => a.startsWith(`${name}=`))?.slice(name.length + 1);
 };
 
-const commitOf = (repo: string, ref: string): string | undefined => spawnSync("git", ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { cwd: repo, encoding: "utf-8" }).stdout.trim() || undefined;
+const git = (repo: string, ...argv: string[]) => spawnSync("git", argv, { cwd: repo, encoding: "utf-8" });
+const commitOf = (repo: string, ref: string): string | undefined => git(repo, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`).stdout.trim() || undefined;
 
 /** Why a promote of `release` cannot run in this checkout, or undefined. A release with no tag here, such as one named by its digest, is chant's to find. */
-export function releaseCheckoutProblem(repo: string, release: string | undefined): string | undefined {
+export function releaseCheckoutProblem(repo: string, release: string | undefined, o: { movable?: boolean } = {}): string | undefined {
   const at = release ? commitOf(repo, `refs/tags/release/${release}`) : undefined;
   const head = commitOf(repo, "HEAD");
   if (!at || at === head) return undefined;
-  return `release ${release} was cut from ${at.slice(0, 12)} and this checkout is at ${head?.slice(0, 12)}; a promote plans the files checked out, so run git checkout release/${release} first`;
+  return `release ${release} was cut from ${at.slice(0, 12)} and this checkout is at ${head?.slice(0, 12)}; a promote plans the files checked out, so ${o.movable ? `add ${MOVE}, or ` : ""}run git checkout release/${release} first`;
+}
+
+/** The command that writes the repo's roots, when git does not hold them as they are planned. */
+async function rootsWrittenBy(repo: string): Promise<string | undefined> {
+  const path = findConfig(repo);
+  return detectShape(repo, resolveRepo(path ? await loadConfig(resolve(path)) : {})).prepare;
+}
+
+/** Put the checkout on the commit `file` names, for the wave reports read the roots' files. Gives back what returns it. */
+function onCommitOf(repo: string, file: string): (() => void) | undefined {
+  const commit = existsSync(file) ? readFileSync(file, "utf-8").trim() : "";
+  const head = commitOf(repo, "HEAD");
+  if (!commit || !head || commit === head) return undefined;
+  const branch = git(repo, "symbolic-ref", "--short", "-q", "HEAD").stdout.trim();
+  if (git(repo, "checkout", "--quiet", "--detach", commit).status !== 0) {
+    console.log(`the wave reports read the files at ${head.slice(0, 12)}: ${commit.slice(0, 12)}, the release's commit, could not be checked out again`);
+    return undefined;
+  }
+  return () => {
+    const back = git(repo, "checkout", "--quiet", ...(branch ? [branch] : ["--detach", head]));
+    if (back.status !== 0) console.log(`the checkout stays at ${commit.slice(0, 12)}, the release's commit: ${back.stderr.trim()}`);
+  };
 }
 
 /** The pipeline a promote from `repo` reads, when it delivers by release. */
@@ -50,16 +87,36 @@ export function releasePipeline(repo: string): { base: string; spec: PipelineSpe
  */
 export async function runRelease(repo: string, given: readonly string[], pipeline: { base: string; spec: PipelineSpec }): Promise<number> {
   const rollback = given[1] === "rollback";
-  const argv = rollback ? stageRollbackArgv(given) : [...given];
+  let argv = rollback ? stageRollbackArgv(given) : [...given];
   const env = flag(argv, "--to");
   const stage = pipeline.spec.stages.find((s) => s.name === env);
   // Every gate the promote stops at is approved by the same line.
   const words = { ...TERRAGUCCI_WORDS, approve: `terragucci approve release ${env} {sign}` };
   if (!env || !stage || argv.includes("--dry-run")) return runChantInProcess(argv, words);
   const release = flag(argv, "--release");
-  const elsewhere = releaseCheckoutProblem(repo, release);
+  const writer = await rootsWrittenBy(repo);
+  if (writer && argv.includes(MOVE)) {
+    argv = argv.filter((a) => a !== MOVE);
+    console.log(`the roots are written by ${writer}, so ${MOVE} leaves the checkout where it is: the promote runs on the release's own commit, with its roots written`);
+  }
+  const moves = argv.includes(MOVE);
+  const elsewhere = moves ? undefined : releaseCheckoutProblem(repo, release, { movable: !rollback && !writer });
   if (elsewhere) throw new ConfigError(elsewhere);
-  const code = await runWaveJob(repo, { wave: 1, spec: stageWavesSpec(pipeline.spec, env), base: pipeline.base }, (hook) => runChantInProcess(argv, words, hook ? { wave: hook } : {}));
+  const waves = stageWavesSpec(pipeline.spec, env);
+  // chant names the release's commit here once the checkout is on it, and returns the checkout before the reports are written.
+  const commitFile = join(repo, opWaveReleaseCommitPath(waves));
+  if (moves && existsSync(commitFile)) writeFileSync(commitFile, "");
+  let back: (() => void) | undefined;
+  let code: number;
+  try {
+    code = await runWaveJob(repo, { wave: 1, spec: waves, base: pipeline.base }, async (hook) => {
+      const ran = await runChantInProcess(argv, words, hook ? { wave: hook } : {});
+      if (moves) back = onCommitOf(repo, commitFile);
+      return ran;
+    });
+  } finally {
+    back?.();
+  }
   if (!rollback || code !== 0 || stage.pauseAfterRollback !== true) return code;
   return runChantInProcess(["stage", "pause", env, "--reason", `rolled back to release ${release}`], TERRAGUCCI_WORDS);
 }

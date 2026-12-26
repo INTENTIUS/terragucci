@@ -179,7 +179,7 @@ export function releaseApproval(repo: string, env: string, settings: Pick<Projec
 export const TERRAFORM_LEXICON = `@intentius/chant-lexicon-terraform@${dependencies["@intentius/chant-lexicon-terraform"]}`;
 
 /** The usage lines, as the CLI and its reference print them. */
-export const PROMOTE_USAGE = "terragucci promote --to <env> [--release <label>] [--from <env>] [--allow-skip] [--urgent --reason <text>] [--dry-run] [--json]";
+export const PROMOTE_USAGE = "terragucci promote --to <env> [--release <label>] [--from <env>] [--allow-skip] [--checkout-release] [--urgent --reason <text>] [--dry-run] [--json]";
 export const ROLLBACK_USAGE = "terragucci rollback <env> --release <label> [--dry-run] [--json]";
 
 /** What a parsed `promote` or `rollback` line holds: its positionals and flags, as cli.ts parses them. */
@@ -196,15 +196,18 @@ const flagValue = (flags: ReleaseLine["flags"], name: string, usage: string): st
 
 /**
  * chant's command line for `terragucci promote` or `rollback`: `components
- * promote --to <env>` with `--release`, `--from`, `--allow-skip`, `--urgent`
- * with its `--reason`, and `--dry-run` as given, or `components rollback <env>
- * --release <label>`. `--urgent` is chant's (#5355): one proven approval from
+ * promote --to <env>` with `--release`, `--from`, `--allow-skip`,
+ * `--checkout-release`, `--urgent` with its `--reason`, and `--dry-run` as
+ * given, or `components rollback <env> --release <label>`.
+ * `--checkout-release` puts the checkout on the commit the release was cut
+ * from for the environment's waves, and back afterwards (./release-run.ts).
+ * `--urgent` is chant's (#5355): one proven approval from
  * the stage's `urgent.role` passes its gate for one named release, and the
  * reason goes on the stage's ledger, so it takes `--release` and `--reason`.
  */
 export function releaseArgv(verb: "promote" | "rollback", line: ReleaseLine): string[] {
   const usage = verb === "promote" ? PROMOTE_USAGE : ROLLBACK_USAGE;
-  const allowed = verb === "promote" ? ["to", "release", "from", "allow-skip", "urgent", "reason", "dry-run", "json"] : ["release", "dry-run", "json"];
+  const allowed = verb === "promote" ? ["to", "release", "from", "allow-skip", "checkout-release", "urgent", "reason", "dry-run", "json"] : ["release", "dry-run", "json"];
   const extra = Object.keys(line.flags).filter((k) => line.flags[k] !== undefined && !allowed.includes(k));
   if (extra.length) throw new ConfigError(`${verb} does not take ${extra.map((k) => `--${k}`).join(", ")}: ${usage}`);
   const release = flagValue(line.flags, "release", usage);
@@ -219,7 +222,7 @@ export function releaseArgv(verb: "promote" | "rollback", line: ReleaseLine): st
     if (reason !== undefined && !urgent) throw new ConfigError(`--reason goes with --urgent, whose use the stage's ledger records: ${usage}`);
     if (urgent && !release) throw new ConfigError(`--urgent promotes one release: it needs --release <label>: ${usage}`);
     if (urgent && !reason) throw new ConfigError(`--urgent needs --reason <text>, which the stage's ledger records: ${usage}`);
-    return ["components", "promote", "--to", to, ...(release ? ["--release", release] : []), ...(from ? ["--from", from] : []), ...(line.flags["allow-skip"] === true ? ["--allow-skip"] : []), ...(urgent ? ["--urgent", "--reason", reason!] : []), ...switches];
+    return ["components", "promote", "--to", to, ...(release ? ["--release", release] : []), ...(from ? ["--from", from] : []), ...(line.flags["allow-skip"] === true ? ["--allow-skip"] : []), ...(line.flags["checkout-release"] === true ? ["--checkout-release"] : []), ...(urgent ? ["--urgent", "--reason", reason!] : []), ...switches];
   }
   if (line.args.length !== 1) throw new ConfigError(`rollback takes one environment: ${usage}`);
   if (!release) throw new ConfigError(`rollback needs --release <label>, the earlier release ${line.args[0]} goes back to: ${usage}`);

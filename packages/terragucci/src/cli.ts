@@ -66,7 +66,7 @@
  *   terragucci approve ephemeral <pr> --plan <digest> [--sign [<key>]] [--actor <name>] [--dry-run]   (approve a pull request's ephemeral copy)
  *   terragucci approve action <root> --plan <digest> [--sign [<key>]] [--actor <name>] [--dry-run]   (approve a day-2 action's request; the requester's own approval never counts)
  *   terragucci approve release <env> [--plan <digest>] [--sign [<key>]] [--actor <name>] [--dry-run]   (approve the release gate a promote or rollback of <env> waits at)
- *   terragucci promote --to <env> [--release <label>] [--from <env>] [--allow-skip] [--urgent --reason <text>] [--dry-run] [--json]   (deploy a release to the next environment of promotion: chant's components promote)
+ *   terragucci promote --to <env> [--release <label>] [--from <env>] [--allow-skip] [--checkout-release] [--urgent --reason <text>] [--dry-run] [--json]   (deploy a release to the next environment of promotion: chant's components promote)
  *   terragucci rollback <env> --release <label> [--dry-run] [--json]   (deploy an earlier release to <env>: chant's components rollback)
  *   terragucci action <root> <address> [--json] [--actor <name>] [--binary <b>] [--config <file>]   (run one Terraform action block of a root under a gated request: exit 3 while it waits, 0 once it ran, 1 on a refusal or a failed run; see action.ts)
  *   terragucci action --decide --layers <a,b;c> --out <file> [--forge forgejo]   (read a `/terragucci action` comment or the action workflow's dispatch; run by the generated action workflow)
@@ -282,7 +282,7 @@ const USAGE = `usage:
   terragucci approve ephemeral <pr> --plan <digest> [--sign [<key>]] [--actor <name>] [--dry-run]   approve a pull request's ephemeral copy
   terragucci approve action <root> --plan <digest> [--sign [<key>]] [--actor <name>] [--dry-run]   approve a day-2 action's request
   terragucci approve release <env> [--plan <digest>] [--sign [<key>]] [--actor <name>] [--dry-run]   approve the release gate a promote or rollback of <env> waits at
-  terragucci promote --to <env> [--release <label>] [--from <env>] [--allow-skip] [--urgent --reason <text>] [--dry-run] [--json]   deploy a release to the next environment of promotion; --urgent passes the stage's gate on its urgent rule
+  terragucci promote --to <env> [--release <label>] [--from <env>] [--allow-skip] [--checkout-release] [--urgent --reason <text>] [--dry-run] [--json]   deploy a release to the next environment of promotion; --checkout-release runs it on the release's commit and returns the checkout; --urgent passes the stage's gate on its urgent rule
   terragucci rollback <env> --release <label> [--dry-run] [--json]   deploy an earlier release to <env>
     (export, unlock, action and ephemeral are keywords only with a root or pull request after them; terragucci approve <migration> alone approves a migration of that name)
   terragucci override <root> --rule <id> [--rule <id>] --reason <text> [--sign [<key>]] [--actor <name>] [--dry-run]
@@ -368,7 +368,7 @@ function parse(argv: string[]): { cmd: string; flags: Record<string, string | tr
       const k = eq < 0 ? a.slice(2) : a.slice(2, eq);
       const v = eq < 0 ? undefined : a.slice(eq + 1);
       if (v !== undefined) flags[k] = v;
-      else if (rest[i + 1] !== undefined && !rest[i + 1].startsWith("--") && !["force", "dry-run", "json", "terragrunt", "rest", "again", "poll", "no-cost", "check", "approval-status", "review", "stand-down", "publish", "no-open", "propose", "no-hook", "units", "self-hosted", "no-roots", "require-clouds", "pre-commit", "decide", "resume", "allow-skip", "urgent"].includes(k)) flags[k] = rest[++i];
+      else if (rest[i + 1] !== undefined && !rest[i + 1].startsWith("--") && !["force", "dry-run", "json", "terragrunt", "rest", "again", "poll", "no-cost", "check", "approval-status", "review", "stand-down", "publish", "no-open", "propose", "no-hook", "units", "self-hosted", "no-roots", "require-clouds", "pre-commit", "decide", "resume", "allow-skip", "checkout-release", "urgent"].includes(k)) flags[k] = rest[++i];
       else flags[k] = true;
       if (typeof flags[k] === "string") (repeated[k] ??= []).push(flags[k] as string);
     } else args.push(a);
@@ -1409,8 +1409,9 @@ export async function main(argv: string[]): Promise<number> {
         const released = releasePipeline(cwd);
         if (released) {
           if (verb === "promote") Object.assign(process.env, promoteAgentFactsEnv(settings, process.env));
-          return runRelease(cwd, chantArgv, released);
+          return await runRelease(cwd, chantArgv, released);
         }
+        if (flags["checkout-release"] !== undefined) throw new ConfigError("promote: --checkout-release is for apply.when: release, where a promote runs an environment's waves on the files checked out");
         // One approval per stage: the stage's gate in .chant/pipeline.ts when the components carry none, else the components' release gate.
         const env = verb === "promote" ? chantArgv[3]! : chantArgv[2]!;
         const approval = releaseApproval(cwd, env, settings);
@@ -1431,7 +1432,7 @@ export async function main(argv: string[]): Promise<number> {
         const line = ["components", ...argv.slice(argv.indexOf("components") + 1)];
         // The generated promote jobs run `terragucci components promote` (./render-release.ts).
         const released = args[0] === "promote" ? releasePipeline(cwd) : undefined;
-        return released ? runRelease(cwd, line, released) : runChantInProcess(line, TERRAGUCCI_WORDS);
+        return released ? await runRelease(cwd, line, released) : runChantInProcess(line, TERRAGUCCI_WORDS);
       }
       case "fmt": {
         // chant's commit job (chant#4749) runs this after a check finds formatting, and commits what it changed.

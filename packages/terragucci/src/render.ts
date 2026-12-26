@@ -1549,7 +1549,7 @@ function releaseJobs(promotion: readonly string[], waves: WavesInput, own: { ins
       variables: own.variables,
     };
   }
-  return { jobs: { image: waves.image, ...(waves.runner !== undefined ? { runner: waves.runner } : {}), ...(own.started ? { started: true } : {}), stages, ...(waves.agentFacts?.triggers?.includes("verify-failed") ? { relayKeyEnv: waves.agentFacts.relayKeyEnv } : {}), header: own.header }, roots };
+  return { jobs: { image: waves.image, ...(waves.runner !== undefined ? { runner: waves.runner } : {}), ...(own.started ? { started: true } : {}), ...(waves.synth ? { writesRoots: true } : {}), stages, ...(waves.agentFacts?.triggers?.includes("verify-failed") ? { relayKeyEnv: waves.agentFacts.relayKeyEnv } : {}), header: own.header }, roots };
 }
 
 export function renderPipeline(input: PipelineInput): RenderedPipeline {

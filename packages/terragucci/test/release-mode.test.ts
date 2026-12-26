@@ -148,10 +148,9 @@ describe.each(FORGES)("the workflows on %s", (forge) => {
     expect(Object.keys(jobs)).toEqual(expect.arrayContaining(["promote-dev", "promote-prod"]));
     for (const env of ["dev", "prod"]) {
       const job = JSON.stringify(jobs[`promote-${env}`]);
-      expect(job).toContain(`terragucci components promote --to ${env} --release`);
-      // The waves plan the files checked out, so the job takes the release's commit before it promotes.
-      expect(job.indexOf("git checkout --quiet --detach")).toBeGreaterThan(0);
-      expect(job.indexOf("git checkout --quiet --detach")).toBeLessThan(job.indexOf("components promote"));
+      // The waves plan the files checked out, so the promote takes the release's commit.
+      expect(job).toMatch(new RegExp(`terragucci components promote --to ${env} --release \\S+ --checkout-release`));
+      expect(job).not.toContain("git checkout --quiet --detach");
     }
     expect(r.read(RELEASE_PATHS[forge].release)).toContain("terragucci release cut auto --first 0.1.0 --yes --wait-checks");
     if (forge === "gitlab") for (const f of Object.values(RELEASE_PATHS.gitlab)) expect(r.workflow).toContain(`local: ${f}`);
@@ -174,6 +173,15 @@ describe.each(FORGES)("the workflows on %s", (forge) => {
       expect(JSON.stringify(jobs[`${verb}-prod`])).toContain("--checkout-release");
     }
     expect(r.read(RELEASE_PATHS[forge].release)).not.toContain("prod");
+  });
+
+  it("put the job on the release's commit before a synth command writes the roots", async () => {
+    const r = await estate(forge, `${PROMOTED}synth: node write.mjs\n`);
+    const text = r.read(RELEASE_PATHS[forge].promote);
+    const job = text.slice(text.indexOf("promote-prod:"));
+    expect(job.indexOf("git checkout --quiet --detach")).toBeGreaterThan(0);
+    expect(job.indexOf("git checkout --quiet --detach")).toBeLessThan(job.indexOf("node write.mjs"));
+    expect(job.indexOf("node write.mjs")).toBeLessThan(job.indexOf("components promote"));
   });
 
   it("carry promote.approval as terragucci.yml sets it", async () => {
@@ -214,6 +222,42 @@ describe("a repo whose committed workflows apply on merge", () => {
     expect(said.lines.join("\n")).toContain("set apply: { when: merge } in terragucci.yml");
     expect(deliveryChange(r.dir, { promotion, apply: { when: "merge" } })).toBeUndefined();
     expect(deliveryChange(tmp(), { promotion })).toBeUndefined();
+  });
+});
+
+describe("promote --checkout-release", () => {
+  /** The promote of r1 from a checkout one commit past it. */
+  const promoted = async (config: string) => {
+    const { dir } = await estate("github", config);
+    const commit = (message: string) => git(dir, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", message);
+    git(dir, "add", ".");
+    commit("one");
+    git(dir, "tag", "release/r1");
+    commit("two");
+    const cwd = process.cwd();
+    const out: string[] = [];
+    const spies = (["log", "error", "warn"] as const).map((k) => vi.spyOn(console, k).mockImplementation((...a: unknown[]) => void out.push(a.join(" "))));
+    process.chdir(dir);
+    try {
+      return { code: await main(["promote", "--to", "dev", "--release", "r1", "--checkout-release"]), text: out.join("\n") };
+    } finally {
+      process.chdir(cwd);
+      for (const s of spies) s.mockRestore();
+    }
+  };
+
+  it("leaves the checkout alone where a synth command writes the roots, and refuses a release cut from another commit", async () => {
+    const r = await promoted(`${PROMOTED}synth: node write.mjs\n`);
+    expect(r.code, r.text).toBe(1);
+    expect(r.text).toContain("the roots are written by node write.mjs");
+    expect(r.text).toContain("run git checkout release/r1 first");
+    expect(r.text).not.toContain("add --checkout-release");
+  });
+
+  it("is for apply.when: release", async () => {
+    const r = await promoted(`${PROMOTED}apply: { when: merge }\n`);
+    expect(r.code, r.text).toBe(1);
+    expect(r.text).toContain("--checkout-release is for apply.when: release");
   });
 });
 

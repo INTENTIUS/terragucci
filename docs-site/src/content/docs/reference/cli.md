@@ -997,7 +997,7 @@ not approved: wave-2 waits for jcs1-sha256:9f2c...; waiting: wave-2 for jcs1-sha
 ## promote and rollback
 
 ```bash
-terragucci promote --to <env> [--release <label>] [--from <env>] [--allow-skip] [--urgent --reason <text>] [--dry-run] [--json]
+terragucci promote --to <env> [--release <label>] [--from <env>] [--allow-skip] [--checkout-release] [--urgent --reason <text>] [--dry-run] [--json]
 terragucci rollback <env> --release <label> [--dry-run] [--json]
 ```
 
@@ -1009,6 +1009,7 @@ Deploy a release to one environment of [`promotion`](/terragucci/reference/confi
 | `--release` | the release's label or digest; the deploy reads the files the release recorded for that environment |
 | `--from` | the environment whose record of each component is promoted; default: the one before `--to` in `promotion` |
 | `--allow-skip` | promote past an environment of `promotion` that has not run the release, which is refused otherwise |
+| `--checkout-release` | with `apply.when: release`, put the checkout on the commit the release was cut from for the waves, and back on its branch afterwards |
 | `--urgent` | pass the stage's gate on its [urgent rule](/terragucci/reference/config/#stages): one proven approval from `environments.<env>.urgent.role` lets the named release in. Takes `--release` and `--reason`, a line the stage's ledger keeps with the promote |
 | `<env>` (rollback) | the environment that goes back; `--release` names the earlier release it goes back to |
 | `--dry-run` | print each component, the release and where it was deployed from, and change nothing |
@@ -1016,7 +1017,9 @@ Deploy a release to one environment of [`promotion`](/terragucci/reference/confi
 
 An environment whose gate is not `never` stops once, at its stage's gate, before it applies and exits 3, naming `terragucci approve release <env>`; run the same command again once it is approved. Each command first reads `.chant/pipeline.ts` on the default branch and exits 1 unless it gates that environment. A rollback into such an environment deploys the earlier release through the stage's gate, and pauses the stage afterwards when it sets `pause_after_rollback`. Each deploy records the release the environment runs on `chant/lifecycle`. Both commands need `terragucci.component.ts`, which [`init`](#init) writes from `promotion`, and `@intentius/chant-lexicon-terraform` installed beside terragucci; without either they exit 1 and say what to do.
 
-With [`apply.when: release`](/terragucci/reference/config/#apply-from-a-release), the default with `promotion`, a promote runs the environment's waves, and each wave under a gate waits for an approval of its own plans after the stage's gate. `--to` takes the first environment too. The waves plan the files checked out, so the command runs in a checkout of the release's commit and exits 1 anywhere else, naming the `git checkout release/<label>` to run. The generated `promote-<env>` job checks it out itself. Exit 4 means a plan moved after its approval.
+With [`apply.when: release`](/terragucci/reference/config/#apply-from-a-release), the default with `promotion`, a promote runs the environment's waves, and each wave under a gate waits for an approval of its own plans after the stage's gate. `--to` takes the first environment too. The waves plan the files checked out, so the promote runs on the release's commit: pass `--checkout-release`, as the generated `promote-<env>` and `recheck-<env>` jobs do, or run `git checkout release/<label>` first. From any other commit it exits 1. In a repo whose roots a `synth` command writes, check out the release's commit and run the synth, then promote.
+
+Exit 3 means a wave nobody approved waits. Exit 4 means a wave's plan moved since its approval: the message names the approved digest and the new one, and `terragucci approve release <env>` approves the new plan.
 
 ## migrate
 

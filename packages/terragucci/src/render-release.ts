@@ -11,9 +11,10 @@
  *                        plans and applies the environment's waves
  *
  * chant writes the jobs. terragucci adds what its wave jobs carry to each
- * promote job: the environment's apply identities, the pinned installs, and
- * the job's variables. A promote's waves plan the files of the checkout, so
- * each promote job checks out the commit its release was cut from first.
+ * promote job: the environment's apply identities and runner, the pinned
+ * installs, and the job's variables. A promote's waves plan the files of the
+ * checkout, so chant's line carries `--checkout-release`, which runs them on
+ * the commit the release was cut from (./release-run.ts).
  */
 import type { PipelineSpec } from "@intentius/chant/pipeline";
 import { generatePipeline } from "@intentius/chant/pipeline/generate";
@@ -59,6 +60,8 @@ export interface ReleaseJobs {
   runner?: RunnerSpec;
   /** `runner.apply.require: ephemeral`: each promote job first checks that its runner was started for it (./check-runner.ts). */
   started?: boolean;
+  /** A command in `setup` writes the roots, so the job is on the release's commit before it runs. */
+  writesRoots?: boolean;
   /** Each environment of `promotion`, by name. */
   stages: Record<string, ReleaseStageJob>;
   /** `agent.verify-failed`: the relay key's secret, for a failed verify or soak check of a promote. */
@@ -66,10 +69,11 @@ export interface ReleaseJobs {
 }
 
 /**
- * The line that puts the job on the commit its release was cut from, by the
- * release's tag. A release named by its digest has no tag, and its promote
- * runs where the commit is checked out. The scheduled recheck names no
- * release and stays on the default branch.
+ * Where a command writes the roots (`synth`), the line that puts the job on
+ * the commit its release was cut from before that command runs, by the
+ * release's tag. A release named by its digest has no tag, and the scheduled
+ * recheck names no release: those stay on the default branch, and the promote
+ * refuses a release cut from another commit.
  */
 export const CHECKOUT_RELEASE = [
   'if [ -n "${CHANT_PROMOTE_RELEASE:-}" ] && git rev-parse --verify --quiet "refs/tags/release/$CHANT_PROMOTE_RELEASE^{commit}" >/dev/null; then',
@@ -104,7 +108,7 @@ export async function releaseFiles(forge: ForgeName, spec: PipelineSpec, jobs: R
             ...(own.idTokens ? { idTokens: own.idTokens } : {}),
             variables: { ...own.variables, ...(s.variables ?? {}) },
             ...(own.runner !== undefined ? { runner: own.runner } : {}),
-            setup: [CHECKOUT_RELEASE, ...own.setup, ...(s.setup ?? [])],
+            setup: [...(jobs.writesRoots ? [CHECKOUT_RELEASE] : []), ...own.setup, ...(s.setup ?? [])],
           };
         }),
       }),

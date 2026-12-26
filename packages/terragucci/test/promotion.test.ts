@@ -238,6 +238,8 @@ describe("terragucci promote and rollback's command lines", () => {
   it("map onto chant's components promote and rollback", () => {
     expect(releaseArgv("promote", { args: [], flags: { to: "staging", release: "v1.2.0", "dry-run": true } })).toEqual(["components", "promote", "--to", "staging", "--release", "v1.2.0", "--dry-run"]);
     expect(releaseArgv("promote", { args: [], flags: { to: "prod", from: "dev", "allow-skip": true } })).toEqual(["components", "promote", "--to", "prod", "--from", "dev", "--allow-skip"]);
+    expect(releaseArgv("promote", { args: [], flags: { to: "prod", release: "v1.2.0", "checkout-release": true } })).toEqual(["components", "promote", "--to", "prod", "--release", "v1.2.0", "--checkout-release"]);
+    expect(() => releaseArgv("rollback", { args: ["prod"], flags: { release: "v1", "checkout-release": true } })).toThrow(/does not take --checkout-release/);
     expect(releaseArgv("rollback", { args: ["prod"], flags: { release: "v1.1.0", json: true } })).toEqual(["components", "rollback", "prod", "--release", "v1.1.0", "--json"]);
   });
 
@@ -554,17 +556,19 @@ describe.skipIf(!hasTofu || !existsSync(DIST))("a release through dev and stagin
     // The record goes under the root's component, which a rollback finds in any environment.
     expect(git(r.repo, "show", "chant/lifecycle:dev/releases.jsonl")).toContain('"component":"envs-net"');
 
-    const approveUntilApplied = (...line: string[]) => {
+    /** Run the line until it applies, approving each wave it stops at: 3 for one nobody approved, 4 for one whose plan moved since its approval. */
+    const approveUntilApplied = (env: string, ...line: string[]) => {
       const codes: (number | null)[] = [];
-      for (let i = 0; i < 6; i++) {
+      for (let i = 0; i < 8; i++) {
         const done = r.run(...line);
         codes.push(done.code);
-        if (done.code !== 3) {
+        if (done.code === 4) expect(done.out).toMatch(/moved since they were approved: \S+ approved \S*sha256:[0-9a-f]+, and the wave now plans \S*sha256:[0-9a-f]+/);
+        else if (done.code !== 3) {
           expect(done.code, done.out).toBe(0);
           return codes;
         }
-        expect(done.out).toContain("terragucci approve release staging");
-        r.ok("approve", "release", "staging");
+        expect(done.out).toContain(`terragucci approve release ${env}`);
+        r.ok("approve", "release", env);
       }
       throw new Error(`still waiting after ${codes.length} runs`);
     };
@@ -572,13 +576,27 @@ describe.skipIf(!hasTofu || !existsSync(DIST))("a release through dev and stagin
     expect(waits.code, waits.out).toBe(3);
     expect(at("rel-staging")).toBeUndefined();
     // The stage's gate, then each wave's for its own plan.
-    expect(approveUntilApplied("promote", "--to", "staging", "--release", "r1")).toEqual([3, 3, 3, 0]);
+    expect(approveUntilApplied("staging", "promote", "--to", "staging", "--release", "r1")).toEqual([3, 3, 3, 0]);
     expect(at("rel-staging")).toBe("net-staging-v1");
     expect(at("rel-prod")).toBeUndefined();
 
     r.merge("r2", r.roots("v2"));
+    // The checkout is past r1 now: its promote stops, and --checkout-release runs it on r1's commit and comes back.
+    const past = r.run("promote", "--to", "prod", "--release", "r1");
+    expect(past.code, past.out).toBe(1);
+    expect(past.out).toContain("add --checkout-release, or run git checkout release/r1 first");
+    expect(past.out).not.toContain("Node.js v");
+    expect(at("rel-prod")).toBeUndefined();
+    r.vars.GITHUB_SHA = "";
+    approveUntilApplied("prod", "promote", "--to", "prod", "--release", "r1", "--checkout-release");
+    expect(at("rel-prod")).toBe("net-prod-v1");
+    expect(git(r.repo, "symbolic-ref", "--short", "HEAD").trim()).toBe("main");
+    // The wave reports are of the release's files.
+    expect(JSON.parse(readFileSync(join(r.repo, "terragucci-report/report.json"), "utf-8")).run.commit).toBe(git(r.repo, "rev-parse", "release/r1^{commit}").trim());
+
     r.ok("promote", "--to", "dev", "--release", "r2");
-    approveUntilApplied("promote", "--to", "staging", "--release", "r2");
+    // Each wave plans other changes than it did for r1, which no approval of r2 covers: it waits.
+    expect(approveUntilApplied("staging", "promote", "--to", "staging", "--release", "r2")).not.toContain(4);
     expect(at("rel-staging")).toBe("net-staging-v2");
 
     // The earlier release's files are at its own commit, so a rollback runs there.
@@ -586,7 +604,8 @@ describe.skipIf(!hasTofu || !existsSync(DIST))("a release through dev and stagin
     expect(elsewhere.code).toBe(1);
     expect(elsewhere.out).toContain("run git checkout release/r1 first");
     git(r.repo, "checkout", "-q", "release/r1");
-    approveUntilApplied("rollback", "staging", "--release", "r1");
+    // Staging applied r1 before, under approvals of the plans it had then. A wave that plans anything else stops with 4.
+    expect(approveUntilApplied("staging", "rollback", "staging", "--release", "r1")).toContain(4);
     expect(at("rel-staging")).toBe("net-staging-v1");
     expect(at("rel-dev")).toBe("net-dev-v2");
   }, 600_000);
