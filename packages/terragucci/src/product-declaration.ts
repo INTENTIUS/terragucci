@@ -64,9 +64,7 @@ const SUPPORT: Readonly<Record<string, Support>> = {
     "command.plan", "command.apply", "command.apply --wave", "command.drift", "command.write ci",
     "command.import", "command.state export", "command.state export --out", "command.state unlock", "command.query", "command.audit", "command.guard",
   ),
-  // The help leaves out `ci check` and `control init`. The other control commands are `control records …` and `reconcile`, and the relay is `relay`.
-  ...gap(
-    NAMES,
+  ...supported(
     "command.check", "command.check --base", "command.notify relay", "command.control init", "command.control init --forge",
     "command.control put", "command.control put settings", "command.control import", "command.control retire", "command.control list",
     "command.control reconcile", "command.control reconcile write",

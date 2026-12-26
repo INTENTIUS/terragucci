@@ -1,5 +1,5 @@
 /**
- * `terragucci reconcile`: from a control repo, bring every project's pipeline
+ * `terragucci control reconcile`: from a control repo, bring every project's pipeline
  * in line with the config. A dry run (the default) says what each project's
  * pipeline would become. `--mode apply` pushes a branch to each project that
  * changes and opens a pull request there; it never writes a default branch.

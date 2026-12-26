@@ -19,7 +19,7 @@ A message in your channel each time an apply job stops at a wave or the drift jo
 | You want | You set up |
 |---|---|
 | a notice in Slack or Teams, and under `approval: pr-review` a link straight to the review that approves the wave | `notify:` and an incoming webhook for the channel. Nothing to install or host. |
-| Approve and Decline buttons that record the approval on `chant/lifecycle` as the person who clicked | `terragucci relay`, in your own cloud ([Approve from Slack and Teams](/terragucci/guides/approve-from-chat/)) |
+| Approve and Decline buttons that record the approval on `chant/lifecycle` as the person who clicked | `terragucci notify relay`, in your own cloud ([Approve from Slack and Teams](/terragucci/guides/approve-from-chat/)) |
 
 | The wave | Exit | The message says |
 |---|---|---|
@@ -211,7 +211,7 @@ After the review, run the wave again: comment `/terragucci apply` on the pull re
 
 The event carries the wave's outcome as the wave job wrote it, in `detail` ([its fields](/terragucci/reference/notify-event/#fields)). It approves nothing, and the receiver's answer changes nothing: a webhook that fails or is slow is logged like the chat ones.
 
-To approve from a chat click, [`terragucci relay`](/terragucci/guides/approve-from-chat/) does it without this event: the buttons carry the wave and its digest, signed with the relay key, and the relay checks who clicked.
+To approve from a chat click, [`terragucci notify relay`](/terragucci/guides/approve-from-chat/) does it without this event: the buttons carry the wave and its digest, signed with the relay key, and the relay checks who clicked.
 
 ## Next
 

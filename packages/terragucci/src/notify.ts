@@ -22,7 +22,7 @@
  * `notify.relay` set and its key in the job, a waiting wave's Slack message
  * carries chant's Approve and Decline buttons, and its Teams card the reply
  * that does the same, each signed with the relay key (chant#4611). A click
- * reaches the customer's own relay, `terragucci relay`, which is chant's
+ * reaches the customer's own relay, `terragucci notify relay`, which is chant's
  * `chant notify relay` (./relay-host.ts): it checks who clicked and records
  * the approval on chant/lifecycle, or answers the decision point the gate
  * asks. A webhook that does not

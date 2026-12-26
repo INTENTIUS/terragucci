@@ -13,7 +13,9 @@ Run `npx terragucci <command>` from a repo's root; a generated pipeline calls th
 |---|---|
 | `init` | finds roots, binary and forge, and writes the pipeline and [`terragucci.components.json`](#the-components-file); under `approval: sealed`, also [`chant.workspace.json`](/terragucci/concepts/glossary/#chantworkspacejson) |
 | `import` | writes `terragucci.yml` from an `atlantis.yaml`, a `digger.yml` or a Terragrunt Scale `.gruntwork`, or from the workspaces of HCP Terraform, OTF or Scalr, and prints what became of each setting |
-| `reconcile` | from a [control repo](/terragucci/concepts/control-repo/), opens a pull request in each project that needs a change |
+| `control init` | writes the [control repo's](/terragucci/concepts/control-repo/) own pipeline, which runs a project's dependents once the project applied |
+| `control put`, `control import`, `control retire`, `control list` | write, move in, retire and list the control repo's projects and defaults, as entries on its `chant/lifecycle` |
+| `control reconcile` | from a [control repo](/terragucci/concepts/control-repo/), opens a pull request in each project that needs a change |
 | `generate` | writes each root's backend, provider and version files from the [`generate` key](/terragucci/guides/generate-root-files/), and in a Terragrunt repo `terragucci.hcl`, which each unit includes; `--check` refuses one that differs, and the generated `tf-check` job runs it |
 | `estate` | writes one page for every project, `estate.html`, `estate.json`, `dora.json` and `policy-metrics.json`, to the reports bucket, and prints a link to it: presigned on S3, a signed URL on GCS, a SAS on Azure Blob |
 | `audit` | appends every approval, apply, policy override and refused wave across the projects to the [audit trail](/terragucci/reference/audit-trail/), `audit.jsonl` in the reports bucket, with its page and a link to it, and every state version no wave or migration wrote; `--check` reports what the record lacks |
@@ -40,7 +42,7 @@ Run `npx terragucci <command>` from a repo's root; a generated pipeline calls th
 | `post` | sets a commit status, posts or edits the plan note, replies, or marks plan notes stale; the generated pipeline's jobs run it |
 | `plan-note` | on GitHub and Forgejo, posts the plan job's note and `terragucci/plan` from its report, read as data; the generated `plan-note` and `replan-note` jobs run it |
 | `notify` | posts a wave that waits, is refused or fails to the Slack, Teams and generic webhooks `notify` names, and drift to Slack and Teams; the generated drift job runs it |
-| `relay` | serves the Approve and Decline buttons of Slack and Teams messages, in your own cloud |
+| `notify relay` | serves the Approve and Decline buttons of Slack and Teams messages, in your own cloud |
 | `query` | runs one SQL statement over the inventory, versions, changes, history, audit trail and state edges in the reports bucket, on your machine, and prints the rows |
 | `mcp` | an MCP server on stdio over what terragucci wrote to the reports bucket and the repo, for a coding agent; read-only, and with `--propose` it also pushes a branch, opens a pull request, requests an app from a template and reads the plan |
 | `guard` | writes wrappers for the binaries and a Claude Code hook that refuse an apply in a root of the pipeline, for a coding agent's shell |
@@ -185,11 +187,29 @@ Reads the workspaces over the platform's API, with the token in `TF_TOKEN_<host>
 
 It exits 1 when the host refuses the token or names no TFE API, and, before it reads anything, when `terragucci.yml` exists and `--force` is not given.
 
-## reconcile
+## control
+
+```text
+terragucci control init [--forge github|gitlab|forgejo] [--config <file>] [--dry-run] [--force]
+terragucci control put <host/owner/name>|defaults --settings <file|-> [--estate <name>[,<name>...]] [--dry-run]
+terragucci control import [--config <file>] [--dry-run]
+terragucci control retire <host/owner/name> [--dry-run]
+terragucci control list
+```
+
+`control init` writes the control repo's own pipeline. `--forge` defaults to `forge` in the config, then to the forge of `origin`. A file terragucci did not write stays as it is without `--force`.
+
+The other commands keep the control repo's projects as entries on its `chant/lifecycle`, in place of `projects:` and `defaults:` in `terragucci.yml`. `put` writes one project's settings, or the defaults, from a YAML or JSON file or from standard input with `-`. `import` writes the entries of a whole config file. Each write is a local commit, so push it with `git push origin chant/lifecycle`.
+
+The earlier spellings `control records put`, `control records defaults`, `control records import`, `control records retire` and `control records list` still run, and print the name to use on standard error.
+
+### control reconcile
 
 ```bash
-terragucci reconcile [--config <file>] [--mode dry-run|apply] [--project <host/path>]
+terragucci control reconcile [--config <file>] [--mode dry-run|apply] [--project <host/path>]
 ```
+
+The earlier spelling `terragucci reconcile` still runs.
 
 `--config` defaults to the config file in the working directory and `--mode` to `dry-run`. `--mode apply` opens a pull request per changed project and never runs `terraform apply` ([glossary](/terragucci/concepts/glossary/#words-that-mean-something-else-in-terraform)). `--project` limits the run to one project.
 
@@ -553,7 +573,11 @@ terragucci ci [--check] [--config <file>]
 
 Writes `.chant/pipeline.ts` with chant's `pipelineSource`, one stage per environment of `promotion` ([Stages](/terragucci/reference/config/#stages)). Each stage's waves are the committed waves spec's, cut to the environment's roots, so run `terragucci init` first; `init` writes the same file. With `--check` it writes nothing and exits 1 when the committed file is missing or differs, printing the lines that differ. The environments' `config`, `secrets` and `imports`, and `config_sets`, go to `ci.environmentSets` in `chant.workspace.json` the same way. With no `promotion` there is no pipeline file, and the command says so and exits 0.
 
-`terragucci ci check` and `terragucci ci evidence` are the check job's and the evidence jobs' steps.
+```text
+terragucci ci check [--base <ref>] [--output <dir>] [--summary <file>] [<target>...]
+```
+
+`ci check` runs the hooks `ci.hooks.check` in `chant.workspace.json` names, read at the base commit. `--base` defaults to the job's base, and on your machine to `HEAD`. The check job runs it last. `terragucci ci evidence` is the evidence jobs' step.
 
 ## reject, pause and resume
 
@@ -652,11 +676,13 @@ Posts to `TERRAGUCCI_SLACK_WEBHOOK` and `TERRAGUCCI_TEAMS_WEBHOOK` the [unrecord
 
 A webhook that answers a 5xx or does not answer within 10 seconds is tried twice more. One that still fails leaves a line in the log, and the command, which never prints a webhook's address, exits 0.
 
-## relay
+### notify relay
 
 ```text
-terragucci relay [--port <n>]
+terragucci notify relay [--port <n>]
 ```
+
+The earlier spelling `terragucci relay` still runs, so a container started with it needs no change.
 
 Serves `POST /slack`, `POST /teams` and `GET /healthz`, with its settings from [the environment](/terragucci/reference/environment/#the-relay). On start it checks the token, and refuses one that can do more than approve. [Approve from Slack and Teams](/terragucci/guides/approve-from-chat/) sets it up.
 
@@ -1206,7 +1232,7 @@ Prints the directory it unpacked the release to, after checking it against its S
 
 ## --json
 
-`init`, `reconcile`, `plan`, `stage`, `rollout`, `respond`, `config check`, `config identities`, `forge check`, `query`, `modules`, `templates` and `request` take `--json`, which makes the command print only one envelope on stdout. [The CLI's JSON output](/terragucci/reference/cli-json/) lists the fields.
+`init`, the `control` commands, `plan`, `stage`, `rollout`, `respond`, `config check`, `config identities`, `forge check`, `query`, `modules`, `templates` and `request` take `--json`, which makes the command print only one envelope on stdout. [The CLI's JSON output](/terragucci/reference/cli-json/) lists the fields.
 
 ## Exit codes
 
@@ -1227,7 +1253,8 @@ The codes are the same with or without `--json`, and they are chant's: a pipelin
 | Command | 0 | 1 | 3 | 4 |
 |---|---|---|---|---|
 | `init` | done | an existing config file needs a line added, or sets another gate than `--gate` | | |
-| `reconcile` | done | a project failed | | |
+| `control init`, `control put`, `control import`, `control retire`, `control list` | written or printed | settings that do not check, a project named by no key, or a file terragucci did not write | | |
+| `control reconcile` | done | a project failed | | |
 | `generate` | written, or with `--check` every generated file matches | with `--check`, a generated file out of line; a file it did not write is in the way, or a root's own files declare what it would write | | |
 | `plan`, `stage tf-plan`, `stage tf-drift` | done | a root refused to plan | | |
 | `stage tf-apply` | wave applied, or with `--shares` decided for its shares | a root failed, or the policy denied one; `--json`, or a share with no decision file | waits for an approval | plans changed after an approval or a policy override no run applied, or after a share's wave decided |
@@ -1253,7 +1280,7 @@ The codes are the same with or without `--json`, and they are chant's: a pipelin
 | `unlock-state` | released, or no lock held | no forge token, a forge it cannot read, a backend with no lock file, or a request that released already | waits for an approval of the lock | |
 | `approve`, `override` | approved | `approve --plan` names a digest no wave waits for; no wave waiting, several waiting and none named, no recorded denial, or the rules differ | | |
 | `notify`, `plan-note`, `approval-status` | always, once the flags parse | a bad flag | | |
-| `relay` | never: it serves until stopped | a missing setting, a token that can do more than approve, or a repo it cannot read | | |
+| `notify relay` | never: it serves until stopped | a missing setting, a token that can do more than approve, or a repo it cannot read | | |
 | `query` | rows printed | a bad flag or config, a statement that does not run or writes | | |
 | `mcp` | the client closed stdin | a bad flag or config | | |
 | `guard` | the guard written | a bad flag or config, a control repo, no git checkout, or a Claude Code settings file that is not JSON | | |

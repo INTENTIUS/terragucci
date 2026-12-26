@@ -91,8 +91,51 @@ describe("--json", () => {
     expect(g).toEqual([{ path: "network", reason: "matches roots glob network" }]);
   });
 
+  it("an older spelling runs the command it names, and says the new name on stderr", async () => {
+    // No remote: the ledger is this checkout's own.
+    const dir = twoRootRepo();
+    git(dir, "init", "-q");
+    const said: string[] = [];
+    const older = async (...argv: string[]): Promise<unknown> => {
+      said.length = 0;
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      const err = vi.spyOn(console, "error").mockImplementation((...a: unknown[]) => void said.push(a.join(" ")));
+      const cwd = process.cwd();
+      process.chdir(dir);
+      try {
+        await main(argv);
+      } finally {
+        process.chdir(cwd);
+        log.mockRestore();
+        err.mockRestore();
+      }
+      return said[0];
+    };
+    expect(await older("reconcile")).toBe("terragucci: 'reconcile' is now 'control reconcile'");
+    expect(said[1]).toBe("terragucci: control reconcile needs --config <file>");
+    expect(await older("relay", "--port", "none")).toBe("terragucci: 'relay' is now 'notify relay'");
+    expect(said[1]).toBe("terragucci: terragucci notify relay --port takes a port number");
+    write(dir, { "s.yml": "gate: always\n" });
+    expect(await older("control", "records", "defaults", "--settings", "s.yml", "--dry-run")).toBe("terragucci: 'control records defaults' is now 'control put defaults'");
+    for (const verb of ["put", "import", "retire", "list"]) expect(await older("control", "records", verb)).toBe(`terragucci: 'control records ${verb}' is now 'control ${verb}'`);
+    expect(await older("control", "list")).toBeUndefined();
+  });
+
+  it("control put, list and retire print the envelope under their own names", async () => {
+    const dir = write(twoRootRepo(), { "s.yml": "gate: always\n" });
+    git(dir, "init", "-q");
+    const put = JSON.parse((await run(dir, "control", "put", "defaults", "--settings", "s.yml", "--json")).out);
+    expect(put).toMatchObject({ command: "control put", exit: 0, results: { status: "created" } });
+    const project = JSON.parse((await run(dir, "control", "put", "github.com/acme/shop", "--settings", "s.yml", "--json")).out);
+    expect(project).toMatchObject({ command: "control put", results: { status: "created" } });
+    const list = JSON.parse((await run(dir, "control", "list", "--json")).out);
+    expect(list).toMatchObject({ command: "control list", exit: 0 });
+    expect(list.results.map((e: { project?: string; entry: string }) => e.project ?? e.entry).sort()).toEqual(["defaults", "github.com/acme/shop"]);
+    expect(JSON.parse((await run(dir, "control", "retire", "--json")).out)).toMatchObject({ command: "control retire", exit: USAGE, results: null });
+  });
+
   it("reconcile without a control repo config is a usage error", async () => {
-    const { code, out } = await run(repo(), "reconcile", "--json");
+    const { code, out } = await run(repo(), "control", "reconcile", "--json");
     expect(code).toBe(USAGE);
     golden("reconcile-usage", out, true);
   });

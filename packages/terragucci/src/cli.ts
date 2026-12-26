@@ -5,10 +5,9 @@
  *   terragucci import atlantis|digger|spacelift|env0 [<file>] [--forge f] [--apply-when merge|pull-request] [--force] [--dry-run]
  *   terragucci import terragrunt-scale [<dir>] [--force] [--dry-run]
  *   terragucci import hcp|otf|scalr [--hostname h] [--organization o] [--environment e] [--repo owner/name] [--forge f] [--force] [--dry-run]
- *   terragucci control records import|put <project>|defaults|retire <project>|list   the control repo's projects and defaults, as chant's entries on its chant/lifecycle
  *   terragucci control init [--forge github|gitlab|forgejo] [--config <file>] [--dry-run] [--force]   write the control repo's job that runs a member's dependents when the member's pipeline dispatches to it
-  terragucci control records import [--config <file>]|put <host/owner/name> --settings <file|-> [--estate a,b]|defaults --settings <file|->|retire <host/owner/name>|list   (the control repo's projects and defaults, as chant's entries on its chant/lifecycle; --dry-run on the writes)
-  terragucci reconcile --config <file> [--mode dry-run|apply] [--project <key>]
+ *   terragucci control import|put <project>|put defaults|retire <project>|list   the control repo's projects and defaults, as chant's entries on its chant/lifecycle (earlier: control records import|put|defaults|retire|list)
+ *   terragucci control reconcile --config <file> [--mode dry-run|apply] [--project <key>]   (earlier: reconcile)
  *   terragucci generate [--check] [--dry-run] [--config <file>]
  *   terragucci estate [--config <file>] [--out <dir>] [--link-hours <n>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>]
  *   terragucci audit [--check] [--config <file>] [--out <dir>] [--link-hours <n>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>]
@@ -95,7 +94,7 @@
  *   terragucci notify waiting|refused|failed --wave <n> [--outcome <file>] [--outcome-json <file>] [--report <dir>]   (post a wave's outcome to the chat webhooks notify: names; run by the generated pipeline)
  *   terragucci notify drift [--report <dir>]   (post the drift job's findings to Slack and Teams, with a Re-plan button; run by the generated pipeline)
  *   terragucci notify unrecorded [--audit <dir>]   (post the state versions no wave or migration recorded that the audit run added to Slack and Teams; run after terragucci audit)
- *   terragucci relay [--port <n>]   (serve the Approve and Decline buttons of Slack and Teams messages, in your own cloud; settings from the environment)
+ *   terragucci notify relay [--port <n>]   (serve the Approve and Decline buttons of Slack and Teams messages, in your own cloud; settings from the environment; earlier: relay)
  *   terragucci drift-agent prompt --report <dir> --out <file> [--policy-dir <dir>]   (write the drift agent's prompt from the drift job's report and issue.json; run by the generated pipeline)
  *   terragucci drift-agent show --report <dir>   (print what drifted, state against live, from the drift job's report; run by the generated drift script with agent.drift, so chant's drift agent reads it)
  *   terragucci drift-agent push --change <dir> [--forge github|forgejo] [--policy-dir <dir>]   (open a pull request with the drift agent's change, unless it touches a guarded path, and say so on the drift issue; run by the generated pipeline)
@@ -104,7 +103,7 @@
  *   terragucci mcp [--config <file>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>] [--propose]   (an MCP server on stdio over what terragucci wrote to the reports bucket and the repo, read-only, and the templates in the release catalog; with --propose it also pushes a branch, opens a pull request, asks for an app or add-on from a template and reads the plan; credentials from the environment)
  *   terragucci guard [--config <file>] [--dir <dir>] [--no-hook]   (write wrappers for the binaries and a Claude Code hook that refuse an apply in a pipeline root; see guard.ts)
  *
- * `--json` on init, reconcile, plan, stage, rollout, config check, config identities, forge check, query, modules, templates and request prints one envelope
+ * `--json` on init, control, plan, stage, rollout, config check, config identities, forge check, query, modules, templates and request prints one envelope
  * (see envelope.ts) instead of text.
  *
  * Exit codes: 0 done; 1 one or more projects or roots failed; 2 a usage or
@@ -121,7 +120,8 @@ import { runWave } from "./run-wave";
 import { printWavesSpec } from "./waves-spec";
 import { actorOf } from "@intentius/chant/actor";
 import { planFile, writePlannedFiles } from "@intentius/chant/planned-files";
-import { TERRAGUCCI_WORDS } from "./ci-words";
+import { productAliases, rewriteProductArgv, type ProductNameAlias } from "@intentius/chant/product/contract";
+import { productWords, TERRAGUCCI_WORDS } from "./ci-words";
 import { environmentRootProblems, withEnvironmentRoles } from "./environments";
 import { secretRootProblems } from "./root-secrets";
 import { applyGroups } from "./cloud-identity";
@@ -223,7 +223,12 @@ const USAGE = `usage:
   terragucci import atlantis|digger|spacelift|env0 [<file>] [--forge github|gitlab|forgejo] [--apply-when merge|pull-request] [--force] [--dry-run]
   terragucci import terragrunt-scale [<dir>] [--force] [--dry-run]
   terragucci import hcp|otf|scalr [--hostname <host>] [--organization <org>] [--environment <env>] [--repo owner/name] [--forge github|gitlab|forgejo] [--force] [--dry-run]
-  terragucci reconcile --config <file> [--mode dry-run|apply] [--project <host/path>]
+  terragucci control init [--forge github|gitlab|forgejo] [--config <file>] [--dry-run] [--force]   write the control repo's own pipeline, which runs a project's dependents once the project applied
+  terragucci control put <host/owner/name>|defaults --settings <file|-> [--estate <name>[,<name>...]] [--dry-run]   write one project's settings, or the defaults, as an entry on the control repo's chant/lifecycle
+  terragucci control import [--config <file>] [--dry-run]   write a config file's projects and defaults as entries
+  terragucci control retire <host/owner/name> [--dry-run]   retire a project's entry
+  terragucci control list   the active entries
+  terragucci control reconcile [--config <file>] [--mode dry-run|apply] [--project <host/path>]   each project's pipeline from its settings; --mode apply opens a pull request in each one that changes
   terragucci generate [--check] [--dry-run] [--config <file>]
   terragucci estate [--config <file>] [--out <dir>] [--link-hours <n>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>]
   terragucci audit [--check] [--config <file>] [--out <dir>] [--link-hours <n>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>]
@@ -268,7 +273,7 @@ const USAGE = `usage:
   terragucci notify waiting|refused|failed --wave <n> [--outcome <file>] [--outcome-json <file>] [--report <dir>]
   terragucci notify drift [--report <dir>]
   terragucci notify unrecorded [--audit <dir>]
-  terragucci relay [--port <n>]   serve Slack and Teams Approve and Decline clicks through chant's relay; settings from TERRAGUCCI_RELAY_* and CHANT_RELAY_KEY in the environment
+  terragucci notify relay [--port <n>]   serve Slack and Teams Approve and Decline clicks through chant's relay; settings from TERRAGUCCI_RELAY_* and CHANT_RELAY_KEY in the environment
   terragucci drift-agent prompt --report <dir> --out <file> [--policy-dir <dir>]
   terragucci drift-agent show --report <dir>
   terragucci drift-agent push --change <dir> [--forge github|forgejo] [--policy-dir <dir>]
@@ -287,6 +292,7 @@ const USAGE = `usage:
     (export, unlock, action and ephemeral are keywords only with a root or pull request after them; terragucci approve <migration> alone approves a migration of that name)
   terragucci override <root> --rule <id> [--rule <id>] --reason <text> [--sign [<key>]] [--actor <name>] [--dry-run]
   terragucci ci [--check]   write .chant/pipeline.ts from promotion in terragucci.yml, as init does; --check fails when the committed file is stale
+  terragucci ci check [--base <ref>] [--output <dir>] [--summary <file>] [<target>...]   run the check hooks chant.workspace.json names at the base commit
   terragucci reject <op> <gate> --plan <digest> --reason <text> [--sign [<key>]]   turn down the release a stage's gate waits on
   terragucci pause <env> --reason <text>   stop releases entering a stage; terragucci resume <env> --reason <text> lets them in again
   terragucci release cut <label|auto> --yes | terragucci pipeline artifacts publish --stage <env>   (run by the merge's last wave with promotion: chant's release cut and artifacts publish)
@@ -304,7 +310,7 @@ const USAGE = `usage:
 
 ${EXIT_HELP}
 
-init, reconcile, control init, plan, stage, rollout, respond, config check, config identities, forge check, query, modules, templates and request take --json: one envelope on stdout.
+init, control, plan, stage, rollout, respond, config check, config identities, forge check, query, modules, templates and request take --json: one envelope on stdout.
 
 Docs: https://intentius.io/terragucci/`;
 
@@ -390,7 +396,7 @@ async function recordReview(cwd: string, dir: string, forge: "github" | "forgejo
 async function controlConfig(cwd: string, flagPath: string | undefined): Promise<TerragucciConfig | undefined> {
   const path = flagPath ?? findConfig(cwd);
   if (flagPath === undefined && (await hasControlEntries(cwd))) {
-    if (path) throw new ConfigError(`${cwd} keeps its projects as entries (${LEDGER_PATH}) and also has ${basename(path)}; keep one, and move the file's projects into entries with \`terragucci control records import\``);
+    if (path) throw new ConfigError(`${cwd} keeps its projects as entries (${LEDGER_PATH}) and also has ${basename(path)}; keep one, and move the file's projects into entries with \`terragucci control import\``);
     return configFromEntries(await readEntriesAt(cwd));
   }
   return path ? loadConfig(resolve(path)) : undefined;
@@ -416,26 +422,57 @@ async function controlRecords(cwd: string, args: string[], flags: Record<string,
     const path = str(flags, "config") ?? findConfig(cwd);
     if (!path) throw new ConfigError("import needs the control repo's terragucci.yml, or --config <file>");
     const r = await importControlConfigAt(cwd, await loadConfig(resolve(path)), dryRun);
-    return done("control records import", r, r.map((x) => `${x.entry}: ${x.status}${x.path ? ` (${x.path})` : ""}`).join("\n") + (dryRun ? "\n(dry run, nothing written)" : `\nThe entries are on chant/lifecycle (${LEDGER_PATH}): push it with \`git push origin chant/lifecycle\`, then delete ${basename(path)} so the repo keeps its projects in one place.`));
+    return done("control import", r, r.map((x) => `${x.entry}: ${x.status}${x.path ? ` (${x.path})` : ""}`).join("\n") + (dryRun ? "\n(dry run, nothing written)" : `\nThe entries are on chant/lifecycle (${LEDGER_PATH}): push it with \`git push origin chant/lifecycle\`, then delete ${basename(path)} so the repo keeps its projects in one place.`));
   }
-  if (verb === "put" || verb === "defaults") {
-    const project = verb === "put" ? args[1] : undefined;
-    if (verb === "put" && !project) throw new ConfigError("usage: terragucci control records put <host/owner/name> --settings <file|-> [--estate a,b]");
+  if (verb === "put") {
+    if (!args[1]) throw new ConfigError("usage: terragucci control put <host/owner/name>|defaults --settings <file|-> [--estate a,b]");
+    const project = args[1] === "defaults" ? undefined : args[1];
     const estate = str(flags, "estate");
-    const r = await putEntryAt(cwd, { entry: verb === "put" ? "project" : "defaults", ...(project ? { project } : {}), settings: settingsOf(), ...(estate !== undefined ? { estates: estate.split(",").map((e) => e.trim()).filter(Boolean) } : {}) }, dryRun);
-    return done("control records put", r, `${project ?? "defaults"}: ${r.status}${r.path ? ` (${r.path})` : ""}${dryRun ? " (dry run, nothing written)" : ""}`);
+    const r = await putEntryAt(cwd, { entry: project ? "project" : "defaults",...(project ? { project } : {}), settings: settingsOf(), ...(estate !== undefined ? { estates: estate.split(",").map((e) => e.trim()).filter(Boolean) } : {}) }, dryRun);
+    return done("control put", r, `${project ?? "defaults"}: ${r.status}${r.path ? ` (${r.path})` : ""}${dryRun ? " (dry run, nothing written)" : ""}`);
   }
   if (verb === "retire") {
-    if (!args[1]) throw new ConfigError("usage: terragucci control records retire <host/owner/name>");
+    if (!args[1]) throw new ConfigError("usage: terragucci control retire <host/owner/name>");
     const r = await retireEntryAt(cwd, args[1], dryRun);
-    return done("control records retire", r, `${args[1]}: retired (${r.path})${dryRun ? " (dry run, nothing written)" : ""}`);
+    return done("control retire", r, `${args[1]}: retired (${r.path})${dryRun ? " (dry run, nothing written)" : ""}`);
   }
   if (verb === "list") {
     const entries = await readEntriesAt(cwd);
-    return done("control records list", entries.map(({ at: _at, by: _by, ...e }) => e), entries.map((e) => `${e.id}  ${e.project ?? "defaults"}${e.estates.length ? `  estates: ${e.estates.join(", ")}` : ""}`).join("\n") || "no active entries");
+    return done("control list", entries.map(({ at: _at, by: _by, ...e }) => e), entries.map((e) => `${e.id}  ${e.project ?? "defaults"}${e.estates.length ? `  estates: ${e.estates.join(", ")}` : ""}`).join("\n") || "no active entries");
   }
-  throw new ConfigError("usage: terragucci control records import|put <project>|defaults|retire <project>|list");
+  throw new ConfigError(CONTROL_USAGE);
 }
+
+/** `control reconcile`: every project's pipeline from the control repo's settings, as a pull request in each one that changes with `--mode apply`. */
+async function controlReconcile(cwd: string, flags: Record<string, string | true>, json: boolean, emit: (e: Envelope) => number): Promise<number> {
+  const config = await controlConfig(cwd, str(flags, "config"));
+  if (!config) throw new ConfigError("control reconcile needs --config <file>");
+  const mode = checkMode(str(flags, "mode") ?? "dry-run");
+  const outcomes = await reconcile(config, { mode, project: str(flags, "project") });
+  const code = outcomes.some((o) => o.status === "failed") ? 1 : 0;
+  if (json) return emit(envelope("control reconcile", code, { mode, projects: outcomes }));
+  console.log(describeReconcile(outcomes, mode));
+  return code;
+}
+
+const CONTROL_USAGE = "usage: terragucci control init [--forge github|gitlab|forgejo] [--dry-run], or control put <project>|defaults, import, retire <project>, list or reconcile";
+
+/** The command a JSON output names when the command could not run: with its second word where it has one. */
+function envelopeCommand(cmd: string, args: string[]): string {
+  if (cmd === "config") return args[0] === "identities" ? "config identities" : "config check";
+  if (cmd === "forge") return "forge check";
+  return cmd === "control" && args[0] ? `control ${args[0]}` : cmd;
+}
+
+/**
+ * The older spellings terragucci reads, from chant's alias table: `relay`,
+ * `reconcile` and `control records …`. The entry for the defaults was a
+ * command of terragucci's own, and is `control put defaults`.
+ */
+const OLDER_NAMES: readonly ProductNameAlias[] = [
+  ...productAliases("terragucci", productWords()),
+  { id: "command.control put", kind: "command", old: "control records defaults", name: "control put defaults" },
+];
 
 /** The binary terragucci.yml names, when it names one and can be read. */
 async function configBinary(cwd: string): Promise<string | undefined> {
@@ -475,7 +512,9 @@ function gitRevParse(dir: string, ref: string): string | undefined {
   }
 }
 
-export async function main(argv: string[]): Promise<number> {
+export async function main(typed: string[]): Promise<number> {
+  const { argv, notices } = rewriteProductArgv(typed, OLDER_NAMES);
+  for (const n of notices) console.error(`terragucci: ${n}`);
   // A usage or config error exits 1 under chant's table (chant#4553, ruling C).
   const USAGE_EXIT = CHANT_EXIT.failed;
   const { cmd, flags, args, repeated } = parse(argv);
@@ -546,16 +585,6 @@ export async function main(argv: string[]): Promise<number> {
         });
         console.log(describeImport(result));
         return 0;
-      }
-      case "reconcile": {
-        const config = await controlConfig(cwd, str(flags, "config"));
-        if (!config) throw new ConfigError("reconcile needs --config <file>");
-        const mode = checkMode(str(flags, "mode") ?? "dry-run");
-        const outcomes = await reconcile(config, { mode, project: str(flags, "project") });
-        const code = outcomes.some((o) => o.status === "failed") ? 1 : 0;
-        if (json) return emit(envelope("reconcile", code, { mode, projects: outcomes }));
-        console.log(describeReconcile(outcomes, mode));
-        return code;
       }
       case "generate": {
         // Each root's backend, provider and version files from terragucci.yml's generate key; --check is tf-check's step.
@@ -1237,6 +1266,12 @@ export async function main(argv: string[]): Promise<number> {
         return await ephemeralDown(cwd, { ...common, pr, reason });
       }
       case "notify": {
+        if (args[0] === "relay") {
+          const port = Number(str(flags, "port") ?? process.env.PORT ?? 8080);
+          if (!Number.isInteger(port) || port < 1 || port > 65535) throw new ConfigError("terragucci notify relay --port takes a port number");
+          // chant's relay serves until the process is stopped.
+          return await startRelay({ port });
+        }
         if (args[0] === "drift") {
           for (const line of await notifyDrift(driftNotice(resolve(cwd, str(flags, "report") ?? "terragucci-report")))) console.log(`terragucci notify: ${line}`);
           return 0;
@@ -1246,7 +1281,7 @@ export async function main(argv: string[]): Promise<number> {
           return 0;
         }
         const event = args[0] as WaveEvent;
-        if (!(NOTIFY_EVENTS as readonly string[]).includes(event)) throw new ConfigError(`terragucci notify takes one of ${[...NOTIFY_EVENTS, "drift", "unrecorded"].join(", ")}`);
+        if (!(NOTIFY_EVENTS as readonly string[]).includes(event)) throw new ConfigError(`terragucci notify takes one of ${[...NOTIFY_EVENTS, "drift", "unrecorded", "relay"].join(", ")}`);
         const wave = Number(str(flags, "wave"));
         if (!Number.isInteger(wave) || wave < 1) throw new ConfigError("terragucci notify needs --wave <n>");
         const file = str(flags, "outcome");
@@ -1347,12 +1382,6 @@ export async function main(argv: string[]): Promise<number> {
         return await view(
           { root, source, project, ...(port !== undefined ? { port } : {}), open: flags["no-open"] !== true, ...(out !== undefined ? { export: resolve(cwd, out), publish: flags.publish === true } : {}) },
         );
-      }
-      case "relay": {
-        const port = Number(str(flags, "port") ?? process.env.PORT ?? 8080);
-        if (!Number.isInteger(port) || port < 1 || port > 65535) throw new ConfigError("terragucci relay --port takes a port number");
-        // chant's relay serves until the process is stopped.
-        return await startRelay({ port });
       }
       case "post": {
         const forge = str(flags, "forge") ?? process.env.TG_FORGE ?? "github";
@@ -1577,8 +1606,9 @@ export async function main(argv: string[]): Promise<number> {
       }
       case "control": {
         // The control repo's pipeline: the job a member's dispatch starts, which runs that member's dependents (./control-repo.ts).
-        if (args[0] === "records") return controlRecords(cwd, args.slice(1), flags, json, emit);
-        if (args[0] !== "init") throw new ConfigError("usage: terragucci control init [--forge github|gitlab|forgejo] [--dry-run] | terragucci control records import|put|defaults|retire|list");
+        // Awaited here, so a config error is caught below and printed as one line.
+        if (args[0] === "reconcile") return await controlReconcile(cwd, flags, json, emit);
+        if (args[0] !== "init") return await controlRecords(cwd, args, flags, json, emit);
         const cfg = await controlConfig(cwd, str(flags, "config"));
         if (!cfg?.projects || Object.keys(cfg.projects).length === 0) throw new ConfigError("control init needs a control repo that lists projects, in terragucci.yml or in records");
         const forge = (str(flags, "forge") as ForgeName | undefined) ?? cfg.forge ?? originForge(cwd)?.forge;
@@ -1590,7 +1620,7 @@ export async function main(argv: string[]): Promise<number> {
         const planned = planFile(file, pipeline.content);
         const status = planned.status;
         if (flags["dry-run"] !== true) writePlannedFiles([planned]);
-        if (json) return emit(envelope("control", 0, { path: pipeline.path, status, notes: pipeline.notes }));
+        if (json) return emit(envelope("control init", 0, { path: pipeline.path, status, notes: pipeline.notes }));
         console.log([`${pipeline.path}: ${status}${flags["dry-run"] === true ? " (dry run, nothing written)" : ""}`, ...pipeline.notes.map((n) => `  ${n}`)].join("\n"));
         return 0;
       }
@@ -1803,7 +1833,7 @@ export async function main(argv: string[]): Promise<number> {
     }
   } catch (e) {
     if (e instanceof ConfigError || e instanceof RenderError || e instanceof StoreError || e instanceof StateSourceError) {
-      if (json) return emit(envelope(cmd === "config" ? (args[0] === "identities" ? "config identities" : "config check") : cmd === "forge" ? "forge check" : cmd, USAGE_EXIT, null, e.message));
+      if (json) return emit(envelope(envelopeCommand(cmd, args), USAGE_EXIT, null, e.message));
       console.error(`terragucci: ${e.message}`);
       return USAGE_EXIT;
     }

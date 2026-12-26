@@ -44,7 +44,7 @@ Nothing requires an upgrade on a schedule. The pipeline is a static file that ru
 
 With [`image`](/terragucci/reference/config/#keys) set, the jobs run your own image, built `FROM` terragucci's: rebuild it from the new release's image and name it in `image` before step 2.
 
-In a [control repo](/terragucci/concepts/control-repo/), upgrade the control repo's own install and run `terragucci reconcile --mode apply`: each project gets a pull request with its new pipeline.
+In a [control repo](/terragucci/concepts/control-repo/), upgrade the control repo's own install and run `terragucci control reconcile --mode apply`: each project gets a pull request with its new pipeline.
 
 ## Next
 

@@ -3566,7 +3566,7 @@ export function forgeFromHost(host: string): ForgeName | undefined {
 /** One repo's settings: built-in defaults, then the file's own keys. */
 export function resolveRepo(config: TerragucciConfig): ResolvedSettings {
   if (config.projects) {
-    throw new ConfigError("this config lists projects, so it belongs to a control repo; run terragucci reconcile instead");
+    throw new ConfigError("this config lists projects, so it belongs to a control repo; run terragucci control reconcile instead");
   }
   return merge(BUILT_IN, config);
 }

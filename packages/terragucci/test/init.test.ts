@@ -401,7 +401,7 @@ describe("init", () => {
 
   it("a control repo config is refused", async () => {
     const dir = write(withRemote("https://github.com/acme/infra.git"), { "terragucci.yml": "projects:\n  github.com/a/b: {}\n" });
-    await expect(init(dir)).rejects.toThrow(/run terragucci reconcile instead/);
+    await expect(init(dir)).rejects.toThrow(/run terragucci control reconcile instead/);
   });
 });
 

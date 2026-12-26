@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "command": "reconcile",
+  "command": "control reconcile",
   "exit": 0,
   "status": "ok",
   "results": {
