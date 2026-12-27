@@ -233,7 +233,7 @@ describe.each(["github", "forgejo", "gitlab"] as const)("apply before merge on %
 
     // Each token stays with the job that writes with it.
     if (forge === "gitlab") {
-      for (const [name, token] of [["comments", "MERGE_TOKEN"],["terragucci-agent-push", "AGENT_TOKEN"], ["terragucci-commit-push", "TERRAGUCCI_COMMIT_TOKEN"]] as const) {
+      for (const [name, token] of [["comments", "MERGE_TOKEN"], ["terragucci-agent-push", "AGENT_TOKEN"], ["terragucci-commit-push", "TERRAGUCCI_COMMIT_TOKEN"]] as const) {
         expect(JSON.stringify(named(name)), name).toContain(`$${token}`);
         expect(linesOf(named(name).script).some((l) => drops(l, token)), name).toBe(false);
       }
