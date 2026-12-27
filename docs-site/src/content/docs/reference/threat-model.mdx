@@ -65,7 +65,8 @@ The pipeline runs as jobs in your CI, so its trust is your forge's. Each stage g
 | `apply-wave-<k>` | a push to the default branch | merged code | `github.token`, `contents: write`, `pull-requests: write`; the command's step gets it as `GITHUB_TOKEN` | apply role, traded before the checkout; with [one apply job per identity](/terragucci/concepts/waves-and-approvals/#one-apply-job-per-identity), every group's plan identities on the plan audience, and no apply role |
 | `apply-wave-<k>-share-<s>` | with `waves.jobs`, after its wave's deciding job | merged code | `github.token`, `contents: write`, `pull-requests: write` | apply role |
 | `apply-wave-<k>-<group>`, and `-share-<s>` with `waves.jobs` | with groups, after its wave's deciding job | merged code; it applies its group's roots alone | `github.token`, `contents: write`, `pull-requests: write` | its group's apply identities alone; an environment's group runs in its forge environment |
-| `apply-wave-<k>-plan`, `apply-wave-<k>` with `apply.when: pull-request` | the waves `apply-comment` dispatches | the decided head of the open change | `github.token`, `contents: read` | apply role in `apply-wave-<k>`, which applies the saved plan |
+| `apply-wave-<k>-plan`, `apply-wave-<k>` with `apply.when: pull-request` | the waves `apply-comment` dispatches; `apply-wave-<k>` after its gate | the decided head of the open change | `github.token`, `contents: read` | plan role in `apply-wave-<k>-plan`; apply role in `apply-wave-<k>`, which applies the saved plan |
+| `apply-wave-<k>-share-1`, in place of `apply-wave-<k>` with `apply.runtime` | the same, after the gate | the default branch's; the machine it starts runs the decided head | `github.token`, `contents: read`, which the machine clones with | none, or with `aws` the role that starts the build; the machine has the apply identity |
 | `apply-wave-<k>-gate`, `apply-wave-<k>-record` | the same | none of the change's; with `respond.wave-refused: summary` these two hold the model's key, and `apply-wave-<k>-plan` and `apply-wave-<k>` hold none | `github.token`, `contents: write`, `pull-requests: write` | none |
 | `apply-wave-<k>-status`, `apply-done` | after each wave; `apply-done` after the last | none | `github.token`, `statuses: write` | none |
 | `stale-notes` | a push to the default branch, beside wave 1 | none | `github.token`, `pull-requests: write`, `statuses: write` | none |
@@ -143,7 +144,8 @@ The pipeline runs as jobs in your CI, so its trust is your forge's. Each stage g
 | `terragucci-commit` | a default-branch pipeline `comments` starts for `/terragucci fmt`, with `respond.commit` | the change's files, formatted, never run | `GITLAB_TOKEN` and the job token, unset before the command runs | none |
 | `terragucci-commit-push` | after `terragucci-commit` | a patch, never run | `TERRAGUCCI_COMMIT_TOKEN`, scoped to the environment `terragucci-commit-push` | none |
 | `comments` | the comments schedule, with `comments:` set | the default branch; notes read as data, the author's role checked; with `gitlab.token: protected`, the plan job's note and status read as data | `GITLAB_TOKEN`, to reply, post plan notes, and start or retry pipelines; with `apply.when: pull-request` also the merge token | none |
-| `apply-wave-<k>-plan`, `apply-wave-<k>` | a default-branch pipeline `comments` starts, with `apply.when: pull-request` | the default branch's pipeline file, then the decided head of the open change | none: both drop the forge tokens before the head's code runs | apply role in `apply-wave-<k>`, which applies the saved plan |
+| `apply-wave-<k>-plan`, `apply-wave-<k>` | a default-branch pipeline `comments` starts, with `apply.when: pull-request` | the default branch's pipeline file, then the decided head of the open change | none: both drop the forge tokens before the head's code runs | plan role in `apply-wave-<k>-plan`; apply role in `apply-wave-<k>`, which starts after the gate and applies the saved plan |
+| `apply-wave-<k>-share-1`, in place of `apply-wave-<k>` with `apply.runtime` | the same pipeline, after the gate | the default branch's; the machine it starts runs the decided head | none: it drops the forge tokens before it starts the machine | none, or with `aws` the role that starts the build; the machine has the apply identity |
 | `apply-wave-<k>-gate`, `apply-wave-<k>-record` | the same pipeline | none of the change's | `GITLAB_TOKEN` | none |
 | `pr-merge` | after the last wave, with `apply.merge: auto` | none of the change's | the merge token | none |
 | `confirm` | a push, with `apply.when: pull-request` | merged code | `GITLAB_TOKEN` | plan role |
@@ -179,7 +181,8 @@ The pipeline runs as jobs in your CI, so its trust is your forge's. Each stage g
 | `apply-wave-<k>` | a push to the default branch | merged code | the run's own | apply role; with [one apply job per identity](/terragucci/concepts/waves-and-approvals/#one-apply-job-per-identity), every group's plan identities on the plan audience, and no apply role |
 | `apply-wave-<k>-share-<s>` | with `waves.jobs`, after its wave's deciding job | merged code | the run's own | apply role |
 | `apply-wave-<k>-<group>`, and `-share-<s>` with `waves.jobs` | with groups, after its wave's deciding job | merged code; it applies its group's roots alone | the run's own | its group's apply identities alone, on a token with the same subject as every other group's |
-| `apply-wave-<k>-plan`, `apply-wave-<k>` with `apply.when: pull-request` | the waves `apply-comment` dispatches | the decided head of the open change | the run's own, dropped from the step that runs the head's code | apply role in `apply-wave-<k>`, which applies the saved plan |
+| `apply-wave-<k>-plan`, `apply-wave-<k>` with `apply.when: pull-request` | the waves `apply-comment` dispatches; `apply-wave-<k>` after its gate | the decided head of the open change | the run's own, dropped from the step that runs the head's code | plan role in `apply-wave-<k>-plan`; apply role in `apply-wave-<k>`, which applies the saved plan |
+| `apply-wave-<k>-share-1`, in place of `apply-wave-<k>` with `apply.runtime` | the same, after the gate | the default branch's; the machine it starts runs the decided head | the run's own, dropped from the step that starts the machine | none, or with `aws` the role that starts the build; the machine has the apply identity |
 | `apply-wave-<k>-gate`, `apply-wave-<k>-record` | the same | none of the change's; with `respond.wave-refused: summary` these two hold the model's key, and `apply-wave-<k>-plan` and `apply-wave-<k>` hold none | the run's own | none |
 | `apply-wave-<k>-status`, `apply-done` | after each wave; `apply-done` after the last | none | the run's own | none |
 | `stale-notes` | a push to the default branch, beside wave 1 | none | the run's own | none |
@@ -314,13 +317,13 @@ The runners and secrets each environment's jobs reach are the forge's settings: 
 
 ## Token audiences per stage
 
-By default every job's AWS token carries one audience: `sts.amazonaws.com`, or `oidc.audience` when it is a string. A role's trust can then tell jobs apart only by subject, and `replan`, `drift` and `confirm` carry the default branch's subject, which the apply role trusts. On GitLab with AWS, the audience is the only claim besides `sub` that a role's trust can check.
+By default every job's AWS token carries one audience: `sts.amazonaws.com`, or `oidc.audience` when it is a string. A role's trust can then tell jobs apart only by subject, and `replan`, `drift`, `confirm` and, with `apply.when: pull-request`, `apply-wave-<k>-plan` carry the default branch's subject, which the apply role trusts. On GitLab with AWS, the audience is the only claim besides `sub` that a role's trust can check.
 
 To harden this, set `oidc.audience` to a map of `plan`, `apply` and `drift` ([Audience per stage](/terragucci/reference/environment/#audience-per-stage)), and have the apply role trust the apply audience alone.
 
 | Guard | Covers | Does not cover |
 |---|---|---|
-| the apply role trusting the apply audience alone | a `plan`, `replan` or `drift` token assuming the apply role, whatever its subject | `confirm`, an apply job, whose token carries the apply audience |
+| the apply role trusting the apply audience alone | a `plan`, `replan`, `apply-wave-<k>-plan` or `drift` token assuming the apply role, whatever its subject | `confirm`, an apply job, whose token carries the apply audience |
 | on GitLab, each job's `id_tokens` declaring its stage's audience alone | a job holding a token for another stage's audience | the job's own token, which the code it runs can read |
 | on GitHub, and on Forgejo with any `oidc`, a step that takes the job's cloud identity fetching its tokens first and starting again without `ACTIONS_ID_TOKEN_REQUEST_URL` and `ACTIONS_ID_TOKEN_REQUEST_TOKEN` | the binary, a root's code and the step's other commands asking for a token for another audience | in a job that runs merged code, the job's other steps, which keep the variables; in `plan` and `replan` those steps end before the change's code runs, and none runs after it ([Token scrub limits](#token-scrub-limits)); the step's own token, which the code it runs can read |
 
@@ -366,7 +369,7 @@ No generated job runs `terragucci override` or writes an override line: the wave
 
 ## Apply before merge
 
-With `apply.when: pull-request`, the open change's head runs with the apply role. The reviewer who approves the head is the guard. The checks run in chant's decision: in the `apply-comment` job on GitHub and Forgejo, and in the `comments` job on GitLab. Each wave job then checks that the decision on `chant/lifecycle` names the head it was given.
+With `apply.when: pull-request`, the open change's head is planned with the plan role. It runs with the apply role once chant's decision took the head and the wave's gate passed its plan. The reviewer who approves the head is the guard. The checks run in chant's decision: in the `apply-comment` job on GitHub and Forgejo, and in the `comments` job on GitLab. Each wave job then checks that the decision on `chant/lifecycle` names the head it was given.
 
 | Check before any credential | Stops |
 |---|---|
@@ -378,7 +381,7 @@ With `apply.when: pull-request`, the open change's head runs with the apply role
 | Waves, gate, signers, policy, config and `ci.hooks` come from the default branch | a change loosening its own gate, or adding a hook that runs with the apply role |
 | No other open pull request holds a lock on its roots | two changes applying the same root |
 
-After the checks the change's providers, modules and external data sources run with the apply role. chant splits each wave so they never run beside a write token; review them before approving the head ([what they can reach](/terragucci/reference/pipeline/#pull-request-code-access)).
+After the checks the change's providers, modules and external data sources run with the plan role in the plan job. After the gate they run with the apply role, in the applying job or on the machine `apply.runtime` starts. chant splits each wave so they never run beside a write token; review them before approving the head ([what they can reach](/terragucci/reference/pipeline/#pull-request-code-access)).
 
 ## The chat relay
 
