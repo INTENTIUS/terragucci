@@ -11,7 +11,7 @@ import { envelope as chantEnvelope, PRODUCT_ENVELOPE_NAMES, type ENVELOPE_SCHEMA
 const NAMES: EnvelopeNames = { ...PRODUCT_ENVELOPE_NAMES, exit: "both" };
 
 /** The commands that take `--json`. */
-export const ENVELOPE_COMMANDS = ["init", "control", "plan", "drift", "config", "forge", "guard", "rollout", "respond", "query", "modules", "templates", "request"];
+export const ENVELOPE_COMMANDS = ["init", "control", "plan", "drift", "config", "forge", "guard", "rollout", "respond", "query", "audit", "modules", "templates", "request"];
 
 /** chant's name for the exit code, with `done` written `ok`. */
 export type ExitClass = Exclude<EnvelopeStatus, "done">;

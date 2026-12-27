@@ -7,13 +7,13 @@ prompt: |
   under "Query the record", and tell me, per project, every approval with its approver, plan digest
   and time, every policy override with its reason, every refused wave and every failed apply in the
   last 30 days, each with its evidence link.
-  Read only: do not run `terragucci audit` without `--check`, and write nothing to the bucket.
+  Read only: do not run `terragucci audit record` without `--check`, and write nothing to the bucket.
   Never apply, approve (a pull request review or `terragucci approve`), override a policy denial (`terragucci override`), use `--mode apply`, or merge; never touch `.chant/allowed_signers` or `chant/lifecycle`.
 ---
 
 import { Tabs, TabItem, Steps } from '@astrojs/starlight/components';
 
-`terragucci audit` writes the record as JSON lines in your reports bucket. It reads the approval ledger on [`chant/lifecycle`](/terragucci/concepts/glossary/#chantlifecycle) in each repo, the wave reports in the bucket, and the list of versions each root's state bucket keeps; no terragucci server or account holds a copy.
+`terragucci audit record` writes the record as JSON lines in your reports bucket. It reads the approval ledger on [`chant/lifecycle`](/terragucci/concepts/glossary/#chantlifecycle) in each repo, the wave reports in the bucket, and the list of versions each root's state bucket keeps; no terragucci server or account holds a copy.
 
 ## Write it
 
@@ -22,7 +22,7 @@ import { Tabs, TabItem, Steps } from '@astrojs/starlight/components';
 1. Run it where the [estate page](/terragucci/guides/see-every-project/) job runs, before `terragucci estate`:
 
    ```bash
-   npx --yes @intentius/terragucci audit
+   npx --yes @intentius/terragucci audit record
    npx --yes @intentius/terragucci estate
    ```
 
@@ -130,7 +130,7 @@ The first column is terragucci's word: a line's `product_kind`, or its `kind` wh
 |---|---|
 | Append-only | each run reads `audit.jsonl`, keeps every line, and appends the entries whose `id` it lacks; the write is conditional on the copy read, so two runs at once both land |
 | Re-derivable | the ledger is read from its git history every run, and the same records give the same `id`s; a new record built from the same sources holds the same entries |
-| Checked | `terragucci audit --check` builds the entries again, writes nothing, and exits 1 naming each one the record lacks, such as an approval on the ledger after the last run |
+| Checked | `terragucci audit record --check` builds the entries again, writes nothing, and exits 1 naming each one the record lacks, such as an approval on the ledger after the last run |
 | Revocations kept | removing a line from the ledger revokes it before its wave runs; the record keeps the approval and adds an `approval-revoked` entry with the commit that removed it |
 | Writes outside terragucci | each run lists the versions of every root's state and adds an `unrecorded-write` entry for each one no wave or migration recorded, one per version, so a later wave that records a newer version leaves the earlier write in the record ([Unrecorded writes](#unrecorded-writes)) |
 | Replaced reports | a second run of the same wave on the same commit replaces its report in the bucket; the record keeps the entry of the first run when an audit ran between them, so schedule the audit at least as often as waves run |
@@ -180,16 +180,16 @@ Fetch the record with the store's own CLI, such as `aws s3 cp s3://acme-terraguc
 | An approval | `_gates/tf-apply.jsonl`, any other line, in a commit of its own | the wave, the plan digest it binds, who (`resolvedBy`) and when (`timestamp`) | `terragucci approve`; under `approval: pr-review`, the apply job |
 | A policy override | `_gates/policy-override.jsonl` | the root, its plan digest, the rules it overrides, who, when and the reason | `terragucci override` |
 | A run's report | the bucket, under one path per commit and stage | every root's plan digest and changes, each wave's set digest, approval state and, when it applied nothing, why (`waves[].refused`) | every `tf-plan`, `tf-apply` wave and `tf-drift` run |
-| The index | `index.json` at the project's path | one row per run; `terragucci audit` reads its `tf-apply` rows to find the reports |
+| The index | `index.json` at the project's path | one row per run; `terragucci audit record` reads its `tf-apply` rows to find the reports |
 | The state versions | `states.json` at the project's path | each root's state location and the versions its waves recorded, with when each wave started and finished | every `tf-apply` wave's upload |
 | A migration's writes | `_gates/tf-migrate/done.jsonl` on `chant/lifecycle` | each root's state version before and after the migration wrote it | the apply job, when a [state migration](/terragucci/reference/migration-files/) writes |
 | A state's versions | the state's own bucket or container, through its list of versions | each version's id, when it was written, and whether it is current | your backend, and anything else that writes the state | every upload |
 
-A wave's report names its approval record's branch and path (`waves[].gate`) and never copies it. [Report JSON schema](/terragucci/reference/report-schema/) has every field. Without a bucket, each report is a CI artifact of its job and `terragucci audit` has nothing to read; [Keep reports in a bucket](/terragucci/guides/keep-reports-in-a-bucket/) sets one up.
+A wave's report names its approval record's branch and path (`waves[].gate`) and never copies it. [Report JSON schema](/terragucci/reference/report-schema/) has every field. Without a bucket, each report is a CI artifact of its job and `terragucci audit record` has nothing to read; [Keep reports in a bucket](/terragucci/guides/keep-reports-in-a-bucket/) sets one up.
 
 ## Unrecorded writes
 
-Each `tf-apply` wave records the version of each root's state it left, and each state migration the version after its write. An apply from a laptop, or anything else holding the state bucket's credentials, writes a version neither recorded. It shows up in a plan only when the result differs from the code; `terragucci audit` finds it from the versions the bucket keeps.
+Each `tf-apply` wave records the version of each root's state it left, and each state migration the version after its write. An apply from a laptop, or anything else holding the state bucket's credentials, writes a version neither recorded. It shows up in a plan only when the result differs from the code; `terragucci audit record` finds it from the versions the bucket keeps.
 
 For each root in a project's `states.json` or its migrations, the run lists the versions of the state where it is now: the location the newest wave recorded, or the one a newer migration moved it to. It reads ids and times from the store's list call and never the state. A version gets an `unrecorded-write` entry when it is:
 
@@ -202,7 +202,7 @@ For each root in a project's `states.json` or its migrations, the run lists the 
 
 A root is skipped, and counted with why in `audit.json`, when its backend keeps no versions (`versioning: off`), terragucci does not read them (`unknown`), the state is not in `s3://`, `gs://` or `az://`, or the store lists no versions of it, such as an Azure container with blob versioning off.
 
-The estate page lists each root's unrecorded writes among its state versions, marked written outside a wave or migration, with the writer when one is named. [`terragucci notify unrecorded`](/terragucci/reference/cli/#notify), run after `terragucci audit`, posts the ones the run added to Slack and Teams.
+The estate page lists each root's unrecorded writes among its state versions, marked written outside a wave or migration, with the writer when one is named. [`terragucci notify unrecorded`](/terragucci/reference/cli/#notify), run after `terragucci audit record`, posts the ones the run added to Slack and Teams.
 
 ### The writer
 

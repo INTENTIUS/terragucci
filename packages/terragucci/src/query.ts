@@ -20,9 +20,9 @@
  *   trail's apply entries, as `history.json` holds them (report/history.ts).
  *   The same filters apply, and the document has the ledger read's fields.
  *
- * `terragucci query "<sql>"`, the SQL form over the bucket's tables, is
- * deprecated: it still runs on `node:sqlite`, loaded only by it, and says
- * which table read to use instead.
+ * `terragucci query --sql "<sql>"` runs a statement over the bucket's tables
+ * on `node:sqlite`, loaded only by it. The statement on its own, without the
+ * flag, runs the same.
  *
  * Nothing is written by either form.
  */
@@ -197,10 +197,7 @@ export function describeQuery(r: QueryResult): string {
   return formatQueryResult({ columns: r.columns, rows: r.rows } as ChantQueryResult);
 }
 
-/** The SQL form's notice: what to run instead. */
-export const SQL_DEPRECATED = "terragucci query \"<sql>\" is deprecated and will be removed; read one table with terragucci query <table> --where <field><op><value> [--since <time>] (tables: " + [...LEDGER_TABLES, ...Object.keys(QUERY_TABLES)].join(", ") + ")";
-
-/** Whether `text` is an SQL statement rather than a table name: the SQL form, deprecated. */
+/** Whether `text` is an SQL statement rather than a table name: what `query --sql` takes, written without the flag. */
 export function isSql(text: string): boolean {
   return /\s/.test(text.trim()) || ["select", "with", "values"].includes(firstWord(text));
 }

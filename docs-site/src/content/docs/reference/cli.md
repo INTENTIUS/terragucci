@@ -18,7 +18,8 @@ Run `npx terragucci <command>` from a repo's root; a generated pipeline calls th
 | `control reconcile` | from a [control repo](/terragucci/concepts/control-repo/), opens a pull request in each project that needs a change |
 | `generate` | writes each root's backend, provider and version files from the [`generate` key](/terragucci/guides/generate-root-files/), and in a Terragrunt repo `terragucci.hcl`, which each unit includes; `--check` refuses one that differs, and the generated `tf-check` job runs it |
 | `estate` | writes one page for every project, `estate.html`, `estate.json`, `dora.json` and `policy-metrics.json`, to the reports bucket, and prints a link to it: presigned on S3, a signed URL on GCS, a SAS on Azure Blob |
-| `audit` | appends every approval, apply, policy override and refused wave across the projects to the [audit trail](/terragucci/reference/audit-trail/), `audit.jsonl` in the reports bucket, with its page and a link to it, and every state version no wave or migration wrote; `--check` reports what the record lacks |
+| `audit` | prints the [audit trail](/terragucci/reference/audit-trail/)'s entries, filtered |
+| `audit record` | appends every approval, apply, policy override and refused wave across the projects to the [audit trail](/terragucci/reference/audit-trail/), `audit.jsonl` in the reports bucket, with its page and a link to it, and every state version no wave or migration wrote; `--check` reports what the record lacks |
 | `plan` | plans every root and prints the result; with `--out`, plans the roots a change reaches, groups them, and writes the report |
 | `apply` | applies one wave behind its gate |
 | `drift` | reads every root against the cloud, writes the report and keeps the drift issue |
@@ -45,7 +46,7 @@ Run `npx terragucci <command>` from a repo's root; a generated pipeline calls th
 | `plan-note` | on GitHub and Forgejo, posts the plan job's note and `terragucci/plan` from its report, read as data; the generated `plan-note` and `replan-note` jobs run it |
 | `notify` | posts a wave that waits, is refused or fails to the Slack, Teams and generic webhooks `notify` names, and drift to Slack and Teams; the generated drift job runs it |
 | `notify relay` | serves the Approve and Decline buttons of Slack and Teams messages, in your own cloud |
-| `query` | runs one SQL statement over the inventory, versions, changes, history, audit trail and state edges in the reports bucket, on your machine, and prints the rows |
+| `query` | prints one table's rows, filtered, from the reports bucket or `chant/lifecycle`; `query --sql` runs one SQL statement over the bucket's tables, on your machine |
 | `mcp` | an MCP server on stdio over what terragucci wrote to the reports bucket and the repo, for a coding agent; read-only, and with `--propose` it also pushes a branch, opens a pull request, requests an app from a template and reads the plan |
 | `guard install` | writes wrappers for the binaries and a Claude Code hook that refuse an apply in a root of the pipeline, for a coding agent's shell |
 | `guard check` | says whether that guard lets a command line run |
@@ -249,9 +250,15 @@ terragucci estate [--config <file>] [--out <dir>] [--link-hours <n>]
 ## audit
 
 ```bash
-terragucci audit [--check] [--config <file>] [--out <dir>] [--link-hours <n>]
+terragucci audit [--json] [--where <field><op><value>]... [--since <time>]
+    [--config <file>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>]
+terragucci audit record [--check] [--config <file>] [--out <dir>] [--link-hours <n>]
     [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>]
 ```
+
+With `--json`, `--where` or `--since`, `audit` prints the trail's entries as [`query audit`](#query) does. With none of those flags it is read as `audit record` and prints a notice, so a job scheduled before the two were separate still writes the trail.
+
+These flags are the ones `audit record` takes.
 
 | Flag | Meaning |
 |---|---|
@@ -261,7 +268,7 @@ terragucci audit [--check] [--config <file>] [--out <dir>] [--link-hours <n>]
 | `--link-hours` | how long the link to `audit.html` lives; default 24, at most 168 |
 | `--bucket`, `--bucket-endpoint`, `--bucket-prefix` | the bucket to read and write, in place of `reports` in a repo's config |
 
-| | `audit` |
+| | `audit record` |
 |---|---|
 | Reads | each project's `chant/lifecycle` history, its `tf-apply` wave reports and its `states.json`; the list of versions each root's state store keeps (ids and times, never a state); with `audit_log_group`, the CloudWatch Logs group that names who wrote a version |
 | Writes | the entries `audit.jsonl` lacks, appended, and `audit.html` and `audit.json` beside it at the top of the prefix |
@@ -688,7 +695,7 @@ Posts to `TERRAGUCCI_SLACK_WEBHOOK` and `TERRAGUCCI_TEAMS_WEBHOOK` the drift job
 terragucci notify unrecorded [--audit <dir>]
 ```
 
-Posts to `TERRAGUCCI_SLACK_WEBHOOK` and `TERRAGUCCI_TEAMS_WEBHOOK` the [unrecorded writes](/terragucci/reference/audit-trail/#unrecorded-writes) the last `terragucci audit` run added: each project, root, version, time and writer. It reads the files that run wrote in `--audit` (default `terragucci-audit`, the audit's own `--out`), so run it after `terragucci audit` in the same job. A run that added none posts nothing. The generic webhook gets no event.
+Posts to `TERRAGUCCI_SLACK_WEBHOOK` and `TERRAGUCCI_TEAMS_WEBHOOK` the [unrecorded writes](/terragucci/reference/audit-trail/#unrecorded-writes) the last `terragucci audit record` run added: each project, root, version, time and writer. It reads the files that run wrote in `--audit` (default `terragucci-audit`, the audit's own `--out`), so run it after `terragucci audit record` in the same job. A run that added none posts nothing. The generic webhook gets no event.
 
 A webhook that answers a 5xx or does not answer within 10 seconds is tried twice more. One that still fails leaves a line in the log, and the command, which never prints a webhook's address, exits 0.
 
@@ -718,14 +725,17 @@ The relay runs until stopped, whatever error a request hits.
 ```bash
 terragucci query <table> [--where <field><op><value>]... [--since <time>] [--at <rev>]
     [--config <file>] [--json] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>]
+terragucci query --sql "<statement>"
+    [--config <file>] [--json] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>]
 ```
 
 Reads one table and prints the rows its filters keep. `resources`, `snapshots`, `runs`, `gates`, `deploys`, `releases` and `cuts` are read from the local `chant/lifecycle` branch, as `chant ledger` reads them. `inventory`, `versions`, `changes`, `history`, `audit` and `edges` are read from the reports bucket. [Query the estate](/terragucci/guides/query-with-sql/) lists the tables and the filters.
 
-`terragucci query "<statement>"`, an SQL statement over the bucket's tables, is deprecated. It still runs, on Node.js 22.13 or later, and prints a notice naming the table read to use.
+`--sql` runs one SQL statement over the bucket's tables, on Node.js 22.13 or later; a statement given without the flag runs too.
 
 | Flag | Meaning |
 |---|---|
+| `--sql` | the statement, in place of a table and its filters |
 | `--where` | a clause `<field><op><value>`, with `=`, `!=`, `<`, `<=`, `>`, `>=` or `~`; give it more than once and every clause must hold |
 | `--since` | the rows from an ISO date or time on, or from a span back from now such as `7d` |
 | `--at` | a commit of `chant/lifecycle` to read the ledger tables at; the bucket's tables refuse it |
@@ -1261,7 +1271,7 @@ Prints the directory it unpacked the release to, after checking it against its S
 
 ## --json
 
-`init`, the `control` commands, `plan`, `drift`, `rollout`, `respond`, `config check`, `config identities`, `forge check`, `guard check`, `query`, `modules`, `templates` and `request` take `--json`, which makes the command print only one envelope on stdout. [The CLI's JSON output](/terragucci/reference/cli-json/) lists the fields.
+`init`, the `control` commands, `plan`, `drift`, `rollout`, `respond`, `config check`, `config identities`, `forge check`, `guard check`, `query`, `audit`, `modules`, `templates` and `request` take `--json`, which makes the command print only one envelope on stdout. [The CLI's JSON output](/terragucci/reference/cli-json/) lists the fields.
 
 ## Exit codes
 
@@ -1304,7 +1314,8 @@ The codes are the same with or without `--json`, and they are chant's: a pipelin
 | `check-runner` | the runner was started for this job | an argument given | | |
 | `install` | done | not a Linux host | | |
 | `estate` | page written | a project's index could not be read | | |
-| `audit` | record written, or with `--check` nothing missing | a ledger or index could not be read; with `--check`, an entry the record lacks | | |
+| `audit` | rows printed | a bad flag or config, or no reports bucket | | |
+| `audit record` | record written, or with `--check` nothing missing | a ledger or index could not be read; with `--check`, an entry the record lacks | | |
 | `verify-release` | every target verified | a target refused | | |
 | `modules` | printed, the status recorded, or `consumers.json` written or matching | the catalog could not be read, the token was refused, the status record could not be pushed, or with `consumers --check` the file is out of line; no catalog yet, no registry to read, a module the catalog does not list, a version with no release record, or no `--reason` | | |
 | `ephemeral` | applied, destroyed, or nothing to do | a root failed to plan, apply or destroy; no `ephemeral` roots, a backend no key suffix fits, a Terragrunt unit whose `remote_state` key does not read `TERRAGUCCI_EPHEMERAL_SUFFIX` | the copy waits for an approval | an approval stands for other plans of the copy |

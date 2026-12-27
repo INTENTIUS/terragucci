@@ -190,10 +190,10 @@ In a Terragrunt repo the graph groups units into the waves their apply cut from 
 
    The job fails (exit 1) when a project's index could not be read; the page still goes up and names that project.
 
-5. Add a `terragucci audit` step before the estate step. It writes the audit trail (`audit.jsonl`, `audit.html`, `audit.json`) and the page links it. The approvers in the change history, the applies in the delivery metrics and the state versions written outside a wave come from it. [The audit trail](/terragucci/reference/audit-trail/#write-it) lists what that step reads, including list access to the versions in each state bucket. To post those writes to Slack or Teams, add `terragucci notify unrecorded` after it.
+5. Add a `terragucci audit record` step before the estate step. It writes the audit trail (`audit.jsonl`, `audit.html`, `audit.json`) and the page links it. The approvers in the change history, the applies in the delivery metrics and the state versions written outside a wave come from it. [The audit trail](/terragucci/reference/audit-trail/#write-it) lists what that step reads, including list access to the versions in each state bucket. To post those writes to Slack or Teams, add `terragucci notify unrecorded` after it.
 
    ```yaml
-   - run: npx --yes @intentius/terragucci audit
+   - run: npx --yes @intentius/terragucci audit record
    - run: npx --yes @intentius/terragucci notify unrecorded
    - run: npx --yes @intentius/terragucci estate
    ```

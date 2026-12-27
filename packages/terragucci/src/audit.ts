@@ -1,5 +1,5 @@
 /**
- * `terragucci audit`: one audit trail for every project, written to the
+ * `terragucci audit record`: one audit trail for every project, written to the
  * reports bucket as `<prefix>/audit.jsonl` (the record), `audit.html` (its
  * page, which the estate page links) and `audit.json` (a summary), with a link
  * to the page (presigned on S3, a signed URL on GCS, a SAS on Azure Blob).

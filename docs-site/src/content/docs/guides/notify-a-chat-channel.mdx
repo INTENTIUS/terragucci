@@ -131,7 +131,7 @@ The generic webhook gets no drift event: its events are a wave's.
 
 ## State versions written outside a wave
 
-The estate job's `terragucci audit` step records each state version that no wave or migration wrote ([Unrecorded writes](/terragucci/reference/audit-trail/#unrecorded-writes)). Give that job the webhook secret as `TERRAGUCCI_SLACK_WEBHOOK` or `TERRAGUCCI_TEAMS_WEBHOOK`, and run `terragucci notify unrecorded` after the audit step; it posts the writes that run added, and nothing when it added none:
+The estate job's `terragucci audit record` step records each state version that no wave or migration wrote ([Unrecorded writes](/terragucci/reference/audit-trail/#unrecorded-writes)). Give that job the webhook secret as `TERRAGUCCI_SLACK_WEBHOOK` or `TERRAGUCCI_TEAMS_WEBHOOK`, and run `terragucci notify unrecorded` after the audit step; it posts the writes that run added, and nothing when it added none:
 
 ```text
 terragucci: 1 state version written outside every wave and migration

@@ -10,7 +10,8 @@
  *   terragucci control reconcile --config <file> [--mode dry-run|apply] [--project <key>]   (earlier: reconcile)
  *   terragucci generate [--check] [--dry-run] [--config <file>]
  *   terragucci estate [--config <file>] [--out <dir>] [--link-hours <n>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>]
- *   terragucci audit [--check] [--config <file>] [--out <dir>] [--link-hours <n>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>]
+ *   terragucci audit [--where <field><op><value>]... [--since <time>] [--json] [--config <file>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>]   (the audit trail's entries, filtered; one of --json, --where or --since asks for the read, and `audit` with none is read as `audit record`)
+ *   terragucci audit record [--check] [--config <file>] [--out <dir>] [--link-hours <n>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>]
  *   terragucci plan [--root <glob>] [--project <key>] [--config <file>]
  *   terragucci release publish [--dry-run] [--config <file>]   (earlier: publish)
   terragucci verify-release <module> <version> [--config <file>]
@@ -94,18 +95,18 @@
  *   terragucci review post --dir <dir> [--forge gitlab]   (post the review as a note on the pull request; run by the review-note job)
  *   terragucci notify waiting|refused|failed --wave <n> [--outcome <file>] [--outcome-json <file>] [--report <dir>]   (post a wave's outcome to the chat webhooks notify: names; run by the generated pipeline)
  *   terragucci notify drift [--report <dir>]   (post the drift job's findings to Slack and Teams, with a Re-plan button; run by the generated pipeline)
- *   terragucci notify unrecorded [--audit <dir>]   (post the state versions no wave or migration recorded that the audit run added to Slack and Teams; run after terragucci audit)
+ *   terragucci notify unrecorded [--audit <dir>]   (post the state versions no wave or migration recorded that the audit run added to Slack and Teams; run after terragucci audit record)
  *   terragucci notify relay [--port <n>]   (serve the Approve and Decline buttons of Slack and Teams messages, in your own cloud; settings from the environment; earlier: relay)
  *   terragucci drift-agent prompt --report <dir> --out <file> [--policy-dir <dir>]   (write the drift agent's prompt from the drift job's report and issue.json; run by the generated pipeline)
  *   terragucci drift-agent show --report <dir>   (print what drifted, state against live, from the drift job's report; run by the generated drift script with agent.drift, so chant's drift agent reads it)
  *   terragucci drift-agent push --change <dir> [--forge github|forgejo] [--policy-dir <dir>]   (open a pull request with the drift agent's change, unless it touches a guarded path, and say so on the drift issue; run by the generated pipeline)
- *   terragucci query <table> [--where <field><op><value>]... [--since <time>] [--at <rev>] [--config <file>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>] [--json]   (one table, filtered: chant's ledgers on chant/lifecycle (resources, snapshots, runs, gates, deploys, releases, cuts) or the reports bucket's (inventory, versions, changes, history, audit, edges); the "<sql>" form is deprecated)
+ *   terragucci query <table> [--where <field><op><value>]... [--since <time>] [--at <rev>] [--config <file>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>] [--json]   (one table, filtered: chant's ledgers on chant/lifecycle (resources, snapshots, runs, gates, deploys, releases, cuts) or the reports bucket's (inventory, versions, changes, history, audit, edges); --sql "<sql>" runs one statement over the bucket's tables)
  *   terragucci view [--export <dir> [--publish]] [--reports <src>] [--project <host/path>] [--port <n>] [--no-open] [--config <file>]   (run the behold BEHOLD_PIN names with npx over the reports bucket: serve and open the browser, or export a static view; read-only)
  *   terragucci mcp [--config <file>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>] [--propose]   (an MCP server on stdio over what terragucci wrote to the reports bucket and the repo, read-only, and the templates in the release catalog; with --propose it also pushes a branch, opens a pull request, asks for an app or add-on from a template and reads the plan; credentials from the environment)
  *   terragucci guard check "<command line>" [--json]   (whether the guard lets a command line run: exit 0 when it does, 1 when it refuses; see guard.ts)
  *   terragucci guard install [--config <file>] [--dir <dir>] [--no-hook]   (write wrappers for the binaries and a Claude Code hook that refuse an apply in a pipeline root; see guard.ts)
  *
- * `--json` on init, control, plan, drift, rollout, config check, config identities, forge check, guard check, query, modules, templates and request prints one envelope
+ * `--json` on init, control, plan, drift, rollout, config check, config identities, forge check, guard check, query, audit, modules, templates and request prints one envelope
  * (see envelope.ts) instead of text.
  *
  * Exit codes: 0 done; 1 one or more projects or roots failed; 2 a usage or
@@ -216,7 +217,7 @@ import { driftNotice, notify, notifyDrift, notifyUnrecorded, NOTIFY_EVENTS, read
 import { startRelay } from "./relay-host";
 import { mcp } from "./mcp";
 import { checkGuard, describeGuard, writeGuard } from "./guard";
-import { describeQuery, describeTable, isSql, query, readTable, SQL_DEPRECATED } from "./query";
+import { describeQuery, describeTable, isSql, query, readTable, type QueryOptions } from "./query";
 import { driftStarter, pushDriftChange, showDrift, writeDriftPrompt } from "./drift-agent";
 import { parseImport } from "./respond/drift";
 import { unlockState } from "./unlock";
@@ -236,7 +237,8 @@ const USAGE = `usage:
   terragucci control reconcile [--config <file>] [--apply] [--project <host/path>]   each project's pipeline from its settings; --apply opens a pull request in each one that changes
   terragucci generate [--check] [--dry-run] [--config <file>]
   terragucci estate [--config <file>] [--out <dir>] [--link-hours <n>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>]
-  terragucci audit [--check] [--config <file>] [--out <dir>] [--link-hours <n>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>]
+  terragucci audit --json|--where <field><op><value>|--since <time> [--config <file>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>]   the audit trail's entries, filtered
+  terragucci audit record [--check] [--config <file>] [--out <dir>] [--link-hours <n>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>]
   terragucci plan [--root <glob>] [--project <host/path>] [--config <file>]   plan the roots on this machine and print each one's counts
   terragucci plan --out <dir> [--root <glob>] [--project <host/path>] [--config <file>] [--report-url <url>] [--layers <a,b;c>] [--binary <b>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>] [--bucket-url <url>] [--terragrunt] [--base <ref>] [--forge github|forgejo|gitlab] [--parallelism <n>] [--no-cost]   plan the roots a change reaches and write the report
   terragucci apply --wave <n> --layers <a,b;c> [--canary <globs>] [--binary <b>] [--gate always|on-destructive|never] [--approval ledger|pr-review|sealed] [--config <file>] [--parallelism <n>] [--terragrunt [--rest]] [--base <ref>] [--shares <n> [--share <s>] [--decided <file>]] [--branches <branch>=<globs>[;...] [--branch <name>]] [--groups <group>=<globs>[;...] [--group <name>]] [--on-held wait|refuse] [--stand-down]   apply one wave behind its gate
@@ -288,7 +290,8 @@ const USAGE = `usage:
   terragucci drift-agent prompt --report <dir> --out <file> [--policy-dir <dir>]
   terragucci drift-agent show --report <dir>
   terragucci drift-agent push --change <dir> [--forge github|forgejo] [--policy-dir <dir>]
-  terragucci query <table> [--where <field><op><value>]... [--since <time>] [--at <rev>] [--config <file>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>] [--json]   one table's rows, filtered: resources, snapshots, runs, gates, deploys, releases or cuts from chant/lifecycle, or inventory, versions, changes, history, audit or edges from the reports bucket ("<sql>" is deprecated)
+  terragucci query <table> [--where <field><op><value>]... [--since <time>] [--at <rev>] [--config <file>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>] [--json]   one table's rows, filtered: resources, snapshots, runs, gates, deploys, releases or cuts from chant/lifecycle, or inventory, versions, changes, history, audit or edges from the reports bucket
+  terragucci query --sql "<sql>" [--config <file>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>] [--json]   one SQL statement over the reports bucket's tables
   terragucci view [--export <dir> [--publish]] [--reports <dir|s3://<bucket>/<prefix>|https://...>] [--project <host/path>] [--port <n>] [--no-open] [--config <file>]   the repo's roots as one graph in behold, marked from the reports bucket, on your machine
   terragucci mcp [--config <file>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>] [--propose]   an MCP server on stdio: the estate, reports, state versions, audit trail, DORA figures and templates, read-only; with --propose, push a branch, open a pull request and request from a template too; credentials from the environment
   terragucci guard check "<command line>"   say whether the agent guard lets a command line run (exit 1 when it refuses)
@@ -323,7 +326,7 @@ const USAGE = `usage:
 
 ${EXIT_HELP}
 
-init, control, plan, drift, rollout, respond, config check, config identities, forge check, guard check, query, modules, templates and request take --json: one envelope on stdout.
+init, control, plan, drift, rollout, respond, config check, config identities, forge check, guard check, query, audit, modules, templates and request take --json: one envelope on stdout.
 
 Docs: https://intentius.io/terragucci/`;
 
@@ -509,6 +512,9 @@ function olderStage(typed: string[]): { argv: string[]; notices: string[] } {
   return { argv: [now, ...rest, ...(report ? ["--out", REPORT_DIR] : [])], notices: [`'stage ${stage}' is now '${now}${now === "plan" ? " --out <dir>" : ""}'`] };
 }
 
+/** Printed where a line written for the older `audit`, which wrote the trail, still writes it. */
+export const AUDIT_RECORD_NOTICE = "'audit' is now 'audit record', and this run writes the audit trail as before; 'audit' with --json, --where or --since reads it";
+
 /** The binary terragucci.yml names, when it names one and can be read. */
 async function configBinary(cwd: string): Promise<string | undefined> {
   try {
@@ -559,6 +565,24 @@ export async function main(typed: string[]): Promise<number> {
   const emit = (e: Envelope): number => {
     console.log(JSON.stringify(e, null, 2));
     return e.exit;
+  };
+  /** The config and the reports bucket `query` and `audit` read. */
+  const readerOf = async (): Promise<{ config: TerragucciConfig; reports: Pick<QueryOptions, "reports"> }> => {
+    const path = str(flags, "config") ?? findConfig(cwd);
+    const bucket = str(flags, "bucket");
+    const reports = bucket ? { reports: { bucket, ...(str(flags, "bucket-endpoint") ? { endpoint: str(flags, "bucket-endpoint") } : {}), ...(str(flags, "bucket-prefix") ? { prefix: str(flags, "bucket-prefix") } : {}) } } : {};
+    return { config: path ? await loadConfig(resolve(path)) : {}, reports };
+  };
+  /** One table's rows, filtered by `--where`, `--since` and `--at`, printed as text or the envelope. */
+  const readRows = async (table: string): Promise<number> => {
+    if (flags.where === true) throw new ConfigError("--where needs <field><op><value>, such as --where op=tf-apply");
+    const since = str(flags, "since");
+    const at = str(flags, "at");
+    const { config, reports } = await readerOf();
+    const result = await readTable(config, table, { ...reports, cwd, ...(repeated.where ? { where: repeated.where } : {}), ...(since !== undefined ? { since } : {}), ...(at !== undefined ? { at } : {}) });
+    if (json) return emit(envelope(cmd, 0, result));
+    console.log(describeTable(result));
+    return 0;
   };
   try {
     // `action --json` prints the action's own object (action.ts ActionJson), which behold and scripts read.
@@ -654,7 +678,13 @@ export async function main(typed: string[]): Promise<number> {
         return result.unreadable.length ? 1 : 0;
       }
       case "audit": {
-        const path = str(flags, "config") ?? findConfig(cwd);
+        const [sub, extra] = args;
+        if (extra !== undefined || (sub !== undefined && sub !== "record")) throw new ConfigError("audit is audit [--where <field><op><value>]... [--since <time>] [--json], which reads the audit trail, or audit record [--check], which writes it");
+        // `audit` alone was the command that writes, and a scheduled job may still run it: it reads only when the line asks for a read.
+        const writes = ["check", "out", "link-hours"].some((f) => flags[f] !== undefined);
+        if (sub === undefined && !writes && (json || flags.where !== undefined || flags.since !== undefined)) return await readRows("audit");
+        if (json) throw new ConfigError("--json is not available on audit record; audit --json reads the trail");
+        if (sub === undefined) console.error(`terragucci: ${AUDIT_RECORD_NOTICE}`);
         const hours = str(flags, "link-hours");
         const linkSeconds = hours === undefined ? undefined : Math.round(Number(hours) * 3600);
         if (hours !== undefined && !(Number(hours) > 0)) throw new ConfigError(`--link-hours is ${JSON.stringify(hours)}; use a number of hours, up to 168`);
@@ -1371,25 +1401,20 @@ export async function main(typed: string[]): Promise<number> {
       }
       case "query": {
         const [what, extra] = args;
-        if (what === undefined || what.trim() === "" || extra !== undefined) throw new ConfigError("query reads one table: terragucci query <table> [--where <field><op><value>]... [--since <time>] [--at <rev>], such as terragucci query gates --where op=tf-apply");
-        const path = str(flags, "config") ?? findConfig(cwd);
-        const bucket = str(flags, "bucket");
-        const reports = bucket ? { reports: { bucket, ...(str(flags, "bucket-endpoint") ? { endpoint: str(flags, "bucket-endpoint") } : {}), ...(str(flags, "bucket-prefix") ? { prefix: str(flags, "bucket-prefix") } : {}) } } : {};
-        const config = path ? await loadConfig(resolve(path)) : {};
-        if (isSql(what)) {
-          console.error(`terragucci: ${SQL_DEPRECATED}`);
-          const result = await query(config, what, reports);
+        // `query "<sql>"` is the statement without its flag, and runs as it always has.
+        const sql = str(flags, "sql") ?? (what !== undefined && isSql(what) ? what : undefined);
+        if (sql !== undefined) {
+          if (extra !== undefined || (flags.sql !== undefined && what !== undefined)) throw new ConfigError("query --sql takes one statement and no table");
+          const unused = ["where", "since", "at"].filter((f) => flags[f] !== undefined);
+          if (flags.sql !== undefined && unused.length > 0) throw new ConfigError(`--${unused[0]} filters a table; with --sql, put it in the statement`);
+          const { config, reports } = await readerOf();
+          const result = await query(config, sql, reports);
           if (json) return emit(envelope("query", 0, result));
           console.log(describeQuery(result));
           return 0;
         }
-        if (flags.where === true) throw new ConfigError("--where needs <field><op><value>, such as --where op=tf-apply");
-        const since = str(flags, "since");
-        const at = str(flags, "at");
-        const result = await readTable(config, what, { ...reports, cwd, ...(repeated.where ? { where: repeated.where } : {}), ...(since !== undefined ? { since } : {}), ...(at !== undefined ? { at } : {}) });
-        if (json) return emit(envelope("query", 0, result));
-        console.log(describeTable(result));
-        return 0;
+        if (what === undefined || what.trim() === "" || extra !== undefined) throw new ConfigError('query reads one table: terragucci query <table> [--where <field><op><value>]... [--since <time>] [--at <rev>], such as terragucci query gates --where op=tf-apply; or runs one statement: terragucci query --sql "<sql>"');
+        return await readRows(what);
       }
       case "mcp": {
         // stdout is the protocol's: nothing else is printed there.

@@ -38,7 +38,7 @@ Each step names its stage and the identity it runs with. All of them run on GitH
 | your own machine, if you set one | the apply, with its own identity ([Choose where applies run](/terragucci/guides/choose-where-applies-run/)) |
 | your repository | the pipeline file, an optional `terragucci.yml`, the `chant/lifecycle` branch, and under `approval: sealed` [`chant.workspace.json`](/terragucci/concepts/glossary/#chantworkspacejson) and the signers file |
 | your cloud | your state (with [choudoufu](/terragucci/concepts/glossary/#choudoufu), a tag on each resource in its place), and the plan and apply identities the jobs assume over OIDC |
-| your bucket, if you set one | the reports and their index, the resource inventory and change history, and with `terragucci estate` and `terragucci audit` the delivery metrics and the audit trail ([the layout](/terragucci/reference/reports-bucket/)) |
+| your bucket, if you set one | the reports and their index, the resource inventory and change history, and with `terragucci estate` and `terragucci audit record` the delivery metrics and the audit trail ([the layout](/terragucci/reference/reports-bucket/)) |
 
 The plan identity is read-only because pull request code runs with it. Applying before merge gives the apply identity to unmerged code, so it is opt-in.
 

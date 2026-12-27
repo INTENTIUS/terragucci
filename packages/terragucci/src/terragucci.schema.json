@@ -421,15 +421,18 @@
           "properties": {
             "schedule": {
               "type": "string"
+            },
+            "audit_log": {
+              "type": "string",
+              "pattern": "^aws(:[a-z]{2}(-[a-z]+)+-\\d+)?$",
+              "description": "The cloud audit log drift attribution reads: aws, or aws:<region>."
             }
           },
           "additionalProperties": false,
-          "required": [
-            "schedule"
-          ]
+          "minProperties": 1
         }
       ],
-      "description": "A cron schedule for tf-drift, drift.schedule, or false."
+      "description": "drift.schedule, the cron of the drift check, and drift.audit_log; or that cron alone, or false."
     },
     "synth": {
       "type": "string",
@@ -907,6 +910,11 @@
                 "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*(?:\\/[A-Za-z0-9_][A-Za-z0-9_.-]*)+$"
               },
               "description": "The repositories of that list whose roots move in the first wave."
+            },
+            "token_env": {
+              "type": "string",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "description": "The secret whose token opens a rollout's pull requests. Default: token_env."
             }
           },
           "additionalProperties": false,
@@ -979,6 +987,11 @@
             "signed",
             "any"
           ]
+        },
+        "token_env": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "description": "The secret whose token opens a request's pull request. Default: token_env."
         }
       },
       "additionalProperties": false,
@@ -1807,6 +1820,8 @@
     },
     "identity": {
       "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
       "properties": {
         "plan_role": {
           "type": "string",
@@ -1907,9 +1922,7 @@
           },
           "additionalProperties": false,
           "required": [
-            "workload_identity_provider",
-            "plan_service_account",
-            "apply_service_account"
+            "workload_identity_provider"
           ]
         },
         "azure": {
@@ -1961,39 +1974,57 @@
           "additionalProperties": false,
           "required": [
             "tenant_id",
-            "subscription_id",
-            "plan_client_id",
-            "apply_client_id"
+            "subscription_id"
           ]
+        },
+        "plan": {
+          "type": "object",
+          "properties": {
+            "aws": {
+              "type": "string",
+              "minLength": 1,
+              "description": "An IAM role ARN."
+            },
+            "gcp": {
+              "type": "string",
+              "pattern": "^[^@\\s]+@[^@\\s]+$",
+              "description": "A service account's email."
+            },
+            "azure": {
+              "type": "string",
+              "minLength": 1,
+              "description": "An app registration's client id."
+            }
+          },
+          "additionalProperties": false,
+          "minProperties": 1,
+          "description": "The read-only identity plan jobs take, per cloud."
+        },
+        "apply": {
+          "type": "object",
+          "properties": {
+            "aws": {
+              "type": "string",
+              "minLength": 1,
+              "description": "An IAM role ARN."
+            },
+            "gcp": {
+              "type": "string",
+              "pattern": "^[^@\\s]+@[^@\\s]+$",
+              "description": "A service account's email."
+            },
+            "azure": {
+              "type": "string",
+              "minLength": 1,
+              "description": "An app registration's client id."
+            }
+          },
+          "additionalProperties": false,
+          "minProperties": 1,
+          "description": "The write identity apply jobs take, per cloud."
         }
       },
-      "additionalProperties": false,
-      "minProperties": 1,
-      "dependentRequired": {
-        "plan_role": [
-          "apply_role"
-        ],
-        "apply_role": [
-          "plan_role"
-        ]
-      },
-      "if": {
-        "required": [
-          "audience"
-        ],
-        "not": {
-          "required": [
-            "roles"
-          ]
-        }
-      },
-      "then": {
-        "required": [
-          "plan_role",
-          "apply_role"
-        ]
-      },
-      "description": "Cloud identities the jobs take over OIDC: the vocabulary's key for oidc, which stays accepted."
+      "description": "Cloud identities the jobs take over OIDC: identity.plan.<cloud> and identity.apply.<cloud>. oidc, and plan_role and apply_role in it, stay accepted."
     },
     "parallelism": {
       "type": "integer",
@@ -2960,12 +2991,12 @@
     "audit_region": {
       "type": "string",
       "pattern": "^[a-z]{2}(-[a-z]+)+-\\d+$",
-      "description": "The AWS region whose CloudTrail drift attribution reads."
+      "description": "The AWS region whose CloudTrail drift attribution reads: drift.audit_log: aws:<region> says the same."
     },
     "audit_log_group": {
       "type": "string",
       "pattern": "^[A-Za-z0-9._\\-/#]{1,512}$",
-      "description": "The CloudWatch Logs group a CloudTrail trail delivers the state buckets' S3 data events to; terragucci audit reads it to name who wrote a state version no wave or migration recorded."
+      "description": "The CloudWatch Logs group a CloudTrail trail delivers the state buckets' S3 data events to; terragucci audit record reads it to name who wrote a state version no wave or migration recorded."
     },
     "dashboards": {
       "anyOf": [
@@ -4512,15 +4543,18 @@
               "properties": {
                 "schedule": {
                   "type": "string"
+                },
+                "audit_log": {
+                  "type": "string",
+                  "pattern": "^aws(:[a-z]{2}(-[a-z]+)+-\\d+)?$",
+                  "description": "The cloud audit log drift attribution reads: aws, or aws:<region>."
                 }
               },
               "additionalProperties": false,
-              "required": [
-                "schedule"
-              ]
+              "minProperties": 1
             }
           ],
-          "description": "A cron schedule for tf-drift, drift.schedule, or false."
+          "description": "drift.schedule, the cron of the drift check, and drift.audit_log; or that cron alone, or false."
         },
         "synth": {
           "type": "string",
@@ -4808,6 +4842,11 @@
                 "signed",
                 "any"
               ]
+            },
+            "token_env": {
+              "type": "string",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "description": "The secret whose token opens a request's pull request. Default: token_env."
             }
           },
           "additionalProperties": false,
@@ -5636,6 +5675,8 @@
         },
         "identity": {
           "type": "object",
+          "minProperties": 1,
+          "additionalProperties": false,
           "properties": {
             "plan_role": {
               "type": "string",
@@ -5736,9 +5777,7 @@
               },
               "additionalProperties": false,
               "required": [
-                "workload_identity_provider",
-                "plan_service_account",
-                "apply_service_account"
+                "workload_identity_provider"
               ]
             },
             "azure": {
@@ -5790,39 +5829,57 @@
               "additionalProperties": false,
               "required": [
                 "tenant_id",
-                "subscription_id",
-                "plan_client_id",
-                "apply_client_id"
+                "subscription_id"
               ]
+            },
+            "plan": {
+              "type": "object",
+              "properties": {
+                "aws": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "An IAM role ARN."
+                },
+                "gcp": {
+                  "type": "string",
+                  "pattern": "^[^@\\s]+@[^@\\s]+$",
+                  "description": "A service account's email."
+                },
+                "azure": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "An app registration's client id."
+                }
+              },
+              "additionalProperties": false,
+              "minProperties": 1,
+              "description": "The read-only identity plan jobs take, per cloud."
+            },
+            "apply": {
+              "type": "object",
+              "properties": {
+                "aws": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "An IAM role ARN."
+                },
+                "gcp": {
+                  "type": "string",
+                  "pattern": "^[^@\\s]+@[^@\\s]+$",
+                  "description": "A service account's email."
+                },
+                "azure": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "An app registration's client id."
+                }
+              },
+              "additionalProperties": false,
+              "minProperties": 1,
+              "description": "The write identity apply jobs take, per cloud."
             }
           },
-          "additionalProperties": false,
-          "minProperties": 1,
-          "dependentRequired": {
-            "plan_role": [
-              "apply_role"
-            ],
-            "apply_role": [
-              "plan_role"
-            ]
-          },
-          "if": {
-            "required": [
-              "audience"
-            ],
-            "not": {
-              "required": [
-                "roles"
-              ]
-            }
-          },
-          "then": {
-            "required": [
-              "plan_role",
-              "apply_role"
-            ]
-          },
-          "description": "Cloud identities the jobs take over OIDC: the vocabulary's key for oidc, which stays accepted."
+          "description": "Cloud identities the jobs take over OIDC: identity.plan.<cloud> and identity.apply.<cloud>. oidc, and plan_role and apply_role in it, stay accepted."
         },
         "parallelism": {
           "type": "integer",
@@ -6789,12 +6846,12 @@
         "audit_region": {
           "type": "string",
           "pattern": "^[a-z]{2}(-[a-z]+)+-\\d+$",
-          "description": "The AWS region whose CloudTrail drift attribution reads."
+          "description": "The AWS region whose CloudTrail drift attribution reads: drift.audit_log: aws:<region> says the same."
         },
         "audit_log_group": {
           "type": "string",
           "pattern": "^[A-Za-z0-9._\\-/#]{1,512}$",
-          "description": "The CloudWatch Logs group a CloudTrail trail delivers the state buckets' S3 data events to; terragucci audit reads it to name who wrote a state version no wave or migration recorded."
+          "description": "The CloudWatch Logs group a CloudTrail trail delivers the state buckets' S3 data events to; terragucci audit record reads it to name who wrote a state version no wave or migration recorded."
         },
         "dashboards": {
           "anyOf": [

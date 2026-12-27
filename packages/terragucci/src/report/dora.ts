@@ -89,7 +89,7 @@ export function renderDoraSection(dora: Dora, link: (project: string) => string)
   const weeks = dora.estate.trend.map(
     (w) => `<tr><td>${esc(w.week)}</td><td>${w.deployments}</td><td>${w.applies}</td><td>${w.failures}</td><td>${duration(w.lead_time_seconds)}</td><td>${duration(w.restore_seconds)}</td></tr>`,
   );
-  return `<p>The newest ${dora.weeks} weeks, from the audit trail and each project's index${dora.audit ? "" : `. <span class="warn">No audit trail was read, so no apply counts: run terragucci audit before terragucci estate.</span>`}</p>
+  return `<p>The newest ${dora.weeks} weeks, from the audit trail and each project's index${dora.audit ? "" : `. <span class="warn">No audit trail was read, so no apply counts: run terragucci audit record before terragucci estate.</span>`}</p>
 <dl class="defs">
 <dt>Deployment frequency</dt><dd>Applied waves per week, over the span the history covers: from now back to the oldest apply, or to the window's start when the history is older, and at least a day. Beside each rate is the span it divides by. Infrastructure ships less often than an application, so read it as a trend, not against a tier.</dd>
 <dt>Lead time</dt><dd>The median time from a change's first plan to its wave applied: before the gate (the plan to the wave reaching its gate, or to the apply when no gate held it), at the gate (until the approval), and after it (until applied).</dd>

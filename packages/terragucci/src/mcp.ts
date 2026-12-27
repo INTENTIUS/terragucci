@@ -343,7 +343,7 @@ export const TOOLS: Tool[] = [
   },
   {
     name: "audit",
-    description: "The audit trail (terragucci.audit/v1) that `terragucci audit` keeps: approvals, overrides, applies, refusals and migrations, each with who, when, the digest and its evidence. Newest first.",
+    description: "The audit trail (terragucci.audit/v1) that `terragucci audit record` keeps: approvals, overrides, applies, refusals and migrations, each with who, when, the digest and its evidence. Newest first.",
     inputSchema: {
       type: "object",
       properties: {
@@ -356,7 +356,7 @@ export const TOOLS: Tool[] = [
     async run(a, ctx) {
       const { store, prefix } = ctx.top();
       const text = await store.get(key(prefix, AUDIT_FILES.record));
-      if (text === undefined) throw new ToolError(`there is no audit trail at ${store.location}/${key(prefix, AUDIT_FILES.record)} (run terragucci audit first)`);
+      if (text === undefined) throw new ToolError(`there is no audit trail at ${store.location}/${key(prefix, AUDIT_FILES.record)} (run terragucci audit record first)`);
       const at = (e: AuditEntry): number => new Date(e.at).getTime();
       const entries = readRecord(text).entries
         .filter((e) => (a.project === undefined || e.project === a.project) && (a.kind === undefined || e.kind === a.kind))
