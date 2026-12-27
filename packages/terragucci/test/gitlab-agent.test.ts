@@ -15,6 +15,7 @@ import { AGENT_HEAD_VAR, AGENT_MR_VAR, AGENT_NOTE_VAR, gitlabReviewCalls, gitlab
 import { jobReads } from "../src/forge";
 import { gitlabCleanEnv } from "../src/render-agent";
 import { reviewMarker } from "../src/review-agent";
+import { waveRiskReview } from "../src/risk-questions";
 import type { Fetch } from "../src/forge";
 import { git, tmp } from "./helpers";
 
@@ -365,6 +366,23 @@ describe("gitlabReviewOf: the review a wave reads", () => {
     const r = await gitlabReviewOf(calls(w), { number: 3, head: HEAD });
     expect(r).toEqual(expect.objectContaining({ found: true, risk: "high", pull_request: 3, head: HEAD, job: 51 }));
     expect(r.skipped).toEqual([{ job: 50, why: "it ran on change, not the default branch main" }]);
+  });
+
+  it("answers risk.questions from that job's artifact for the wave of the merge, and the note shows them", async () => {
+    const review = "risk: low\nanswer data-loss: 0.1\n";
+    const asked = JSON.stringify({ ids: ["data-loss"], cut: false });
+    const kept = { "review.md": review, rc: "0\n", "asked.json": asked };
+    const w: World = {
+      mrs: [openMr()],
+      notes: { 3: [note(1, `${reviewMarker(HEAD, "low", 51)}\nreal`)] },
+      job: { 51: { id: 51, name: "review", ref: "main", tag: false, status: "success" } },
+      artifacts: { 51: { "terragucci-review/reviewed.json": reviewed(), ...Object.fromEntries(Object.entries(kept).map(([k, v]) => [`terragucci-review/${k}`, v])) } },
+    };
+    const questions = [{ id: "data-loss", text: "t", weight: 0.5 }, { id: "new", text: "u", weight: 0.5 }];
+    expect(await waveRiskReview(questions, { env: { ...env, GITLAB_CI: "true", TG_PR: "3" }, sha: HEAD, fetch: gitlab(w).fetch })).toEqual({ found: true, risk: "low", head: HEAD, answers: { "data-loss": 0.1, new: "unknown" } });
+    const posted: World = { mrs: [openMr()], notes: {}, jobs: { 300: [{ id: 301, name: "review" }] } };
+    await postGitLabReview({ dir: "x", env: { ...env, [REVIEW_MR_VAR]: "3", [REVIEW_HEAD_VAR]: HEAD }, fetch: gitlab(posted).fetch, read: (n) => (kept as Record<string, string>)[n] ?? "" });
+    expect(posted.notes[3][0].body).toContain("Answers: data-loss 0.1.");
   });
 
   it("skips a job of another name, one that reviewed another head, and finds none", async () => {

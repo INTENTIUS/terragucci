@@ -121,7 +121,7 @@ const PROMOTES: Record<ForgeName, (input: PromoteInput) => Files> = { github: ge
 const CUTS: Record<ForgeName, (input: CutInput) => Files> = { github: generateGithubPipelineReleaseCut, gitlab: generateGitlabPipelineReleaseCut, forgejo: generateForgejoPipelineReleaseCut };
 
 /** Render both files for a folded pipeline. `header` goes on top of each. Throws chant's reason when it refuses. */
-export async function releaseFiles(forge: ForgeName, spec: PipelineSpec, jobs: ReleaseJobs, o: { header: string; environmentSets?: EnvironmentSets }): Promise<{ path: string; content: string }[]> {
+export async function releaseFiles(forge: ForgeName, spec: PipelineSpec, jobs: ReleaseJobs, o: { header: string; environmentSets?: EnvironmentSets; readsReview?: boolean }): Promise<{ path: string; content: string }[]> {
   const plugin = {
     name: forge,
     generateOpWavesPipeline: () => {
@@ -158,6 +158,8 @@ export async function releaseFiles(forge: ForgeName, spec: PipelineSpec, jobs: R
       // On a runtime the machine runs the line too, with the shell the pipeline's other jobs run synth in.
       ...(jobs.synth ? { promoteAfterCheckout: afterCheckout(jobs.synth), ...(hosted ? { promoteAfterCheckoutShell: "bash" as const } : {}) } : {}),
       ...(o.environmentSets ? { environmentSets: o.environmentSets } : {}),
+      // risk.questions: a promote's waves read the answers from the artifact the review's run kept (./risk-questions.ts).
+      ...(o.readsReview ? { promoteReviewRead: { artifacts: true } } : {}),
       ...(jobs.relayKeyEnv ? { agentFacts: { relayKeyEnv: jobs.relayKeyEnv, triggers: ["verify-failed"] } } : {}),
       // GitLab: the cut runs in the merge's own pipeline, whose check it counts as the commit's.
       ...(forge === "gitlab" ? { releaseCut: { ownRunJobs: ["check"] }, noteSchedule: NOTE_SCHEDULE } : {}),

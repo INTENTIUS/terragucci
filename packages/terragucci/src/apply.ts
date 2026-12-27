@@ -153,7 +153,7 @@ import { changesSomething, jobForge, pullOf, reviewDigest, reviewForge, reviewWa
 import { AGENT_NOT_EXCLUDED, judge, mergeExcluded, notCounted, pullInvolvement, tokenUsers, whyInvolved, type Excluded, type Involved } from "./involved";
 import { gitlabReviewCalls, gitlabReviewOf } from "./gitlab-agent";
 import { artifactBytes, noReview, reviewOfPull, type FetchBytes, type PolicyReview } from "./review-agent";
-import { answersLine, waveRiskQuestions } from "./risk-questions";
+import { answersLine, waveRiskQuestions, waveRiskReview } from "./risk-questions";
 import { baseCommit, sealRefusal, type GateSigners } from "./seal";
 import { type PlanCone } from "./cone";
 import type { WaveFacts } from "./report/wave-telemetry";
@@ -2221,15 +2221,18 @@ function waveJobHook(s: StepContext, work: string): import("@intentius/chant/op"
     },
   };
   const c = stepComposition(options.composition);
+  // chant asks for the questions first, then for the review that answers them.
+  let questions: Awaited<ReturnType<typeof waveRiskQuestions>> = [];
   return {
     afterPlan: stepAfterPlan(s),
     capabilities: (s.units ? unitCapabilities(s, s.units) : waveCapabilities(repo, s.binaries, s.cache, work, jobOf(options.wave).w.observer, c, options.env)),
     hookExec: s.chant.spawnExecAsync,
     runHooks: [report, stepRunHooks(s)],
     hooks: servedHooks(repo, options, ctx, jobOf),
-    riskQuestions: (base) => {
+    riskQuestions: async (base) => (questions = await waveRiskQuestions(repo, base, ctx.configPath ? { config: ctx.configPath } : {})),
+    review: (sha) => {
       const env = options.env ?? process.env;
-      return waveRiskQuestions(repo, base, { env, sha: jobCommit(env, repo), ...(s.settings.forge ? { forge: s.settings.forge } : {}), ...(ctx.configPath ? { config: ctx.configPath } : {}), ...(options.fetch ? { fetch: options.fetch } : {}) });
+      return waveRiskReview(questions, { env, sha, ...(s.settings.forge ? { forge: s.settings.forge } : {}), ...(options.fetch ? { fetch: options.fetch } : {}) });
     },
     onEnd: ({ wave, result }) => {
       if (result?.hosted) hostedFacts(s, jobOf(wave).w, result);

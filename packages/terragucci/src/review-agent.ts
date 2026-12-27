@@ -97,7 +97,7 @@ export const REVIEW_FILE = "review.md";
 /** The note's first line, and the marker a wave reads the risk from. */
 export const REVIEW_MARK = "<!-- terragucci:review ";
 
-/** The first line of a note that answers `risk.questions`: chant's review marker, by which a wave finds the answers. */
+/** The first line of a note that answers `risk.questions`: chant's review marker, for chant's own reads of it. */
 export const ANSWERED_MARK = `${REVIEW_MARKER_PREFIX}terragucci`;
 
 /** The ids ASKED_FILE names. */
@@ -108,6 +108,14 @@ function askedIds(text: string): { id: string }[] {
   } catch {
     return [];
   }
+}
+
+/** The note's line of answers for people to read, after a blank line; "" when the review was asked nothing. */
+export function answersText(o: { review: string; rc: string; asked: string }): string {
+  const ids = askedIds(o.asked);
+  if (ids.length === 0) return "";
+  const answers = reviewAnswers(o, ids);
+  return `\n\nAnswers: ${ids.map(({ id }) => `${id} ${answers[id]}`).join(", ")}.`;
 }
 
 /** What `input.review` holds in a `tf-apply` wave. */
@@ -411,11 +419,11 @@ export async function postReview(o: PostReviewOptions): Promise<{ posted: boolea
   const rc = read("rc").trim();
   const note = reviewNoteBody({ head, review: read(REVIEW_FILE), rc, instructions: read("instructions") });
   const risk = parseReviewMarker(note)?.risk ?? "unknown";
-  // risk.questions: chant reads a wave's answers from a note under its own marker, so the note starts with chant's lines then.
-  const ids = askedIds(read(ASKED_FILE));
-  const answers = reviewAnswers({ review: read(REVIEW_FILE), rc, asked: read(ASKED_FILE) }, ids);
+  // risk.questions: the note starts with chant's lines then, so chant's own reads find the answers. A wave reads them from the artifact.
+  const kept = { review: read(REVIEW_FILE), rc, asked: read(ASKED_FILE) };
+  const ids = askedIds(kept.asked);
   const mark = ids.length ? ANSWERED_MARK : REVIEW_MARK;
-  const body = ids.length ? `${ANSWERED_MARK} -->\n${reviewResultMarker(head, risk, answers)}\n${note}\n\nAnswers: ${ids.map(({ id }) => `${id} ${answers[id]}`).join(", ")}.` : note;
+  const body = ids.length ? `${ANSWERED_MARK} -->\n${reviewResultMarker(head, risk, reviewAnswers(kept, ids))}\n${note}${answersText(kept)}` : note;
   try {
     // Only a note the run's own token wrote is the review note: a pull request's author cannot plant one for the job to edit.
     await poster(detectForge(env) === "forgejo" ? "forgejo" : "github", env, doFetch).upsertComment(Number(pr), mark, body, { author: [...TOKEN_USERS] });

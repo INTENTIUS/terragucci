@@ -943,7 +943,7 @@ environment prod: envs/prod/app, envs/prod/net
     aws arn:aws:iam::222222222222:role/prod-apply aud terragucci-apply
 ```
 
-With [`apply.runtime`](/terragucci/reference/config/#apply-on-a-runtime), the apply entry holds the machine's subject in place of the forge job's, and a line for each machine. It reads the profile from `chant.config.ts` and the waves `init` committed. A part it cannot settle is printed as `<org>`, `<app>` or `<machine>`. On `aws` it names the CodeBuild project whose service role applies. On `fly` the subject ends in the machine's name: read it again after an upgrade of terragucci, and update the role's trust when it differs.
+With [`apply.runtime`](/terragucci/reference/config/#apply-on-a-runtime), the apply entry holds the machine's subject in place of the forge job's, and a line for each machine. It reads the profile from `chant.config.ts` and the waves `init` committed. A part it cannot settle is printed as `<org>`, `<app>` or `<machine>`. On `aws` it names the CodeBuild project whose service role applies, and prints that role's trust policy. On `fly` it writes the trust of the role and service account the profile names, with or without an `identity` block, and the subject ends in the machine's name: read it again after an upgrade of terragucci, and update the role's trust when it differs.
 
 ## forge check
 

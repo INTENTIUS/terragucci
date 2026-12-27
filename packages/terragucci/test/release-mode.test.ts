@@ -209,6 +209,25 @@ describe.each(FORGES)("the workflows on %s", (forge) => {
     }
   });
 
+  it("read the review's answers to risk.questions in a promote, and hold nothing more without them", async () => {
+    const comments = forge === "gitlab" ? 'comments: "*/5 * * * *"\n' : "";
+    const asked = await estate(forge, `${PROMOTED}${comments}review: { agent: true }\nrisk:\n  approve_above: 0.5\n  questions: [{ id: data-loss, text: Could this lose data?, weight: 0.6 }]\n`);
+    expect(asked.notes).not.toContain("delivery stays on merge");
+    const plain = await estate(forge, `${PROMOTED}${comments}review: { agent: true }\nrisk: { approve_above: 0.5 }\n`);
+    const job = (r: typeof asked) => {
+      const doc = parse(r.read(RELEASE_PATHS[forge].promote)) as Record<string, any>;
+      return (forge === "gitlab" ? doc : doc.jobs)["promote-prod"] as { permissions?: Record<string, string> };
+    };
+    // On GitLab the job reads the review with the forge token it already has.
+    if (forge === "gitlab") return void expect(job(asked)).toEqual(job(plain));
+    expect(JSON.stringify(job(plain))).not.toContain("GITHUB_TOKEN");
+    expect(JSON.stringify(job(asked))).toContain('"GITHUB_TOKEN":"${{ github.token }}"');
+    // Forgejo ignores permissions, so its job writes none.
+    if (forge === "forgejo") return void expect(job(asked).permissions).toBeUndefined();
+    expect(job(asked).permissions).toEqual({ contents: "write", "pull-requests": "read", actions: "read" });
+    expect(job(plain).permissions).toBeUndefined();
+  });
+
   it("carry promote.approval as terragucci.yml sets it", async () => {
     const r = await estate(forge, `${PROMOTED}promote: { approval: promotion }\n`);
     expect(committedPipeline(r.dir)!.promote).toEqual({ through: "waves", first: true, approval: "promotion" });

@@ -681,7 +681,7 @@ risk:
 | `weight` | how much an answer of 1 adds to the score, from 0 to 1 |
 | `approve_above` | optional: an answer above it makes the wave wait for an approval, whatever the score |
 
-A question the review left unanswered counts as 1. The questions are read from the config before the change, so a pull request answers the ones already in force. A wave takes the answers from the review note once they match the review the default branch's workflow kept; otherwise it stops and names the note. The questions belong to the waves of a merge on GitHub and Forgejo, and need `review.agent: true` and `risk.approve_above`.
+A question the review left unanswered counts as 1. The questions are read from the config before the change, so a pull request answers the ones already in force. A wave takes the answers from the review a run of the default branch kept as its artifact; the note shows them for people to read. The waves of a merge and of a [promote](#apply-from-a-release) both count them, on GitHub, GitLab and Forgejo. They need `review.agent: true` and `risk.approve_above`. On GitHub a promote's job then also holds `pull-requests: read` and `actions: read`.
 
 ### Planning dependents again
 

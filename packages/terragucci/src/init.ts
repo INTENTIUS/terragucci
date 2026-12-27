@@ -615,7 +615,7 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
       if ("finding" in folded) throw new ConfigError(`promotion: chant refuses the pipeline terragucci.yml makes: ${folded.finding.message}`);
       const { header, ...jobs } = pipeline.release;
       const sets = environmentSetsOf(settings);
-      for (const f of await releaseFiles(forgeChoice.value, folded.spec, jobs, { header, ...(sets ? { environmentSets: sets } : {}) })) {
+      for (const f of await releaseFiles(forgeChoice.value, folded.spec, jobs, { header, ...(sets ? { environmentSets: sets } : {}), readsReview: settings.risk?.questions !== undefined })) {
         const path = join(repo, f.path);
         if (existsSync(path) && !options.force && !readFileSync(path, "utf-8").startsWith(MARKER)) throw new ConfigError(`${f.path} exists and terragucci did not write it; move it aside or pass --force`);
         files.push(planFile(path, f.content));

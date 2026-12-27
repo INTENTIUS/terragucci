@@ -13,7 +13,7 @@ import { CHANT_CONFIG, CHANT_CONFIG_MARKER, chantConfigObject, chantConfigText }
 import { waveCallArgv, WAVES_SPEC, wavesSpecText, wavesStepSpec } from "../src/chant-waves";
 import { main } from "../src/cli";
 import { ConfigError, loadConfig, resolveRepo } from "../src/config";
-import { configIdentities, describeIdentities, forgeCheckContract, runtimeRows } from "../src/identities";
+import { configIdentities, describeIdentities, forgeCheckContract, identities, runtimeRows } from "../src/identities";
 import { init } from "../src/init";
 import { stageRunSpec } from "@intentius/chant/pipeline";
 import { parseYAML } from "@intentius/chant/yaml";
@@ -210,6 +210,30 @@ describe("the machine's identity", () => {
     expect(runtimeRows(c)).toEqual([]);
   });
 
+  it("writes the trust of the profile's role and service account with no identity block", async () => {
+    const provider = "projects/1/locations/global/workloadIdentityPools/fly/providers/fly";
+    const cloud = { aws: { roleArn: APPLY }, gcp: { provider, serviceAccount: "apply@acme.iam.gserviceaccount.com" } };
+    const { dir } = await rendered("github", issuer(FLY), { profiles: { name: "fly", settings: { profiles: { prod: { ...FLY_PROFILE.profiles.prod, identity: cloud } } } } });
+    const { apply, plan } = (await ids(dir)).environments[0]!.stages;
+    const subject = apply!.token.subject;
+    expect(subject).toMatch(/^acme:acme-apply:/);
+    expect(apply!.aws).toMatchObject({ role: APPLY, audience: "sts.amazonaws.com", trusts: ["apply"] });
+    expect(JSON.parse(apply!.aws!.assume_role_policy).Statement[0].Condition.StringEquals["oidc.fly.io/acme:sub"]).toBe(subject);
+    expect(apply!.gcp).toMatchObject({ service_account: cloud.gcp.serviceAccount, workload_identity_provider: provider, trusts: ["apply"] });
+    expect(apply!.gcp!.attribute_condition).toContain(subject);
+    // The plan jobs still have none: nothing names an identity for them.
+    expect([plan!.aws, plan!.gcp]).toEqual([null, null]);
+  });
+
+  it("names every machine a profile keeps, since any of them may take the job", async () => {
+    const { dir } = await rendered("github", IDENTITY + issuer(FLY), { profiles: { name: "fly", settings: FLY_PROFILE } });
+    const settings = resolveRepo(await loadConfig(join(dir, "terragucci.yml")));
+    const c = identities(settings, ["envs/dev/net", "envs/prod/net"], { file: "terragucci.yml", repo: "acme/infra", repoDir: dir, kept: () => ["keep-1", "keep-2"] });
+    const apply = c.environments[0]!.stages.apply!;
+    expect(apply.runtime!.machines.map((m) => m.subject)).toEqual(["acme:acme-apply:keep-1", "acme:acme-apply:keep-2"]);
+    expect(JSON.parse(apply.aws!.assume_role_policy).Statement).toHaveLength(2);
+  });
+
   it("accepts every share's machine in one trust policy", async () => {
     const { dir } = await rendered("github", `${IDENTITY}waves:\n  jobs: 2\n${issuer(FLY)}`, { profiles: { name: "fly", settings: FLY_PROFILE } });
     const apply = (await ids(dir)).environments[0]!.stages.apply!;
@@ -250,6 +274,10 @@ describe("the machine's identity", () => {
     expect(apply.token.subject).toBe("repo:acme/infra:ref:refs/heads/main");
     expect(apply.aws).toMatchObject({ role: start });
     expect(describeIdentities(c)).toContain("service role of CodeBuild project infra-apply");
+    // The service role's own policy, in the text and the JSON.
+    const policy = '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"codebuild.amazonaws.com"},"Action":"sts:AssumeRole"}]}';
+    expect(apply.runtime!.service_role_policy).toBe(policy);
+    expect(describeIdentities(c)).toContain(policy);
     expect(runtimeRows(c)).toEqual([expect.objectContaining({ subject: "CodeBuild project infra-apply", status: "unknown" })]);
   });
 });

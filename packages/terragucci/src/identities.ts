@@ -53,7 +53,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { opWaveMachines } from "@intentius/chant/cli/handlers/wave-host";
+import { opWaveKeptMachines, opWaveMachines, type OpWaveKeptMachines } from "@intentius/chant/cli/handlers/wave-host";
 import type { OpWavesSpec } from "@intentius/chant/op";
 import { shareCount } from "./apply";
 import { stageRunSpec } from "@intentius/chant/pipeline";
@@ -192,6 +192,8 @@ export interface StageRuntime {
   machines: RuntimeMachine[];
   /** With `aws`, the CodeBuild project whose service role applies. */
   project: string | null;
+  /** With `aws`, the service role's trust policy, as a JSON string; null on the runtimes whose machine presents a token. */
+  service_role_policy: string | null;
 }
 
 export interface EnvironmentIdentities {
@@ -238,6 +240,8 @@ export interface IdentitiesOptions {
   repoId?: string;
   /** A Terragrunt repo: its waves of units apply in one job, with no apply groups. */
   terragrunt?: boolean;
+  /** The machines a runtime's profile keeps for its runs to take turns on, any of which may take a job (chant's opWaveKeptMachines). */
+  kept?: OpWaveKeptMachines;
 }
 
 // ── the repository ───────────────────────────────────────────────────────────
@@ -519,12 +523,12 @@ const cloneUrl = (forge: ForgeName, settings: ProjectSettings, r: Repository): s
  * machines of `environment`'s promote, over its stage of `.chant/pipeline.ts`.
  * One `<machine>` stands for them when the waves or the repository are not known.
  */
-function runtimeMachines(runtime: ApplyRuntimeSettings, settings: ProjectSettings, forge: ForgeName, repository: Repository, repoDir: string | undefined, repoUrl: string | undefined, environment: string | undefined): Omit<RuntimeMachine, "subject">[] {
+function runtimeMachines(runtime: ApplyRuntimeSettings, settings: ProjectSettings, forge: ForgeName, repository: Repository, repoDir: string | undefined, repoUrl: string | undefined, environment: string | undefined, kept: OpWaveKeptMachines | undefined): Omit<RuntimeMachine, "subject">[] {
   const unknown = [{ wave: 1, name: "<machine>" }];
   if (applyWhenOf(settings) === "release") {
     const pipeline = repoDir === undefined ? undefined : committedPipeline(repoDir);
     if (!pipeline || environment === undefined || !pipeline.stages.some((s) => s.name === environment) || (repoUrl === undefined && repository.path.includes("<"))) return unknown;
-    return opWaveMachines(stageRunSpec(pipeline, environment), repoUrl ?? cloneUrl(forge, settings, repository)).map((m) => ({ wave: m.wave, ...(m.share !== undefined ? { share: m.share } : {}), name: m.machine }));
+    return opWaveMachines(stageRunSpec(pipeline, environment), repoUrl ?? cloneUrl(forge, settings, repository), { kept }).map((m) => ({ wave: m.wave, ...(m.share !== undefined ? { share: m.share } : {}), name: m.machine }));
   }
   const file = repoDir === undefined ? undefined : join(repoDir, WAVES_SPEC);
   if (file === undefined || !existsSync(file) || (repoUrl === undefined && repository.path.includes("<"))) return unknown;
@@ -541,7 +545,7 @@ function runtimeMachines(runtime: ApplyRuntimeSettings, settings: ProjectSetting
       ...(split ? { jobs: split.map((g) => ({ ...g, ...(shareCount(g.runs, jobs) > 1 ? { shares: shareCount(g.runs, jobs) } : {}) })) } : { shares: shareCount(targets, jobs) }),
     };
   });
-  return opWaveMachines({ ...spec, waves } as OpWavesSpec, repoUrl ?? cloneUrl(forge, settings, repository)).map((m) => ({
+  return opWaveMachines({ ...spec, waves } as OpWavesSpec, repoUrl ?? cloneUrl(forge, settings, repository), { kept }).map((m) => ({
     wave: m.wave,
     ...(m.group !== undefined ? { group: m.group } : {}),
     ...(m.share !== undefined ? { share: m.share } : {}),
@@ -568,7 +572,7 @@ function tokensOf(st: StageIdentities): Token[] {
 /** The apply stage of an entry whose waves apply on a runtime: the machine's identity in place of the forge job's. */
 function onRuntime(st: StageIdentities, runtime: ApplyRuntimeSettings, environment: string | undefined, profile: Record<string, unknown> | undefined, machines: readonly Omit<RuntimeMachine, "subject">[], startAudience: string): void {
   const id = runtimeIdentity(runtime, profile, machines);
-  st.runtime = { name: runtime.on, profile: profileFor(runtime, environment) ?? null, machines: id.machines, project: id.project };
+  st.runtime = { name: runtime.on, profile: profileFor(runtime, environment) ?? null, machines: id.machines, project: id.project, service_role_policy: id.project === null ? null : codeBuildTrustPolicy() };
   if (id.issuer === null) {
     // CodeBuild's service role trusts codebuild.amazonaws.com. The forge's token is traded for the role that starts the build, when one is named.
     st.aws = runtime.role ? { role: runtime.role, root_roles: {}, audience: startAudience, trusts: ["apply"], assume_role_policy: "" } : null;
@@ -577,8 +581,16 @@ function onRuntime(st: StageIdentities, runtime: ApplyRuntimeSettings, environme
   }
   const subject = id.machines[0]?.subject ?? "<machine>";
   st.token = { issuer: id.issuer, subject, subject_pattern: false, claims: {}, placeholders: placeholdersOf(id.issuer, subject) };
-  if (st.aws) st.aws = { ...st.aws, role: id.roleArn ?? st.aws.role, audience: MACHINE_AUDIENCE };
-  if (st.gcp) st.gcp = { ...st.gcp, service_account: id.gcpServiceAccount ?? st.gcp.service_account };
+  // The profile's own role and service account need a trust whether or not the config has an identity block. trustAcross writes the policies.
+  if (st.aws || id.roleArn) st.aws = { root_roles: {}, trusts: ["apply"], assume_role_policy: "", ...st.aws, role: id.roleArn ?? st.aws?.role ?? null, audience: MACHINE_AUDIENCE };
+  const provider = id.gcpProvider ?? st.gcp?.workload_identity_provider;
+  const account = id.gcpServiceAccount ?? st.gcp?.service_account;
+  if (provider && account) st.gcp = { root_service_accounts: {}, trusts: ["apply"], attribute_condition: "", ...st.gcp, service_account: account, workload_identity_provider: provider, audience: gcpAudience(provider) };
+}
+
+/** The trust policy of a CodeBuild project's service role. */
+function codeBuildTrustPolicy(): string {
+  return JSON.stringify({ Version: "2012-10-17", Statement: [{ Effect: "Allow", Principal: { Service: "codebuild.amazonaws.com" }, Action: "sts:AssumeRole" }] });
 }
 
 /**
@@ -640,7 +652,7 @@ export function identities(settings: ProjectSettings & { drift?: string | false 
       const mineOf = groupOf(env);
       const profile = runtimeProfile(runtime, profiles, env);
       const profileRepo = [profile?.repo, (profile?.run as { repo?: unknown } | undefined)?.repo].find((v): v is string => typeof v === "string");
-      const machines = runtimeMachines(runtime, settings, forge, repository, opts.repoDir, profileRepo, env);
+      const machines = runtimeMachines(runtime, settings, forge, repository, opts.repoDir, profileRepo, env, opts.kept);
       onRuntime(stages.apply, runtime, env, profile, machines.filter((m) => m.group === undefined || mineOf.has(m.group)), stageAudience(settings.oidc, "apply"));
       // On a runtime every wave has a deciding job, whether or not it applies by group.
       stages.decide ??= stageOf("decide", forge, repository, settings, env, mine, true);
@@ -663,7 +675,7 @@ export function describeIdentities(c: Identities): string {
       if (st.forge_environment) out.push(`    forge environment ${st.forge_environment}`);
       if (st.runtime) {
         out.push(`    runtime ${st.runtime.name}${st.runtime.profile ? ` profile ${st.runtime.profile}` : ""}, issuer ${st.runtime.project ? "none" : st.token.issuer}`);
-        if (st.runtime.project) out.push(`    applies with the service role of CodeBuild project ${st.runtime.project}, which trusts codebuild.amazonaws.com; the subject above starts the build`);
+        if (st.runtime.project) out.push(`    applies with the service role of CodeBuild project ${st.runtime.project}, which trusts codebuild.amazonaws.com; the subject above starts the build`, `    the service role's trust policy: ${st.runtime.service_role_policy}`);
         else for (const m of st.runtime.machines) out.push(`    machine ${m.name} (wave ${m.wave}${m.group ? ` ${m.group}` : ""}${m.share ? ` share ${m.share}` : ""}): sub ${m.subject}`);
         // The trust names the machine, and chant sets the name: a release may change it, as it did for a clone URL that ends in .git.
         if (st.runtime.machines.some((m) => m.subject?.endsWith(`:${m.name}`))) out.push("    the trust names each machine: after an upgrade of terragucci, compare these subjects with the role's trust before a merge applies");
@@ -727,7 +739,19 @@ async function allIdentities(path: string, file: string, flags: ConfigIdentities
   const settings = resolveRepo(config);
   const roots = flags.noRoots ? null : await foundRoots(dirname(path), settings);
   const terragrunt = settings.terragrunt !== undefined || (!flags.noRoots && detectTerragrunt(dirname(path)) !== undefined);
-  return identities(settings, roots, { ...opts, repoDir: dirname(path), ...(terragrunt ? { terragrunt } : {}) });
+  const kept = await keptMachines(settings, dirname(path));
+  return identities(settings, roots, { ...opts, repoDir: dirname(path), ...(terragrunt ? { terragrunt } : {}), ...(kept ? { kept } : {}) });
+}
+
+/** The machines the repo's runtime profiles keep, read through the runtime's lexicon; undefined with no `apply.runtime`, or where the lexicon is not installed. */
+async function keptMachines(settings: ProjectSettings, repoDir: string): Promise<OpWaveKeptMachines | undefined> {
+  const runtime = settings.apply?.when === "pull-request" ? undefined : applyRuntimeOf(settings);
+  if (!runtime || !existsSync(join(repoDir, CHANT_CONFIG))) return undefined;
+  try {
+    return await opWaveKeptMachines({ name: "tf-apply", waves: [{ name: "wave-1", runtime: { name: runtime.on }, runs: [{ target: "." }] }] } as unknown as OpWavesSpec, { cwd: repoDir });
+  } catch {
+    return undefined;
+  }
 }
 
 // ── forge check ──────────────────────────────────────────────────────────────

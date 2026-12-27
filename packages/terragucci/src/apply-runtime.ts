@@ -108,6 +108,8 @@ export interface RuntimeIdentity {
   /** The role (AWS) and the service account (GCP) the profile names, on `fly`. */
   roleArn?: string;
   gcpServiceAccount?: string;
+  /** The workload identity provider the profile names, on `fly`. */
+  gcpProvider?: string;
 }
 
 const text = (v: unknown): string | undefined => (typeof v === "string" && v !== "" ? v : undefined);
@@ -124,12 +126,14 @@ export function runtimeIdentity(r: ApplyRuntimeSettings, profile: Record<string,
   const app = text(profile?.app) ?? "<app>";
   const roleArn = text(at(profile, "identity", "aws", "roleArn"));
   const gcpServiceAccount = text(at(profile, "identity", "gcp", "serviceAccount"));
+  const gcpProvider = text(at(profile, "identity", "gcp", "provider"));
   return {
     issuer: `https://oidc.fly.io/${org ?? "<org>"}`,
     project: null,
     machines: machines.map((m) => ({ ...m, subject: `${org ?? "<org>"}:${app}:${m.name}` })),
     ...(roleArn ? { roleArn } : {}),
     ...(gcpServiceAccount ? { gcpServiceAccount } : {}),
+    ...(gcpProvider ? { gcpProvider } : {}),
   };
 }
 

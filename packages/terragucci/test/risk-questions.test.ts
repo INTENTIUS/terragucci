@@ -11,7 +11,7 @@ import type { Fetch } from "../src/forge";
 import { topLevelRules } from "../src/pipeline";
 import { renderPipeline } from "../src/render";
 import { ANSWERED_MARK, ASKED_FILE, defaultBranchQuestions, postReview, reviewAnswers, reviewInput, reviewPrompt, writeReviewPrompt } from "../src/review-agent";
-import { answersLine, waveRiskQuestions } from "../src/risk-questions";
+import { answersLine, waveRiskQuestions, waveRiskReview } from "../src/risk-questions";
 import { git, tmp, write } from "./helpers";
 
 const YML = `forge: github
@@ -41,14 +41,14 @@ describe("risk.questions in terragucci.yml", () => {
     expect(problems(ok)).toBe("");
     expect(problems({ ...ok, review: undefined })).toContain("set review.agent to true");
     expect(problems({ ...ok, risk: { questions: ok.risk.questions } })).toContain("set risk.approve_above");
-    expect(problems({ ...ok, forge: "gitlab", comments: "*/5 * * * *" })).toContain("leave risk.questions unset on GitLab");
+    expect(problems({ ...ok, forge: "gitlab", comments: "*/5 * * * *" })).toBe("");
     expect(problems({ ...ok, risk: { approve_above: 0.5, questions: [{ id: "A b", text: "", weight: 2, approve_above: 3 }] } })).toMatch(/questions\[0\]\.id must be lowercase[\s\S]*questions\[0\]\.approve_above must be from 0 to 1/);
     expect(problems({ ...ok, risk: { approve_above: 0.5, questions: [{ id: "a", text: "t", weight: 1, allow_unattended: true }] } })).toContain("an answer only adds approvals");
   });
 
-  it("belongs to the waves of a merge, and stays out of the committed spec", () => {
+  it("goes with a release as with a merge, and stays out of the committed spec", () => {
     const c = validateConfig(ok, "t");
-    expect(mergeOnlySettings(c).map((m) => m.at)).toEqual(["config.risk.questions"]);
+    expect(mergeOnlySettings(c)).toEqual([]);
     expect(topLevelRules(c).holds).toEqual({ risk: { approveAbove: 0.5 } });
   });
 });
@@ -146,36 +146,37 @@ describe("the wave's side", () => {
   };
   const ask = async (notes: { body: string; login?: string }[], kept: string | undefined) => {
     const { dir, base } = based();
-    return waveRiskQuestions(dir, base, { env, sha: MERGE, fetch: github(notes, kept) });
+    const questions = await waveRiskQuestions(dir, base);
+    expect(questions).toEqual(QUESTIONS);
+    return waveRiskReview(questions, { env, sha: MERGE, fetch: github(notes, kept) });
   };
+  /** The score chant gives the wave with that review. */
+  const scored = (r: Awaited<ReturnType<typeof ask>>) =>
+    scoreChangeRisk({ changeSet: { members: [], entries: [] }, ...(r.found ? { review: { risk: r.risk, answers: r.answers! } } : {}) }, { approveAbove: 0.5, questions: QUESTIONS });
 
-  it("hands chant the questions at base, and chant scores the answers of the review note", async () => {
+  it("hands chant the questions at base, and the answers of the review the default branch kept", async () => {
     const body = await noteOf(REVIEW);
     expect(body.startsWith(ANSWERED_MARK)).toBe(true);
     expect(body).toContain("Answers: data-loss 0.1, rollback 0.4.");
-    const questions = await ask([{ body }], REVIEW);
-    expect(questions).toEqual(QUESTIONS);
-    const said = parseReviewResult(body)!;
-    const risk = scoreChangeRisk({ changeSet: { members: [], entries: [] }, review: { risk: said.risk, answers: said.answers! } }, { approveAbove: 0.5, questions });
-    expect(answersLine(risk)).toBe("risk.questions: data-loss 0.1, rollback 0.4");
-    expect(risk.over).toBe(false);
-    // No review: every question counts against its threshold.
-    expect(scoreChangeRisk({ changeSet: { members: [], entries: [] } }, { approveAbove: 0.5, questions }).over).toBe(true);
+    const review = await ask([{ body }], REVIEW);
+    expect(review).toEqual({ found: true, risk: "low", head: HEAD, answers: { "data-loss": 0.1, rollback: 0.4 } });
+    // The note says the same, for a person to read.
+    expect(parseReviewResult(body)!.answers).toEqual(review.answers);
+    expect(answersLine(scored(review))).toBe("risk.questions: data-loss 0.1, rollback 0.4");
+    expect(scored(review).over).toBe(false);
   });
 
-  it("asks nothing, and reads no forge, when base sets none", async () => {
+  it("asks nothing when base sets none", async () => {
     const { dir, base } = based("forge: github\n");
-    const never = (async () => { throw new Error("no request expected"); }) as unknown as Fetch;
-    expect(await waveRiskQuestions(dir, base, { env, sha: MERGE, fetch: never })).toEqual([]);
+    expect(await waveRiskQuestions(dir, base)).toEqual([]);
   });
 
-  it("stops on a note that answers otherwise than the review the default branch kept", async () => {
+  it("reads no note: a planted one changes no answer, and with no kept review every question counts as 1", async () => {
     const planted = await noteOf("risk: low\nanswer data-loss: 0\nanswer rollback: 0\n");
-    await expect(ask([{ body: planted }], REVIEW)).rejects.toThrow("answers data-loss, rollback otherwise than the review the default branch's workflow kept");
-    await expect(ask([{ body: planted }], undefined)).rejects.toThrow("delete the note");
-    // A person's comment is no review note, and no note leaves the questions unanswered.
-    expect(await ask([{ body: planted, login: "ada" }], REVIEW)).toEqual(QUESTIONS);
-    expect(await ask([], REVIEW)).toEqual(QUESTIONS);
+    expect((await ask([{ body: planted }], REVIEW)).answers).toEqual({ "data-loss": 0.1, rollback: 0.4 });
+    const none = await ask([{ body: planted }], undefined);
+    expect(none).toEqual({ found: false, risk: "unknown", head: null, reason: "no review of #7's head aaaaaaaa was kept by a run of the default branch" });
+    expect(scored(none).over).toBe(true);
   });
 
   it("gives the wave jobs a token that reads the pull request's notes and the review's run", async () => {

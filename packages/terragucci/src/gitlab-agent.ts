@@ -45,7 +45,8 @@ import { ConfigError } from "./config";
 import { jobReads, jobToken, poster, type Fetch } from "./forge";
 import { byUser, planJobOf } from "./plan-note-gitlab";
 import { PLAN_NOTE_FILE } from "./review-agent";
-import { noReview, parseReviewMarker, REVIEW_FILE, REVIEW_MARK, REVIEWED_FILE, reviewMarker, reviewNoteBody, verdictOf, writeReviewPrompt, type PolicyReview, type WrittenPrompt } from "./review-agent";
+import { answersText, ASKED_FILE, defaultBranchQuestions, noReview, parseReviewMarker, REVIEW_FILE, REVIEW_MARK, REVIEWED_FILE, reviewAnswers, reviewMarker, reviewNoteBody, verdictOf, writeReviewPrompt, type PolicyReview, type WrittenPrompt } from "./review-agent";
+import type { ReviewAnswers } from "@intentius/chant/op/activities/review-agent";
 
 /**
  * True for a role (chant's reads of a member's access: minimal, guest,
@@ -305,14 +306,17 @@ export async function writeGitLabReviewPrompt(o: GitLabReviewPromptOptions): Pro
     }
     said = `the plan report of job ${plan.id} in pipeline ${pipeline.id}: ${kept.length ? kept.join(", ") : "no plan note and no report in it"}`;
   }
+  const branched = { ...env, TG_DEFAULT_BRANCH: env.TG_DEFAULT_BRANCH || env.CI_DEFAULT_BRANCH };
+  const questions = await defaultBranchQuestions(cwd, branched);
   const written = writeReviewPrompt({
     report: o.report,
     instructions: o.instructions,
     ...(o.dir ? { dir: o.dir } : {}),
     cwd,
-    env: { ...env, TG_DEFAULT_BRANCH: env.TG_DEFAULT_BRANCH || env.CI_DEFAULT_BRANCH },
+    env: branched,
     git: (args) => git(args),
     pull: { pr: iid, head, base, title: mr.title, body: mr.body },
+    questions,
   });
   return { written, report: said };
 }
@@ -352,7 +356,8 @@ export async function postGitLabReview(o: GitLabPostReviewOptions): Promise<{ po
     const pipeline = /^[1-9][0-9]*$/.test((env.CI_PIPELINE_ID ?? "").trim()) ? Number(env.CI_PIPELINE_ID) : undefined;
     if (pipeline === undefined) throw new ConfigError("the review-note job needs CI_PIPELINE_ID in the environment");
     const job = (await reads.runJobs(pipeline)).filter((j) => j.name === REVIEW_JOB).sort((a, b) => b.id - a.id)[0];
-    const body = reviewNoteBody({ head, review: o.read(REVIEW_FILE), rc: o.read("rc").trim(), instructions: o.read("instructions"), what: "merge request", ...(job ? { job: job.id } : {}) });
+    const note = reviewNoteBody({ head, review: o.read(REVIEW_FILE), rc: o.read("rc").trim(), instructions: o.read("instructions"), what: "merge request", ...(job ? { job: job.id } : {}) });
+    const body = `${note}${answersText({ review: o.read(REVIEW_FILE), rc: o.read("rc"), asked: o.read(ASKED_FILE) })}`;
     const risk = parseReviewMarker(body)?.risk ?? "unknown";
     const me = (await reads.tokenUser())?.login ?? "";
     await poster("gitlab", env, doFetch).upsertComment(iid, REVIEW_MARK, body, { author: me });
@@ -442,7 +447,7 @@ export function gitlabReviewCalls(env: NodeJS.ProcessEnv, doFetch: Fetch = fetch
  * token can post one, and a merge request's own pipeline can keep a job named
  * review, never on the default branch.
  */
-export async function gitlabReviewOf(c: GitLabReviewCalls, mr: { number: number; head: string }): Promise<PolicyReview & { job?: number; skipped: { job: number | null; why: string }[] }> {
+export async function gitlabReviewOf(c: GitLabReviewCalls, mr: { number: number; head: string }, questions: readonly { id: string }[] = []): Promise<PolicyReview & { answers?: ReviewAnswers; job?: number; skipped: { job: number | null; why: string }[] }> {
   const skipped: { job: number | null; why: string }[] = [];
   const defaultBranch = await c.defaultBranch();
   if (typeof defaultBranch !== "string" || !BRANCH.test(defaultBranch)) throw new Error("GitLab did not say the project's default branch");
@@ -481,7 +486,8 @@ export async function gitlabReviewOf(c: GitLabReviewCalls, mr: { number: number;
     }
     const review = (await c.artifact(jobId, `${GL_REVIEW_ARTIFACT}/${REVIEW_FILE}`)) ?? "";
     const rc = (await c.artifact(jobId, `${GL_REVIEW_ARTIFACT}/rc`)) ?? "";
-    return { found: true, risk: verdictOf({ review, rc }), pull_request: mr.number, head: mr.head, job: jobId, skipped };
+    const asked = questions.length ? ((await c.artifact(jobId, `${GL_REVIEW_ARTIFACT}/${ASKED_FILE}`)) ?? "") : "";
+    return { found: true, risk: verdictOf({ review, rc }), ...(questions.length ? { answers: reviewAnswers({ review, rc, asked }, questions) } : {}), pull_request: mr.number, head: mr.head, job: jobId, skipped };
   }
   return { ...noReview(mr), skipped };
 }

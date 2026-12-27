@@ -1329,9 +1329,6 @@ export interface RiskQuestion {
 export const riskQuestionsOf = (s: Pick<ProjectSettings, "risk">): ChangeRiskQuestion[] =>
   (s.risk?.questions ?? []).map(({ approve_above, ...q }) => ({ ...q, ...(approve_above !== undefined ? { approveAbove: approve_above } : {}) }));
 
-/** Why `risk.questions` cannot be asked on GitLab: chant reads a review note by the accounts GitHub's and Forgejo's job tokens act as. */
-export const RISK_QUESTIONS_NOT_GITLAB = "a wave reads the review's answers on GitHub and Forgejo; leave risk.questions unset on GitLab";
-
 /** What is wrong with `risk.questions`: chant's own checks, then what has to be set for them to be answered and read. */
 export function riskQuestionProblems(s: Record<string, unknown>, where: string): string[] {
   const risk = isObject(s.risk) ? s.risk : {};
@@ -1340,7 +1337,6 @@ export function riskQuestionProblems(s: Record<string, unknown>, where: string):
   const out = changeRiskProblems("risk", { questions: words }, { quorum: false, questions: true }).map((p) => `${where}.${p.replaceAll("`", "").replaceAll("approveAbove", "approve_above")}`);
   if (!(isObject(s.review) && s.review.agent === true)) out.push(`${where}.risk.questions: the review answers them, so set review.agent to true`);
   if (risk.approve_above === undefined) out.push(`${where}.risk.questions: an answer counts in the risk score, so set risk.approve_above, the score above which a wave waits for an approval`);
-  if (s.forge === "gitlab") out.push(`${where}.risk.questions: ${RISK_QUESTIONS_NOT_GITLAB}`);
   return out;
 }
 
@@ -2696,7 +2692,6 @@ export function gitlabPrApplyProblems(s: Record<string, unknown>, where: string)
   const token = [
     ...(agentOn && !s.comments ? [`${where}.agent.comment: ${NEEDS_COMMENTS_ON_GITLAB.agent}`] : []),
     ...(reviewOn && !s.comments ? [`${where}.review: ${NEEDS_COMMENTS_ON_GITLAB.review}`] : []),
-    ...(s.forge === undefined && isObject(s.risk) && s.risk.questions !== undefined ? [`${where}.risk.questions: ${RISK_QUESTIONS_NOT_GITLAB}`] : []),
   ];
   const a = s.apply;
   if (!isObject(a) || a.when !== "pull-request") return token;
@@ -3528,7 +3523,6 @@ export function mergeOnlySettings(s: ProjectSettings): MergeOnly[] {
   if (s.control !== undefined) no("control", "the control repo is told once the waves of a merge applied");
   if (s.agent?.["apply-failed"]) no("agent.apply-failed", "the agent reads the failed applies the waves of a merge record");
   if (s.runtime === "prow") no("runtime", "Prow's jobs apply the waves of a merge");
-  if (s.risk?.questions !== undefined) no("risk.questions", "the waves of a merge read the answers from the merged pull request's review");
   return out;
 }
 

@@ -33,7 +33,7 @@ A merge plans each wave and settles its gate in the forge. Each applying job the
 
 <Steps>
 
-1. Create a CodeBuild project, `acme-apply`, with CloudWatch Logs on. Its service role trusts `codebuild.amazonaws.com` and needs the permissions of your roots, plus:
+1. Create a CodeBuild project, `acme-apply`, with CloudWatch Logs on. Its service role trusts `codebuild.amazonaws.com`, by the policy `npx terragucci config identities` prints, and needs the permissions of your roots, plus:
 
    | Action | On |
    |---|---|
