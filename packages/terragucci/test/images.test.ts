@@ -4,9 +4,9 @@ import { describe, expect, it } from "vitest";
 import { parseYAML } from "@intentius/chant/yaml";
 import pkg from "../package.json" with { type: "json" };
 import config from "../../../chant.config";
-import { CHANT_PIN, chantAtLeast } from "../src/comment-allow";
+import { chantAtLeast } from "../src/comment-allow";
 import { ConfigError } from "../src/config";
-import { carriesBase, chantTakesImageBase, CI_IMAGE_BASE_CHANT_FLOOR, ciImages, IMAGE_BASES, imageFor, imageReference, imageTag, releaseImageName, terragruntImage, TOOL_VERSIONS } from "../src/images";
+import { carriesBase, ciImages, IMAGE_BASES, imageFor, imageReference, imageTag, releaseImageName, terragruntImage, TOOL_VERSIONS } from "../src/images";
 import { init } from "../src/init";
 import { renderPipeline } from "../src/render";
 import { git, twoRootRepo, write } from "./helpers";
@@ -149,19 +149,6 @@ describe("images", () => {
     // Under the supply-chain group a release refuses a FROM that names no digest (release-image-base-unpinned).
     it.each(IMAGE_BASES.flatMap((base) => ciImages.map((name) => [name, base] as const)))("pins every FROM of the %s image of the %s set by digest", (name, base) => {
       for (const line of dockerfileOf(name, base).split("\n").filter((l) => l.startsWith("FROM "))) expect(line).toMatch(/@sha256:[0-9a-f]{64}/);
-    });
-
-    it("tells a chant that takes base from one that does not", () => {
-      expect(chantTakesImageBase({ CI_IMAGE_BASE_FLOOR: "0.124.114" })).toBe(true);
-      expect(chantTakesImageBase({ CI_IMAGE_FLOOR: "0.124.60" })).toBe(false);
-    });
-
-    it("is declared on a chant that carries base, at the floor this package writes down", async () => {
-      const chant = (await import("@intentius/chant/ci-image")) as Record<string, unknown>;
-      // Before the pin moves to the release that carries it, the installed chant may be older or a local build of it.
-      if (typeof chant.CI_IMAGE_BASE_FLOOR === "string") expect(chant.CI_IMAGE_BASE_FLOOR).toBe(CI_IMAGE_BASE_CHANT_FLOOR);
-      // Once chant's floor is the pin, the images are declared on a chant that has it.
-      if (chantAtLeast(CHANT_PIN, CI_IMAGE_BASE_CHANT_FLOOR)) expect(typeof chant.CI_IMAGE_BASE_FLOOR).toBe("string");
     });
   });
 

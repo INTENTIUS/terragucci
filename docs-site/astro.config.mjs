@@ -42,6 +42,7 @@ export default defineConfig({
 		'/status': '/terragucci/',
 		'/reference/validation': '/terragucci/',
 		'/guides/move-apply-to-fountain': '/terragucci/reference/runtimes/',
+		'/guides/apply-on-your-own-machine': '/terragucci/guides/choose-where-applies-run/',
 		'/guides/agent-explain-a-plan': '/terragucci/reference/responses/',
 		'/guides/agent-drift-fixes': '/terragucci/guides/turn-on-drift-checks/',
 		'/guides/add-to-github': '/terragucci/guides/add-to-a-repo/',
@@ -143,7 +144,16 @@ export default defineConfig({
 								{ label: 'Ephemeral environments per pull request', slug: 'guides/ephemeral-environments' },
 								{ label: 'Request an app from a template', slug: 'guides/request-an-app' },
 								{ label: 'Run a day-2 action', slug: 'guides/run-a-day-2-action' },
+								{ label: 'Choose when to apply', slug: 'guides/choose-when-to-apply' },
 								{ label: 'Promote a release through environments', slug: 'guides/promote-a-release' },
+							],
+						},
+						{
+							// The Fly, CodeBuild and Kubernetes guides are drafts; each gets its line here when it leaves draft.
+							label: 'Where applies run',
+							collapsed: true,
+							items: [
+								{ label: 'Choose where applies run', slug: 'guides/choose-where-applies-run' },
 							],
 						},
 						{
@@ -250,7 +260,7 @@ export default defineConfig({
 						{ label: 'Threat model', slug: 'reference/threat-model' },
 						{ label: 'Responses to pipeline events', slug: 'reference/responses' },
 						{ label: 'Traces and metrics', slug: 'reference/observability' },
-						{ label: 'Runtimes', slug: 'reference/runtimes' },
+						{ label: 'Forge CI and Prow', slug: 'reference/runtimes' },
 						{ label: 'Scale', slug: 'reference/scale' },
 					],
 				},

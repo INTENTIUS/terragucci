@@ -34,7 +34,7 @@ An agent that answers "when did `envs/prod/app` last apply, and what did it chan
 | You need | Why |
 |---|---|
 | [`reports.bucket`](/terragucci/guides/keep-reports-in-a-bucket/) set, and a pipeline that has run | the server reads the reports the stages copied there |
-| `terragucci estate` and `terragucci audit` run on a schedule, for the `estate`, `dora` and `audit` tools | the server serves the files they write, and computes nothing |
+| `terragucci estate` and `terragucci audit record` run on a schedule, for the `estate`, `dora` and `audit` tools | the server serves the files they write, and computes nothing |
 | Read access to the bucket, in the environment the client starts the server from | the server takes credentials from its own environment, never from the agent |
 
 ## Steps
@@ -114,7 +114,7 @@ The server is [chant](/terragucci/concepts/glossary/#chant)'s own read-only serv
 | get a change planned by the pipeline: push a branch, open a pull request, read its plan | `terragucci mcp --propose` ([propose a change](/terragucci/guides/agent-propose-over-mcp/)) |
 | approve, apply, override or merge | neither: a person does it |
 
-Terragrunt's experimental `terragrunt mcp` serves Terragrunt operations to an agent, and with `--dangerously-allow-apply` it serves tools that apply and destroy. `terragucci mcp` runs no Terragrunt and no binary: it reads the reports, the audit trail and the DORA figures the estate already holds. To keep an agent's own shell from applying a root the pipeline owns, write [`terragucci guard`](/terragucci/reference/cli/#guard).
+Terragrunt's experimental `terragrunt mcp` serves Terragrunt operations to an agent, and with `--dangerously-allow-apply` it serves tools that apply and destroy. `terragucci mcp` runs no Terragrunt and no binary: it reads the reports, the audit trail and the DORA figures the estate already holds. To keep an agent's own shell from applying a root the pipeline owns, run [`terragucci guard install`](/terragucci/reference/cli/#guard).
 
 ## Next
 

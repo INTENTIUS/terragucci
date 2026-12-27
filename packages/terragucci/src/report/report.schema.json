@@ -441,6 +441,7 @@
                 "count": { "type": "integer", "minimum": 1 },
                 "roles": { "type": "array", "items": { "type": "string" } },
                 "not_author": { "type": "boolean" },
+                "group": { "type": "string", "description": "The all or any group the rule is in (minor 54), such as any fast-path: an any group is met by one of its rules." },
                 "approvers": { "type": "array", "items": { "type": "string" } },
                 "met": { "type": "boolean" }
               }

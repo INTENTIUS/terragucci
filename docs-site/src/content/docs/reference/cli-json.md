@@ -1,9 +1,9 @@
 ---
 title: The CLI's JSON output
-description: The envelope that init, reconcile, plan, stage, rollout, respond, config check, config identities, forge check, query, modules, templates and request print with --json, the exit codes behind it, and the outcome stage tf-apply writes.
+description: The envelope that init, control, plan, drift, rollout, respond, config check, config identities, forge check, guard check, query, audit, modules, templates and request print with --json, the exit codes behind it, and the outcome apply writes.
 prompt: |
   Read https://intentius.io/terragucci/reference/cli-json/.
-  Write a script that runs `npx terragucci plan --json` and branches on the envelope's `exit` and `status` and on `results.roots`, printing each failed root's summary.
+  Write a script that runs `npx terragucci plan --json` and branches on the envelope's `exitCode` and `status` and on `results.roots`, printing each failed root's summary.
   Read only. Never apply, approve (a pull request review or `terragucci approve`), override a policy denial (`terragucci override`), use `--mode apply`, or merge; never touch `.chant/allowed_signers` or `chant/lifecycle`.
 ---
 
@@ -15,7 +15,9 @@ With `--json`, these commands print only one JSON object on stdout.
 {
   "schema": 1,
   "command": "init",
+  "ok": true,
   "exit": 0,
+  "exitCode": 0,
   "status": "ok",
   "results": {}
 }
@@ -24,13 +26,15 @@ With `--json`, these commands print only one JSON object on stdout.
 | Field | Holds |
 |---|---|
 | `schema` | The envelope version. It changes only when a field is removed or changes meaning; new fields can appear without a bump. |
-| `command` | `init`, `reconcile`, `plan`, `stage`, `rollout`, `respond`, `config check`, `config identities`, `forge check`, `query`, `modules`, `templates` or `request`. |
-| `exit` | The process exit code. |
-| `status` | `ok` for exit 0, `failed` for 1, `usage` for 2, `waiting` for 3. |
+| `command` | `init`, `control init`, `control put`, `control import`, `control retire`, `control list`, `control reconcile`, `plan`, `drift`, `rollout`, `respond`, `config check`, `config identities`, `forge check`, `guard check`, `query`, `audit`, `modules`, `templates` or `request`. |
+| `ok` | `true` when the command exited 0. |
+| `exitCode` | The process exit code. A usage or config error exits 1. |
+| `exit` | The same number, under its earlier name. |
+| `status` | The exit code's name: `ok` for 0, `failed` for 1, `drift` for 2, `waiting` for 3, `moved` for 4, `held` for 5, `superseded` for 6, `denied` for 7, `declined` for 8, `misplaced` for 9. |
 | `results` | What the command found or did, as below. `null` when the command could not run. |
 | `error` | Present when `results` is `null`: why it could not run. |
 
-`--json` leaves the [exit codes](/terragucci/reference/cli/#exit-codes) as they are, code 9 (`check-job` refused) included; `check-job` takes no `--json`. `stage tf-apply` refuses `--json` and writes [its outcome](#the-apply-outcome) to a file instead, so no envelope carries code 4.
+`--json` leaves the [exit codes](/terragucci/reference/cli/#exit-codes) as they are, code 9 (`check-job` refused) included; `check-job` takes no `--json`. `apply` refuses `--json` and writes [its outcome](#the-apply-outcome) to a file instead, so no envelope carries code 4.
 
 ## init
 
@@ -47,7 +51,16 @@ With `--json`, these commands print only one JSON object on stdout.
 | `notes` | Settings the pipeline does not act on, and flags the config overrides. |
 | `configNote` | Whether a `terragucci.yml` was used or written. |
 
-## reconcile
+## control
+
+| Command | `results` holds |
+|---|---|
+| `control init` | `path`, `status` (`created`, `updated` or `unchanged`) and `notes`, the steps left on the forge |
+| `control put`, `control retire` | the entry's `id`, `path` and `status` |
+| `control import` | a list of the same, each with the `entry` it wrote |
+| `control list` | the active entries, each with `id`, `entry`, `project`, `settings` and `estates` |
+
+## control reconcile
 
 `results` holds `mode` (`dry-run` or `apply`) and `projects`, with these fields per project:
 
@@ -72,21 +85,21 @@ The exit code is 1 when any project failed.
 | `ok` | whether it planned |
 | `summary` | the plan's `Plan:` or `No changes.` line, or the failure |
 
-## stage
+## plan --out and drift
 
 | `results` field | Holds |
 |---|---|
-| `stage` | the stage that ran |
+| `stage` | the report's stage: `tf-plan` for `plan`, `tf-drift` for `drift` |
 | `change_set` | the set digest |
 | `files` | the report files |
 | `uploaded` | the bucket copy; `null` without `reports.bucket` |
-| `issue` | `tf-drift` only: `action` (`opened`, `updated`, `closed`, `left-open` or `none`), `issue` and `error` |
+| `issue` | `drift` only: `action` (`opened`, `updated`, `closed`, `left-open` or `none`), `issue` and `error` |
 
-A root that refused to plan exits 1.
+A root that refused to plan exits 1. `drift` exits 2 when a root drifted.
 
 ## The apply outcome
 
-On every exit but a usage error, `stage tf-apply` writes its wave's outcome to the file `TG_OUTCOME_JSON` names. With `--rest` the file holds the last wave that ran. `terragucci notify` reads the file. The generated wave jobs run [`run wave`](/terragucci/reference/cli/#run-wave) and do not set the variable. A waiting wave's file carries the `terragucci approve` command that approves it and where its gate's record lives on [`chant/lifecycle`](/terragucci/concepts/glossary/#chantlifecycle).
+On every exit but a usage error, `apply` writes its wave's outcome to the file `TG_OUTCOME_JSON` names. With `--rest` the file holds the last wave that ran. `terragucci notify` reads the file. The generated wave jobs run [`run wave`](/terragucci/reference/cli/#run-wave) and do not set the variable. A waiting wave's file carries the `terragucci approve` command that approves it and where its gate's record lives on [`chant/lifecycle`](/terragucci/concepts/glossary/#chantlifecycle).
 
 ```json
 {
@@ -135,12 +148,12 @@ On every exit but a usage error, `stage tf-apply` writes its wave's outcome to t
 | `template` | Set when the module is a template in the release catalog: its `template` address and short `name`. |
 | `notes` | Set when the run could not read something, such as the release catalog. |
 | `mode` | `dry-run` or `apply`. |
-| `status` | `complete`, `opened`, `would-open`, `waiting` or `stopped`, with `stop` saying why it stopped. |
-| `waves` | `wave`, `canary` and `parts`: `project`, `roots`, `branch`, `state`, `pullRequest`, `pending`, `failed`, `files`, and for a template `apps`, the apps the part moves. |
+| `status` | `complete`, `opened`, `would-open`, `waiting`, `soaking` or `stopped`, with `stop` saying why it stopped. |
+| `waves` | `wave`, `canary` and `parts`: `project`, `roots`, `branch`, `state`, `pullRequest`, `pending`, `failed`, `files`, and for a template `apps`, the apps the part moves. The wave that soaks has `soak`: `state` (`soaking`, `passed` or `skipped`), `duration` and `checks` (also given as `after` and `conditions`), `since`, `due`, `waitingFor`, `findings` and `skippedBy`. |
 | `roots` | `project`, `root`, `state` (`from`, `to`, `refused` or `elsewhere`), `version`, `reason`, and for a template `app` and `yanked` (true when the root moves from a yanked version). |
 | `tips` | Each refused root's tip, as `rule`, `project`, `root` and `message`. |
 
-A part's `state` is `applied`, `nothing-to-move`, `opened`, `would-open`, `open`, `waiting-apply`, `failed`, `closed` or `not-reached`. Exit 3 means waiting; 1 means stopped.
+A part's `state` is `applied`, `nothing-to-move`, `opened`, `would-open`, `open`, `waiting-apply`, `failed`, `closed`, `soaking` or `not-reached`. Exit 3 means waiting or soaking; 1 means stopped.
 
 ## respond
 
@@ -200,10 +213,11 @@ Each stage:
 | `aws` | `role` (`null` when only `oidc.roles` names roles), `root_roles` (roots whose role is another, by `oidc.roles`), `audience` (for `apply`, the environment's `oidc.audience` over `oidc.audience`), `trusts`, and `assume_role_policy`, the role's trust policy as a JSON string with a statement for each stage in `trusts`; `null` without AWS roles |
 | `gcp` | `service_account`, `root_service_accounts`, `workload_identity_provider`, `audience` (the provider's full name), `trusts`, and `attribute_condition`, a CEL condition for the provider that holds for each stage in `trusts`; `null` without `oidc.gcp` |
 | `azure` | `client_id`, `root_client_ids`, `tenant_id`, and a federated credential's `issuer`, `subject` and `audiences` (`oidc.azure.audience`, by default `api://AzureADTokenExchange`); for a subject pattern, `subject` is `null` and `claims_matching_expression` holds a flexible federated credential's expression; `null` without `oidc.azure` |
+| `runtime` | on `apply` with [`apply.runtime`](/terragucci/reference/config/#apply-on-a-runtime), and absent otherwise: `name`, `profile`, `machines` (each `wave`, `group`, `share`, `name` and `subject`) and `project`, the CodeBuild project on `aws`. `token` is then the first machine's and the trust fields accept every machine's; on `aws` they are for `apply.runtime.role`, which the forge's job takes |
 
 The plan, decide, confirm and drift stages take the plan identities, and apply the apply identities. `confirm` presents them on the apply audience. An environment's own `oidc` pair wins over the top-level pair for its roots.
 
-`decide` is set when each environment's roots apply in jobs of their own, or when roles by glob tell the roots apart: each wave then has a job on the default branch that plans every root with the plan identities, on the plan audience, and decides the wave's gate, before each group's apply job. It is `null` when a wave applies in one job, as in a Terragrunt repo. With the roots not read, an entry has `decide` whenever the config has environments.
+`decide` is set when each environment's roots apply in jobs of their own, or when roles by glob tell the roots apart: each wave then has a job on the default branch that plans every root with the plan identities, on the plan audience, and decides the wave's gate, before each group's apply job. With `apply.when: pull-request` it is set too, for each wave's plan job. Otherwise it is `null` when a wave applies in one job, as in a Terragrunt repo. With the roots not read, an entry has `decide` whenever the config has environments.
 
 A role has one trust policy, so `trusts` lists every stage of the entry whose jobs take the same identity, and `assume_role_policy` and `attribute_condition` accept each of them: the plan role's names the plan, deciding, confirm and drift jobs. An Azure client takes a federated credential per subject: give it one for each of those stages' `subject`.
 
@@ -261,4 +275,6 @@ The issuer is `https://token.actions.githubusercontent.com` on github.com and `h
 
 A table, filter or revision that is refused exits 1 with `error` naming its code: `table-unknown`, `filter-invalid`, `revision-unknown` or `ledger-unreadable`.
 
-`terragucci query "<statement>" --json`, the deprecated SQL form, prints `columns`, `rows` (SQL `NULL` is `null`) and `tables`, the row count of each bucket table.
+`terragucci audit <table> --json` prints the same fields, and `terragucci audit --json` prints them for the `audit` table.
+
+`terragucci query --sql "<statement>" --json` prints `columns`, `rows` (SQL `NULL` is `null`) and `tables`, the row count of each bucket table.

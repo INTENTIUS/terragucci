@@ -7,8 +7,8 @@
  */
 import { execFileSync } from "node:child_process";
 import { ForgeCiError, resolveForgeCi } from "@intentius/chant/ci-system";
-import { ConfigError, type ForgeName, type ResolvedSettings } from "./config";
-import { pathOfRemote } from "./identities";
+import { ConfigError, jobEnvOf, type ForgeName, type ResolvedSettings } from "./config";
+import { remoteRepository } from "./remote";
 import { PROW_CI } from "./prow-config";
 import { renderProwJobs, type ProwJobsInput, type RenderedProwJobs } from "./render-prow";
 import { planEnv } from "./product-plan";
@@ -24,7 +24,7 @@ const git = (repo: string, ...args: string[]): string => {
 /** owner/name on GitHub: from `url` in terragucci.yml, else the origin remote. */
 export function prowRepository(repo: string, settings: Pick<ResolvedSettings, "url">): string | undefined {
   const from = settings.url ?? git(repo, "remote", "get-url", "origin");
-  const path = from ? pathOfRemote(from) : undefined;
+  const path = remoteRepository(from)?.path;
   return path && /^[^/]+\/[^/]+$/.test(path) ? path : undefined;
 }
 
@@ -55,7 +55,7 @@ export function prowPipeline(
     repo: path,
     defaultBranch: prowDefaultBranch(repo),
     prow: settings.prow,
-    env: settings.env,
+    env: jobEnvOf(settings),
     ...(settings.drift ? { drift: settings.drift } : {}),
     ...(settings.promotion?.length ? { planEnv: planEnv(settings.promotion) } : {}),
   });

@@ -17,12 +17,14 @@
  * the config at base; then, with no key, any gate under `identity.gates`
  * in chant.workspace.json at base, which a repo set up before the key existed
  * carries, means sealed; then the pipeline's `--approval`, which a control
- * repo's project carries; then ledger.
+ * repo's project carries; then the default, pr-review where the config at base
+ * has `approval_rules` and ledger where it has none.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { APPROVALS, approvalModeOf, ConfigError, requireSignedOf, type Approval, type ApprovalRuleSettings, type OverrideEntry, type PolicyOutcome, type TerragucciConfig } from "./config";
-import { quorumRuleLine, type GateQuorumRule, type GateQuorumRuleProgress } from "@intentius/chant/gate-decision";
+import { ruleLeavesOutAuthor } from "@intentius/chant/product/defaults";
+import { applyWhenOf, APPROVALS, approvalModeOf, ConfigError, defaultApprovalOf, requireSignedOf, type Approval, type ApprovalRuleNode, type OverrideEntry, type PolicyOutcome, type TerragucciConfig } from "./config";
+import { quorumRuleLine, quorumRules, quorumRulesFor, quorumTreeProgress, type GateQuorumNode, type GateQuorumRuleProgress } from "@intentius/chant/gate-decision";
 import { configAtBase } from "./report/policy";
 import type { ReportApprovalRule } from "./report/schema";
 import { baseCommit, sealRule, type SealRule } from "./seal";
@@ -44,6 +46,8 @@ export interface ApprovalRule extends ApprovalMode, SealRule {
   overrideEntries?: OverrideEntry[];
   /** The decision point every wave gate asks: `apply.point` in the config at base (./point-gate.ts). Unset, the gate waits for an approval. */
   point?: string;
+  /** `apply.approval: pull-request` at base: an approval of the merged pull request's plans applies every wave it covers. */
+  byPullRequest?: boolean;
   /** `approval.require_signed` at base: an unsigned approval on the ledger counts for nothing. */
   requireSigned?: boolean;
   /** `agent.token_env` at base: the variable holding the agent's token, whose user never approves (./involved.ts). */
@@ -51,7 +55,9 @@ export interface ApprovalRule extends ApprovalMode, SealRule {
   /** `agent.login` at base: the account the agent's token acts as, never an approver. */
   agentLogin?: string;
   /** `approval_rules` at base, as chant's `approvals.quorum` rules (quorumOf): more approvers, or approvers with a role, for the waves whose roots a glob names. */
-  approvalRules?: GateQuorumRule[];
+  approvalRules?: GateQuorumNode[];
+  /** Whether one of them names what only a proven approval can meet ({@link rulesNeedProof}). */
+  rulesNeedProof?: boolean;
   /** `policy.outcomes` at base: the outcomes besides deny the policy's rules have, which only the base can turn on. */
   policyOutcomes?: PolicyOutcome[];
 }
@@ -69,9 +75,10 @@ export const isApproval = (v: unknown): v is Approval => typeof v === "string" &
 /**
  * The mode from what a commit holds: its config's `approval:` key, how many
  * gates its chant.workspace.json lists under `identity.gates`, and the
- * pipeline's `--approval`. `where` names the commit for the source line.
+ * pipeline's `--approval`. `where` names the commit for the source line, and
+ * `unset` is the mode when none of them says (`defaultApprovalOf`).
  */
-export function effectiveApproval(key: Approval | undefined, gates: number, flag: Approval | undefined, where: string): ApprovalMode {
+export function effectiveApproval(key: Approval | undefined, gates: number, flag: Approval | undefined, where: string, unset: Approval = "ledger"): ApprovalMode {
   if (key) {
     return {
       mode: key,
@@ -89,7 +96,7 @@ export function effectiveApproval(key: Approval | undefined, gates: number, flag
     };
   }
   if (flag) return { mode: flag, source: "the pipeline's --approval" };
-  return { mode: "ledger", source: "the default" };
+  return { mode: unset, source: unset === "ledger" ? "the default" : "the default with approval_rules" };
 }
 
 /** How many gates a chant.workspace.json text lists under `identity.gates`. Any gate there seals every wave gate, as it did before the key. */
@@ -123,23 +130,66 @@ export async function approvalRule(repo: string, options: { at?: string; config?
   const point = own && typeof read.config.apply?.point === "string" ? read.config.apply.point : undefined;
   const approvalRules = own && Array.isArray(read.config.approval_rules) && read.config.approval_rules.length > 0 ? quorumOf(read.config.approval_rules) : undefined;
   const policyOutcomes = own && Array.isArray(read.config.policy?.outcomes) && read.config.policy.outcomes.some((o) => o !== "deny") ? read.config.policy.outcomes : undefined;
-  return { ...effectiveApproval(key, seal.gates.size, options.flag, "at base"), ...seal, base, overriders, ...(point ? { point } : {}), ...(requireSigned ? { requireSigned } : {}), ...(agentTokenEnv ? { agentTokenEnv } : {}), ...(agentLogin ? { agentLogin } : {}), ...(approvalRules ? { approvalRules } : {}), ...(policyOutcomes ? { policyOutcomes } : {}), ...(overrideEntries.length ? { overrideEntries } : {}) };
+  const mode = effectiveApproval(key, seal.gates.size, options.flag, "at base", own ? defaultApprovalOf(read.config) : undefined);
+  const byPullRequest = own && applyWhenOf(read.config) !== "pull-request" && read.config.apply?.approval === "pull-request";
+  if (byPullRequest && mode.mode !== "ledger") throw new ConfigError(`apply.approval is pull-request at base and approval is ${mode.mode} (${mode.source}); the pull request's approval is one line on the ledger, so set approval to ledger or apply.approval to per-wave`);
+  return { ...mode, ...(byPullRequest ? { byPullRequest } : {}), ...seal, ...(own && rulesNeedProof(read.config.approval_rules) ? { rulesNeedProof: true } : {}), base, overriders, ...(point ? { point } : {}), ...(requireSigned ? { requireSigned } : {}), ...(agentTokenEnv ? { agentTokenEnv } : {}), ...(agentLogin ? { agentLogin } : {}), ...(approvalRules ? { approvalRules } : {}), ...(policyOutcomes ? { policyOutcomes } : {}), ...(overrideEntries.length ? { overrideEntries } : {}) };
 }
 
 /**
  * `approval_rules` as chant's `approvals.quorum` rules
  * (`@intentius/chant/gate-decision`): `roots` are the rule's `targets`, a
- * wave's roots, and `not_author` is `notAuthor`.
+ * wave's roots, and `not_author`, true when unset, is `notAuthor`. An `all`
+ * or `any` group is chant's group of the same name.
  */
-export function quorumOf(rules: readonly ApprovalRuleSettings[]): GateQuorumRule[] {
-  return rules.map((r) => ({
-    targets: [...r.roots],
-    count: r.count ?? 1,
-    ...(r.roles?.length ? { roles: [...r.roles] } : {}),
-    ...(r.not_author ? { notAuthor: true } : {}),
-    ...(r.proven ? { proven: true } : {}),
-    ...(r.name ? { name: r.name } : {}),
-  }));
+export function quorumOf(rules: readonly ApprovalRuleNode[]): GateQuorumNode[] {
+  return rules.map((r) => {
+    const name = r.name ? { name: r.name } : {};
+    if ("all" in r) return { ...name, all: quorumOf(r.all) };
+    if ("any" in r) return { ...name, any: quorumOf(r.any) };
+    return {
+      targets: [...r.roots],
+      count: r.count ?? 1,
+      ...(r.roles?.length ? { roles: [...r.roles] } : {}),
+      ...(ruleLeavesOutAuthor(r) ? { notAuthor: true } : {}),
+      ...(r.proven ? { proven: true } : {}),
+      ...name,
+    };
+  });
+}
+
+/**
+ * Whether a rule of `approval_rules`, inside a group too, names roles or says
+ * `not_author: true`, which approval: ledger cannot prove, so the config is
+ * refused. A rule that leaves `not_author` out is never refused: under the
+ * ledger it counts the approvals that are signed.
+ */
+export const rulesNeedProof = (rules: readonly ApprovalRuleNode[] | undefined): boolean =>
+  (rules ?? []).some((r) => ("all" in r ? rulesNeedProof(r.all) : "any" in r ? rulesNeedProof(r.any) : (r.roles?.length ?? 0) > 0 || r.not_author === true));
+
+/** The group each rule of `nodes` is in, in the order chant lists the rules: `any fast-path`, a nested one as `any fast-path > all 2`, undefined for a rule in none. */
+function ruleGroups(nodes: readonly GateQuorumNode[], within?: string): (string | undefined)[] {
+  return nodes.flatMap((n, i) => {
+    const kind = "all" in n ? "all" : "any" in n ? "any" : undefined;
+    if (!kind) return [within];
+    const own = `${kind} ${n.name ?? i + 1}`;
+    return ruleGroups("all" in n ? n.all : (n as { any: GateQuorumNode[] }).any, within ? `${within} > ${own}` : own);
+  });
+}
+
+/**
+ * Where each rule a wave of `roots` takes stands, for the report: `progress`
+ * as chant counted it, or with none (a plan) every rule unmet by nobody. Each
+ * rule in an `all` or `any` group names it.
+ */
+export function rulesReport(rules: readonly GateQuorumNode[] | undefined, roots: readonly string[], progress?: readonly GateQuorumRuleProgress[]): ReportApprovalRule[] {
+  const takes = quorumRulesFor(rules ?? [], roots);
+  const stands = progress ?? quorumTreeProgress(takes, []).rules;
+  const groups = ruleGroups(takes);
+  return stands.map((p, i) => {
+    const group = groups.length === stands.length ? groups[i] : undefined;
+    return { ...ruleReport(p), ...(group ? { group } : {}) };
+  });
 }
 
 /** Where a rule stands, as the report and the pending fact keep it: `roots` and `not_author`, as `approval_rules` spells them. */
@@ -156,20 +206,20 @@ export function ruleReport(p: GateQuorumRuleProgress): ReportApprovalRule {
 
 /** A rule the report or a pending fact keeps, in one line: `envs/prod/**: 1 of 2 approvals (alice), needs 1 more from platform`. */
 export function reportRuleLine(r: ReportApprovalRule): string {
-  return quorumRuleLine({ targets: r.roots, count: r.count, ...(r.roles?.length ? { roles: r.roles } : {}), ...(r.not_author ? { notAuthor: true } : {}), approvers: r.approvers, met: r.met });
+  return `${quorumRuleLine({ targets: r.roots, count: r.count, ...(r.roles?.length ? { roles: r.roles } : {}), ...(r.not_author ? { notAuthor: true } : {}), approvers: r.approvers, met: r.met })}${r.group ? ` (in ${r.group})` : ""}`;
 }
 
-/** What a rule asks for, in words: `2 approvals, from platform, one of them not the author`. */
-export function ruleAsks(rule: Pick<ReportApprovalRule, "count" | "roles" | "not_author">): string {
+/** What a rule asks for, in words: `2 approvals, from platform, one of them not the author`, and the group it is in. */
+export function ruleAsks(rule: Pick<ReportApprovalRule, "count" | "roles" | "not_author" | "group">): string {
   const n = `${rule.count} approval${rule.count === 1 ? "" : "s"}`;
   const from = rule.roles?.length ? `, from ${rule.roles.join(" or ")}` : "";
   const author = rule.not_author ? `, ${rule.count === 1 ? "not" : "one of them not"} the author` : "";
-  return `${n}${from}${author}`;
+  return `${n}${from}${author}${rule.group ? ` (in ${rule.group})` : ""}`;
 }
 
 /** The mode a repo's checkout holds, as `config check` reports it. */
 export function checkoutApproval(dir: string, config: TerragucciConfig): ApprovalMode | undefined {
   if (config.projects) return undefined;
   const decl = join(dir, "chant.workspace.json");
-  return effectiveApproval(approvalModeOf(config.approval), declaredGates(existsSync(decl) ? readFileSync(decl, "utf-8") : undefined), undefined, "here");
+  return effectiveApproval(approvalModeOf(config.approval), declaredGates(existsSync(decl) ? readFileSync(decl, "utf-8") : undefined), undefined, "here", defaultApprovalOf(config));
 }

@@ -55,7 +55,7 @@ export const IMPORT_SOURCES = ["atlantis", "digger", "terragrunt-scale", "spacel
 export type ImportSource = (typeof IMPORT_SOURCES)[number];
 
 /** The file each source reads when none is named, first found wins. */
-export const SOURCE_FILES: Record<ImportSource, string[]> = {
+export const SOURCE_FILES: Record<ImportSource, readonly string[]> = {
   atlantis: ["atlantis.yaml", "atlantis.yml", ".atlantis.yaml", ".atlantis.yml"],
   digger: ["digger.yml", "digger.yaml"],
   "terragrunt-scale": [".gruntwork"],

@@ -56,7 +56,7 @@ A coding agent makes the change and terragucci commits it to the pull request's 
    | Setting | Value |
    |---|---|
    | Who | a bot user or project access token with the Developer role, outside `CODEOWNERS` |
-   | Token scopes | `api` and `write_repository` |
+   | Token scopes | `api` and `write_repository`; `terragucci-agent-push` reads the note that asked with this token, which needs `api` |
    | Variable | `AGENT_FORGE_TOKEN`, masked; the model's key in `ANTHROPIC_API_KEY`, masked |
    | Default branch | protected, with the bot off the push and merge lists |
 
@@ -142,7 +142,7 @@ With a chant that has the agent job ([chant#4616](https://github.com/INTENTIUS/c
 | `max_cost_usd` | `maxCostUsd`, the most the agent's runs may cost in a day, summed from the run records on the ledger. The default command also passes `--max-budget-usd` with the same figure, so one run stops there too |
 | `agent.token_env` | `tokenEnv`, the push token |
 
-Each run leaves a run record under op `terragucci-agent`, which `terragucci audit` lists. On GitLab the `comments` job starts the agent's pipeline with `CHANT_AGENT_PR` and `CHANT_AGENT_ASK`, and chant names the person who started that pipeline as the one who asked. Scope the push token to environment `terragucci-agent-push`. A command of your own reads the prompt on stdin and sees only the model's key, `CHANT_AGENT_MAX_TURNS` and `CHANT_AGENT_USAGE`, so it gets no budget flag from terragucci.
+Each run leaves a run record under op `terragucci-agent`, which `terragucci audit record` lists. On GitLab the `comments` job starts the agent's pipeline with `CHANT_AGENT_PR`, `CHANT_AGENT_NOTE` and `CHANT_AGENT_ASK`. Both jobs read the note from GitLab by its id, and the note's author is the one who asked. An edited note runs nothing, since a maintainer can edit another person's note; write a new one. Scope the push token to environment `terragucci-agent-push`. A command of your own reads the prompt on stdin and sees only the model's key, `CHANT_AGENT_MAX_TURNS` and `CHANT_AGENT_USAGE`, so it gets no budget flag from terragucci.
 
 ## Use another agent
 

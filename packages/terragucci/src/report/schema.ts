@@ -15,7 +15,7 @@ import type { StoreHead } from "./store-format";
 
 /** The id older releases wrote a stage's report under, still read. */
 export const REPORT_SCHEMA = "terragucci.report/v1";
-export const REPORT_MINOR = 53;
+export const REPORT_MINOR = 54;
 
 /** What replaces every sensitive value in a stored plan. */
 export const REDACTED = "(sensitive, redacted by terragucci)";
@@ -627,6 +627,8 @@ export interface ReportApprovalRule {
   roles?: string[];
   /** At least one approver counted is not the change's author. */
   not_author?: boolean;
+  /** The `all` or `any` group the rule is in (minor 54), such as `any fast-path`: an `any` group is met by one of its rules. Absent for a rule in none. */
+  group?: string;
   /** A `tf-apply` wave's: the approvers of its digest the rule counted, oldest first. Empty on a plan. */
   approvers: string[];
   met: boolean;

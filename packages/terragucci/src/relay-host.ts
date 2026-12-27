@@ -1,5 +1,5 @@
 /**
- * `terragucci relay`: the container's entrypoint for chant's relay
+ * `terragucci notify relay`: the container's entrypoint for chant's relay
  * (`chant notify relay`, chant#4611, #4759), run in the customer's own cloud.
  * terragucci hosts nothing.
  *

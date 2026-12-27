@@ -11,20 +11,26 @@ import { basename, dirname, join, relative, resolve } from "node:path";
 import { planFile, planRemoval, staleGeneratedFiles, writePlannedFiles, type PlannedFile } from "@intentius/chant/planned-files";
 import { emitYAML, parseYAMLDocument } from "@intentius/chant/yaml";
 import { applyWaves, waveGate } from "./apply";
-import { CHANT_CONFIG, chantConfigText, chantConfigWrittenByTerragucci } from "./chant-config";
-import { PIPELINE_FILE } from "@intentius/chant/pipeline";
-import { pipelineTextFromSpec, pipelineWrittenByTerragucci } from "./pipeline";
+import { CHANT_CONFIG, chantConfigObject, chantConfigText, chantConfigWrittenByTerragucci } from "./chant-config";
+import { applyRuntimeNeeds, applyRuntimeOf, applyRuntimeRepoProblems, runtimeNotes, waveRuntime } from "./apply-runtime";
+import { foldPipelineSource, PIPELINE_FILE } from "@intentius/chant/pipeline";
+import { delivery, deliveryChange, NO_PROMOTION_NOTE } from "./delivery";
+import { RECHECK_SCHEDULE, RELEASE_PATHS, releaseFiles } from "./render-release";
+import { environmentSetsOf, pipelineTextFromSpec, pipelineWrittenByTerragucci } from "./pipeline";
 import { PROMOTION_COMPONENTS, promotionComponentsText, promotionComponentsWrittenByTerragucci, promotionPlan } from "./promotion";
 import { waveCallArgv, wavesSpecText, wavesStepSpec } from "./chant-waves";
-import { MIGRATIONS_DIR } from "./migrate";
+import { migrationFiles, MIGRATIONS_DIR } from "./migrate";
 import { declaredGates } from "./approval";
 import { allowTeams, chantCommentAllow } from "./comment-allow";
 import { SIGNERS_PATH } from "./seal";
-import {
+import { applyWhenOf,
+  type RespondSettings,
   approvalModeOf,
+  defaultApprovalOf,
   ConfigError,
   COST_KEY_SECRET,
   EPHEMERAL_SWEEP,
+  ephemeralIdentity,
   FORGE_ENVIRONMENT_NOT_FORGEJO,
   PROMOTION_PLAIN_ROOTS,
   normalizeGate,
@@ -37,11 +43,15 @@ import {
   imageBase,
   imageMirror,
   imageName,
+  jobEnvOf,
   PROJECT_FILE_KEYS,
   pipelineEvidence,
   resolveRepo,
   responseTo,
+  deliverySettings,
+  rolloutsRepositories,
   rolloutsSchedule,
+  rolloutsSoak,
   type Approval,
   type Binary,
   type ForgeName,
@@ -63,7 +73,8 @@ import { agentCommentInput, agentDriftInput, agentTriggerInput } from "./agent-c
 import { REVIEW_PATHS, reviewInput } from "./review-agent";
 import { GL_ROOT_FILE, gitlabCi } from "./gitlab-ci";
 import { resolveControl } from "./control-repo";
-import { EPHEMERAL_PATHS, MARKER, PIPELINE_PATHS, RenderError, renderPipeline, REQUEST_PATHS, RESUME_PATHS, resumeCron, ROLLOUT_PATHS, type PipelineInput } from "./render";
+import { EPHEMERAL_PATHS, MARKER, PIPELINE_PATHS, RenderError, renderPipeline, RESUME_PATHS, resumeCron, type PipelineInput } from "./render";
+import { REQUEST_PATHS, ROLLOUT_PATHS } from "./render-delivery";
 import { prowPipeline } from "./init-prow";
 import { PLAN_NOTES_CRON, PLAN_NOTES_SCHEDULE, PLAN_NOTES_VAR, planEnv } from "./product-plan";
 import { COMPONENTS_PATH, componentsDecl, componentsJson, componentsWrittenByTerragucci } from "./components-decl";
@@ -79,6 +90,7 @@ import type { ChantCheckHooks } from "./chant-next";
 import * as checkHooksLib from "@intentius/chant/components/check-hooks";
 import { CI_CHECK_HOOK_FLOOR } from "@intentius/chant/components/check-hooks";
 import { CHANT_AGENT_PATHS } from "./render-chant-agent";
+import { COMMIT_PATHS, COMMIT_TOKEN } from "./render-commit";
 import { CHANT_DRIFT_PATHS } from "./render-chant-drift";
 import { declarationFile, namesCheckHooks, PRE_COMMIT_CONFIG, withoutPreCommitHook, withPreCommitHook } from "./pre-commit";
 import { applyGroups } from "./cloud-identity";
@@ -198,6 +210,9 @@ export interface RootVersion {
 }
 
 /** `own_jobs`: the map itself, or the map the repo's YAML file at that path holds. */
+/** `respond:` without `commit`, which is a comment and no event. */
+const eventResponses = ({ commit: _commit, ...events }: RespondSettings): Omit<RespondSettings, "commit"> => events;
+
 /**
  * chant's `waveSummary` from `agent.wave-refused`, under `respond.wave-refused:
  * summary` only: chant's refused-wave note then runs the model with these
@@ -342,7 +357,7 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
   // The approval mode: the config's key, then --approval; a declaration that already seals its gates keeps them sealed.
   const declPath = join(repo, "chant.workspace.json");
   const declared = declaredGates(existsSync(declPath) ? readFileSync(declPath, "utf-8") : undefined) > 0;
-  const detectedApproval: Approval = declared ? "sealed" : "ledger";
+  const detectedApproval: Approval = declared ? "sealed" : defaultApprovalOf(settings);
   const configured = approvalModeOf(settings.approval);
   const approval: { value: Approval; explicit: boolean } = configured
     ? { value: configured, explicit: true }
@@ -388,11 +403,13 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
   const carried = (TOOL_VERSIONS as Record<string, string>)[binary.value];
   // The rollout job: when rollouts names a schedule and respond.rollout is not off.
   const rollouts = settings.rollouts && responseTo(settings, "rollout") !== "off" ? rolloutsSchedule(settings.rollouts) : undefined;
+  const soak = rolloutsSoak(settings.rollouts);
+  const rolloutToken = deliverySettings(settings, "rollouts").token_env;
   const control = settings.control ? resolveControl(settings.control, options.name ?? basename(resolve(repo))) : undefined;
   // check.pre_commit: tf-check runs the repo's pre-commit hooks as a chant check hook (./pre-commit.ts). The check
   // job also runs chant's ci check when the declaration already names check hooks of its own.
   const preCommitOn = settings.check?.pre_commit === true;
-  const chantHooks = checkHooksLib as unknown as ChantCheckHooks;
+  const chantHooks: ChantCheckHooks = checkHooksLib;
   const declFile = declarationFile(repo) ?? declPath;
   const declText = existsSync(declFile) ? readFileSync(declFile, "utf-8") : undefined;
   const checkHooksInput = preCommitOn || namesCheckHooks(declText) ? { checkHooks: { preCommit: preCommitOn } } : {};
@@ -401,6 +418,7 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
   // terragucci#1303: a plain repo's apply on chant's terraform-apply step. Each root is a terraform.roots entry of chant.config.ts,
   // and the step's spec is written once beside the pipeline, where each wave job reads its rules at base.
   const plainRoots = !tgMode && !atmos && !terramate;
+  const applyRuntime = applyRuntimeOf(settings);
   // terragucci issue 1411: every repo's apply is chant's wave jobs, which render their rules from this spec at base
   // (`terragucci waves-spec`), so every shape commits it: a Terragrunt repo's waves find their units when they plan.
   const stepSpec = wavesSpecText(wavesStepSpec({
@@ -410,8 +428,17 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
     call: waveCallArgv,
     migrations: existsSync(join(repo, MIGRATIONS_DIR)),
     ...(settings.apply?.point ? { point: settings.apply.point } : {}),
+    // apply.runtime: each wave names the runtime its applying jobs start a machine on (./apply-runtime.ts).
+    ...(applyRuntime ? { runtime: waveRuntime(applyRuntime) } : {}),
     ...(tgMode && tgInput ? { terragrunt: { layers: layers.filter((l) => l.length > 0), exclude: tgInput.exclude, binary: binary.value, terragrunt: "terragrunt" } } : {}),
   }));
+  if (applyRuntime) {
+    const runtimeProblems = [
+      ...applyRuntimeNeeds({ ...settings, forge: forgeChoice.value }, "config"),
+      ...applyRuntimeRepoProblems(settings, { kind: shape.kind, migrations: migrationFiles(repo).length > 0 }, "config"),
+    ];
+    if (runtimeProblems.length) throw new ConfigError([...new Set(runtimeProblems)].join("; "), [...new Set(runtimeProblems)]);
+  }
   const evidence = pipelineEvidence(settings.evidence);
   // runtime: prow: the stages as Prow jobs, in one job config file in place of the workflow (./render-prow.ts).
   const prowJobs = settings.runtime === "prow"
@@ -441,7 +468,18 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
   if (prowJobs) notes.push(...prowJobs.notes);
   // chant's re-plan, apply comment and agent take the list for plan, apply and agent (and lock and unlock before merge) once the chant terragucci is built on carries it.
   const chantAllow = chantCommentAllow(settings.comment_allow, { forge: forgeChoice.value, ...(settings.apply?.when ? { apply: { when: settings.apply.when } } : {}) });
+  // apply.when: release (./render-release.ts): a merge cuts a release and each environment of promotion takes it by a promote.
+  // With the key unset, something only a merge carries keeps the repo on merge (./delivery.ts).
+  const delivered = delivery(repo, settings, layers.flat(), { force: options.force });
+  if (delivered.problems.length) throw new ConfigError(delivered.problems.join("; "), delivered.problems);
+  notes.push(...delivered.kept);
+  const applyWhen = applyWhenOf(delivered.settings);
+  const change = options.settings ? undefined : deliveryChange(repo, delivered.settings);
+  if (change) notes.push(...change.lines);
+  else if (settings.apply?.when === undefined && !settings.promotion?.length && settings.environments) notes.push(NO_PROMOTION_NOTE);
+  if (applyWhen === "release" && evidence) notes.push("evidence: a promote's waves sign no plan and policy checks of their own; the pull request's plan and policy checks are signed as before");
   const pipeline = prowJobs ?? renderPipeline({
+    ...(applyWhen === "release" ? { release: settings.promotion! } : {}),
     ...checkHooksInput,
     ...(evidence ? { evidence } : {}),
     ...(stepSpec ? { wavesSpec: stepSpec } : {}),
@@ -461,7 +499,7 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
     ...(imageMirror(settings.image) && !tgInput ? { mirror: true } : {}),
     ...(tgInput ? { terragrunt: tgInput } : {}),
     layers,
-    env: settings.env,
+    env: jobEnvOf(settings),
     // Each environment's identities ride the roles by root glob (./environments.ts); with no environments, oidc as it is.
     oidc: withEnvironmentRoles(settings.oidc, settings.environments),
     ...(groups ? { applyGroups: groups } : {}),
@@ -474,7 +512,10 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
     ...(settings.reports ? { reports: settings.reports } : {}),
     ...(settings.drift ? { drift: settings.drift } : {}),
     ...(rollouts ? { rollouts } : {}),
-    ...(settings.templates && forgeChoice.value !== "gitlab" ? { templates: true } : {}),
+    ...(rollouts && [soak, ...(soak?.overrides ?? [])].some((s) => s?.conditions?.includes("drift")) ? { rolloutDriftSoak: true } : {}),
+    ...(settings.templates ? { templates: true } : {}),
+    ...(settings.templates?.token_env ? { requestTokenEnv: settings.templates.token_env } : {}),
+    ...(rolloutToken !== settings.token_env ? { rolloutTokenEnv: rolloutToken } : {}),
     // control: after the last apply, a job tells the control repo (./control-repo.ts). The member is this repo's name in the control repo's workspace.
     ...(control ? { control } : {}),
     // promotion: the merge's last wave cuts a release under the forge-checks gate chant.config.ts sets, which reads the commit's checks.
@@ -496,7 +537,8 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
     ...(approvalModeOf(options.settings?.approval) ? { approval: approvalModeOf(options.settings?.approval) } : {}),
     ...(approval.value === "pr-review" ? { prReview: true } : {}),
     ...(settings.agent?.login ? { agentLogin: settings.agent.login } : {}),
-    ...(settings.respond ? { respond: settings.respond } : {}),
+    ...(settings.respond ? { respond: eventResponses(settings.respond) } : {}),
+    ...(settings.respond?.commit ? { commitComment: true } : {}),
     ...(waveSummaryOf(settings) ? { waveSummary: waveSummaryOf(settings) } : {}),
     ...(settings.policy ? { policy: true } : {}),
     ...(agentCommentInput(settings) ? { agentComment: agentCommentInput(settings) } : {}),
@@ -510,11 +552,12 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
     ...(chantAllow ? { commentAllow: chantAllow } : {}),
     ...(reviewInput(settings) ? { review: reviewInput(settings) } : {}),
     ...(settings.apply?.resume ? { resume: settings.apply.resume } : {}),
-    ...(settings.apply?.when === "pull-request" ? { applyWhen: "pull-request" as const, ...(settings.apply.merge ? { applyMerge: settings.apply.merge } : {}), ...(settings.apply.merge_token_env ? { applyMergeTokenEnv: settings.apply.merge_token_env } : {}), ...(settings.apply.requires ? { applyRequires: settings.apply.requires } : {}) } : {}),
+    ...(settings.apply?.when === "pull-request" ? { applyWhen: "pull-request" as const, ...(settings.apply.merge ? { applyMerge: settings.apply.merge } : {}), ...(settings.apply.merge_token_env ? { applyMergeTokenEnv: settings.apply.merge_token_env } : {}), ...(settings.apply.merge_method ? { applyMergeMethod: settings.apply.merge_method } : {}), ...(settings.apply.requires ? { applyRequires: settings.apply.requires } : {}) } : {}),
+    ...(applyRuntime ? { applyRuntime } : {}),
     ...(settings.locks === "plan" ? { locksPlan: true } : {}),
     ...(settings.apply?.branches && Object.keys(settings.apply.branches).length > 0 ? { applyBranches: settings.apply.branches } : {}),
     ...(settings.own_jobs !== undefined ? { ownJobs: ownJobs(repo, settings.own_jobs) } : {}),
-    ...(settings.ephemeral ? { ephemeral: { sweep: settings.ephemeral.sweep ?? EPHEMERAL_SWEEP } } : {}),
+    ...(settings.ephemeral ? { ephemeral: { sweep: settings.ephemeral.sweep ?? EPHEMERAL_SWEEP, identity: ephemeralIdentity(settings.ephemeral) } } : {}),
     ...(settings.runner !== undefined ? { runner: settings.runner } : {}),
     ...(settings.pass !== undefined ? { pass: settings.pass } : {}),
   });
@@ -525,25 +568,31 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
   if (existsSync(pipelinePath) && !options.force && !readFileSync(pipelinePath, "utf-8").startsWith(MARKER)) {
     throw new ConfigError(`${pipeline.path} exists and terragucci did not write it; move it aside or pass --force`);
   }
-  const rolloutRel = forgeChoice.value === "gitlab" ? undefined : ROLLOUT_PATHS[forgeChoice.value];
-  const requestRel = forgeChoice.value === "gitlab" ? undefined : REQUEST_PATHS[forgeChoice.value];
+  const rolloutRel = ROLLOUT_PATHS[forgeChoice.value];
+  const requestRel = REQUEST_PATHS[forgeChoice.value];
   const reviewRel = forgeChoice.value === "gitlab" ? undefined : REVIEW_PATHS[forgeChoice.value];
   const ephemeralRel = forgeChoice.value === "gitlab" ? undefined : EPHEMERAL_PATHS[forgeChoice.value];
   const resumeRel = forgeChoice.value === "gitlab" ? undefined : RESUME_PATHS[forgeChoice.value];
   const agentRel = CHANT_AGENT_PATHS[forgeChoice.value];
+  const commitRel = COMMIT_PATHS[forgeChoice.value];
   const driftRel = CHANT_DRIFT_PATHS[forgeChoice.value];
+  const releaseRels = Object.values(RELEASE_PATHS[forgeChoice.value]);
   const files: PlannedFile[] = [planFile(pipelinePath, pipeline.content), ...(leftWorkflow ? [leftWorkflow] : [])];
   for (const f of pipeline.extra ?? []) {
     const path = join(repo, f.path);
     // The rollout, review, ephemeral and resume workflows, like the pipeline, overwrite only a file terragucci wrote.
-    if ((f.path === rolloutRel || f.path === requestRel || f.path === reviewRel || f.path === ephemeralRel || f.path === resumeRel || f.path === agentRel || f.path === driftRel) && existsSync(path) && !options.force && !readFileSync(path, "utf-8").startsWith(MARKER)) throw new ConfigError(`${f.path} exists and terragucci did not write it; move it aside or pass --force`);
+    if ((f.path === rolloutRel || f.path === requestRel || f.path === reviewRel || f.path === ephemeralRel || f.path === resumeRel || f.path === agentRel || f.path === commitRel || f.path === driftRel) && existsSync(path) && !options.force && !readFileSync(path, "utf-8").startsWith(MARKER)) throw new ConfigError(`${f.path} exists and terragucci did not write it; move it aside or pass --force`);
     files.push(planFile(path, f.content));
   }
   // chant.config.ts: every root as a terraform.roots entry, so chant's step names it (terragucci#1303). A file terragucci did not write stays.
   if (plainRoots) {
     const configFile = join(repo, CHANT_CONFIG);
-    const mine = !existsSync(configFile) || chantConfigWrittenByTerragucci(readFileSync(configFile, "utf-8"));
-    if (mine) files.push(planFile(configFile, chantConfigText(roots, binary.value === "tofu" || binary.value === "terraform" ? binary.value : undefined, settings.promotion)));
+    const configText = existsSync(configFile) ? readFileSync(configFile, "utf-8") : undefined;
+    const mine = configText === undefined || chantConfigWrittenByTerragucci(configText);
+    // apply.runtime: the runtime's lexicon, and the profiles the repo wrote under its key, which a second init keeps.
+    const profiles = applyRuntime && configText !== undefined ? chantConfigObject(configText)?.[applyRuntime.on] : undefined;
+    if (applyRuntime) notes.push(...runtimeNotes(applyRuntime, { mine, profiles, image: imageName(settings.image) !== undefined, forge: forgeChoice.value }));
+    if (mine) files.push(planFile(configFile, chantConfigText(roots, binary.value === "tofu" || binary.value === "terraform" ? binary.value : undefined, settings.promotion, applyRuntime ? { name: applyRuntime.on, settings: profiles } : undefined)));
     else notes.push(`${CHANT_CONFIG} is the repo's own, so terragucci left it; a wave applies through chant's terraform-apply step once it names every root under terraform.roots`);
     if (!mine && settings.promotion?.length) notes.push(`promotion is set and ${CHANT_CONFIG} is the repo's own: list the environments there as environments: ${JSON.stringify(settings.promotion)} and add lexicons: ["terraform"], so chant promotes in that order`);
     if (!mine && settings.promotion?.length) notes.push(`promotion is set and ${CHANT_CONFIG} is the repo's own: set release: { green: "forge-checks" } there, so the release cut on merge waits for the merge commit's checks`);
@@ -560,13 +609,25 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
     // A pipeline the repo wrote itself stays, and the components keep a gate of their own in every gated environment.
     const pipelineFile = join(repo, PIPELINE_FILE);
     const ownPipeline = existsSync(pipelineFile) && !options.force && !pipelineWrittenByTerragucci(readFileSync(pipelineFile, "utf-8"));
-    const pipelineContent = ownPipeline || !stepSpec ? undefined : pipelineTextFromSpec(settings, stepSpec);
+    const pipelineContent = ownPipeline || !stepSpec ? undefined : pipelineTextFromSpec(delivered.settings, stepSpec);
     if (ownPipeline) notes.push(`${PIPELINE_FILE} is the repo's own, so terragucci left it, and each gated environment's components keep a gate of their own`);
     const plan = promotionPlan({ promotion: settings.promotion, roots, settings, order: found.order, pipeline: pipelineContent !== undefined });
     if (plan.problems.length) throw new ConfigError(`promotion cannot be written as components:\n  ${plan.problems.join("\n  ")}`, plan.problems);
     notes.push(...plan.notes);
     files.push(planFile(promotionPath, promotionComponentsText(plan, settings.promotion)));
     if (pipelineContent !== undefined) files.push(planFile(pipelineFile, pipelineContent));
+    if ("release" in pipeline && pipeline.release) {
+      if (pipelineContent === undefined) throw new ConfigError(`${PIPELINE_FILE} is the repo's own, and with apply.when: release the promote jobs read their stages from the one terragucci writes; move it aside, pass --force, or set apply.when to merge`);
+      const folded = foldPipelineSource(pipelineContent, PIPELINE_FILE);
+      if ("finding" in folded) throw new ConfigError(`promotion: chant refuses the pipeline terragucci.yml makes: ${folded.finding.message}`);
+      const { header, ...jobs } = pipeline.release;
+      const sets = environmentSetsOf(settings);
+      for (const f of await releaseFiles(forgeChoice.value, folded.spec, jobs, { header, ...(sets ? { environmentSets: sets } : {}), readsReview: settings.risk?.questions !== undefined })) {
+        const path = join(repo, f.path);
+        if (existsSync(path) && !options.force && !readFileSync(path, "utf-8").startsWith(MARKER)) throw new ConfigError(`${f.path} exists and terragucci did not write it; move it aside or pass --force`);
+        files.push(planFile(path, f.content));
+      }
+    }
   } else if (existsSync(promotionPath) && promotionComponentsWrittenByTerragucci(readFileSync(promotionPath, "utf-8"))) {
     // promotion was taken out: the components an earlier init wrote go with it.
     const removal = planRemoval(promotionPath);
@@ -582,9 +643,9 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
   if (!options.settings) {
     const stale = staleGeneratedFiles({
       root: repo,
-      files: [rolloutRel, requestRel, reviewRel, ephemeralRel, resumeRel, agentRel, driftRel].filter((r): r is string => r !== undefined),
+      files: [rolloutRel, requestRel, reviewRel, ephemeralRel, resumeRel, agentRel, commitRel, driftRel, ...releaseRels].filter((r): r is string => r !== undefined),
       header: (text) => text.startsWith(MARKER),
-      rendered: (pipeline.extra ?? []).map((f) => f.path),
+      rendered: [...(pipeline.extra ?? []).map((f) => f.path), ...files.map((f) => relative(repo, f.path))],
     });
     for (const rel of stale) files.push(planRemoval(join(repo, rel))!);
   }
@@ -698,14 +759,26 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
   if (settings.drift && forgeChoice.value === "gitlab") {
     notes.push(`drift is set: add a pipeline schedule with the cron ${settings.drift} under CI/CD > Schedules, and give ${settings.token_env ?? "GITLAB_TOKEN"} the api scope so the drift issue can be kept`);
   }
+  if (applyRuntime && applyWhen === "release" && settings.recheck && forgeChoice.value === "gitlab") {
+    notes.push(`recheck is set: add a pipeline schedule with the cron ${settings.recheck.schedule} and the variable TERRAGUCCI_SCHEDULE set to ${RECHECK_SCHEDULE} under CI/CD > Schedules, so the recheck jobs promote a release once its soak ends`);
+  }
   if (rollouts && forgeChoice.value === "gitlab") {
-    notes.push(`rollouts is set: add a pipeline schedule with the cron ${rollouts} and the variable TERRAGUCCI_SCHEDULE set to rollouts under CI/CD > Schedules, and give ${settings.token_env ?? "GITLAB_TOKEN"} the api and write_repository scopes so the rollout job can push a wave's branch and open its merge request`);
+    notes.push(`rollouts is set: add a pipeline schedule with the cron ${rollouts} and the variable TERRAGUCCI_SCHEDULE set to rollouts under CI/CD > Schedules, and give ${rolloutToken ?? "GITLAB_TOKEN"} the api and write_repository scopes so the rollout job can push a wave's branch and open its merge request`);
   }
   if (control) {
     notes.push(`control is set: give this repo a ${control.tokenEnv} secret, a token that may dispatch to ${control.repo} and do nothing else; its apply on the default branch then runs ${control.member}'s dependents there with the Op ${control.op}`);
   }
+  const elsewhere = rollouts ? rolloutsRepositories(settings.rollouts) : [];
+  if (elsewhere.length > 0) {
+    notes.push(`rollouts.repositories is set: ${rolloutToken ? `give ${rolloutToken}` : forgeChoice.value === "gitlab" ? "give GITLAB_TOKEN" : "the job's own token reaches this repository alone, so set rollouts.token_env to a secret holding one that has"} the right to push a branch and open pull requests in ${elsewhere.map((r) => r.path).join(", ")}`);
+  }
   if (settings.rollouts && !rollouts) notes.push("rollouts is set and respond.rollout is off, so no rollout job is written");
-  if (settings.templates && forgeChoice.value === "gitlab") notes.push("templates is set: on GitLab no request workflow is written, so run terragucci request from a checkout to open an app's merge request");
+  if (settings.respond?.commit) {
+    notes.push(`respond.commit is set: give this repo a ${COMMIT_TOKEN} secret, ${forgeChoice.value === "gitlab"
+      ? "a protected, masked CI/CD variable limited to the environment terragucci-commit-push, holding a project access token with write_repository and api"
+      : forgeChoice.value === "forgejo" ? "a token that may push to a branch and comment in this repo" : "a fine-grained token or app token with Contents and Pull requests write on this repo alone"}; the commit /terragucci fmt pushes with it starts the new head's checks and plan`);
+  }
+  if (settings.templates && forgeChoice.value === "gitlab") notes.push(`templates is set: a pipeline of the default branch started with CHANT_REQUEST_TEMPLATE and CHANT_REQUEST_NAME runs the request job; give ${deliverySettings(settings, "templates").token_env ?? "GITLAB_TOKEN"} the api and write_repository scopes so it can push the app's branch and open its merge request`);
   if (settings.comments && forgeChoice.value === "gitlab") {
     notes.push(`comments is set: add a pipeline schedule with the cron ${settings.comments} and the variable TERRAGUCCI_SCHEDULE set to comments under CI/CD > Schedules, and give ${settings.token_env ?? "GITLAB_TOKEN"} the api scope and the Developer role so the comments job can answer notes and start pipelines`);
   }
@@ -795,7 +868,9 @@ function withGate(repo: string, path: string, gate: Gate): string {
 }
 
 /** The first line of the terragucci.yml a control repo writes into a project, so a later run knows it may rewrite it. */
-export const PROJECT_CONFIG_HEADER = "# terragucci reconcile writes this file from the control repo's terragucci.yml; edit that file, not this one.";
+export const PROJECT_CONFIG_HEADER = "# terragucci control reconcile writes this file from the control repo's terragucci.yml; edit that file, not this one.";
+/** The first line an earlier release wrote. */
+const EARLIER_PROJECT_CONFIG_HEADER = "# terragucci reconcile writes this file from the control repo's terragucci.yml; edit that file, not this one.";
 
 /** Two values as data, keys in any order. */
 function sameData(a: unknown, b: unknown): boolean {
@@ -821,7 +896,7 @@ function carriedValue(settings: ResolvedSettings, k: (typeof PROJECT_FILE_KEYS)[
 async function projectConfigFile(repo: string, settings: ResolvedSettings): Promise<PlannedFile | undefined> {
   const found = findConfig(repo);
   const path = join(repo, "terragucci.yml");
-  const ours = found === path && readFileSync(path, "utf-8").startsWith(PROJECT_CONFIG_HEADER);
+  const ours = found === path && [PROJECT_CONFIG_HEADER, EARLIER_PROJECT_CONFIG_HEADER].some((h) => readFileSync(path, "utf-8").startsWith(h));
   const keys = PROJECT_FILE_KEYS.filter((k) => carriedValue(settings, k) !== undefined);
   if (found && !ours) {
     const own = resolveRepo(await loadConfig(found));
@@ -960,6 +1035,12 @@ export function describeInit(repo: string, r: InitResult, dryRun = false): strin
     ...r.notes.map((n) => `note: ${n}`),
   ];
   return lines.join("\n");
+}
+
+/** What `terragucci ci` prints: each file it wrote or removed, and init's notes. */
+export function describeCiFiles(repo: string, r: InitResult): string[] {
+  const changed = r.files.filter((f) => f.status !== "unchanged").map((f) => `${f.status === "removed" ? "removed" : "wrote"} ${relative(repo, f.path)}`);
+  return [...(changed.length > 0 ? changed : ["the CI files are already what terragucci.yml writes"]), ...r.notes.map((n) => `note: ${n}`)];
 }
 
 /** The `--json` form of an init result: paths relative to the repo, file content in full. */

@@ -27,7 +27,7 @@ const render = (forge: "github" | "forgejo", extra: Partial<PipelineInput> = {})
 
 type Step = { name?: string; uses?: string; run?: string; id?: string; if?: string; env?: Record<string, string> };
 const steps = (doc: Record<string, any>, job: string): Step[] => doc.jobs[job].steps as Step[];
-const planStep = (s: Step[]): Step => s.find((x) => typeof x.run === "string" && x.run.includes("terragucci stage tf-plan"))!;
+const planStep = (s: Step[]): Step => s.find((x) => typeof x.run === "string" && x.run.includes("terragucci plan --out"))!;
 const tradeStep = (s: Step[]): Step | undefined => s.find((x) => x.name === "Trade the job's OIDC token for the plan identities");
 const traded = (s: Step[]): CloudTradeSpec => JSON.parse(tradeStep(s)!.env![TRADE_SPEC_ENV]!) as CloudTradeSpec;
 /** The last checkout of a job: the checkout script's step. */

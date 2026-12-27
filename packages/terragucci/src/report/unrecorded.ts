@@ -7,7 +7,7 @@
  * and each state migration every root's version after its write (the
  * `migration` entries, from `_gates/tf-migrate/done.jsonl`). A version the
  * state's store lists that is neither is a write from somewhere else, such
- * as an apply from a laptop. For each root, `terragucci audit` lists the
+ * as an apply from a laptop. For each root, `terragucci audit record` lists the
  * versions of its state where it is now (the terraform lexicon's listStateVersions)
  * and adds one entry per version that is:
  *

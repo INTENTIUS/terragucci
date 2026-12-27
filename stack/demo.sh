@@ -2971,7 +2971,7 @@ cycle_reset() {
   jq -e --argjson c "$CYCLE" '.cycle == $c and .step == "reset"' "$DEMO_STATE/demo.json" >/dev/null 2>&1
 }
 
-# The history: terragucci audit appends this cycle's approvals (from
+# The history: terragucci audit record appends this cycle's approvals (from
 # chant/lifecycle on the demo repo) and wave reports (from the reports bucket)
 # to <prefix>/audit.jsonl in floci, and writes audit.html and audit.json beside
 # it. It runs from the host, in a clone of main whose origin is the demo repo,
@@ -2988,11 +2988,11 @@ audit_trail() {
   git clone -q "$REMOTE" "$clone" 2>/dev/null || { log "audit: could not clone $REPO"; return 0; }
   if out="$(cd "$clone" && AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test AWS_REGION=us-east-1 \
       GITHUB_SERVER_URL=http://forgejo:3000 GITHUB_REPOSITORY="$REPO" \
-      "$TERRAGUCCI" audit --bucket "s3://$REPORT_BUCKET" --bucket-endpoint "$FLOCI" --bucket-prefix "$REPORT_PREFIX" \
+      "$TERRAGUCCI" audit record --bucket "s3://$REPORT_BUCKET" --bucket-endpoint "$FLOCI" --bucket-prefix "$REPORT_PREFIX" \
       --out "$WORK/c$CYCLE/audit-out" --link-hours 1 2>&1)"; then
     log "audit: $(head -1 <<<"$out")"
   else
-    log "audit: terragucci audit failed; the trail did not grow this cycle"
+    log "audit: terragucci audit record failed; the trail did not grow this cycle"
     printf '%s\n' "$out" >&2
   fi
 }

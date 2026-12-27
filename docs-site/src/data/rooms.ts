@@ -368,6 +368,7 @@ export const ROOMS: Room[] = [
 			{ label: 'Lock roots', href: '/guides/lock-roots/' },
 			{ label: 'Handle secrets', href: '/guides/keep-secrets-out-of-notes/' },
 			{ label: 'Scope state access', href: '/guides/scope-state-access/' },
+			{ label: 'Choose where applies run', href: '/guides/choose-where-applies-run/' },
 			{ label: 'Approvals runbook', href: '/guides/approvals-runbook/' },
 		],
 		explain: [

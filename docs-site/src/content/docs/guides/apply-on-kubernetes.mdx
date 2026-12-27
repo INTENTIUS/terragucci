@@ -1,0 +1,133 @@
+---
+title: Apply on Kubernetes
+description: Start a Kubernetes Job for each apply from a runner inside the cluster, as a service account your cloud trusts.
+draft: true
+prompt: |
+  Read https://intentius.io/terragucci/guides/apply-on-kubernetes/.
+  Add `apply.runtime` with `on: k8s` to terragucci.yml, write the k8s profile in chant.config.ts and the access manifest, run `npx terragucci config check --json` and `npx terragucci init`, and open a pull request with the result.
+  Print `npx terragucci config identities` and list the trust, the image and the runner I must set; do not create roles, tokens or cluster objects yourself.
+  Never apply, approve (a pull request review or `terragucci approve`), override a policy denial (`terragucci override`), use `--mode apply`, or merge; never touch `.chant/allowed_signers` or `chant/lifecycle`.
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+## Result
+
+A merge plans each wave and settles its gate in the forge. Each applying job then creates a Kubernetes Job in your cluster, whose pod applies the wave as a service account your cloud trusts. [Choose where applies run](/terragucci/guides/choose-where-applies-run/) has the parts every runtime shares.
+
+This guide covers one route: the applying job runs on a runner inside the cluster and reaches the API server with its pod's own service account.
+
+## Prerequisites
+
+| You need | Why |
+|---|---|
+| A repository terragucci already plans and applies | this guide moves its applies |
+| Plain roots, committed as they are applied | the pod applies the roots it finds in the repository |
+| A runner that starts each CI job as a pod in the cluster | the applying job uses that pod's service account to create the Kubernetes Job |
+| Workload identity between the cluster and your cloud | the pod takes the apply role with its service account |
+
+## Steps
+
+<Steps>
+
+1. Make a namespace for applies, the account the pod applies as, and the access of the runner's pods. Here those pods run as `runner` in the namespace `ci`:
+
+   ```yaml
+   # apply-access.yaml
+   apiVersion: v1
+   kind: ServiceAccount
+   metadata:
+     name: tf-apply
+     namespace: tg-apply
+     annotations:
+       eks.amazonaws.com/role-arn: arn:aws:iam::111111111111:role/apply
+   ---
+   apiVersion: rbac.authorization.k8s.io/v1
+   kind: Role
+   metadata:
+     name: start-apply
+     namespace: tg-apply
+   rules:
+     - { apiGroups: [batch], resources: [jobs], verbs: [create, get, list, patch, delete] }
+     - { apiGroups: [""], resources: [pods, pods/log, events], verbs: [get, list] }
+     - { apiGroups: [""], resources: [secrets], verbs: [create] }
+   ---
+   apiVersion: rbac.authorization.k8s.io/v1
+   kind: RoleBinding
+   metadata:
+     name: start-apply
+     namespace: tg-apply
+   roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: start-apply }
+   subjects:
+     - { kind: ServiceAccount, name: runner, namespace: ci }
+   ```
+
+   ```bash
+   kubectl create namespace tg-apply
+   kubectl apply -f apply-access.yaml
+   ```
+
+   Whoever can create a Job in the namespace can use any of its service accounts. Keep the namespace for applies, and give the apply jobs runners of their own.
+
+2. Build the image and push it:
+
+   ```dockerfile
+   FROM ghcr.io/intentius/terragucci-tofu:<version>
+   RUN npm install --prefix /usr/local --no-save @intentius/chant-lexicon-k8s@<chant version> @intentius/chant-k8s-client@<chant version>
+   ```
+
+   Take the version of `@intentius/chant` that the terragucci image holds. A private image needs a pull secret on the service account.
+
+3. Name the image, the runner and the runtime in `terragucci.yml`. `issuer` is the cluster's OIDC issuer:
+
+   ```yaml
+   image: registry.example.com/terragucci-k8s:1
+   runner:
+     apply: [in-cluster, apply]
+   apply:
+     runtime:
+       on: k8s
+       profile: prod
+       issuer: https://oidc.eks.eu-west-1.amazonaws.com/id/EXAMPLE
+   ```
+
+4. Run `npx terragucci init`, then write the profile in `chant.config.ts`. `inClusterContext` is the context of a pod's own service account:
+
+   ```ts
+   "k8s": {
+     "profiles": {
+       "prod": {
+         "context": "inClusterContext",
+         "run": {
+           "namespace": "tg-apply",
+           "serviceAccount": "tf-apply",
+           "image": "registry.example.com/terragucci-k8s:1",
+           "env": { "AWS_REGION": "eu-west-1" }
+         }
+       }
+     }
+   }
+   ```
+
+5. Check the file and print the pod's subject:
+
+   ```bash
+   npx terragucci config check
+   npx terragucci config identities
+   ```
+
+   The subject is `system:serviceaccount:tg-apply:tf-apply`. Write it in the apply role's trust, and remove the forge's jobs from that trust. chant's page has the set-up for [EKS](https://intentius.io/chant/lexicons/k8s/op-runtime/#eks), [GKE](https://intentius.io/chant/lexicons/k8s/op-runtime/#gke) and [AKS](https://intentius.io/chant/lexicons/k8s/op-runtime/#aks).
+
+6. Commit `terragucci.yml`, `chant.config.ts` and the files `init` wrote, and merge them. Then merge a small change, and watch its Job:
+
+   ```bash
+   kubectl get jobs -n tg-apply --watch
+   ```
+
+</Steps>
+
+## Related
+
+- [Choose where applies run](/terragucci/guides/choose-where-applies-run/)
+- [The `apply.runtime` keys](/terragucci/reference/config/#apply-on-a-runtime)
+- [Fields of a Kubernetes profile](https://intentius.io/chant/lexicons/k8s/op-runtime/)

@@ -41,6 +41,8 @@ export interface DriftIssueFile {
   action: "opened" | "updated" | "closed" | "left-open" | "none";
   number?: number;
   url?: string;
+  /** Each root's issue the run kept; `action`, `number` and `url` above are the first one it opened, else the first it kept. */
+  issues?: { root?: string; action: "opened" | "updated" | "closed" | "left-open"; number: number; url: string }[];
 }
 
 /**
@@ -181,7 +183,7 @@ export function driftStarter(env: NodeJS.ProcessEnv): string | undefined {
 export async function pushDriftChange(o: DriftPushOptions): Promise<DriftPushResult> {
   const env = o.env ?? process.env;
   const cwd = o.cwd ?? process.cwd();
-  const doFetch: Fetch = o.fetch ?? (globalThis.fetch as unknown as Fetch);
+  const doFetch: Fetch = o.fetch ?? (globalThis.fetch);
   const git = o.git ?? ((args: string[], input?: string): string =>
     execFileSync("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args], { cwd, input, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], env: { ...env, GIT_TERMINAL_PROMPT: "0" } }));
   const issue = Number(env.TG_ISSUE);

@@ -8,6 +8,7 @@ vi.mock("@intentius/chant-lexicon-terraform/module-catalog", async (real: () => 
 });
 import { BUILT_IN, type ResolvedSettings } from "../src/config";
 import * as moduleCatalogLib from "@intentius/chant-lexicon-terraform/module-catalog";
+import { MODULE_CATALOG_SOURCE } from "@intentius/chant-lexicon-terraform/module-catalog";
 import type { ChantModuleCatalog, ChantModuleCompatibility } from "../src/chant-next";
 import { buildEstate, compatCell, renderEstateHtml, type ProjectIndex } from "../src/report/estate";
 import { loadHclParser } from "../src/rollout/parser";
@@ -34,7 +35,7 @@ const answer = (over: Partial<ChantModuleCompatibility>): ChantModuleCompatibili
 const fakeCatalog = (answers: Record<string, ChantModuleCompatibility>): ChantModuleCatalog => ({
   moduleCompatibility: (source: string, version: string) => answers[`${source} ${version}`],
   MODULE_COMPATIBILITY_PAGE: PAGE,
-  MODULE_CATALOG_SOURCE: { date: "2026-10-27", awsProvider: "6.59.0", commit: "0".repeat(40) },
+  MODULE_CATALOG_SOURCE,
 });
 
 const index = (project: string, binary: string, modules: { call: string; source: string; version?: string }[]): ProjectIndex => ({

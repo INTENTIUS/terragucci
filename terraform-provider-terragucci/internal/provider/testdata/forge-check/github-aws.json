@@ -1,7 +1,9 @@
 {
   "schema": 1,
   "command": "forge check",
+  "ok": false,
   "exit": 1,
+  "exitCode": 1,
   "status": "failed",
   "results": {
     "schema": "terragucci.forge-check/v1",

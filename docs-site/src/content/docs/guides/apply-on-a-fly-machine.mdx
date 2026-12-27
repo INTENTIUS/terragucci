@@ -1,0 +1,117 @@
+---
+title: Apply on a Fly Machine
+description: Start a Fly Machine for each apply, with a cloud role the machine takes with its own token.
+draft: true
+prompt: |
+  Read https://intentius.io/terragucci/guides/apply-on-a-fly-machine/.
+  Add `apply.runtime` with `on: fly` to terragucci.yml, write the fly profile in chant.config.ts, run `npx terragucci config check --json` and `npx terragucci init`, and open a pull request with the result.
+  Print `npx terragucci config identities` and list the trust, the image and the Fly token I must set; do not create roles, tokens or secrets yourself.
+  Never apply, approve (a pull request review or `terragucci approve`), override a policy denial (`terragucci override`), use `--mode apply`, or merge; never touch `.chant/allowed_signers` or `chant/lifecycle`.
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+## Result
+
+A merge plans each wave and settles its gate in the forge. Each applying job then starts a Fly Machine in your app, which applies the wave with a role it takes with its own token. The machine ends with the run. [Choose where applies run](/terragucci/guides/choose-where-applies-run/) has the parts every runtime shares.
+
+## Prerequisites
+
+| You need | Why |
+|---|---|
+| A repository terragucci already plans and applies | this guide moves its applies |
+| Plain roots, committed as they are applied | the machine applies the roots it finds in the repository |
+| A Fly organization and `fly`, logged in | the machines run in an app of yours |
+| A registry the forge and Fly can pull from | both run one image |
+
+## Steps
+
+<Steps>
+
+1. Make an app for the machines and a token for that app alone. Keep the app for applies:
+
+   ```bash
+   fly apps create acme-apply
+   fly tokens create deploy -a acme-apply
+   ```
+
+   Store the token as `FLY_API_TOKEN` in the protected environment of the apply jobs. Whoever holds it can start a machine that takes the apply role.
+
+2. Build the image and push it:
+
+   ```dockerfile
+   FROM ghcr.io/intentius/terragucci-tofu:<version>
+   RUN npm install --prefix /usr/local --no-save @intentius/chant-lexicon-fly@<chant version>
+   ```
+
+   ```bash
+   docker build -t registry.example.com/terragucci-fly:1 .
+   docker push registry.example.com/terragucci-fly:1
+   ```
+
+   Take the version of `@intentius/chant` that the terragucci image holds. A machine with an identity runs its image as root, as terragucci's Debian set does.
+
+3. Name the image and the runtime in `terragucci.yml`:
+
+   ```yaml
+   image: registry.example.com/terragucci-fly:1
+   apply:
+     runtime:
+       on: fly
+       profile: prod
+       secrets: [FLY_API_TOKEN]
+       issuer: https://oidc.fly.io/acme
+   ```
+
+   `acme` is the organization's slug. A personal organization's slug is in the dashboard's address.
+
+4. Run `npx terragucci init`, then write the profile in `chant.config.ts`:
+
+   ```ts
+   "fly": {
+     "profiles": {
+       "prod": {
+         "app": "acme-apply",
+         "region": "iad",
+         "image": "registry.example.com/terragucci-fly:1",
+         "env": { "AWS_REGION": "us-east-1" },
+         "identity": { "aws": { "roleArn": "arn:aws:iam::111111111111:role/apply" } }
+       }
+     }
+   }
+   ```
+
+   A machine has 2 shared CPUs and 2 GB of memory. Set `size` for a larger one, such as `{ "cpus": 4, "memoryMb": 8192 }`. For Google Cloud, set `identity.gcp` as [chant's page](https://intentius.io/chant/lexicons/fly/runtime/#google-cloud) shows.
+
+5. Check the file and print each machine's subject:
+
+   ```bash
+   npx terragucci config check
+   npx terragucci config identities
+   ```
+
+   Create an OIDC provider for `https://oidc.fly.io/acme` in the cloud account, and write the printed subjects in the apply role's trust policy. `config identities --json` prints the whole policy. Remove the forge's jobs from that trust.
+
+6. Commit `terragucci.yml`, `chant.config.ts` and the files `init` wrote, and merge them. Then compare the trust with the machines:
+
+   ```bash
+   npx terragucci forge check --repo acme/infra --require-clouds
+   ```
+
+7. Merge a small change. The deciding job, `apply-wave-1`, plans the wave. The applying job starts the machine and shows its log.
+
+</Steps>
+
+## After an upgrade
+
+A machine's name is made from the repository's URL and the applying job's name, and it is the same on every run. An upgrade of terragucci, or a change that adds or renames an applying job, can move it. Print the identities again after either, and update the trust before the next merge applies.
+
+## Providers
+
+Each machine starts with a clean disk, so `init` downloads every provider on each run.
+
+## Related
+
+- [Choose where applies run](/terragucci/guides/choose-where-applies-run/)
+- [The `apply.runtime` keys](/terragucci/reference/config/#apply-on-a-runtime)
+- [Fields of a Fly profile](https://intentius.io/chant/lexicons/fly/runtime/)

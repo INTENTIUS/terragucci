@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { main } from "../src/cli";
 import type { ProjectSettings } from "../src/config";
-import { awsTrustPolicy, gcpCondition, identities, pathOfRemote, tokenOf, type Identities, type Repository } from "../src/identities";
+import { awsTrustPolicy, gcpCondition, identities, tokenOf, type Identities, type Repository } from "../src/identities";
 import { tmp } from "./helpers";
 
 // chant#4553: on chant's exit-code table a usage error is 1; terragucci's own table made it 2.
@@ -178,6 +178,16 @@ describe("config identities --json", () => {
     expect(c.environments[0]!.stages.apply!.aws).toBeNull();
   });
 
+  it("--env prints one environment's entry, and names them all for one it does not have", async () => {
+    const dir = fixture("control");
+    const at = ["--project", "gitlab.com/acme/platform/infra", "--json"];
+    const c = JSON.parse((await run(dir, "config", "identities", "--env", "dev", ...at)).out).results as Identities;
+    expect(c.environments.map((e) => e.name)).toEqual(["dev"]);
+    const bad = await run(dir, "config", "identities", "--env", "qa", ...at);
+    expect(bad.code).toBe(USAGE);
+    expect(JSON.parse(bad.out).error).toContain("--env qa is not an environment of terragucci.yml (environments: prod, dev, default)");
+  });
+
   it("with no environments, has one default entry with each root's own role", async () => {
     const c = JSON.parse((await run(fixture("no-environments"), "config", "identities", "--json", "--repo", "acme/infra")).out).results as Identities;
     expect(c.environments).toHaveLength(1);
@@ -280,11 +290,15 @@ describe("identities", () => {
     expect(d!.stages.confirm!.token.subject).toBe("repo:acme/infra:ref:refs/heads/main");
     expect(d!.stages.confirm!.aws!.role).toBe("arn:aws:iam::121212121212:role/plan");
     expect(d!.stages.confirm!.aws!.audience).toBe("terragucci-apply");
-    expect(d!.stages.plan!.aws!.trusts).toEqual(["plan", "confirm"]);
+    // Each wave's plan job runs on the default branch too, with the plan identities on the plan audience.
+    expect(d!.stages.decide!.token.subject).toBe("repo:acme/infra:ref:refs/heads/main");
+    expect(d!.stages.decide!.aws!).toMatchObject({ role: "arn:aws:iam::121212121212:role/plan", audience: "terragucci-plan" });
+    expect(d!.stages.plan!.aws!.trusts).toEqual(["plan", "decide", "confirm"]);
     expect(d!.stages.apply!.aws!.trusts).toEqual(["apply"]);
     const key = "token.actions.githubusercontent.com";
     expect(JSON.parse(d!.stages.plan!.aws!.assume_role_policy).Statement.map((x: { Condition: { StringEquals: Record<string, string> } }) => x.Condition.StringEquals)).toEqual([
       { [`${key}:aud`]: "terragucci-plan", [`${key}:sub`]: "repo:acme/infra:pull_request" },
+      { [`${key}:aud`]: "terragucci-plan", [`${key}:sub`]: "repo:acme/infra:ref:refs/heads/main" },
       { [`${key}:aud`]: "terragucci-apply", [`${key}:sub`]: "repo:acme/infra:ref:refs/heads/main" },
     ]);
     // Without it, no confirm job.
@@ -313,12 +327,5 @@ describe("identities", () => {
 
   it("uses GitHub Enterprise Server's own issuer", () => {
     expect(tokenOf("github", { ...repo, host: "github.example.com" }, "drift", null).issuer).toBe("https://github.example.com/_services/token");
-  });
-
-  it("reads a repository's path from its remote", () => {
-    expect(pathOfRemote("https://github.com/acme/infra.git")).toBe("acme/infra");
-    expect(pathOfRemote("git@gitlab.com:acme/platform/infra.git")).toBe("acme/platform/infra");
-    expect(pathOfRemote("ssh://git@git.example.com:2222/acme/infra.git")).toBe("acme/infra");
-    expect(pathOfRemote("")).toBeUndefined();
   });
 });

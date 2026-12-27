@@ -39,10 +39,11 @@
  * agent's pull request plans and waits like any other. Nothing here
  * applies, approves or merges.
  */
+import { productAlertAgent, productApplyFailedAgent, productScheduleAgent, productVerifyFailedAgent } from "@intentius/chant/ci-product";
+import type { ProductAgentOptions, ScheduledOpSpec } from "@intentius/chant/product/api";
 import { type AgentScheduleInput, type AgentTriggerInput } from "./agent-comment";
-import { CHANT_AGENT_JOB, type ChantAgentJob, type ChantScheduledOpSpec } from "./chant-next";
 import type { ForgeName } from "./config";
-import { agentWords, chantAgentOptions } from "./render-chant-agent";
+import { agentWords, chantAgentOptions, opWorkflow } from "./render-chant-agent";
 
 /** What starts an agent besides a comment and a drift check. */
 export type ChantFactsKind = "alert" | "apply-failed" | "verify-failed" | "schedule";
@@ -65,14 +66,13 @@ export const chantFactsPath = (kind: ChantFactsKind, forge: Exclude<ForgeName, "
 export const RELAY_KEY_SECRET = "CHANT_RELAY_KEY";
 
 /** chant's settings for one of these agents (chant `ProductAgentOptions`). */
-export function chantFactsOptions(kind: ChantFactsKind, input: AgentTriggerInput | AgentScheduleInput): Record<string, unknown> {
+export function chantFactsOptions(kind: ChantFactsKind, input: AgentTriggerInput | AgentScheduleInput): ProductAgentOptions & { name: string } {
   const { name: _comment, ...base } = chantAgentOptions(input);
   return {
     ...base,
     name: CHANT_FACTS_OPS[kind],
     ...(input.window !== undefined ? { window: input.window } : {}),
     ...(kind !== "schedule" && input.relayKeySecret !== undefined ? { relayKeyEnv: input.relayKeySecret } : {}),
-    ...(kind === "schedule" ? { schedule: (input as AgentScheduleInput).cron, task: (input as AgentScheduleInput).task } : {}),
   };
 }
 
@@ -93,30 +93,37 @@ export function waveAgentFacts(applyFailed: AgentTriggerInput | undefined, verif
   return { relayKeyEnv: applyFailedRelayKey(first), triggers };
 }
 
+/** One agent's Op spec, as chant builds it. */
+function factsSpec(kind: ChantFactsKind, input: AgentTriggerInput | AgentScheduleInput): ScheduledOpSpec {
+  const words = agentWords();
+  const options = chantFactsOptions(kind, input);
+  switch (kind) {
+    case "alert":
+      return productAlertAgent(words, options);
+    case "apply-failed":
+      return productApplyFailedAgent(words, options);
+    case "verify-failed":
+      return productVerifyFailedAgent(words, options);
+    case "schedule": {
+      const { cron, task } = input as AgentScheduleInput;
+      return productScheduleAgent(words, { ...options, schedule: cron, task });
+    }
+  }
+}
+
 /** The files of one agent: its spec and its workflow. */
 export interface ChantFactsFiles {
   files: { path: string; content: string }[];
 }
 
 /**
- * The files of one agent on chant's agent job, or undefined when the installed chant has no such agent. `image` is the
+ * The files of one agent on chant's agent job, or undefined when chant writes none. `image` is the
  * pipeline's, which carries terragucci; `marker` is the first line every file terragucci writes starts with.
  */
-export function chantFactsFiles(kind: ChantFactsKind, forge: Exclude<ForgeName, "gitlab">, image: string, input: AgentTriggerInput | AgentScheduleInput, marker: string, chant: ChantAgentJob = CHANT_AGENT_JOB): ChantFactsFiles | undefined {
-  const words = agentWords();
-  const options = chantFactsOptions(kind, input);
-  const make = kind === "alert" ? chant.productAlertAgent : kind === "apply-failed" ? chant.productApplyFailedAgent : kind === "verify-failed" ? chant.productVerifyFailedAgent : chant.productScheduleAgent;
-  if (!make) return undefined;
-  const spec: ChantScheduledOpSpec = make.call(chant, words, options);
+export function chantFactsFiles(kind: ChantFactsKind, forge: Exclude<ForgeName, "gitlab">, image: string, input: AgentTriggerInput | AgentScheduleInput, marker: string): ChantFactsFiles | undefined {
+  const spec = factsSpec(kind, input);
   const specOptions = { image };
-  // The generator reads the active words for the bin and the product's name; put back what was active after.
-  const was = chant.setActiveProductWords(words);
-  let yaml: string | undefined;
-  try {
-    yaml = chant.generate[forge]([spec], specOptions).files[0]?.yaml;
-  } finally {
-    chant.setActiveProductWords(was as object | undefined);
-  }
+  const yaml = opWorkflow(forge, agentWords(), spec, specOptions);
   if (!yaml) return undefined;
   const key = `agent.${kind}`;
   const header = `${marker} The ${kind} agent's jobs are chant's (terragucci#1495), from ${chantFactsSpecFile(kind)}: edit terragucci.yml's ${key} and run terragucci init.\n`;

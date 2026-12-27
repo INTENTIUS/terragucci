@@ -149,7 +149,7 @@ describe("config check: the state each role reaches", () => {
     const json = await check(dir, "--json");
     const env = JSON.parse(json.out);
     expect(json.code).toBe(0);
-    expect(env.results.warnings).toHaveLength(1);
+    expect(env.results.warnings.filter((w: string) => w.includes("another environment's state"))).toHaveLength(1);
     expect(env.results.state_access).toHaveLength(4);
   });
 });

@@ -236,6 +236,20 @@ describe("cost.approve_above: a wave over the amount waits", () => {
     expect(waveCostVerdict(cost, ["a", "b"], 20).hold).toBeUndefined();
   });
 
+  it("cost.format: chant reads chant's own JSON, and cost.currency names the amounts in the estimate, the hold and the digest", () => {
+    const setting = { command: "node cost.mjs", format: "chant" as const, currency: "EUR" };
+    expect(costHold(setting, 15)).toMatchObject({ command: costArgv("node cost.mjs"), format: "chant", currency: "EUR", approveAbove: 15 });
+    const run = costExec({}, { run: byRoot({ a: JSON.stringify({ monthlyDelta: 20, monthlyTotal: 30 }) }) });
+    const estimate = estimateRoots(setting, plans(["a"]), tmp(), run.exec);
+    expect(estimate).toMatchObject({ format: "chant", currency: "EUR", monthlyDelta: 20, monthlyTotal: 30 });
+    const chant = opWaveCostVerdict({ command: ["cost.mjs"], approveAbove: 15, currency: "EUR" }, [{ target: "a", monthlyDelta: 20 }]);
+    expect(waveCostVerdict(estimate, ["a"], 15, setting)).toEqual({ member: chant.member, hold: chant.hold });
+    expect(validateConfig({ cost: setting }, "t").cost).toEqual(setting);
+    expect(() => validateConfig({ cost: { format: "chant" } }, "t")).toThrow(/cost\.format is chant, and with no cost\.command the estimator is Infracost/);
+    expect(() => validateConfig({ cost: { command: "x", format: "csv" } }, "t")).toThrow(/cost\.format/);
+    expect(() => validateConfig({ cost: { currency: "euro" } }, "t")).toThrow(/cost\.currency must be a three-letter currency code/);
+  });
+
   it("a plan's wave over the amount waits whatever the gate, and its digests take chant's cost member", () => {
     const roots = [{ path: "a", plan: planJson([rc("terraform_data.x", ["create"], null, { input: 1 })]) }];
     const plain = buildReport({ run: RUN, roots, waves: [{ number: 1, roots: ["a"] }], gate: "never" });

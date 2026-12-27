@@ -182,7 +182,7 @@ async function versionOf(repo: string, target: AdoptTarget, given: string | unde
   } else {
     found = (await newestPublished({ module: target.dir, repos: [], oci: target.kind === "oci" ? [target.module] : [], registries: target.kind === "registry" ? [target.module] : [], env: options.rollout?.env, fetch: options.rollout?.registryFetch }))?.version;
   }
-  if (!found) throw new ConfigError(`found no published version of ${target.dir} at ${target.module}; publish it first (terragucci publish) or name the version with --version`);
+  if (!found) throw new ConfigError(`found no published version of ${target.dir} at ${target.module}; publish it first (terragucci release publish) or name the version with --version`);
   return found;
 }
 
@@ -206,7 +206,7 @@ async function publishedFiles(target: AdoptTarget, version: string, options: Ado
   return { dir: join(work, subdir), cleanup };
 }
 
-const PUBLISH_STEPS = "run terragucci publish (modules.publish: git-tags) from the repository that holds the module, or the release job, so that the tag <dir>/v<version> exists at the source";
+const PUBLISH_STEPS = "run terragucci release publish (modules.publish: git-tags) from the repository that holds the module, or the release job, so that the tag <dir>/v<version> exists at the source";
 
 /** Every directory with `.tf` files that is not a root or inside `dir`, for the calls of the module a rollout does not move. */
 function otherModules(repo: string, roots: Set<string>, dir: string): string[] {

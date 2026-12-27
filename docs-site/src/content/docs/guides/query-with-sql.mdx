@@ -68,13 +68,13 @@ git fetch origin chant/lifecycle:chant/lifecycle
 npx terragucci query gates --where op=tf-apply
 ```
 
-A `pending` row is a wave that waited for an approval, and a `resolution` row names who approved it in `resolved_by`. The other ledger tables are `resources`, `snapshots`, `runs`, `deploys`, `releases` and `cuts`. They are chant's own, and `chant ledger <table>` prints the same rows; the [chant query guide](https://intentius.io/chant/guide/query-lifecycle/) describes their columns.
+A `pending` row is a wave that waited for an approval, and a `resolution` row names who approved it in `resolved_by`. The other ledger tables are `resources`, `snapshots`, `runs`, `applies`, `pr_envs`, `deploys`, `releases`, `release_status`, `control_entries` and `cuts`. They are chant's own, and `chant ledger <table>` prints the same rows; the [chant query guide](https://intentius.io/chant/guide/query-lifecycle/) describes their columns.
 
 ## Steps
 
 <Steps>
 
-1. Keep [reports in a bucket](/terragucci/guides/keep-reports-in-a-bucket/), and run `terragucci audit` on a schedule for the `history` approvers and the `audit` table.
+1. Keep [reports in a bucket](/terragucci/guides/keep-reports-in-a-bucket/), and run `terragucci audit record` on a schedule for the `history` approvers and the `audit` table.
 
 2. Give your shell read access to the bucket in the variables [Reports](/terragucci/reference/environment/#reports) lists.
 
@@ -84,9 +84,13 @@ A `pending` row is a wave that waited for an approval, and a `resolution` row na
 
 The query reads only. Nothing is written to the bucket or to the branch.
 
-## The SQL form
+## Query with SQL
 
-`terragucci query "<statement>"`, with an SQL statement in place of a table, still runs over the bucket's tables on the SQLite built into Node.js 22.13 or later. It is deprecated: it prints a notice naming the table read to use instead, and it will be removed.
+`--sql` takes one statement over the bucket's tables, for a join or a count across them. It runs on the SQLite built into Node.js 22.13 or later:
+
+```bash
+npx terragucci query --sql "SELECT approver, COUNT(*) AS changes FROM history GROUP BY approver"
+```
 
 ## Next
 

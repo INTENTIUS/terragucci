@@ -1,12 +1,12 @@
 ---
 title: Read the audit trail
-description: Find the record terragucci audit writes to your reports bucket, and read who approved, applied or overrode what, which wave was refused, and which state versions were written outside every wave.
+description: Find the record terragucci audit record writes to your reports bucket, and read who approved, applied or overrode what, which wave was refused, and which state versions were written outside every wave.
 claims: [audit/tofu, audit/override, audit/refused, audit/control]
 prompt: |
   Read https://intentius.io/terragucci/guides/read-the-audit-trail/.
   Download audit.jsonl from the top of my reports prefix with a read-only identity and tell me, for the project and wave I name,
   who approved it, which digest, when it applied, and any override or refusal, each with its evidence link.
-  Read only: do not run `terragucci audit` without `--check`, and write nothing to the bucket.
+  Read only: do not run `terragucci audit record` without `--check`, and write nothing to the bucket.
   Never apply, approve (a pull request review or `terragucci approve`), override a policy denial (`terragucci override`), use `--mode apply`, or merge; never touch `.chant/allowed_signers` or `chant/lifecycle`.
 ---
 
@@ -21,7 +21,7 @@ Each approval, apply and override in your projects, traced to the person behind 
 | You need | Why |
 |---|---|
 | [Reports in a bucket](/terragucci/guides/keep-reports-in-a-bucket/) | the record and the wave reports it reads live there |
-| A `terragucci audit` step in the [estate job](/terragucci/guides/see-every-project/), before `terragucci estate` | the step writes the record ([Write it](/terragucci/reference/audit-trail/#write-it)) |
+| A `terragucci audit record` step in the [estate job](/terragucci/guides/see-every-project/), before `terragucci estate` | the step writes the record ([Write it](/terragucci/reference/audit-trail/#write-it)) |
 | On the audit job's identity, list access to the versions of each state bucket: `s3:ListBucketVersions` on S3, `storage.objects.list` on GCS, list on an Azure container | the step compares each root's state versions with the ones terragucci recorded; it lists ids and times and reads no state |
 | Optional: [`audit_log_group`](/terragucci/reference/config/#keys), the CloudWatch Logs group your CloudTrail trail delivers the state buckets' S3 data events to, `logs:FilterLogEvents` on it, and the `aws` CLI in the job | to name who wrote a version no wave recorded |
 | A read-only identity on the bucket, and `jq` | to fetch and query the record |
@@ -42,7 +42,7 @@ terragucci builds it from sources it does not hold itself: the approval ledger o
 
 <Steps>
 
-1. Open the page, or fetch the record. The `terragucci audit` step's log ends with a signed link to `audit.html`; for the lines, use the store's own CLI:
+1. Open the page, or fetch the record. The `terragucci audit record` step's log ends with a signed link to `audit.html`; for the lines, use the store's own CLI:
 
    ```bash
    aws s3 cp s3://acme-terragucci/reports/audit.jsonl .
@@ -104,7 +104,7 @@ terragucci builds it from sources it does not hold itself: the approval ledger o
 `--check` rebuilds the entries from the ledgers and reports and writes nothing. It exits 1 naming each entry the record lacks:
 
 ```bash
-npx --yes @intentius/terragucci audit --check
+npx --yes @intentius/terragucci audit record --check
 ```
 
 A removed ledger line shows as `approval-revoked` or `override-revoked`, with the commit that removed it; the record keeps the line it revoked.
@@ -112,4 +112,5 @@ A removed ledger line shows as `approval-revoked` or `override-revoked`, with th
 ## Next
 
 - [The audit trail](/terragucci/reference/audit-trail/) lists every kind, field and retention rule.
+- [`terragucci audit --since 30d`](/terragucci/reference/cli/#audit) prints the newest entries in your shell.
 - [Query the estate](/terragucci/guides/query-with-sql/) answers questions over the reports and the audit trail, one filtered table at a time.

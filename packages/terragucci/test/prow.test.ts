@@ -145,7 +145,7 @@ describe("the Prow jobs", () => {
     const s = script(plan);
     const guard = s.indexOf(FORK_GUARD[0]!);
     const unset = s.indexOf("unset GITHUB_TOKEN TG_TOKEN");
-    const stage = s.indexOf("terragucci stage tf-plan");
+    const stage = s.indexOf("terragucci plan --out");
     expect(guard).toBeGreaterThan(0);
     expect(unset).toBeGreaterThan(guard);
     expect(stage).toBeGreaterThan(unset);
@@ -160,15 +160,17 @@ describe("the Prow jobs", () => {
     expect(d.cron).toBe("0 6 * * *");
     expect(d.spec.serviceAccountName).toBe("tf-plan");
     expect(d.extra_refs).toEqual([{ org: "acme", repo: "infra", base_ref: "main", workdir: true }]);
-    expect(script(d)).toContain("terragucci stage tf-drift");
+    expect(script(d)).toContain("terragucci drift --out");
     expect(script(d)).not.toContain("GITHUB_RUN_ID");
+    // Drift found is exit 2; Prow is red on any code but 0, so the job says it and passes.
+    expect(script(d).trimEnd().split("\n").slice(-2)).toEqual(['if [ "$rc" -eq 2 ]; then echo "terragucci: drift found and reported"; rc=0; fi', 'exit "$rc"']);
     expect(jobsOf(renderProwJobs(input()).content).periodics).toBeUndefined();
   });
 
   it("gives the drift stage the periodic's token as TG_TOKEN, which it keeps the drift issue with", () => {
     const s = script(jobsOf(renderProwJobs(input({ drift: "0 6 * * *" })).content).periodics![0]!);
     expect(s).toContain(DRIFT_TOKEN);
-    expect(s.indexOf(DRIFT_TOKEN)).toBeLessThan(s.indexOf("terragucci stage tf-drift"));
+    expect(s.indexOf(DRIFT_TOKEN)).toBeLessThan(s.indexOf("terragucci drift --out"));
   });
 
   it("names origin in clonerefs' checkout, and lets git use the token with it only in the jobs that hold one", () => {

@@ -29,7 +29,8 @@ describe("the report store in chant's format, against the release before", () =>
     const report = buildReport({ run: RUN, roots: smallFixture(), waves: [{ number: 1, roots: ["envs/dev/orders", "envs/dev/search"] }, { number: 2, roots: ["envs/prod/orders", "envs/prod/search"] }] });
     const was = JSON.parse(old("report.json")) as Json & { schema: string };
     expect(was.schema).toBe("terragucci.report/v1");
-    expect(JSON.stringify(report, null, 2)).toBe(JSON.stringify(neutralReport(was, "run", "terragucci"), null, 2));
+    // The release before wrote minor 53; the body is the same but for the minor this build writes.
+    expect(JSON.stringify(report, null, 2)).toBe(JSON.stringify({ ...neutralReport(was, "run", "terragucci"), minor: report.minor }, null, 2));
     expect(readReportSchema(report.schema)).toEqual({ kind: "run", neutral: true });
     expect(reportProduct(report)).toBe("terragucci");
     expect(validate(chantSchema("run"), { schema: report.schema, product: report.product })).toEqual([]);

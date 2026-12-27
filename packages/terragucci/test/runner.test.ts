@@ -105,13 +105,17 @@ describe("pass", () => {
       const jobs = jobsOf(out.content);
       const holders = Object.entries(jobs).filter(([, j]) => j.env?.TF_VAR_db_password).map(([n]) => n).sort();
       // chant's comment job applies nothing (it re-runs the wave jobs), so it gets none.
-      expect(holders).toEqual(["apply-wave-1", "apply-wave-2", "ephemeral", "plan", "replan"]);
+      expect(holders).toEqual(["apply-wave-1", "apply-wave-2", "ephemeral", "ephemeral-down", "ephemeral-plan", "plan", "replan"]);
       // The drift job is chant's drift Op (chant issue 4622), whose job gets them as the spec's variables.
       const drift = (out.extra ?? []).find((f) => f.path === `.${forge}/workflows/terragucci-drift.yml`)!;
       expect(jobsOf(drift.content)["terragucci-drift"].env.TF_VAR_db_password).toBe("${{ secrets.TF_VAR_db_password }}");
       expect(jobs.plan.env.TF_VAR_db_password).toBe("${{ secrets.TF_VAR_db_password }}");
       expect(jobs.plan.env.TF_VAR_region).toBe("${{ vars.TF_VAR_region }}");
-      for (const f of (out.extra ?? []).filter((x) => x.path.endsWith(".yml"))) for (const job of Object.values(jobsOf(f.content))) if (job.env?.TG_TOKEN && !f.path.includes("rollout")) expect(job.env.TF_VAR_db_password).toBe("${{ secrets.TF_VAR_db_password }}");
+      for (const f of (out.extra ?? []).filter((x) => x.path.endsWith(".yml"))) for (const [name, job] of Object.entries(jobsOf(f.content))) if (job.env?.TG_TOKEN && !f.path.includes("rollout") && name !== "sweep-record") expect(job.env.TF_VAR_db_password).toBe("${{ secrets.TF_VAR_db_password }}");
+      // The sweep destroys with them and holds no token of its own; the job that pushes its records runs no plan and gets none.
+      const sweep = jobsOf((out.extra ?? []).find((f) => f.path.endsWith("terragucci-ephemeral.yml"))!.content);
+      expect(sweep.sweep.env.TF_VAR_db_password).toBe("${{ secrets.TF_VAR_db_password }}");
+      expect(sweep["sweep-record"].env.TF_VAR_db_password).toBeUndefined();
       // The check job runs a branch's code, a fork's too, and plans nothing: it gets none.
       expect(jobs.check.env?.TF_VAR_db_password).toBeUndefined();
       expect(jobs.publish.env?.TF_VAR_db_password).toBeUndefined();

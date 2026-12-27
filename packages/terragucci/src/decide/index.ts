@@ -230,7 +230,7 @@ export async function decide(
   const wire = Object.fromEntries(Object.entries(questions).map(([name, q]) => [name, { type: q.type, instructions: q.instructions, criteria: q.criteria }]));
   const body = JSON.stringify({ ...(model ? { model } : {}), state, questions: wire });
 
-  const doFetch = options.fetch ?? (globalThis.fetch as unknown as DecideFetch);
+  const doFetch = options.fetch ?? (globalThis.fetch);
   const started = Date.now();
   let status: number;
   let text: string;

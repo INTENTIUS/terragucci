@@ -65,10 +65,10 @@ export function packJs(forge: HandoverForge): string {
 /**
  * The lines of a step that runs the change's code, after its restarts: when
  * the step ends, however it ends, its report directory goes into the step's
- * outputs.
+ * outputs. `before` names a shell function that runs first.
  */
-export function handoverTrap(dir: string, forge: HandoverForge): string[] {
-  return chantHandoverTrap(dir, forge, { noteFiles: noteFiles(), label: "terragucci" });
+export function handoverTrap(dir: string, forge: HandoverForge, before?: string): string[] {
+  return chantHandoverTrap(dir, forge, { noteFiles: noteFiles(), label: "terragucci", ...(before ? { before } : {}) });
 }
 
 /**

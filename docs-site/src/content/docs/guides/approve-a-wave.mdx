@@ -88,7 +88,6 @@ approval_rules:
   - roots: ["envs/prod/**"]
     count: 2
     roles: [platform]
-    not_author: true
   - roots: ["envs/staging/**"]
     roles: [platform, app-leads]
 ```
@@ -98,7 +97,9 @@ approval_rules:
 | `roots` | root globs; a wave with a root one matches takes the rule |
 | `count` | how many distinct people approve the wave's digest, 1 when unset |
 | `roles` | each approver counted holds one of these roles in `.chant/trust.json` at base |
-| `not_author` | at least one approver counted is proven not to be the change's author |
+| `not_author` | `true` when unset: at least one approver counted is proven not to be the change's author. `false` lets the author's approval meet the rule |
+
+With `approval_rules` set and `approval` left out, the mode is [`pr-review`](#approve-by-review-approval-pr-review): the pull request's review is the approval, and it proves its reviewer. A Prow flow has no review to read and keeps `ledger`.
 
 A wave takes every rule a root of it matches and applies once each is met by approvals of its set digest. A root no rule matches needs what the approval mode needs. The rules decide who approves a wave its gate holds: a wave its gate lets through applies as before. An approval of another digest counts toward nothing, and once a wave applies, every approval of its digest it counted is spent.
 
@@ -108,7 +109,7 @@ Roles come from `roles` in `.chant/trust.json` at base, which maps a role to the
 { "schema": 1, "signers": ".chant/allowed_signers", "roles": { "platform": ["github:alice", "github:carol"] } }
 ```
 
-An approval counts toward `roles`, and as one by someone who is not the author, only when it proves who made it: under `sealed`, a seal that verifies against the signers file at base; under `pr-review`, a reviewer of the merged pull request, or a sealed `terragucci approve`. A role an approver names for themselves never counts. Under `ledger` nothing proves an approval's name, so `terragucci config check` refuses `roles` and `not_author` there and asks for `sealed` or `pr-review`, and refuses `approval_rules` beside `apply.point`, whose decision point has its own deciders and quorum. The rules, the roles and the signers are read at base, so a pull request that edits them is decided by the default branch's.
+An approval counts toward `roles`, and as one by someone who is not the author, only when it proves who made it: under `sealed`, a seal that verifies against the signers file at base; under `pr-review`, a reviewer of the merged pull request, or a sealed `terragucci approve`. A role an approver names for themselves never counts. Under `ledger` nothing proves an approval's name, so `terragucci config check` refuses `roles` and `not_author: true` there and asks for `sealed` or `pr-review`. A rule under `ledger` that leaves `not_author` out waits for a signed approval; `not_author: false` counts any. `config check` also refuses `approval_rules` beside `apply.point`, whose decision point has its own deciders and quorum. The rules, the roles and the signers are read at base, so a pull request that edits them is decided by the default branch's.
 
 An approval by someone behind the change never counts ([Eligible approvers](#eligible-approvers)), so `not_author` holds once one approval counted proves its approver.
 
@@ -119,6 +120,27 @@ wave 2 of 3: approval_rules: envs/prod/**: 1 of 2 approvals (alice), needs 1 mor
 ```
 
 `terragucci approve` prints where each rule stood when the wave recorded the pending fact it waits on, and the plan note says what each wave's approval will take. After the first approval the wave runs again, records a new pending fact and waits; approve it again, as a second person, and it applies. The wave's report lists each rule and the approvers it counted in `approval_rules`, and its `apply` entry in the [audit trail](/terragucci/guides/read-the-audit-trail/) lists every approval it applied under.
+
+### Rules that combine
+
+An entry can be a group of rules. An `all` group is met when every rule in it is, and an `any` group when one is. This asks a production wave for two approvals, or for one by a release manager:
+
+```yaml
+approval: sealed
+approval_rules:
+  - name: fast-path
+    any:
+      - roots: ["envs/prod/**"]
+        count: 2
+      - roots: ["envs/prod/**"]
+        roles: [release-manager]
+```
+
+Groups nest up to three deep, and each rule keeps its own `roots`. A wave takes the rules in a group its roots match, and skips a group none of whose rules it takes. `name` is optional. The wave's log, the plan note and the report name the group beside each rule in it:
+
+```text
+wave 2 of 3: approval_rules: envs/prod/**: 0 of 1 approval, needs 1 more from release-manager (in any fast-path)
+```
 
 ### A reviewer's roles
 
@@ -280,6 +302,23 @@ Works on every forge. GitLab's merge request approvals name no commit, so there 
    The report then shows the wave as approved and links its record.
 
 </Steps>
+
+## Approve every wave at once
+
+With `apply.approval: pull-request`, one approval of the pull request's plans covers each wave of its merge:
+
+```yaml
+apply:
+  approval: pull-request
+```
+
+Read the plan note, then run the command it names from a checkout, before or after the merge:
+
+```bash
+npx terragucci approve pull-request 42 --plan jcs1-sha256:2c5a... --actor github:alice
+```
+
+It prints the roots, the destroys and the replacements it approves. Each wave plans again and applies while its plan is covered. [`approval_rules`](#more-than-one-approver) and [the rule on eligible approvers](#eligible-approvers) count the people who approved the pull request's plans; add `--sign` for a rule that counts signed approvals. A wave whose plan moved, or whose rules aren't met, waits at its own gate, and `terragucci approve wave-<k>` approves it. A wave that already waited when you approved runs again as in [step 4](#approve-from-a-checkout). [The setting's reference](/terragucci/reference/config/#one-approval-for-a-merge) lists the approval modes it goes with.
 
 ## Roots on HCP Terraform
 

@@ -8,8 +8,8 @@ Carving splits one large root (or Terragrunt unit) into several smaller ones wit
 |---|---|---|---|---|
 | 1. Survey | `terragucci carve survey` | each root's HCL, its state (read only), the reports in the bucket | `carve/survey.json` and a page in the bucket | no |
 | 2. Propose | `terragucci carve propose carve.yml` | a carve map and the source root's HCL | a branch and a pull request holding the new roots, the wiring and a migration file | no |
-| 3. Verify | `stage tf-plan`: the migration's proof plus the carve check | the pull request's plans and the migration's proof | the plan note and the report | no |
-| 4. Migrate | wave 1 of `stage tf-apply`, held on the `tf-migrate` gate | the approved migration digest | each root's state, under its lock, in one step | yes, once a person approves the digest |
+| 3. Verify | `plan`: the migration's proof plus the carve check | the pull request's plans and the migration's proof | the plan note and the report | no |
+| 4. Migrate | wave 1 of `apply`, held on the `tf-migrate` gate | the approved migration digest | each root's state, under its lock, in one step | yes, once a person approves the digest |
 
 ## Stage 1: survey
 
@@ -75,7 +75,7 @@ The migration is terragucci's shipped state migration. Nothing in this stage is 
 
 | Step | What runs | Who |
 |---|---|---|
-| 1 | after the merge, wave 1 of `stage tf-apply` runs through `chant run wave`, proves the migration again, and holds on its own gate, `tf-migrate <name>`, through chant's `CHANT_HOLD`; every later wave waits on wave 1 | the apply job |
+| 1 | after the merge, wave 1 of `apply` runs through `chant run wave`, proves the migration again, and holds on its own gate, `tf-migrate <name>`, through chant's `CHANT_HOLD`; every later wave waits on wave 1 | the apply job |
 | 2 | `terragucci approve <name> --plan <digest>` approves that digest and nothing else, with `--sign` under `approval: sealed`; a pull request review does not approve a migration under any approval mode | a person |
 | 3 | wave 1 again, started by `terragucci approve` or the resume job: it takes each state's lock, refuses with exit 4 if a state moved since the plan, writes the new states (each destination first), plans every root again and requires no change | the apply job |
 | 4 | the record: each root's version before and after in `_gates/tf-migrate/done.jsonl` on `chant/lifecycle`, in the report and in the audit trail | the apply job |

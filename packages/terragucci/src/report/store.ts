@@ -40,6 +40,8 @@ import { renderGitLabTerraform, planNoteOf, renderNote, renderText, type NoteOpt
 
 /** The plan note's data beside note.md: chant's `PrPlanNote`, as chant's note job renders it. */
 export const NOTE_DATA_FILE = "note.json";
+/** Under `apply.approval: pull-request`, the change set of the plans (chant's document), which `terragucci approve pull-request` stores with the approval (../approve-pull-request.ts). */
+export const CHANGE_SET_FILE = "change-set.json";
 
 /** Write a run's report directory. `plans` maps each root to its full plan text and redacted JSON. */
 export function writeReportDir(dir: string, report: Report, plans: Map<string, { text?: string; json?: string }>, note: NoteOptions = {}): string[] {

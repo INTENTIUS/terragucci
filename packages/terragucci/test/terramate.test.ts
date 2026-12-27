@@ -181,7 +181,7 @@ describe("init in a Terramate repo", () => {
     const tm = stubTerramate(STACKS);
     await expect(init(write(tmp(), { ...FILES, "terragucci.yml": 'forge: forgejo\nroots: ["stacks/*"]\n' }), { terramate: tm, dryRun: true })).rejects.toThrow(ROOTS_NOT_TERRAMATE);
     await expect(init(write(tmp(), { ...FILES, "terragucci.yml": "forge: forgejo\nsynth: make\n" }), { terramate: tm, dryRun: true })).rejects.toThrow(/remove synth/);
-    await expect(init(write(tmp(), { ...FILES, "terragucci.yml": 'forge: forgejo\ndrift: "0 6 * * *"\n' }), { terramate: tm, dryRun: true })).rejects.toThrow(TERRAMATE_DRIFT_PR);
+    await expect(init(write(tmp(), { ...FILES, "terragucci.yml": 'forge: forgejo\ndrift: "0 6 * * *"\nrespond:\n  drift: pull-request\n' }), { terramate: tm, dryRun: true })).rejects.toThrow(TERRAMATE_DRIFT_PR);
     await expect(init(write(tmp(), { ...FILES, "root.hcl": "", "terragucci.yml": "forge: forgejo\n" }), { terramate: tm, dryRun: true })).rejects.toThrow(/one at a time/);
   });
 

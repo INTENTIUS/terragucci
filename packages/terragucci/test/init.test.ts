@@ -194,7 +194,7 @@ describe("init", () => {
     const r = await init(dir, { binary: "tofu" });
     // approval: ledger is the default, and it needs no chant.workspace.json. On GitLab the repo's .gitlab-ci.yml includes the pipeline.
     const gitlab = path.startsWith(".gitlab/");
-    expect(r.files.map((f) => [f.path.slice(dir.length + 1), f.status])).toEqual([[path, "created"], [".chant/op-waves/tf-apply.spec.json", "created"],["chant.config.ts", "created"], ...(gitlab ? [[".gitlab-ci.yml", "created"]] : []), ["terragucci.components.json", "created"]]);
+    expect(r.files.map((f) => [f.path.slice(dir.length + 1), f.status])).toEqual([[path, "created"], [".chant/op-waves/tf-apply.spec.json", "created"], ["chant.config.ts", "created"], ...(gitlab ? [[".gitlab-ci.yml", "created"]] : []), ["terragucci.components.json", "created"]]);
     const text = readFileSync(join(dir, path), "utf-8");
     expect(text.startsWith(MARKER)).toBe(true);
     const parsed = parseYAML(text.split("\n").filter((l) => !l.startsWith("#")).join("\n")) as Record<string, unknown>;
@@ -401,7 +401,7 @@ describe("init", () => {
 
   it("a control repo config is refused", async () => {
     const dir = write(withRemote("https://github.com/acme/infra.git"), { "terragucci.yml": "projects:\n  github.com/a/b: {}\n" });
-    await expect(init(dir)).rejects.toThrow(/run terragucci reconcile instead/);
+    await expect(init(dir)).rejects.toThrow(/run terragucci control reconcile instead/);
   });
 });
 

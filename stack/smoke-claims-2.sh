@@ -94,7 +94,7 @@ HCL
     run_copied --rm --network "${TG_NETWORK:-terragucci}" -v "$work/repo:/repo" -w /repo -v "$bundle:/usr/local/bin/terragucci:ro" \
       "${aws_env[@]}" -e TF_IN_AUTOMATION=1 -e TF_INPUT=0 -e TF_VAR_hold=given \
       -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
-      "$image" terragucci stage tf-apply --wave 1 --layers lock --binary terraform --gate never >&2 || { log "the wave did not apply"; rc=1; }
+      "$image" terragucci apply --wave 1 --layers lock --binary terraform --gate never >&2 || { log "the wave did not apply"; rc=1; }
   fi
   [ -n "$holder" ] && { docker logs "$holder" 2>&1 | tail -3 | sed 's/^/[holder] /' >&2 || true; docker rm -f "$holder" >/dev/null 2>&1 || true; }
   report="$work/repo/terragucci-report/report.json"
@@ -188,7 +188,7 @@ HCL
       -e TF_CLI_ARGS_plan=-lock-timeout=150s \
       -e OTEL_EXPORTER_OTLP_ENDPOINT="$OTLP_ENDPOINT" \
       -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
-      "$image" terragucci stage tf-apply --wave 1 --layers lock --binary choudoufu --gate never >&2 || { log "the wave did not apply"; rc=1; }
+      "$image" terragucci apply --wave 1 --layers lock --binary choudoufu --gate never >&2 || { log "the wave did not apply"; rc=1; }
   fi
   [ -n "$holder" ] && { docker logs "$holder" 2>&1 | tail -3 | sed 's/^/[holder] /' >&2 || true; docker rm -f "$holder" >/dev/null 2>&1 || true; }
   report="$work/repo/terragucci-report/report.json"
@@ -255,7 +255,7 @@ HCL
     -e TF_IN_AUTOMATION=1 -e TF_INPUT=0 \
     -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
     "$@" \
-    "$image" terragucci stage tf-apply --wave 1 --layers calls --binary "$bin" --gate never >&2 || { echo "the $bin wave did not apply" >&2; return 1; }
+    "$image" terragucci apply --wave 1 --layers calls --binary "$bin" --gate never >&2 || { echo "the $bin wave did not apply" >&2; return 1; }
   [ -f "$work/repo/terragucci-report/report.json" ] || { echo "the $bin wave wrote no report" >&2; return 1; }
   echo "$work/repo/terragucci-report/report.json"
 }
@@ -557,7 +557,7 @@ HCL
     -v "$bundle:/usr/local/bin/terragucci:ro" -v "$JOB_CACHE_VOLUME:/cache" -e TF_PLUGIN_CACHE_DIR=/cache \
     -e TF_IN_AUTOMATION=1 -e TF_INPUT=0 \
     -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
-    "${extra[@]}" "$image" terragucci stage tf-apply --wave 1 --layers gate --binary tofu --gate always >&2 || code=$?
+    "${extra[@]}" "$image" terragucci apply --wave 1 --layers gate --binary tofu --gate always >&2 || code=$?
   clean_mounted "$work/wave" "$image"
   [ "$code" = 3 ] || { log "the wave did not wait for an approval (exit $code)"; rc=1; }
   return $rc
@@ -1142,7 +1142,7 @@ cat <<'JSON'
 JSON
 SH
   chmod +x "$work/smoke/aws"
-  open_issues() { api "$URL/api/v1/repos/$repo/issues?state=open&type=issues&limit=50" | jq -c '[.[] | select((.body // "") | contains("<!-- terragucci:drift -->"))]'; }
+  open_issues() { api "$URL/api/v1/repos/$repo/issues?state=open&type=issues&limit=50" | jq -c '[.[] | select((.body // "") | contains("<!-- terragucci:drift "))]'; }
   run_copied --rm --network "${TG_NETWORK:-terragucci}" -v "$tree:/repo" -w /repo -v "$bundle:/usr/local/bin/terragucci:ro" \
     -v "$work/smoke:/smoke" -v "$work/smoke/aws:/usr/local/bin/aws:ro" \
     -v "$JOB_CACHE_VOLUME:/cache" -e TF_PLUGIN_CACHE_DIR=/cache \
@@ -1150,7 +1150,7 @@ SH
     -e TF_IN_AUTOMATION=1 -e TF_INPUT=0 -e TERRAGUCCI_FORGEJO_TOKEN="${TOKEN:-}" \
     -e "GITHUB_REPOSITORY=$repo" -e GITHUB_SERVER_URL=http://forgejo:3000 -e GITHUB_API_URL=http://forgejo:3000/api/v1 -e "TG_TOKEN=$TOKEN" \
     -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
-    "$image" terragucci stage tf-drift --forge forgejo --report-url "http://forgejo:3000/$repo/actions" >&2 || true
+    "$image" terragucci drift --forge forgejo --report-url "http://forgejo:3000/$repo/actions" >&2 || true
   clean_mounted "$tree" "$image"
   if [ ! -f "$tree/terragucci-report/report.json" ]; then
     log "the drift run wrote no report"; rc=1
@@ -2901,7 +2901,7 @@ projects:
   localhost/$USER/policy-project:
     url: /repo/project
 YML
-  in_image "$work" sh -c 'terragucci reconcile --config control.yml --json > reconcile.json' >&2 || { log "reconcile failed: $(head -c 2000 "$work/reconcile.json" 2>/dev/null)"; drop_work "$work"; return 1; }
+  in_image "$work" sh -c 'terragucci control reconcile --config control.yml --json > reconcile.json' >&2 || { log "reconcile failed: $(head -c 2000 "$work/reconcile.json" 2>/dev/null)"; drop_work "$work"; return 1; }
   file="$(jq -r '.results.projects[0].changes[] | select(.path == "terragucci.yml") | .content' "$work/reconcile.json")"
   [ -n "$file" ] || { log "reconcile would write no terragucci.yml into the project"; drop_work "$work"; return 1; }
   grep -q "source: git+http://.*/$repo.git@$ref" <<<"$file" || { log "the project terragucci.yml does not name the source at $ref"; rc=1; }
@@ -2912,7 +2912,7 @@ YML
     -v "$bundle:/usr/local/bin/terragucci:ro" -v "$JOB_CACHE_VOLUME:/cache" -e TF_PLUGIN_CACHE_DIR=/cache \
     -e TF_IN_AUTOMATION=1 -e TF_INPUT=0 \
     -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
-    "$image" terragucci stage tf-apply --wave 1 --layers app --binary tofu --gate never > "$work/wave.log" 2>&1 || code=$?
+    "$image" terragucci apply --wave 1 --layers app --binary tofu --gate never > "$work/wave.log" 2>&1 || code=$?
   clean_mounted "$work/project" "$image"
   sed "s#$TOKEN#***#g" "$work/wave.log" >&2
   r="$work/project/terragucci-report/report.json"
@@ -2960,13 +2960,13 @@ projects:
   localhost/smoke/parallelism-project:
     url: /repo/project
 YML
-  in_image "$work" sh -c 'terragucci reconcile --config control.yml --json > reconcile.json' >&2 || { log "reconcile failed: $(head -c 2000 "$work/reconcile.json" 2>/dev/null)"; drop_work "$work"; return 1; }
+  in_image "$work" sh -c 'terragucci control reconcile --config control.yml --json > reconcile.json' >&2 || { log "reconcile failed: $(head -c 2000 "$work/reconcile.json" 2>/dev/null)"; drop_work "$work"; return 1; }
   file="$(jq -r '.results.projects[0].changes[] | select(.path == "terragucci.yml") | .content' "$work/reconcile.json")"
   [ -n "$file" ] || { log "reconcile would write no terragucci.yml into the project"; drop_work "$work"; return 1; }
   grep -q "^parallelism: $want\$" <<<"$file" || { log "the project terragucci.yml does not set parallelism: $want"; rc=1; }
   printf '%s\n' "$file" > "$work/project/terragucci.yml"
   git -C "$work/project" add -A && git -C "$work/project" -c user.name=smoke -c user.email=smoke@localhost -c commit.gpgsign=false commit -qm "terragucci.yml from the control repo"
-  in_image "$work/project" terragucci stage tf-plan --out terragucci-report --binary tofu --layers 'app,app2' > "$work/plan.log" 2>&1 || code=$?
+  in_image "$work/project" terragucci plan --out terragucci-report --binary tofu --layers 'app,app2' > "$work/plan.log" 2>&1 || code=$?
   clean_mounted "$work/project" "$(image_tag tofu)"
   cat "$work/plan.log" >&2
   [ "$code" = 0 ] || { log "tf-plan exited $code, not 0"; rc=1; }
@@ -3002,7 +3002,7 @@ claim_reconcile/provider() {
   # - the control repo's terragucci.yml holds both, committed through the API;
   # - a second plan shows no change;
   # - a plan with parallelism added to the project shows that setting;
-  # - reconcile --mode apply on the control repo's file opens the project's
+  # - control reconcile --apply on the control repo's file opens the project's
   #   pull request, and once it is merged the project's pipeline runs drift
   #   on the schedule the provider wrote;
   # - destroy removes the file from the control repo.
@@ -3091,7 +3091,7 @@ TF
   mv "$work/tf/main.tf.bak" "$work/tf/main.tf"
 
   git clone -q "${URL/#http:\/\//http://${USER}:${TOKEN}@}/$control.git" "$work/control" 2>/dev/null || { log "cannot clone $control"; drop_work "$work"; return 1; }
-  out="$(TERRAGUCCI_FORGEJO_TOKEN="$TOKEN" "$TERRAGUCCI" reconcile --config "$work/control/terragucci.yml" --mode apply 2>&1)" || { echo "$out" >&2; log "reconcile failed"; drop_work "$work"; return 1; }
+  out="$(TERRAGUCCI_FORGEJO_TOKEN="$TOKEN" "$TERRAGUCCI" control reconcile --config "$work/control/terragucci.yml" --apply 2>&1)" || { echo "$out" >&2; log "reconcile failed"; drop_work "$work"; return 1; }
   echo "$out" >&2
   pr="$(api "$URL/api/v1/repos/$repo/pulls?state=open" | jq -r '.[] | select(.head.ref == "terragucci/pipeline") | .number' | head -1)"
   if [ -z "$pr" ]; then
@@ -3149,7 +3149,7 @@ claim_note/drift_overdue() {
     -e TF_IN_AUTOMATION=1 -e TF_INPUT=0 -e TG_BASE="$base" \
     -e GITHUB_SERVER_URL=http://forgejo:3000 -e GITHUB_REPOSITORY="$repo" -e TG_TOKEN="$TOKEN" \
     -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
-    "$image" terragucci stage tf-plan --binary tofu --forge forgejo > "$work/plan.log" 2>&1 || code=$?
+    "$image" terragucci plan --out terragucci-report --binary tofu --forge forgejo > "$work/plan.log" 2>&1 || code=$?
   clean_mounted "$work" "$image"
   sed "s#$TOKEN#***#g" "$work/plan.log" >&2
   note="$work/terragucci-report/note.md"
@@ -3380,9 +3380,9 @@ claim_apply/atmos_workspace() {
     "$image" sh -c 'set -e
       dir="$(terragucci install atmos "$ATMOS_RELEASE")"; export PATH="$dir:$PATH"
       terragucci atmos write
-      terragucci stage tf-apply --wave 1 --layers "$LAYERS" --binary tofu --gate never
-      terragucci stage tf-apply --wave 2 --layers "$LAYERS" --binary tofu --gate never
-      terragucci stage tf-plan --layers "$LAYERS" --binary tofu --out terragucci-replan' >"$work/job.log" 2>&1 || code=$?
+      terragucci apply --wave 1 --layers "$LAYERS" --binary tofu --gate never
+      terragucci apply --wave 2 --layers "$LAYERS" --binary tofu --gate never
+      terragucci plan --layers "$LAYERS" --binary tofu --out terragucci-replan' >"$work/job.log" 2>&1 || code=$?
   sed 's/^/[job] /' "$work/job.log" >&2
   clean_mounted "$work/repo" "$image"
   [ "$code" = 0 ] || { log "the job exited $code"; rc=1; }
@@ -3679,7 +3679,7 @@ YML
       "$image" sh -c 'set -e
         dir="$(terragucci install atmos "$ATMOS_RELEASE")"; export PATH="$dir:$PATH"
         terragucci atmos write
-        terragucci stage tf-apply --wave 1 --layers "dev/vpc,prod/vpc;dev/app,prod/app" --binary tofu --gate never --base HEAD' >"$work/job.log" 2>&1 || code=$?
+        terragucci apply --wave 1 --layers "dev/vpc,prod/vpc;dev/app,prod/app" --binary tofu --gate never --base HEAD' >"$work/job.log" 2>&1 || code=$?
     sed 's/^/[job] /' "$work/job.log" >&2
     clean_mounted "$work/repo" "$image"
     [ "$code" = 0 ] || { log "the wave exited $code"; rc=1; }
@@ -3911,9 +3911,8 @@ claim_check/terramate() {
 }
 
 claim_init/atmos_refuse() {
-  # The fixture with a drift schedule and no respond.drift. config check and
-  # init each refuse the drift pull request, the default response, as a config
-  # error worded for Atmos (the value belongs in the stack's vars or the
+  # The fixture with a drift schedule and respond.drift: pull-request. config
+  # check and init each refuse the drift pull request as a config error worded for Atmos (the value belongs in the stack's vars or the
   # component), never about synth; with respond.drift: attribute init writes
   # the drift job. With the instances written, respond tips proposes lock files
   # for the two components git holds, not the four written instances, and a
@@ -3933,7 +3932,7 @@ claim_init/atmos_refuse() {
   fi
   mkdir -p "$work/tree"
   cp -R "$HERE/fixtures/atmos-two-stacks/." "$work/tree/"
-  printf 'url: https://forge.test/acme/infra\ndrift: "0 6 * * *"\n' >> "$work/tree/terragucci.yml"
+  printf 'url: https://forge.test/acme/infra\ndrift: "0 6 * * *"\nrespond:\n  drift: pull-request\n' >> "$work/tree/terragucci.yml"
   git -C "$work/tree" init -q -b main
   if out="$(cd "$work/tree" && "$TERRAGUCCI" config check 2>&1)"; then
     log "config check passed the drift pull request in an Atmos repo"; rc=1
@@ -3946,9 +3945,12 @@ claim_init/atmos_refuse() {
   else
     grep -q "respond.drift: .*stack's vars or the component" <<<"$out" || { log "init did not refuse it in Atmos's words: $out"; rc=1; }
   fi
-  printf 'respond:\n  drift: attribute\n' >> "$work/tree/terragucci.yml"
+  # The last line is respond.drift: written again as attribute.
+  sed '$d' "$work/tree/terragucci.yml" > "$work/attribute.yml"
+  printf '  drift: attribute\n' >> "$work/attribute.yml"
+  cp "$work/attribute.yml" "$work/tree/terragucci.yml"
   (cd "$work/tree" && "$TERRAGUCCI" init >/dev/null) || { log "init refused respond.drift: attribute"; rc=1; }
-  grep -q "tf-drift" "$work/tree/.forgejo/workflows/terragucci.yml" 2>/dev/null || { log "the pipeline has no drift job"; rc=1; }
+  grep -q "terragucci drift --out" "$work/tree/.forgejo/workflows/terragucci.yml" 2>/dev/null || { log "the pipeline has no drift job"; rc=1; }
   git -C "$work/tree" add -A && git -C "$work/tree" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m fixture
   (cd "$work/tree" && "$TERRAGUCCI" atmos write >/dev/null) || { log "atmos write failed"; rc=1; }
   tips="$(cd "$work/tree" && "$TERRAGUCCI" respond tips --binary tofu 2>&1)" || { log "respond tips failed: $tips"; rc=1; }
@@ -4654,7 +4656,7 @@ HCL
       -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
       "$image" "$@"
   }
-  in_image estate-plan terragucci stage tf-plan --layers app >&2 || { log "the plan run failed"; rc=1; }
+  in_image estate-plan terragucci plan --out terragucci-report --layers app >&2 || { log "the plan run failed"; rc=1; }
   clean_mounted "$work/estate-plan" "$image"
   if [ $rc = 0 ]; then
     in_image estate-drift sh -c 'cd queue && tofu init -input=false -no-color >/dev/null && tofu apply -auto-approve -input=false -no-color' >&2 || { log "the drift project did not apply"; rc=1; }
@@ -4666,12 +4668,12 @@ HCL
     [ -n "$url" ] && sqs DeleteQueue "{\"QueueUrl\":\"$url\"}" >/dev/null || { log "could not delete $queue from floci"; rc=1; }
   fi
   if [ $rc = 0 ]; then
-    in_image estate-drift terragucci stage tf-drift --layers queue >&2 || true
+    in_image estate-drift terragucci drift --layers queue >&2 || true
     clean_mounted "$work/estate-drift" "$image"
     jq -e '[.roots[] | select(.changes | length > 0)] | length >= 1' "$work/estate-drift/terragucci-report/report.json" >/dev/null 2>&1 || { log "the drift check found no drift"; rc=1; }
   fi
   if [ $rc = 0 ]; then
-    in_image estate-wave terragucci stage tf-apply --wave 1 --layers gate --binary tofu --gate "$gate" >&2 || code=$?
+    in_image estate-wave terragucci apply --wave 1 --layers gate --binary tofu --gate "$gate" >&2 || code=$?
     clean_mounted "$work/estate-wave" "$image"
     log "the wave exited $code"
   fi
@@ -4770,7 +4772,7 @@ HCL
     [ -n "$url" ] && sqs DeleteQueue "{\"QueueUrl\":\"$url\"}" >/dev/null || { log "could not delete $queue from floci"; rc=1; }
   fi
   if [ $rc = 0 ]; then
-    in_image terragucci stage tf-drift --layers queue >&2 || true
+    in_image terragucci drift --layers queue >&2 || true
     clean_mounted "$work/behold-drift" "$image"
     jq -e '[.roots[] | select(.changes | length > 0)] | length == 1' "$work/behold-drift/terragucci-report/report.json" >/dev/null 2>&1 || { log "the drift check found no drift"; rc=1; }
   fi
@@ -4898,12 +4900,12 @@ JS
     [ -n "$url" ] && sqs DeleteQueue "{\"QueueUrl\":\"$url\"}" >/dev/null || { log "could not delete $queue from floci"; rc=1; }
   fi
   if [ $rc = 0 ]; then
-    in_image terragucci stage tf-drift --layers queue >&2 || true
+    in_image terragucci drift --layers queue >&2 || true
     clean_mounted "$work/behold-serve" "$image"
     jq -e '[.roots[] | select(.changes | length > 0)] | length == 1' "$work/behold-serve/terragucci-report/report.json" >/dev/null 2>&1 || { log "the drift check found no drift"; rc=1; }
   fi
   if [ $rc = 0 ]; then
-    in_image terragucci stage tf-apply --wave 1 --layers gate --binary tofu --gate always >&2 || code=$?
+    in_image terragucci apply --wave 1 --layers gate --binary tofu --gate always >&2 || code=$?
     clean_mounted "$work/behold-serve" "$image"
     [ "$code" = 3 ] || { log "the gated wave exited $code, not 3 (waiting)"; rc=1; }
   fi
@@ -5024,12 +5026,12 @@ JS
     [ -n "$url" ] && sqs DeleteQueue "{\"QueueUrl\":\"$url\"}" >/dev/null || { log "could not delete $queue from floci"; rc=1; }
   fi
   if [ $rc = 0 ]; then
-    in_image terragucci stage tf-drift --layers queue >&2 || true
+    in_image terragucci drift --layers queue >&2 || true
     clean_mounted "$work/terragucci-view" "$image"
     jq -e '[.roots[] | select(.changes | length > 0)] | length == 1' "$work/terragucci-view/terragucci-report/report.json" >/dev/null 2>&1 || { log "the drift check found no drift"; rc=1; }
   fi
   if [ $rc = 0 ]; then
-    in_image terragucci stage tf-apply --wave 1 --layers gate --binary tofu --gate always >&2 || code=$?
+    in_image terragucci apply --wave 1 --layers gate --binary tofu --gate always >&2 || code=$?
     clean_mounted "$work/terragucci-view" "$image"
     [ "$code" = 3 ] || { log "the gated wave exited $code, not 3 (waiting)"; rc=1; }
   fi
@@ -6029,7 +6031,7 @@ claim_choudoufu/iam() {
     run_copied --rm --network "${TG_NETWORK:-terragucci}" -v "$work/repo:/repo" -w /repo -v "$bundle:/usr/local/bin/terragucci:ro" \
       -e "AWS_ENDPOINT_URL=http://$name:4566" -e AWS_REGION=us-east-1 "$@" \
       -e TF_IN_AUTOMATION=1 -e TF_INPUT=0 -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
-      "$image" terragucci stage tf-apply --wave 1 --layers "$layers" --binary choudoufu --gate never >"$logf" 2>&1 || r=$?
+      "$image" terragucci apply --wave 1 --layers "$layers" --binary choudoufu --gate never >"$logf" 2>&1 || r=$?
     clean_mounted "$work/repo"
     return $r
   }

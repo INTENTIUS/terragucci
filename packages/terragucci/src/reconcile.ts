@@ -1,7 +1,7 @@
 /**
- * `terragucci reconcile`: from a control repo, bring every project's pipeline
+ * `terragucci control reconcile`: from a control repo, bring every project's pipeline
  * in line with the config. A dry run (the default) says what each project's
- * pipeline would become. `--mode apply` pushes a branch to each project that
+ * pipeline would become. `--apply` pushes a branch to each project that
  * changes and opens a pull request there; it never writes a default branch.
  * One project failing does not stop the others.
  *
@@ -143,7 +143,7 @@ async function reconcileWithChant(config: TerragucciConfig, options: ReconcileOp
         words: TERRAGUCCI_WORDS,
         generate,
         env: options.env ?? process.env,
-        ...(options.fetch ? { fetch: options.fetch as unknown as (url: string, init?: RequestInit) => Promise<Response> } : {}),
+        ...(options.fetch ? { fetch: options.fetch } : {}),
       })
     : [];
   const byKey = new Map(outcomes.map((o) => [o.key, o]));

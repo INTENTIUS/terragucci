@@ -30,12 +30,12 @@ describe("notify: chat webhooks for a wave", () => {
   it("names the wave, its roots, the approve command and the run of a waiting wave", () => {
     const n = waveNotice("waiting", 2, { outcome: waiting.line, result: waiting, reportDir: report(), env: ENV });
     expect(n).toMatchObject({ project: "github.com/acme/infra", roots: ["envs/prod/app", "envs/prod/db"], digest: "jcs1-sha256:ab", run: "https://github.com/acme/infra/actions/runs/42" });
-    expect(n.approve).toBe("npx terragucci approve wave-2 --plan jcs1-sha256:ab");
+    expect(n.approve).toBe("npx --no-install terragucci approve wave-2 --plan jcs1-sha256:ab");
     const slack = slackMessage(n).text;
-    for (const want of ["wave 2 of github.com/acme/infra waits for an approval", "envs/prod/app, envs/prod/db", "npx terragucci approve wave-2", "<https://github.com/acme/infra/actions/runs/42>"]) expect(slack).toContain(want);
+    for (const want of ["wave 2 (wave-2) of tf-apply in github.com/acme/infra waits for an approval", "envs/prod/app, envs/prod/db", "npx --no-install terragucci approve wave-2", "<https://github.com/acme/infra/actions/runs/42>"]) expect(slack).toContain(want);
     const card = teamsMessage(n) as any;
     expect(card.attachments[0].contentType).toBe("application/vnd.microsoft.card.adaptive");
-    expect(card.attachments[0].content.body[0].text).toContain("wave 2 of github.com/acme/infra waits");
+    expect(card.attachments[0].content.body[0].text).toContain("wave 2 (wave-2) of tf-apply in github.com/acme/infra waits");
     expect(card.attachments[0].content.actions).toEqual([{ type: "Action.OpenUrl", title: "Open the run", url: "https://github.com/acme/infra/actions/runs/42" }]);
   });
 
@@ -46,7 +46,7 @@ describe("notify: chat webhooks for a wave", () => {
     const lines = slackMessage(n).text.split("\n");
     expect(lines[1]).toBe("Review and approve: <https://github.com/acme/infra/pull/7/files|pull request 7>, then run the wave again");
     expect(lines).toContain("Digest: `jcs1-sha256:ab`");
-    expect(lines.some((l) => l.startsWith("Or approve: `npx terragucci approve wave-2"))).toBe(true);
+    expect(lines.some((l) => l.startsWith("Or approve: `npx --no-install terragucci approve wave-2"))).toBe(true);
     const card = (teamsMessage(n) as any).attachments[0].content;
     expect(card.actions[0]).toEqual({ type: "Action.OpenUrl", title: "Review and approve", url: "https://github.com/acme/infra/pull/7/files" });
     expect(card.body[1].facts).toContainEqual({ title: "Digest", value: "jcs1-sha256:ab" });
@@ -61,7 +61,7 @@ describe("notify: chat webhooks for a wave", () => {
     const refused = waveNotice("refused", 3, { result: refusal, env: ENV });
     expect(refused.roots).toEqual(["envs/prod/app"]);
     expect(refused.outcome).toBe("wave 3 changed after approval: envs/prod/app");
-    expect(refused.approve).toBe("read the plans that moved, then npx terragucci approve wave-3 --plan jcs1-sha256:dd, or revert");
+    expect(refused.approve).toBe("read the plans that moved, then npx --no-install terragucci approve wave-3 --plan jcs1-sha256:dd, or revert");
     expect(waveNotice("refused", 3, { result: { ...refusal, refused: { reason: "override", roots: ["envs/prod/app"] } }, env: ENV }).approve).toContain("policy override");
     expect(waveNotice("failed", 1, { env: ENV }).approve).toBe("nothing to approve: the apply failed; read the job log");
     const denied = { schema: "terragucci.outcome/v1", status: "failed", exit: 1, wave: 1, roots: ["envs/prod/app", "envs/prod/db"], refused: { reason: "policy", roots: ["envs/prod/app"] }, policy_denied: ["envs/prod/app"] } as WaveOutcome;
@@ -99,11 +99,11 @@ describe("notify: chat webhooks for a wave", () => {
       event: "waiting",
       at: "2026-10-08T12:00:00.000Z",
       project: "github.com/acme/infra",
-      summary: "wave 2 of github.com/acme/infra waits for an approval",
+      summary: "wave 2 (wave-2) of tf-apply in github.com/acme/infra waits for an approval",
       wave: { number: 2 },
       targets: ["envs/prod/app", "envs/prod/db"],
       digest: "jcs1-sha256:ab",
-      approve: { command: "npx terragucci approve wave-2 --plan jcs1-sha256:ab" },
+      approve: { command: "npx --no-install terragucci approve wave-2 --plan jcs1-sha256:ab" },
       status: "waiting",
       exitCode: 3,
       run: { url: "https://github.com/acme/infra/actions/runs/42", forge: "github", repository: "acme/infra", commit: "c".repeat(40), pr: 12 },
@@ -118,7 +118,7 @@ describe("notify: chat webhooks for a wave", () => {
       sent.push({ url, headers: init.headers, body: init.body });
       return { ok: true, status: 202 };
     };
-    expect(await notify(n, env, { fetch, now: 1_791_460_800 })).toEqual(["posted to the webhook: terragucci: wave 2 of github.com/acme/infra waits for an approval"]);
+    expect(await notify(n, env, { fetch, now: 1_791_460_800 })).toEqual(["posted to the webhook: terragucci: wave 2 (wave-2) of tf-apply in github.com/acme/infra waits for an approval"]);
     const [hook] = sent;
     expect(hook!.headers["x-terragucci-event"]).toBe("waiting");
     expect(hook!.headers["x-terragucci-timestamp"]).toBe("1791460800");

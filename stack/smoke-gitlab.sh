@@ -46,7 +46,7 @@ agent/comment|a /terragucci agent note starts a pipeline on main whose agent see
 agent/review|the comments job starts a review on main whose note flags an unmentioned destroy with no forge token in reach, and the merged wave policy reads its risk|
 state/versions|on GitLab-managed state, each apply wave logs the state address of the root and the serial GitLab holds after it, and GitLab keeps each of those versions|
 state/export|terragucci state export of a root on GitLab-managed state asks for a serial, and once someone else approved it writes the version GitLab keeps by that serial, recorded on chant/lifecycle|
-state/unlock|terragucci unlock-state reads the lock a killed apply left on GitLab-managed state, waits for an approval of its ID, then releases it on the GitLab lock endpoint and records it, and the next wave applies|
+state/unlock|terragucci state unlock reads the lock a killed apply left on GitLab-managed state, waits for an approval of its ID, then releases it on the GitLab lock endpoint and records it, and the next wave applies|
 ephemeral/pr|the copy a pull request gets of a root on GitLab-managed state lives in the state named with the suffix -pr-<n>, apart from the state of the root, and its destroy leaves that state as it was|
 linked/gitlab-state|a root that reads the GitLab-managed state of another through terraform_remote_state by its address applies in the wave after it, with its output|
 policy/tofu|a merge request whose plan the policy on main denies fails its plan job and terragucci/plan, though it rewrites that policy, and its plan note names the denial|
@@ -894,14 +894,14 @@ gitlab_claim_drift/issue() {
     [ -n "$url" ] || { log "$queue is not in floci"; rc=1; }
   fi
   [ $rc = 1 ] || sid="$(gl_schedule "$project" drift)" || rc=1
-  drift_issues() { glapi "$(gl_p "$project")/issues?state=$1&per_page=100" | jq -c '[.[] | select((.description // "") | contains("<!-- terragucci:drift -->"))]'; }
+  drift_issues() { glapi "$(gl_p "$project")/issues?state=$1&per_page=100" | jq -c '[.[] | select((.description // "") | contains("<!-- terragucci:drift "))]'; }
   attrs() { gl_sqs SetQueueAttributes "{\"QueueUrl\":\"$url\",\"Attributes\":{\"VisibilityTimeout\":\"$1\",\"MessageRetentionPeriod\":\"$2\"}}" >/dev/null; }
   drift_run() { # what the job must say
     gl_play "$project" "$sid" || return 1
     job="$(gl_job drift)"
     [ "$PIPE_STATUS" = success ] || { log "the drift pipeline ended $PIPE_STATUS"; return 1; }
     gl_trace "$project" "$job" | grep -E '^drift issue ' | sed 's/^/  /' >&2 || true
-    gl_trace "$project" "$job" | grep -q "^drift issue $1: " || { log "the drift job did not say the issue was $1"; return 1; }
+    gl_trace "$project" "$job" | grep -q "^drift issue $1 for app: " || { log "the drift job did not say the issue was $1"; return 1; }
   }
   if [ $rc = 0 ]; then
     attrs 45 345600
@@ -1142,7 +1142,7 @@ gitlab_claim_rollout/tofu() {
   build_cli || return 1
   local work project tree remote source mode=apply out rc=0 wave mr sha n files i st
   local expect=("" "dev/app/main.tf" "prod/net/main.tf" "prod/app/main.tf")
-  [ -n "${BREAK:-}" ] && mode=dry-run
+  [ -n "${BREAK:-}" ] && mode=""
   work="$(mktemp -d "${TMPDIR:-/tmp}/terragucci-smoke.XXXXXX")"; track_work "$work"
   project="$(gl_project rollout)" || { drop_work "$work"; return 1; }
   log "project $GL_URL/$GL_USER/$project"
@@ -1184,7 +1184,7 @@ gitlab_claim_rollout/tofu() {
   mr_for() { glapi "$(gl_p "$project")/merge_requests?state=all&source_branch=$(gl_uri "terragucci/rollout/modules-network-0.2.0/wave-$1")" | jq -r '.[0].iid // empty'; }
   for wave in 1 2 3; do
     [ $rc = 0 ] || break
-    out="$(ro --mode "$mode")"
+    out="$(ro ${mode:+--apply})"
     echo "$out" | sed 's/^/  /' >&2
     mr="$(mr_for "$wave")"
     [ -n "$mr" ] || { log "wave $wave: no merge request opened"; rc=1; break; }
@@ -1196,7 +1196,7 @@ gitlab_claim_rollout/tofu() {
     done
     [ "$files" = "${expect[$wave]}" ] || { log "wave $wave's merge request !$mr changes '$files', not ${expect[$wave]}"; rc=1; break; }
     # Open: the next run waits and opens nothing.
-    out="$(ro --mode "$mode")"; n=$?
+    out="$(ro ${mode:+--apply})"; n=$?
     [ $n = 3 ] && [ -z "$(mr_for $((wave + 1)))" ] || { echo "$out" >&2; log "wave $wave open: exit $n, or the next wave opened"; rc=1; break; }
     for i in $(seq 1 30); do
       st="$(glapi -X PUT "$(gl_p "$project")/merge_requests/$mr/merge" 2>/dev/null | jq -r '.state // empty' || true)"
@@ -1206,7 +1206,7 @@ gitlab_claim_rollout/tofu() {
     [ "$st" = merged ] || { log "could not merge !$mr"; rc=1; break; }
     sha="$(glapi "$(gl_p "$project")/merge_requests/$mr" | jq -r '.merge_commit_sha // .sha')"
     # Merged, apply not yet passed: still nothing opens.
-    out="$(ro --mode "$mode")"
+    out="$(ro ${mode:+--apply})"
     if [ -n "$(mr_for $((wave + 1)))" ]; then
       n="$(glapi "$(gl_p "$project")/repository/commits/$sha/statuses?name=terragucci/apply&all=true" | jq -r 'max_by(.id) | .status // "none"')"
       [ "$n" = success ] || { echo "$out" >&2; log "wave $((wave + 1)) opened while wave $wave's apply was '$n'"; rc=1; break; }
@@ -1216,7 +1216,7 @@ gitlab_claim_rollout/tofu() {
     log "wave $wave: !$mr changed ${expect[$wave]}, merged, applied"
   done
   if [ $rc = 0 ]; then
-    out="$(ro --mode "$mode")"; n=$?
+    out="$(ro ${mode:+--apply})"; n=$?
     echo "$out" | sed 's/^/  /' >&2
     [ $n = 0 ] && grep -q ": complete" <<<"$out" || { log "after three waves the rollout is not complete (exit $n)"; rc=1; }
   fi
@@ -1228,7 +1228,7 @@ gitlab_claim_rollout/tofu() {
 gitlab_claim_reconcile/mixed() {
   # A control repo whose projects are on two forges: a GitLab project on the
   # lab with one root and no pipeline, and a Forgejo project whose forge does
-  # not answer. terragucci reconcile --mode apply opens the GitLab project's
+  # not answer. terragucci control reconcile --apply opens the GitLab project's
   # merge request with the pipeline init writes for GitLab, fails the Forgejo
   # project and names it, and exits 1.
   # BREAK: the GitLab project is listed as forge: forgejo, so reconcile
@@ -1255,7 +1255,7 @@ projects:
     forge: forgejo
     url: http://127.0.0.1:9/smoke/$project
 YML
-  out="$(cd "$work/control" && GITLAB_TOKEN="$GL_TOKEN" FORGEJO_TOKEN=smoke-no-forge "$TERRAGUCCI" reconcile --config terragucci.yml --mode apply 2>&1)"; n=$?
+  out="$(cd "$work/control" && GITLAB_TOKEN="$GL_TOKEN" FORGEJO_TOKEN=smoke-no-forge "$TERRAGUCCI" control reconcile --config terragucci.yml --apply 2>&1)"; n=$?
   echo "$out" | sed 's/^/  /' >&2
   [ "$n" = 1 ] || { log "reconcile exited $n, not 1"; rc=1; }
   grep -q "^forgejo.invalid/smoke/$project: FAILED " <<<"$out" || { log "reconcile did not name the Forgejo project as failed"; rc=1; }
@@ -2085,7 +2085,7 @@ gl_state_in() { # work, command... -> runs it in the CI image on the lab's netwo
 
 gl_state_apply() { # work, n -> wave 1 applies app; its log in $1/apply-<n>.log
   local code=0
-  gl_state_in "$1" terragucci stage tf-apply --wave 1 --layers app --binary tofu --gate never > "$1/apply-$2.log" 2>&1 || code=$?
+  gl_state_in "$1" terragucci apply --wave 1 --layers app --binary tofu --gate never > "$1/apply-$2.log" 2>&1 || code=$?
   clean_mounted "$1/wave"
   [ "$code" = 0 ] || { cat "$1/apply-$2.log" >&2; log "apply $2 exited $code, not 0"; return 1; }
 }
@@ -2214,7 +2214,7 @@ gitlab_claim_state/unlock() {
   # app on GitLab-managed state applies, then a killed apply's lock is left
   # on its state: taken on GitLab's lock endpoint with an ID of its own. As a
   # person at a shell would, with the project's pipelines as the forge's
-  # runs (it has none): terragucci unlock-state app names that lock's ID and
+  # runs (it has none): terragucci state unlock app names that lock's ID and
   # waits for an approval of it (exit 3), and GitLab still holds it. bob
   # approves it in a clone; unlock-state then releases it (exit 0), GitLab
   # holds no lock on app, done.jsonl names the ID and bob, and the next wave
@@ -2241,7 +2241,7 @@ gitlab_claim_state/unlock() {
   fi
   if [ $rc = 0 ]; then
     code=0
-    gl_state_in "$WORK" terragucci unlock-state app --actor dana > "$WORK/ask.log" 2>&1 || code=$?
+    gl_state_in "$WORK" terragucci state unlock app --actor dana > "$WORK/ask.log" 2>&1 || code=$?
     clean_mounted "$WORK/wave"
     cat "$WORK/ask.log" >&2
     [ "$code" = 3 ] || { log "the first unlock-state exited $code, not 3"; rc=1; }
@@ -2258,7 +2258,7 @@ gitlab_claim_state/unlock() {
   fi
   if [ $rc = 0 ]; then
     code=0
-    gl_state_in "$WORK" terragucci unlock-state app --actor dana > "$WORK/release.log" 2>&1 || code=$?
+    gl_state_in "$WORK" terragucci state unlock app --actor dana > "$WORK/release.log" 2>&1 || code=$?
     clean_mounted "$WORK/wave"
     cat "$WORK/release.log" >&2
     [ "$code" = 0 ] || { log "unlock-state after bob's approval exited $code, not 0"; rc=1; }
@@ -2283,18 +2283,19 @@ gitlab_claim_state/unlock() {
 
 gitlab_claim_ephemeral/pr() {
   # app on GitLab-managed state applies, and ephemeral names it. terragucci
-  # ephemeral up --pr 7 applies app's copy to the GitLab state app-pr-7,
-  # which then holds app's resource, unlocked, and app's own state keeps its
-  # serial. ephemeral down --pr 7 --reason closed destroys the copy: app-pr-7
-  # holds no resource, app's serial is unchanged, and done.jsonl records the
-  # apply and the destroy at app-pr-7's address.
+  # ephemeral up --pr 7 plans app's copy and waits (exit 3); smoke-approver
+  # approves that plan, and the next up applies it to the GitLab state
+  # app-pr-7, which then holds app's resource, unlocked, and app's own state
+  # keeps its serial. ephemeral down --pr 7 --reason closed destroys the copy:
+  # app-pr-7 holds no resource, app's serial is unchanged, and records.jsonl
+  # holds the approved apply at app-pr-7's address and the destroy.
   # BREAK: the bundle gives the copy app's own address (ephemeral.ts), so the
   # copy writes app's state.
   log() { echo "[smoke gitlab gl-ephemeral] $*" >&2; }
   gl_load || return 1
   # shellcheck source=lib.sh
   . "$HERE/lib.sh"
-  local rc=0 code head serial copy done GL_STATE_BUNDLE=""
+  local rc=0 code head serial copy digest clone records GL_STATE_BUNDLE=""
   gl_state_setup gl-ephemeral 'ephemeral:\n  roots: [app]\n' || return 1
   if [ -n "${BREAK:-}" ]; then
     GL_STATE_BUNDLE="$WORK/break.mjs"
@@ -2305,6 +2306,20 @@ gitlab_claim_ephemeral/pr() {
   gl_state_apply "$WORK" 1 || rc=1
   serial="$(gl_state_get app | jq -r .serial)"
   head="$(git -C "$WORK/wave" rev-parse HEAD)"
+  if [ $rc = 0 ]; then
+    code=0
+    gl_state_in "$WORK" terragucci ephemeral up --pr 7 --head "$head" --actor alice > "$WORK/wait.log" 2>&1 || code=$?
+    clean_mounted "$WORK/wave"
+    digest="$(grep -oE 'terragucci approve ephemeral 7 --plan [^[:space:]]+' "$WORK/wait.log" | awk 'NR == 1 { print $NF }')"
+    [ "$code" = 3 ] && [ -n "$digest" ] || { cat "$WORK/wait.log" >&2; log "ephemeral up exited $code with no approval to ask for, not 3"; rc=1; }
+    [ -z "$(gl_state_get app-pr-7 2>/dev/null | jq -r '.resources[]?.name' 2>/dev/null)" ] || { log "the copy applied before its approval"; rc=1; }
+  fi
+  if [ $rc = 0 ]; then
+    clone="$WORK/approver"
+    git clone -q "$WORK/origin.git" "$clone" || rc=1
+    git -C "$clone" config user.name smoke-approver; git -C "$clone" config user.email smoke-approver@terragucci.local
+    (cd "$clone" && "$CHANT" approve pr-7 pr-env --plan "$digest" --approver smoke-approver) >&2 || { log "chant approve pr-7 pr-env failed"; rc=1; }
+  fi
   if [ $rc = 0 ]; then
     code=0
     gl_state_in "$WORK" terragucci ephemeral up --pr 7 --head "$head" --actor alice > "$WORK/up.log" 2>&1 || code=$?
@@ -2325,10 +2340,11 @@ gitlab_claim_ephemeral/pr() {
     [ "$code" = 0 ] || { log "ephemeral down exited $code, not 0"; rc=1; }
     jq -e '[.resources[]? | select(.mode == "managed")] | length == 0' <<<"$(gl_state_get app-pr-7)" >/dev/null || { log "app-pr-7 still holds a resource"; rc=1; }
     [ "$(gl_state_get app | jq -r .serial)" = "$serial" ] || { log "the destroy changed app's own state"; rc=1; }
-    done="$(git --git-dir "$WORK/origin.git" show "chant/lifecycle:_gates/tf-ephemeral/done.jsonl" 2>/dev/null)"
-    printf '%s\n' "$done" >&2
-    jq -se --arg l "$GS_API/app-pr-7" '[.[] | select(.pr == 7) | [.kind, .result, (.roots[0].location == $l)]] == [["ephemeral-apply", "applied", true], ["ephemeral-destroy", "destroyed", true]]' <<<"$done" >/dev/null \
-      || { log "done.jsonl does not record the copy applied and destroyed at $GS_API/app-pr-7"; rc=1; }
+    records="$(git --git-dir "$WORK/origin.git" show "chant/lifecycle:_pr-envs/records.jsonl" 2>/dev/null)"
+    printf '%s\n' "$records" >&2
+    jq -se --arg l "$GS_API/app-pr-7" '[.[] | select(.pr == 7)]
+      | map([.kind, .result]) == [["up", "applied"], ["down", "destroyed"]] and .[0].locations.app == $l and (.[0].approvedBy | index("smoke-approver")) != null' <<<"$records" >/dev/null \
+      || { log "records.jsonl does not hold the approved copy applied at $GS_API/app-pr-7 and its destroy"; rc=1; }
   fi
   drop_work "$WORK"
   [ $rc = 0 ] && log "pull request 7's copy of app lived in GitLab's state app-pr-7, apart from app's, and its destroy left app's state as it was"
@@ -3216,7 +3232,7 @@ gitlab_claim_forge/check() {
   if [ -n "${BREAK:-}" ]; then
     TERRAGUCCI="$work/break.mjs"
     break_bundle "$TERRAGUCCI" \
-      identities.ts '  return { schema: r.schema, file: contract.file, forge, repository: contract.repository, rows: r.rows, counts: r.counts, ok: r.ok };' '  return { schema: r.schema, file: contract.file, forge, repository: contract.repository, rows: r.rows.map((x) => (x.status === "mismatch" ? { ...x, status: "match" as const } : x)), counts: r.counts, ok: true };' \
+      identities.ts 'rows: [...r.rows, ...unknown], counts: { ...r.counts, unknown: r.counts.unknown + unknown.length }, ok: r.ok };' 'rows: [...r.rows.map((x) => (x.status === "mismatch" ? { ...x, status: "match" as const } : x)), ...unknown], counts: r.counts, ok: true };' \
       || { log "the BREAK bundle did not build"; drop_work "$work"; return 1; }
   fi
   project="$(gl_project forge-check)" || { drop_work "$work"; return 1; }

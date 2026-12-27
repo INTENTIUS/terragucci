@@ -3,7 +3,7 @@ title: Stages
 description: Each stage's inputs, permissions and outputs, and how a change reaches many roots.
 prompt: |
   Read https://intentius.io/terragucci/reference/stages/.
-  Plan a rollout of the module and version I name across this repo with `npx terragucci rollout <module> <version>` (the dry run, without `--mode apply`), and list its waves with the roots in each and any pin it cannot move, with the tip it gives.
+  Plan a rollout of the module and version I name across this repo with `npx terragucci rollout <module> <version>` (the dry run, without `--apply`), and list its waves with the roots in each and any pin it cannot move, with the tip it gives.
   Read only. Never apply, approve (a pull request review or `terragucci approve`), override a policy denial (`terragucci override`), use `--mode apply`, or merge; never touch `.chant/allowed_signers` or `chant/lifecycle`.
 ---
 
@@ -16,7 +16,7 @@ Every stage takes the root directories and the binary.
 | `tf-check` | format, `validate`, and with [`choudoufu`](/terragucci/concepts/glossary/#choudoufu) a [live check](#check) that needs no cloud credentials; with [`policy`](/terragucci/reference/policy/) set, the policy's own tests | read the repository, with no forge token; when the check finds formatting it exits 3, and chant's commit job formats the pull request's head and pushes the commit (`respond.fmt: commit`, the default; in a Terragrunt repo it runs `terragrunt hcl fmt` too; not with `gitlab.token: protected`) | pass or fail, the log, and the check report |
 | `tf-plan` | plans the affected roots in one run and posts the grouped summary; with [`policy`](/terragucci/reference/policy/) set, fails a denied root | read the repository, comment on pull requests | the grouped summary, and a plan digest per root |
 | `tf-apply` | applies one job per wave; a wave the [gate policy](#gate-policy) holds (under the default `on-destructive`, one that destroys or replaces) waits for an approval; with [`policy`](/terragucci/reference/policy/) set, refuses a denied wave | read the repository, write the [`chant/lifecycle`](/terragucci/concepts/glossary/#chantlifecycle) branch under every gate, post statuses and pull request comments; with `waves.jobs`, push the run's shared lock tag | per wave, whether it waited and its approval command |
-| `tf-drift` | plans every root `-refresh-only` on a schedule and groups what changed outside Terraform | read the repository, write issues | the plan report, and one drift issue |
+| `tf-drift` | plans every root `-refresh-only` on a schedule and groups what changed outside Terraform | read the repository, write issues | the plan report, and a drift issue per root |
 | `tf-publish` | publishes each changed module as an OCI artifact or a git tag | read the repository, push tags or to the registry | the new version and its digest |
 | `tf-rollout` | opens one pull request per wave, moving the pin for that wave's roots | open pull requests, in every project of the wave | per wave, its pull requests and their state |
 
@@ -32,7 +32,7 @@ Stages exit with [the CLI's codes](/terragucci/reference/cli/#exit-codes), which
 | 6 | a newer push applies instead, under `--stand-down` |
 | 7 | chant's policy denied the plan and no override counts |
 | 8 | a decision point was answered with an answer the gate does not pass on, so nothing applied |
-| 9 | the apply job's `check-job` refused: the job runs where its environment's apply is not set to run, so it stopped before any wave work |
+| 9 | the apply job's `check-job` refused: the job runs where its environment's apply is not set to run, so it stopped before any wave work; or its [`check-runner`](/terragucci/reference/cli/#check-runner) refused: its runner was not started for it |
 
 ## Check
 
@@ -112,17 +112,17 @@ drift:
 |---|---|
 | Plans | each root with `-refresh-only`, so merged but unapplied code is not drift; a Terragrunt repo runs one refresh-only `terragrunt run --all` per wave. A choudoufu root under live resource markers plans in full, and what its plan would change is the drift ([Live roots](/terragucci/guides/turn-on-drift-checks/#live-roots)) |
 | Identity | with `oidc`, the plan job's read-only role; it never applies |
-| Fails | when a root cannot be refreshed; drift alone does not fail it |
+| Fails | when a root cannot be refreshed. The command exits 2 when it finds drift, and the job reports it and stays green |
 | Report | stage `tf-drift` ([the report](/terragucci/reference/report/)), kept as an artifact |
-| Issue | at most one open per project, titled `terragucci: drift found`, below |
-| By hand | `npx terragucci stage tf-drift`; with no forge token it writes the report and `issue.md` only, and `--forge` tells GitHub from Forgejo |
+| Issue | at most one open per root, titled `terragucci: drift found in <root>`, below |
+| By hand | `npx terragucci drift`; with no forge token it writes the report and `issue.md` only, and `--forge` tells GitHub from Forgejo |
 
-| This run finds | The issue |
+| This run finds in the root | The root's issue |
 |---|---|
 | drift, and none is open | opens, with a table of each drifted resource and what moved in it |
 | drift, and one is open | updates in place when what drifted changed; the same drift leaves it as it is |
-| no drift in any root | closes, with a comment naming the commit |
-| no drift, but a root could not be planned | stays as it is, since that root is unknown |
+| no drift | closes, with a comment naming the commit |
+| a plan that failed | stays as it is, since the root is unknown |
 
 | Forge | Issue token | Schedule |
 |---|---|---|
@@ -159,7 +159,7 @@ A waiting wave prints its set digest and approval command.
 
 ## State migrations
 
-A file in `migrations/` moves resources between roots' states. `stage tf-plan` proves the first migration not yet applied (a later one plans against the states it writes): every affected root must plan with no change against its new state, or the job fails. Wave 1 of `tf-apply` proves it again before planning its roots and waits on the gate `tf-migrate <name>`. An approval lets it write the new states under each state's lock and record each version before and after.
+A file in `migrations/` moves resources between roots' states. `tf-plan` proves the first migration not yet applied (a later one plans against the states it writes): every affected root must plan with no change against its new state, or the job fails. Wave 1 of `tf-apply` proves it again before planning its roots and waits on the gate `tf-migrate <name>`. An approval lets it write the new states under each state's lock and record each version before and after.
 
 | Exit code | Means |
 |---|---|
@@ -176,8 +176,8 @@ A change reaches many roots one of three ways. Each is a reviewed pull request w
 | Change | Started by | A reviewer sees | Goes out | Watch it in |
 |---|---|---|---|---|
 | a local module | a pull request that edits it | one plan note for every root that calls it | in gated waves after the merge | the plan note, then the [run view](/terragucci/concepts/waves-and-approvals/#the-run-view) |
-| a module or provider at an exact pin | `terragucci rollout <module> <version> --mode apply`, or `rollout --provider` | one pull request per wave, changing only that wave's pins or lock files | the next wave's pull request opens once every pull request of the last one merged and its roots applied | the rollout's pull requests, and the dry run of `terragucci rollout`, which names the step it would take |
-| a shared default or pipeline setting | `terragucci reconcile --mode apply` in a [control repo](/terragucci/concepts/control-repo/) | one pull request per project that changes, with its pipeline, its `terragucci.yml` and any generated files | each project's own team merges it, and its own pipeline applies | each project's pull request |
+| a module or provider at an exact pin | `terragucci rollout <module> <version> --apply`, or `rollout --provider` | one pull request per wave, changing only that wave's pins or lock files | the next wave's pull request opens once every pull request of the last one merged and its roots applied | the rollout's pull requests, and the dry run of `terragucci rollout`, which names the step it would take |
+| a shared default or pipeline setting | `terragucci control reconcile --apply` in a [control repo](/terragucci/concepts/control-repo/) | one pull request per project that changes, with its pipeline, its `terragucci.yml` and any generated files | each project's own team merges it, and its own pipeline applies | each project's pull request |
 
 <Tabs>
 <TabItem label="One repo">
@@ -207,11 +207,11 @@ How a root takes a module decides how a new version reaches it.
 
 ```bash
 terragucci rollout modules/network                 # dry run: the newest published version
-terragucci rollout modules/network 1.4.0 --mode apply
-terragucci rollout --provider hashicorp/aws 6.68.0 --mode apply
+terragucci rollout modules/network 1.4.0 --apply
+terragucci rollout --provider hashicorp/aws 6.68.0 --apply
 ```
 
-No version means the newest published tag; `--from` picks between disagreeing pins. Each run takes one step; `--mode apply` opens pull requests with `token_env`; it never applies or merges and never writes a default branch. With [`rollouts`](/terragucci/reference/config/) set, a scheduled job takes the next step for you.
+No version means the newest published tag; `--from` picks between disagreeing pins. Each run takes one step; `--apply` opens pull requests with `token_env`; it never applies or merges and never writes a default branch. With [`rollouts`](/terragucci/reference/config/) set, a scheduled job takes the next step for you.
 
 | Exit code | Meaning |
 |---|---|
@@ -245,8 +245,8 @@ Reading module pins needs `npm i -D @cdktn/hcl2json`.
 | Terraform | git tags such as `modules/network/v1.4.0` |
 
 ```bash
-terragucci publish --dry-run
-terragucci publish
+terragucci release publish --dry-run
+terragucci release publish
 ```
 
 The `publish` job runs after `apply` on the default branch and alone gets the [registry credentials](/terragucci/reference/environment/). With `modules.attest` it also signs each release and records it in the release ledger on `chant/lifecycle`. See [Publish your modules](/terragucci/guides/publish-modules/).
@@ -275,7 +275,7 @@ The module's interface sets the least bump. `tf-publish` compares the variables 
 | a new variable with a default, or a new output | minor |
 | none of these | what the commits or the `version` file say |
 
-When the commits or the `version` file give a smaller bump, `tf-publish` refuses that module, names each change and the bump it needs, publishes the rest, and fails the job. Publish it with a `feat!:` or `feat:` commit, or write the version in the module's `version` file. `terragucci publish --dry-run` shows both bumps for each module, and refuses where `tf-publish` would.
+When the commits or the `version` file give a smaller bump, `tf-publish` refuses that module, names each change and the bump it needs, publishes the rest, and fails the job. Publish it with a `feat!:` or `feat:` commit, or write the version in the module's `version` file. `terragucci release publish --dry-run` shows both bumps for each module, and refuses where `tf-publish` would.
 
 ## The grouped summary
 

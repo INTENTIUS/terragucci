@@ -114,7 +114,7 @@ fmt:
       git -c protocol.version=2 fetch -q --no-tags origin "+$CI_COMMIT_SHA:refs/chant/commit-head"
     - git fetch -q --no-tags origin '+refs/heads/chant/lifecycle:refs/heads/chant/lifecycle' 2>/dev/null || true
     - git remote set-url origin "$CI_SERVER_URL/$CI_PROJECT_PATH.git"
-    - unset CHANT_FORGE_TOKEN CHANT_GITHUB_TOKEN CHANT_FORGEJO_TOKEN CHANT_GITLAB_TOKEN CHANT_CHECKOUT_TOKEN GITHUB_TOKEN GH_TOKEN FORGEJO_TOKEN GITEA_TOKEN GITLAB_TOKEN CI_JOB_TOKEN ACTIONS_RUNTIME_TOKEN
+    - unset CHANT_FORGE_TOKEN CHANT_GITHUB_TOKEN CHANT_FORGEJO_TOKEN CHANT_GITLAB_TOKEN CHANT_CHECKOUT_TOKEN GITHUB_TOKEN GH_TOKEN FORGEJO_TOKEN GITEA_TOKEN GITLAB_TOKEN CI_JOB_TOKEN ACTIONS_RUNTIME_TOKEN ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL CHANT_ID_TOKEN_AWS CHANT_ID_TOKEN_GCP CHANT_ID_TOKEN_AZURE CHANT_ID_TOKEN_PULUMI CHANT_CLOUD_TRADE
     - npx --no-install terragucci commit prepare --forge gitlab --output .chant/commit
     - npx --no-install terragucci commit run --forge gitlab --output .chant/commit
   artifacts:
@@ -178,14 +178,14 @@ plan:
     BASE_SHA: '$CI_MERGE_REQUEST_DIFF_BASE_SHA'
     PR_NUMBER: '$CI_MERGE_REQUEST_IID'
   script:
-    - unset CHANT_FORGE_TOKEN CHANT_GITHUB_TOKEN CHANT_FORGEJO_TOKEN CHANT_GITLAB_TOKEN CHANT_CHECKOUT_TOKEN GITHUB_TOKEN GH_TOKEN FORGEJO_TOKEN GITEA_TOKEN GITLAB_TOKEN CI_JOB_TOKEN ACTIONS_RUNTIME_TOKEN
+    - unset CHANT_FORGE_TOKEN CHANT_GITHUB_TOKEN CHANT_FORGEJO_TOKEN CHANT_GITLAB_TOKEN CHANT_CHECKOUT_TOKEN GITHUB_TOKEN GH_TOKEN FORGEJO_TOKEN GITEA_TOKEN GITLAB_TOKEN CI_JOB_TOKEN ACTIONS_RUNTIME_TOKEN ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL CHANT_ID_TOKEN_AWS CHANT_ID_TOKEN_GCP CHANT_ID_TOKEN_AZURE CHANT_ID_TOKEN_PULUMI CHANT_CLOUD_TRADE
     - unset TG_TOKEN TG_MERGE_TOKEN GITLAB_TOKEN
     - |-
       bash <<'PLAN' || exit $?
       set +e -uo pipefail
       export TG_SHA="${TG_SHA:-$(git rev-parse HEAD)}" TG_PR="${TG_PR:-${PR_NUMBER:-}}" TG_ROOT="${CHANT_PLAN_ARGUMENT:-}"
       [ -n "${GITHUB_BASE_REF:-}${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}" ] || export TG_BASE="${TG_BASE:-${BASE_SHA:-}}"
-      terragucci stage tf-plan --out terragucci-report --binary tofu --layers 'network;app,cache' --report-url "$CI_JOB_URL/artifacts/file/terragucci-report/report.html" ${TG_ROOT:+--root "$TG_ROOT"}
+      terragucci plan --out terragucci-report --binary tofu --layers 'network;app,cache' --report-url "$CI_JOB_URL/artifacts/file/terragucci-report/report.html" ${TG_ROOT:+--root "$TG_ROOT"}
       rc=$?
       terragucci plan-handoff --report terragucci-report --env default --exit "$rc"
       PLAN
@@ -332,7 +332,7 @@ resume:
     - prod
     - docker
   rules:
-    - if: (($CI_PIPELINE_SOURCE != "schedule" || $TERRAGUCCI_SCHEDULE == "resume") && $CHANT_PLAN_NOTES == null) && ($CI_PIPELINE_SOURCE == "schedule")
+    - if: (($CI_PIPELINE_SOURCE != "schedule" || $TERRAGUCCI_SCHEDULE == "resume") && $CHANT_PLAN_NOTES == null) && ($CI_PIPELINE_SOURCE == "schedule" && $CHANT_NOTE_COMMANDS != "1" && $CHANT_PLAN_NOTES != "1" && $CHANT_APPROVAL_STATUS != "1" && $CHANT_REVIEW_NOTES != "1" && $CHANT_SCHEDULED_OP == null)
   resource_group: terragucci-resume
   script:
     - rc=0; terragucci run resume --op tf-apply || rc=$?; terragucci run resume --op tf-migrate || rc=$?; exit $rc
@@ -351,7 +351,7 @@ tips:
     TG_BRANCH: '$CI_DEFAULT_BRANCH'
     GIT_DEPTH: '0'
   rules:
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule" && $CHANT_PLAN_NOTES == null'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push" && $CHANT_PLAN_NOTES == null'
   resource_group: terragucci-tips
   script:
     - |-
@@ -378,7 +378,7 @@ publish:
     TG_BRANCH: '$CI_DEFAULT_BRANCH'
     GIT_DEPTH: '0'
   rules:
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule" && $CHANT_PLAN_NOTES == null'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push" && $CHANT_PLAN_NOTES == null'
   resource_group: terragucci-publish
   script:
     - |-
@@ -386,7 +386,7 @@ publish:
       set -eu
       git remote set-url origin "${CI_SERVER_PROTOCOL}://oauth2:${TG_TOKEN}@${CI_SERVER_FQDN}/${CI_PROJECT_PATH}.git"
       git fetch --quiet --tags origin
-      terragucci publish
+      terragucci release publish
       PUBLISH
   tags:
     - docker
@@ -409,7 +409,43 @@ comments:
   tags:
     - docker
 
-ephemeral:
+ephemeral-plan:
+  stage: apply
+  image:
+    name: img:1
+  variables:
+    TF_IN_AUTOMATION: '1'
+    TF_INPUT: '0'
+    TG_SHA: '$CI_COMMIT_SHA'
+    TG_BRANCH: '$CI_DEFAULT_BRANCH'
+    TG_PR: '$CI_MERGE_REQUEST_IID'
+    GIT_DEPTH: '0'
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_PROJECT_PATH == $CI_PROJECT_PATH'
+  resource_group: terragucci-ephemeral-plan-$CI_MERGE_REQUEST_IID
+  script:
+    - |-
+      bash <<'PREPARE' || exit $?
+      set -eu
+      export TG_TOKEN="$GITLAB_TOKEN"
+      git remote set-url origin "${CI_SERVER_PROTOCOL}://oauth2:${TG_TOKEN}@${CI_SERVER_FQDN}/${CI_PROJECT_PATH}.git"
+      git fetch -q origin "+refs/heads/${CI_DEFAULT_BRANCH}:refs/remotes/origin/${CI_DEFAULT_BRANCH}"
+      terragucci ephemeral prepare --out .terragucci-ephemeral-prepared.json --pr "$CI_MERGE_REQUEST_IID" --head "${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}" --base "origin/${CI_DEFAULT_BRANCH}"
+      git remote set-url origin "${CI_SERVER_PROTOCOL}://${CI_SERVER_FQDN}/${CI_PROJECT_PATH}.git"
+      PREPARE
+    - unset CHANT_FORGE_TOKEN CHANT_GITHUB_TOKEN CHANT_FORGEJO_TOKEN CHANT_GITLAB_TOKEN CHANT_CHECKOUT_TOKEN GITHUB_TOKEN GH_TOKEN FORGEJO_TOKEN GITEA_TOKEN GITLAB_TOKEN CI_JOB_TOKEN ACTIONS_RUNTIME_TOKEN TG_TOKEN TG_MERGE_TOKEN CI_REPOSITORY_URL CI_REGISTRY_PASSWORD CI_DEPENDENCY_PROXY_PASSWORD
+    - |-
+      bash <<'EPHEMERAL' || exit $?
+      terragucci ephemeral up --plan-only --prepared .terragucci-ephemeral-prepared.json --report .terragucci-ephemeral/plan.json --pr "$CI_MERGE_REQUEST_IID" --head "${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}" --base "origin/${CI_DEFAULT_BRANCH}" --binary tofu
+      EPHEMERAL
+  artifacts:
+    when: always
+    paths:
+      - .terragucci-ephemeral/
+  tags:
+    - docker
+
+ephemeral-check:
   stage: apply
   image:
     name: img:1
@@ -423,19 +459,65 @@ ephemeral:
     GIT_DEPTH: '0'
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_PROJECT_PATH == $CI_PROJECT_PATH'
-  resource_group: terragucci-ephemeral-$CI_MERGE_REQUEST_IID
+  needs:
+    - ephemeral-plan
   script:
     - |-
       bash <<'EPHEMERAL' || exit $?
       git remote set-url origin "${CI_SERVER_PROTOCOL}://oauth2:${TG_TOKEN}@${CI_SERVER_FQDN}/${CI_PROJECT_PATH}.git"
       git fetch -q origin "+refs/heads/${CI_DEFAULT_BRANCH}:refs/remotes/origin/${CI_DEFAULT_BRANCH}"
-      terragucci ephemeral up --pr "$CI_MERGE_REQUEST_IID" --head "${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}" --base "origin/${CI_DEFAULT_BRANCH}" --binary tofu
+      terragucci ephemeral check --pr "$CI_MERGE_REQUEST_IID" --head "${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}" --base "origin/${CI_DEFAULT_BRANCH}" --report .terragucci-ephemeral/plan.json --out terragucci-ephemeral-approved.env
       EPHEMERAL
+  artifacts:
+    reports:
+      dotenv: terragucci-ephemeral-approved.env
+  tags:
+    - docker
+
+ephemeral:
+  stage: apply
+  image:
+    name: img:1
+  variables:
+    TF_IN_AUTOMATION: '1'
+    TF_INPUT: '0'
+    TG_SHA: '$CI_COMMIT_SHA'
+    TG_BRANCH: '$CI_DEFAULT_BRANCH'
+    TG_PR: '$CI_MERGE_REQUEST_IID'
+    GIT_DEPTH: '0'
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_PROJECT_PATH == $CI_PROJECT_PATH'
+  needs:
+    - ephemeral-check
+  resource_group: terragucci-ephemeral-$CI_MERGE_REQUEST_IID
+  allow_failure:
+    exit_codes:
+      - 10
+  script:
+    - if [ "${CHANT_PR_ENV_APPROVED:-}" != true ]; then echo "no approved plan to apply"; exit 0; fi
+    - |-
+      bash <<'PREPARE' || exit $?
+      set -eu
+      export TG_TOKEN="$GITLAB_TOKEN"
+      git remote set-url origin "${CI_SERVER_PROTOCOL}://oauth2:${TG_TOKEN}@${CI_SERVER_FQDN}/${CI_PROJECT_PATH}.git"
+      git fetch -q origin "+refs/heads/${CI_DEFAULT_BRANCH}:refs/remotes/origin/${CI_DEFAULT_BRANCH}"
+      terragucci ephemeral prepare --out .terragucci-ephemeral-prepared.json --pr "$CI_MERGE_REQUEST_IID" --head "${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}" --base "origin/${CI_DEFAULT_BRANCH}"
+      git remote set-url origin "${CI_SERVER_PROTOCOL}://${CI_SERVER_FQDN}/${CI_PROJECT_PATH}.git"
+      PREPARE
+    - unset CHANT_FORGE_TOKEN CHANT_GITHUB_TOKEN CHANT_FORGEJO_TOKEN CHANT_GITLAB_TOKEN CHANT_CHECKOUT_TOKEN GITHUB_TOKEN GH_TOKEN FORGEJO_TOKEN GITEA_TOKEN GITLAB_TOKEN CI_JOB_TOKEN ACTIONS_RUNTIME_TOKEN TG_TOKEN TG_MERGE_TOKEN CI_REPOSITORY_URL CI_REGISTRY_PASSWORD CI_DEPENDENCY_PROXY_PASSWORD
+    - |-
+      bash <<'EPHEMERAL' || exit $?
+      terragucci ephemeral up --prepared .terragucci-ephemeral-prepared.json --outcome .terragucci-ephemeral/outcome.json --pr "$CI_MERGE_REQUEST_IID" --head "${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}" --base "origin/${CI_DEFAULT_BRANCH}" --binary tofu
+      EPHEMERAL
+  artifacts:
+    when: always
+    paths:
+      - .terragucci-ephemeral/
   tags:
     - prod
     - docker
 
-ephemeral-sweep:
+ephemeral-record:
   stage: apply
   image:
     name: img:1
@@ -445,16 +527,82 @@ ephemeral-sweep:
     TG_TOKEN: '$GITLAB_TOKEN'
     TG_SHA: '$CI_COMMIT_SHA'
     TG_BRANCH: '$CI_DEFAULT_BRANCH'
+    TG_PR: '$CI_MERGE_REQUEST_IID'
     GIT_DEPTH: '0'
   rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_PROJECT_PATH == $CI_PROJECT_PATH'
+  needs:
+    - ephemeral-check
+    - ephemeral
+  script:
+    - if [ "${CHANT_PR_ENV_APPROVED:-}" != true ]; then echo "nothing applied, so there is nothing to record"; exit 0; fi
+    - |-
+      bash <<'RECORD' || exit $?
+      git remote set-url origin "${CI_SERVER_PROTOCOL}://oauth2:${TG_TOKEN}@${CI_SERVER_FQDN}/${CI_PROJECT_PATH}.git"
+      git fetch -q origin "+refs/heads/${CI_DEFAULT_BRANCH}:refs/remotes/origin/${CI_DEFAULT_BRANCH}"
+      terragucci ephemeral record --outcome .terragucci-ephemeral/outcome.json --pr "$CI_MERGE_REQUEST_IID" --head "${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}" --base "origin/${CI_DEFAULT_BRANCH}"
+      RECORD
+  tags:
+    - docker
+
+ephemeral-sweep:
+  stage: apply
+  image:
+    name: img:1
+  rules:
     - if: '$CI_PIPELINE_SOURCE == "schedule" && $TERRAGUCCI_SCHEDULE == "ephemeral"'
+  variables:
+    TF_IN_AUTOMATION: '1'
+    TF_INPUT: '0'
+    TG_SHA: '$CI_COMMIT_SHA'
+    TG_BRANCH: '$CI_DEFAULT_BRANCH'
+    GIT_DEPTH: '0'
   resource_group: terragucci-ephemeral-sweep
+  allow_failure:
+    exit_codes:
+      - 10
   script:
     - |-
-      bash <<'SWEEP' || exit $?
+      bash <<'PREPARE' || exit $?
+      set -eu
+      export TG_TOKEN="$GITLAB_TOKEN"
       git remote set-url origin "${CI_SERVER_PROTOCOL}://oauth2:${TG_TOKEN}@${CI_SERVER_FQDN}/${CI_PROJECT_PATH}.git"
-      terragucci ephemeral sweep --binary tofu
+      terragucci ephemeral prepare --out .terragucci-ephemeral-prepared.json
+      git remote set-url origin "${CI_SERVER_PROTOCOL}://${CI_SERVER_FQDN}/${CI_PROJECT_PATH}.git"
+      PREPARE
+    - unset CHANT_FORGE_TOKEN CHANT_GITHUB_TOKEN CHANT_FORGEJO_TOKEN CHANT_GITLAB_TOKEN CHANT_CHECKOUT_TOKEN GITHUB_TOKEN GH_TOKEN FORGEJO_TOKEN GITEA_TOKEN GITLAB_TOKEN CI_JOB_TOKEN ACTIONS_RUNTIME_TOKEN TG_TOKEN TG_MERGE_TOKEN CI_REPOSITORY_URL CI_REGISTRY_PASSWORD CI_DEPENDENCY_PROXY_PASSWORD
+    - |-
+      bash <<'SWEEP' || exit $?
+      terragucci ephemeral sweep --prepared .terragucci-ephemeral-prepared.json --outcome .terragucci-ephemeral/outcome.json --binary tofu
       SWEEP
+  artifacts:
+    when: always
+    paths:
+      - .terragucci-ephemeral/
   tags:
     - prod
+    - docker
+
+ephemeral-sweep-record:
+  stage: apply
+  image:
+    name: img:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule" && $TERRAGUCCI_SCHEDULE == "ephemeral"'
+  variables:
+    TF_IN_AUTOMATION: '1'
+    TF_INPUT: '0'
+    TG_TOKEN: '$GITLAB_TOKEN'
+    TG_SHA: '$CI_COMMIT_SHA'
+    TG_BRANCH: '$CI_DEFAULT_BRANCH'
+    GIT_DEPTH: '0'
+  needs:
+    - ephemeral-sweep
+  script:
+    - |-
+      bash <<'RECORD' || exit $?
+      git remote set-url origin "${CI_SERVER_PROTOCOL}://oauth2:${TG_TOKEN}@${CI_SERVER_FQDN}/${CI_PROJECT_PATH}.git"
+      terragucci ephemeral record --outcome .terragucci-ephemeral/outcome.json
+      RECORD
+  tags:
     - docker

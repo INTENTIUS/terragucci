@@ -1,5 +1,5 @@
 /**
- * `terragucci stage tf-apply --wave <k>`: one wave of a repo's apply, run by
+ * `terragucci apply --wave <k>`: one wave of a repo's apply, run by
  * the pipeline's wave-k job, for Terraform and OpenTofu roots, and with
  * `--terragrunt` for a Terragrunt repo's units. The wave runs on chant's op
  * waves: the job runs `chant run wave` (./chant-waves.ts), and chant calls
@@ -48,7 +48,7 @@
  * Once its roots planned, the wave writes its report to `terragucci-report/`
  * (and copies it to the config's `reports` bucket when one is named): the
  * wave's plans, and each root's timings, the plan's and the apply's, from the
- * binary's spans as `stage tf-plan` reads them. For each root that applied,
+ * binary's spans as `plan` reads them. For each root that applied,
  * or had nothing to apply, it names the state version the root's backend
  * holds afterwards (the terraform lexicon's readStateVersion): an S3 version id, read from the state
  * object's metadata, never from its contents, and the provider and module
@@ -86,6 +86,7 @@
  * decided; 5 another run's apply holds a resource it changes; 6 a newer push
  * superseded it.
  */
+import type { AppliedGateLine, FinishedGateRecord, GateResolutionRecord, PendingGateRecord } from "@intentius/chant/product/api";
 import type { ChangeRisk } from "@intentius/chant/change-risk";
 import { firstStageRules, topLevelRules } from "./pipeline";
 import { CapabilityRegistry } from "@intentius/chant/components/capability";
@@ -135,12 +136,13 @@ import { RootBinaries, type Installer, type RootBinary } from "./pins";
 import { defaultGatePolicyExec, type GatePolicyExec } from "@intentius/chant/gate-policy";
 import { approveAbove, costExec, costHold, costHoldEnv, costReason, isCostArgv, costRule, estimateRoots, policyCostOf, reportCostOf, reportWaveCostOf, signed, waveCostVerdict, writeCostFiles, type CostRunner } from "./cost";
 import type { CostEstimate } from "@intentius/chant/ci-product";
-import { affectedRoots, artifactReportUrl, eachLimited, oneAtATime, outsideRoots, reportCompose, reportLinks, rootCacheEnv, rootsParallelism, runFacts, type Turn } from "./report/stage";
+import { mapLimited } from "@intentius/chant/parallelism";
+import { affectedRoots, artifactReportUrl, oneAtATime, outsideRoots, reportCompose, reportLinks, rootCacheEnv, rootsParallelism, runFacts, type Turn } from "./report/stage";
 import { uploadReport, writeReportDir } from "./report/store";
 import { uploadRosters, waveRosters, type Roster, type RosterWrite } from "./report/roster";
 import { nowNanos, telemetryFromEnv, type Attrs } from "./telemetry";
 import { version as VERSION } from "../package.json";
-import { approvalRule, chantApprovalMode, ruleReport, type ApprovalRule } from "./approval";
+import { approvalRule, chantApprovalMode, reportRuleLine, rulesReport, type ApprovalRule } from "./approval";
 import { labelWave } from "./prow-labels";
 import { forgePrincipalOf } from "@intentius/chant/pr-forge";
 import { quorumRuleLine, quorumWaiting, trustRolesAt, type GateQuorumRuleProgress } from "@intentius/chant/gate-decision";
@@ -151,6 +153,7 @@ import { changesSomething, jobForge, pullOf, reviewDigest, reviewForge, reviewWa
 import { AGENT_NOT_EXCLUDED, judge, mergeExcluded, notCounted, pullInvolvement, tokenUsers, whyInvolved, type Excluded, type Involved } from "./involved";
 import { gitlabReviewCalls, gitlabReviewOf } from "./gitlab-agent";
 import { artifactBytes, noReview, reviewOfPull, type FetchBytes, type PolicyReview } from "./review-agent";
+import { answersLine, waveRiskQuestions, waveRiskReview } from "./risk-questions";
 import { baseCommit, sealRefusal, type GateSigners } from "./seal";
 import { type PlanCone } from "./cone";
 import type { WaveFacts } from "./report/wave-telemetry";
@@ -182,7 +185,7 @@ import type { GateAnswerRef } from "@intentius/chant/point-decision";
 import { anyRootGate, environmentOf, strictestGate, topGate, waveGate as rootsGate } from "./environments";
 import { rootsByGroup } from "./cloud-identity";
 import { CHANT_EXIT } from "@intentius/chant/exit-codes";
-import { committedSpecAt, WAVE_CLIENT, WAVES_SPEC, readCallFile, readWaveRecord, specAtBase, waveCallArgv, waveExit, waveRecordPath, wavesStepSpec, writeSpec, type WaveCall, type WaveRequest } from "./chant-waves";
+import { committedSpecAt, WAVE_CLIENT, WAVES_SPEC, readCallFile, readWaveRecord, specAtBase, waveCallArgv, waveExit, waveRecordPath, wavesByPullRequest, wavesStepSpec, writeSpec, type WaveCall, type WaveRequest } from "./chant-waves";
 import { compositionFor, compositionLine, composeTarget, isComposeTarget, specWavesWithRun, stepWavesWithRun, wavesWithRun, type Composition } from "./compose";
 import { composeGroup } from "@intentius/chant-lexicon-terraform/components/compose-group";
 import { groupOf } from "./cloud-identity";
@@ -197,7 +200,7 @@ export const approveLine = (wave: number, digest: string, mode: Approval = "ledg
 
 /** The migration files in a repo's migrations/. */
 
-/** Exit codes of `stage tf-apply`: chant's table (chant#4553), under the names terragucci's code reads them by. */
+/** Exit codes of `apply`: chant's table (chant#4553), under the names terragucci's code reads them by. */
 export const EXIT = { applied: CHANT_EXIT.done, failed: CHANT_EXIT.failed, waiting: CHANT_EXIT.waiting, refused: CHANT_EXIT.moved, held: CHANT_EXIT.held, superseded: CHANT_EXIT.superseded, denied: CHANT_EXIT.denied, declined: CHANT_EXIT.declined } as const;
 /**
  * The waves a plain repo applies in: the canary roots first, then the rest,
@@ -283,66 +286,28 @@ export const decidedPath = (wave: number): string => `${DECIDED_DIR}/wave-${wave
 
 // ── the gate ledger ──────────────────────────────────────────────────────
 
-export interface PendingRecord {
-  version: 1;
-  kind: "pending";
-  op: string;
-  gate: string;
-  timestamp: string;
-  expiresAt: string;
-  planDigest?: string;
-  description?: string;
-  runId?: string;
-  url?: string;
-  /** Where chant recorded the job that waits, in CI (a wave's, a migration's, a decision point's): what `chant run resume` starts again. */
-  resume?: GateRunLocator;
-  /** terragucci's addition: the commit the wave planned, so an approval can find the run or pull request to resume. */
+/** A pending fact: chant's, with terragucci's additions. */
+export interface PendingRecord extends PendingGateRecord {
+  /** The commit the wave planned, so an approval can find the run or pull request to resume. */
   commit?: string;
-  /** terragucci's addition: each root's plan digest, so a later refusal can name the roots that moved. */
+  /** Each root's plan digest, so a later refusal can name the roots that moved. */
   members?: WaveMember[];
-  /**
-   * The gate is never resolved over MCP or ACP (chant#3485). tf-apply is no
-   * Op chant can discover, so the record carries the rule: `op-approve`
-   * refuses the gate whichever channel reached it.
-   */
-  neverOverMcp?: true;
-  /** The decision point question the wave waits on, when the gate asks one (./point-gate.ts). */
-  answer?: GateAnswerRef;
-  /** The approval mode the wave asked under, as chant writes it on the facts it records. */
-  approvalMode?: string;
-  /** terragucci's addition: on a fact a wave recorded because no approval of its digest counted under the rule (./involved.ts), the people it left out. */
+  /** On a fact a wave recorded because no approval of its digest counted under the rule (./involved.ts), the people it left out. */
   excluded?: Excluded[];
-  /** terragucci's addition: where each `approval_rules` entry the wave takes stood when it recorded the fact. */
+  /** Where each `approval_rules` entry the wave takes stood when it recorded the fact. */
   approval_rules?: ReportApprovalRule[];
-  /** The environment the fact was recorded in: a pipeline stage's gate names its stage (chant#5324). */
-  environment?: string;
 }
 
 /** The run a pending fact names: its `runId`, or, for one chant's op waves recorded, the run of its `resume` locator. */
 export const runOf = (p: Pick<PendingRecord, "runId" | "resume">): string | undefined => p.runId ?? p.resume?.run;
 
-export interface ResolutionRecord {
-  version: 1;
-  kind?: "resolution";
-  op: string;
-  gate: string;
-  resolvedBy: string;
-  timestamp: string;
-  planDigest?: string;
-  /** The fields below are what a seal covers or is (chant#3163). */
-  environment?: string;
-  relayedBy?: string;
-  seal?: { signer?: unknown; key?: unknown; signature?: unknown } | null;
-  /** `chant approve --note`: the reason a policy override gives. */
-  note?: string;
+/** An approval: chant's record, with terragucci's additions. */
+export interface ResolutionRecord extends GateResolutionRecord {
   /** Set when the apply job recorded the approval from a pull request's review (`approval: pr-review`), or a relay from a click in Slack or Teams (./relay.ts). */
   via?: "pr-review" | "slack" | "teams";
   pr?: number;
   head?: string;
   reviewers?: string[];
-  /** The answer record the wave passed its gate on, when the gate asks a decision point (./point-gate.ts). */
-  answer?: GateAnswerRef;
-  approver?: { kind: "human" | "agent" };
   /** The people the rule left out of this approval (./involved.ts): a review by someone who had a hand in the change. */
   excluded?: Excluded[];
 }
@@ -358,42 +323,17 @@ export interface ResolutionRecord {
  * only the `.jsonl` files directly under `_gates/` as ledgers, so
  * `chant approve` never sees these lines.
  */
-export interface AppliedRecord {
-  version: 1;
-  kind: "applied" | "changes";
-  op: string;
-  gate: string;
-  planDigest: string;
-  /** The approval's own timestamp, as the ledger holds it: every approval of this digest at or before it is spent. */
-  approvedAt: string;
-  approvedBy: string;
-  timestamp: string;
-  runId?: string;
-  commit?: string;
+export interface AppliedRecord extends AppliedGateLine {
   /** The run applying, as the rows name it (./apply-rows.ts), so the resume job can ask whether it is gone. */
   holder?: string;
-  /** Each change the approved plans make, as chant's line names them (or a `changes` line of a terragucci before chant issue 5047 did). */
-  changes?: Record<string, unknown>[];
   /** On a `changes` line of a terragucci before chant issue 5047: the digest of the approved plans whose stopped apply it resumed. */
   resumes?: unknown;
-  /** On a `changes` line: where the apply runs, in CI, so `chant run resume` starts it again once that run is gone (chant#3858). */
-  resume?: GateRunLocator;
   /** On a `changes` line: the people the rule left out of the wave's approval (./involved.ts). */
   excluded?: Excluded[];
 }
 
 /** How the apply an applied record with `changes` started ended, in the same file. A killed apply writes none. */
-export interface FinishedRecord {
-  version: 1;
-  kind: "finished";
-  op: string;
-  gate: string;
-  planDigest: string;
-  /** The applied record's timestamp. */
-  applied: string;
-  result: "applied" | "failed";
-  timestamp: string;
-}
+export type FinishedRecord = FinishedGateRecord;
 
 export interface GateLedger {
   pending: PendingRecord[];
@@ -558,6 +498,16 @@ function fetchLifecycle(repo: string): boolean {
 /** The gate ledger as `chant/lifecycle` on origin holds it now: the waves' gates, or with `path` another op's file. */
 export function readLedger(repo: string, path: string = LEDGER_PATH): GateLedger {
   if (!fetchLifecycle(repo)) return { pending: [], resolutions: [] };
+  return fetchedLedger(repo, path);
+}
+
+/** Bring LEDGER_READ_REF to `chant/lifecycle` on origin, or drop it when origin has none, for a step after this one that holds no token to fetch with. */
+export function refreshLedger(repo: string): void {
+  if (!fetchLifecycle(repo)) git(repo, ["update-ref", "-d", LEDGER_READ_REF]);
+}
+
+/** The gate ledger as LEDGER_READ_REF holds it, fetched by an earlier step ({@link refreshLedger}): nothing asks origin. */
+export function fetchedLedger(repo: string, path: string = LEDGER_PATH): GateLedger {
   const show = git(repo, ["show", `${LEDGER_READ_REF}:${path}`]);
   const ledger = parseLedger(show.status === 0 ? show.stdout : "");
   const applied = git(repo, ["show", `${LEDGER_READ_REF}:${appliedPathFor(path)}`]);
@@ -597,12 +547,12 @@ export async function appendPending(repo: string, record: PendingRecord, files: 
  * go from `repo`, the same place its wave reads them, and honours
  * `--no-record`. Throws when the line does not reach the remote.
  */
-export async function writeWaveRecord(repo: string, record: PendingRecord | ResolutionRecord | AppliedRecord | FinishedRecord, message: string): Promise<void> {
+export async function writeWaveRecord(repo: string, record: PendingRecord | ResolutionRecord | AppliedGateLine | FinishedRecord, message: string): Promise<void> {
   // chant's writers append to the checkout's branch and push it with a lease: bring the branch up to origin first,
   // so a record made elsewhere since the wave last read the ledger is appended to, never pushed over.
   await requireLifecycleLedger({ cwd: repo });
   const port = gitGateLedgerPort({ cwd: repo });
-  const line = record as unknown as Record<string, unknown>;
+  const line = record;
   const { version: _version, ...input } = line;
   let push: { pushed: boolean; pushWarning?: string };
   if (record.kind === "pending") {
@@ -1030,7 +980,7 @@ async function runWaves(repo: string, given: ApplyWaveOptions): Promise<number> 
     }
     if (rule?.point && rule.mode !== "ledger") throw new ConfigError(`apply.point is set at base and approval is ${rule.mode}; a wave gate that asks a decision point takes its quorum from the point, so set approval to ledger or drop apply.point`);
     if (rule?.point && rule.approvalRules) throw new ConfigError("apply.point and approval_rules are both set at base; a wave gate that asks a decision point takes its deciders and quorum from the point, so drop one of them");
-    if (rule?.mode === "ledger" && rule.approvalRules?.some((r) => r.roles?.length || r.notAuthor)) throw new ConfigError(`approval_rules at base names roles or not_author, and approval is ledger (${rule.source}): ${LEDGER_PROVES_NOBODY}`);
+    if (rule?.mode === "ledger" && rule.rulesNeedProof) throw new ConfigError(`approval_rules at base names roles or not_author, and approval is ledger (${rule.source}): ${LEDGER_PROVES_NOBODY}`);
     // Each wave's gate: the stricter of the pipeline's --gate and the top-level gate at base, or with `environments` at base the
     // strictest gate of the wave's roots (./environments.ts). A composed run's wave takes the strictest gate of its own roots and the run's.
     const { gates, top } = await environmentWaveGates(repo, base, configPath, options, options.composition && typeof specWaves !== "number" ? wavesWithRun(applyWaves(options.layers, options.canary), options.composition, false) : specWaves);
@@ -1183,7 +1133,7 @@ function waveCapabilities(repo: string, binaries: RootBinaries, cache: WaveCache
   // The composed run takes the project's binary by name, and the job's environment less its forge tokens.
   const composed = terraform;
   const group = composed ? composeGroup({ project: async () => ({ projectRoot: repo, terraform: composed }), identity: async () => undefined, env: binaryEnv({ ...job, TF_PLUGIN_CACHE_DIR: cache.dir }), log: (l) => console.log(l) }) : undefined;
-  registry.register((group ? { ...cap, ...group } : cap) as never);
+  registry.register((group ? { ...cap, ...group } : cap));
   return registry;
 }
 
@@ -1347,7 +1297,7 @@ function unitCapabilities(s: StepContext, u: StepUnits): CapabilityRegistry {
       } else console.log(`wave ${k} of ${u.cut.length}: planning ${found.targets.join(", ")}`);
       return found;
     },
-  } as never);
+  });
   return registry;
 }
 
@@ -1645,6 +1595,8 @@ function stepAfterPlan(s: StepContext): import("@intentius/chant/op").OpWaveAfte
       if (planned.job !== "wave" && planned.job !== "decide") return {};
       if (planned.risk) w.risk = structuredClone(planned.risk);
       const label = j.label;
+      const answered = planned.risk && answersLine(planned.risk);
+      if (answered) console.log(`${label}: ${answered}`);
       const plans = (w.planned ?? []) as PlannedRoot[];
       const changing = plans.filter((p) => changesSomething(p.plan));
       const changes = plans.reduce((n, p) => n + p.changes, 0);
@@ -1837,7 +1789,7 @@ export function uncomposedLayers(listed: readonly string[][], c: Composition | u
   return out;
 }
 
-/** What `waves.compose` comes to for a change, for a job that is not `stage tf-apply` (`terragucci waves-spec` at the applied commit): waveComposition over `layers`. */
+/** What `waves.compose` comes to for a change, for a job that is not `apply` (`terragucci waves-spec` at the applied commit): waveComposition over `layers`. */
 export async function changeComposition(repo: string, o: { layers: string[][]; base: string; config?: string; env: NodeJS.ProcessEnv; groups?: Record<string, string[]>; installer?: Installer }): Promise<Composition | undefined> {
   const configPath = o.config ?? findConfig(repo);
   const checkout = resolveRepo(configPath ? await loadConfig(configPath) : {});
@@ -1873,6 +1825,13 @@ async function runStepWave(
 ): Promise<{ code: number; result?: RunOpWaveResult }> {
   const settings = at.settings;
   const env = options.env ?? process.env;
+  // apply.runtime: the wave applies on a machine that checks out a commit of the repository, and this stage's spec may stand on a
+  // commit only this checkout has. Its jobs run `terragucci run wave`, whose applying job starts the machine (./run-wave.ts).
+  const runtime = settings.apply?.runtime;
+  if (runtime) {
+    console.log(`wave ${options.wave}: apply.runtime is ${runtime.on}, so this repo's waves apply through the pipeline's jobs (terragucci run wave --share <n> --on ${runtime.on}), and nothing in it was applied here`);
+    return { code: EXIT.failed };
+  }
   // A Terragrunt wave finds its units when it plans (chant#4848). A composed wave lists the run's roots, which chant plans together.
   const c = stepComposition(options.composition);
   let listed = typeof at.specWaves === "number" ? undefined : c ? stepWavesWithRun(applyWaves(options.layers, options.canary), c) : at.specWaves;
@@ -1917,7 +1876,7 @@ async function runStepWave(
   const costAt = await costRule(repo, settings.cost, at.base, ctx.configPath ? { config: ctx.configPath } : {});
   // The pipeline's risk hold at base, else risk.approve_above at base: it only adds approvals and never reads allow_unattended.
   const risk = (firstStageRules(repo, at.base) ?? topLevelRules(settings)).holds?.risk;
-  const spec = wavesStepSpec({
+  const own = wavesStepSpec({
     ...(risk ? { risk } : {}),
     ...(costAt.setting && costAt.approveAbove !== undefined && !costAt.error ? { cost: costHold(costAt.setting, costAt.approveAbove, costHoldEnv(settings)) } : {}),
     ...(Object.keys(workspaces).length ? { workspaces } : {}),
@@ -1944,6 +1903,8 @@ async function runStepWave(
     // On the step chant applies, so chant stands the wave down for a newer push (chant#4581), before the approval is spent.
     ...(options.standDown ? { standDown: true } : {}),
   });
+  // apply.approval: pull-request at base: every wave takes the pull request's approval.
+  const spec = rule?.byPullRequest ? wavesByPullRequest(own) : own;
   const text = writeSpec(repo, spec);
   let base = at.base;
   if (committedSpecAt(repo, at.base) !== text) {
@@ -2003,7 +1964,7 @@ async function runStepWave(
     ...((options.shares !== undefined || at.grouped) && options.share === undefined && options.group === undefined ? { decide: true } : {}),
     ...(options.group !== undefined ? { group: options.group } : {}),
     ...(options.share !== undefined ? { share: options.share } : {}),
-    capabilities: (s.units ? unitCapabilities(s, s.units) : waveCapabilities(repo, binaries, cache, ctx.work, s.jobOf(options.wave).w.observer, c, env)) as never,
+    capabilities: (s.units ? unitCapabilities(s, s.units) : waveCapabilities(repo, binaries, cache, ctx.work, s.jobOf(options.wave).w.observer, c, env)),
     // The migration and gate hooks run in this process by their names (chant issue 4994); any other hook's command runs without blocking it.
     hookExec: at.chant.spawnExecAsync,
     inProcessHooks: servedHooks(repo, options, ctx, jobOf),
@@ -2082,7 +2043,7 @@ export type RunChantWave = (hook: import("@intentius/chant/op").ProductWaveHook 
 /**
  * One job of chant's Op waves pipeline (`terragucci run wave`), in this
  * process. chant runs the wave, and terragucci hands it, as the wave hook,
- * what `stage tf-apply` gave `runOpWave`: each root's run hooks (its
+ * what `apply` gave `runOpWave`: each root's run hooks (its
  * environment, binary, sources check and `ci.hooks`), the after-plan hook
  * (the report rows, the cost, the policy and the holds), the lexicon's
  * capability with terragucci's resolver, and the spec's own hooks
@@ -2272,13 +2233,51 @@ function waveJobHook(s: StepContext, work: string): import("@intentius/chant/op"
     },
   };
   const c = stepComposition(options.composition);
+  // chant asks for the questions first, then for the review that answers them.
+  let questions: Awaited<ReturnType<typeof waveRiskQuestions>> = [];
   return {
     afterPlan: stepAfterPlan(s),
-    capabilities: (s.units ? unitCapabilities(s, s.units) : waveCapabilities(repo, s.binaries, s.cache, work, jobOf(options.wave).w.observer, c, options.env)) as never,
+    capabilities: (s.units ? unitCapabilities(s, s.units) : waveCapabilities(repo, s.binaries, s.cache, work, jobOf(options.wave).w.observer, c, options.env)),
     hookExec: s.chant.spawnExecAsync,
     runHooks: [report, stepRunHooks(s)],
     hooks: servedHooks(repo, options, ctx, jobOf),
+    riskQuestions: async (base) => (questions = await waveRiskQuestions(repo, base, ctx.configPath ? { config: ctx.configPath } : {})),
+    review: (sha) => {
+      const env = options.env ?? process.env;
+      return waveRiskReview(questions, { env, sha, ...(s.settings.forge ? { forge: s.settings.forge } : {}), ...(options.fetch ? { fetch: options.fetch } : {}) });
+    },
+    onEnd: ({ wave, result }) => {
+      if (result?.hosted) hostedFacts(s, jobOf(wave).w, result);
+    },
   };
+}
+
+/**
+ * What a job that started a machine reports (`apply.runtime`), from the run
+ * record chant took from it: how each root ended, and the runtime's run id
+ * in the log. The machine planned the roots and writes the report with their
+ * plans, so this one has none and stays with the job.
+ */
+function hostedFacts(s: StepContext, w: WaveRun, result: import("@intentius/chant/op").RunOpWaveResult): void {
+  const { options, ctx } = s;
+  const hosted = result.hosted!;
+  const targets = [...new Set([...Object.keys(result.targets ?? {}), ...result.applied, ...result.failed, ...result.moved])].sort();
+  console.log(`the wave ran on ${hosted.runtime} as ${hosted.runId} (${hosted.state})${hosted.problem ? `: ${hosted.problem}` : ""}`);
+  if (targets.length === 0) return;
+  w.hosted = hosted.runtime;
+  w.settings ??= s.settings;
+  w.started ??= new Date().toISOString();
+  w.share = ctx.part ?? options.share ?? w.share;
+  w.outcomes = targets.map((root) => {
+    if (result.applied.includes(root)) return { root, outcome: "applied" as const };
+    const moved = result.moved.includes(root);
+    const error = moved ? "its plan moved since the wave was decided" : (firstError(result.targets?.[root]?.error ?? "") || `it did not apply in run ${hosted.runId} on ${hosted.runtime}`);
+    return { root, outcome: "failed" as const, error };
+  });
+  w.planned = [];
+  w.roots = targets;
+  w.applied = new Set(result.applied);
+  if (result.failed.length > 0) w.failed = [...result.failed];
 }
 
 /**
@@ -2549,6 +2548,8 @@ export interface WaveRun {
   recordVersions?: Map<string, Map<string, ReportRecordVersions>>;
   /** A wave split across jobs that decided and left the applies to its shares: its report stays with the job, and the shares' go to the bucket. */
   decided?: boolean;
+  /** `apply.runtime`: the runtime whose machine applied the wave, and whose own report goes to the bucket. */
+  hosted?: string;
   /** The share of a wave split across jobs this job applies. */
   share?: number;
   /** The roots whose `onFailure: "approve"` hook failed, which hold the wave at its gate. */
@@ -2794,6 +2795,12 @@ async function writeWaveReport(repo: string, options: ApplyWaveOptions, w: Requi
   w.observer.endPhase(reporting);
   const uploading = settings.reports?.bucket ? w.observer.phase("upload", { "terragucci.reports.bucket": settings.reports.bucket }) : undefined;
   let uploadProblem: string | undefined;
+  if (w.hosted) {
+    // This job holds no identity that writes to the bucket, and the machine sends the report with the plans it applied, and the run view's row.
+    if (settings.reports?.bucket) console.log(`wave ${wave}: this job's report stays with the job; the machine on ${w.hosted} sends its own to ${settings.reports.bucket}`);
+    w.observer.endPhase(uploading, {});
+    return w.observer.finish(report, env, (l) => console.log(l));
+  }
   if (settings.reports?.bucket && w.decided) {
     console.log(`wave ${wave}: the report stays with the job; the reports of its shares, which apply, go to ${settings.reports.bucket}`);
   } else if (settings.reports?.bucket) {
@@ -2955,7 +2962,7 @@ function storedWaveReport(repo: string, options: ApplyWaveOptions, wave: number,
  */
 async function listRecordVersions(repo: string, applied: PlannedRoot[], limit: number): Promise<Map<string, Map<string, ReportRecordVersions>>> {
   const out = new Map<string, Map<string, ReportRecordVersions>>();
-  await eachLimited(applied, limit, async (p) => {
+  await mapLimited(applied, limit, async (p) => {
     if (!p.plan || applyScope(p.bin.name ?? p.binary) !== "resource") return;
     const dir = rootPath(repo, p.root);
     await readLiveSetup(dir, { binary: p.binary });
@@ -3102,7 +3109,7 @@ async function chantWaveCost(
   w.waveCost = reportWaveCostOf(estimate, names, rule.approveAbove);
   if (rule.approveAbove !== undefined) {
     w.approveAbove = rule.approveAbove;
-    const verdict = waveCostVerdict(estimate, names, rule.approveAbove);
+    const verdict = waveCostVerdict(estimate, names, rule.approveAbove, rule.setting);
     w.costMember = verdict.member;
     if (verdict.hold) w.costHold = verdict.hold;
   }
@@ -3712,8 +3719,8 @@ async function gateCall(repo: string, options: ApplyWaveOptions, ctx: WavesConte
   if (ctx.rule?.note) console.log(`${label}: note: ${ctx.rule.note}`);
   // On chant's step chant counts approval_rules and reads the review (chant#4859): the report takes where each rule stands, and the review, from its decision.
   if (d?.quorumProgress?.length) {
-    w.approvalRules = d.quorumProgress.map(ruleReport);
-    for (const p of d.quorumProgress) console.log(`${label}: approval_rules: ${quorumRuleLine(p)}`);
+    w.approvalRules = rulesReport(ctx.rule?.approvalRules, w.roots ?? [], d.quorumProgress);
+    d.quorumProgress.forEach((p, i) => console.log(`${label}: approval_rules: ${quorumRuleLine(p)}${w.approvalRules![i]!.group ? ` (in ${w.approvalRules![i]!.group})` : ""}`));
   }
   if (!w.review && d?.review?.pr !== undefined && d.review.url) w.review = { pull_request: d.review.pr, url: d.review.url };
   if (status === "approved") {
@@ -3743,7 +3750,7 @@ async function gateCall(repo: string, options: ApplyWaveOptions, ctx: WavesConte
   // Under apply.point the decision point's question is what waits.
   const question = d?.point?.question?.id ?? d?.pendingFact?.answer?.id;
   if (question) {
-    console.log(`${label} waits for decision point ${d?.point?.name ?? ctx.rule?.point ?? ""} to answer question ${question} for digest ${digest}. Read its plans above, then answer it (a chat message's Approve button, through terragucci relay, answers it too):`);
+    console.log(`${label} waits for decision point ${d?.point?.name ?? ctx.rule?.point ?? ""} to answer question ${question} for digest ${digest}. Read its plans above, then answer it (a chat message's Approve button, through terragucci notify relay, answers it too):`);
     console.log(`  ${answerLine(question)}`);
     console.log("The point's quorum decides; an answer sent over MCP or ACP counts nobody toward it. Then run this job again.");
     w.command = answerLine(question);
@@ -3783,7 +3790,9 @@ async function gateCall(repo: string, options: ApplyWaveOptions, ctx: WavesConte
     return EXIT.applied;
   }
   const progress = d?.quorumProgress;
-  const rules = progress?.length && !rulesMet(progress) ? quorumWaiting(progress) : undefined;
+  // A rule in an all or any group names it, since one rule of an any group is enough.
+  const grouped = w.approvalRules?.some((r) => r.group) ? w.approvalRules.filter((r) => !r.met).map(reportRuleLine).join("; ") : undefined;
+  const rules = progress?.length && !rulesMet(progress) ? (grouped ?? quorumWaiting(progress)) : undefined;
   console.log(`${label} waits for ${rules ? "more approvals" : "an approval"} of digest ${digest}. Read its plans above, then approve it with:`);
   if (rules) console.log(`${label}: approval_rules at base: ${rules}`);
   if (w.excluded?.length) console.log(`${label}: approvals that do not count: ${w.excluded.map((e) => `${e.login} (${e.reason})`).join("; ")}`);
@@ -3922,7 +3931,7 @@ async function recordUnitStateVersions(
   env: NodeJS.ProcessEnv,
 ): Promise<Map<string, ReportStateVersion>> {
   const out = new Map<string, ReportStateVersion>();
-  await eachLimited([...units], 8, async (unit) => {
+  await mapLimited([...units], 8, async (unit) => {
     const dir = join(repo, unit);
     const r = await run.exec(run.terragrunt, ["render", "--json", "--non-interactive", "--no-color", "--working-dir", unit], { cwd: repo, env: { TG_TF_PATH: run.binary, TG_NON_INTERACTIVE: "true" } });
     let rendered: { remote_state?: { backend?: unknown; config?: unknown } | null; terraform?: { source?: unknown } | null } | undefined;

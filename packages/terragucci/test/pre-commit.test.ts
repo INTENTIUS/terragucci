@@ -89,9 +89,9 @@ describe("check.pre_commit", () => {
 
   it("puts chant's ci check last in tf-check: counted with the rest in a plain check, the last line of a Terragrunt one", () => {
     const plain = withCheckHooks('set -eu\nfailed=0\nexit "$failed"', ["a", "b"], { preCommit: true }, false);
-    expect(plain.split("\n").slice(-2)).toEqual(["terragucci ci check --output terragucci-check/hooks --summary terragucci-check/report.md 'a' 'b' || failed=1", 'exit "$failed"']);
+    expect(plain.split("\n").slice(-2)).toEqual(["terragucci check --output terragucci-check/hooks --summary terragucci-check/report.md 'a' 'b' || failed=1", 'exit "$failed"']);
     const tg = withCheckHooks("set -eu\nterragucci check-policy", ["live/a"], { preCommit: false }, true);
-    expect(tg.split("\n").at(-1)).toBe("terragucci ci check --output terragucci-check/hooks --summary terragucci-check/report.md 'live/a'");
+    expect(tg.split("\n").at(-1)).toBe("terragucci check --output terragucci-check/hooks --summary terragucci-check/report.md 'live/a'");
     expect(withCheckHooks("body", ["a"], undefined, false)).toBe("body");
   });
 });
@@ -108,7 +108,7 @@ describe("init with check.pre_commit", () => {
     const dir = repo("binary: tofu\n", { ".pre-commit-config.yaml": "repos: []\n" });
     const r = await init(dir, { binary: "tofu" });
     expect(r.notes.some((n) => n.startsWith("tip: .pre-commit-config.yaml is here; set check.pre_commit: true"))).toBe(true);
-    expect(readFileSync(join(dir, ".github/workflows/terragucci.yml"), "utf-8")).not.toContain("terragucci ci check");
+    expect(readFileSync(join(dir, ".github/workflows/terragucci.yml"), "utf-8")).not.toContain("terragucci check --output");
   });
 
   it("writes the hook into chant.workspace.json with chant's writer and runs chant's ci check in tf-check", async () => {
@@ -118,7 +118,7 @@ describe("init with check.pre_commit", () => {
     expect(decl.ci.hooks.check).toEqual([preCommitHook("tofu")]);
     expect(decl.minReader).toBe(CI_CHECK_HOOK_FLOOR);
     const pipeline = readFileSync(join(dir, ".github/workflows/terragucci.yml"), "utf-8");
-    expect(pipeline).toContain("terragucci ci check --output terragucci-check/hooks --summary terragucci-check/report.md");
+    expect(pipeline).toContain("terragucci check --output terragucci-check/hooks --summary terragucci-check/report.md");
     expect(pipeline).toContain("fetch-depth: 0");
     expect(r.notes.some((n) => n.startsWith("tip:"))).toBe(false);
     // The second init changes nothing.

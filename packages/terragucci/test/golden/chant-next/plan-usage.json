@@ -1,7 +1,9 @@
 {
   "schema": 1,
   "command": "plan",
+  "ok": false,
   "exit": 1,
+  "exitCode": 1,
   "status": "failed",
   "results": null,
   "error": "no root matches nope"

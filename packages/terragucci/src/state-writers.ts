@@ -1,6 +1,6 @@
 /**
  * Who wrote a state version that no wave or migration recorded, for
- * `terragucci audit` (./audit.ts, ./report/unrecorded.ts). The answer comes
+ * `terragucci audit record` (./audit.ts, ./report/unrecorded.ts). The answer comes
  * from a log of the state bucket's object writes, never from the state.
  *
  * On S3 that log is CloudTrail's data events for the bucket, delivered to a
@@ -64,7 +64,7 @@ export function awsStateWriters(o: AwsStateWriterOptions = {}): StateWriters {
       if (m[1] === "gs") return { status: "none", why: "terragucci reads no log of a gcs bucket's object writes" };
       if (m[1] === "az") return { status: "none", why: "terragucci reads no log of an azurerm container's blob writes" };
       if (!o.logGroup) return { status: "none", why: "audit_log_group is not set, and CloudTrail's event history keeps no S3 object writes" };
-      const [, , bucket, key] = m as unknown as [string, string, string, string];
+      const [, , bucket, key] = m;
       const at = Date.parse(q.written_at);
       const quote = (v: string): string => JSON.stringify(v);
       const p = run([

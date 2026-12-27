@@ -1,5 +1,5 @@
 /**
- * `terragucci unlock-state <root>`: release the backend's state lock that a
+ * `terragucci state unlock <root>`: release the backend's state lock that a
  * job killed mid-apply left behind, behind a gate and on the record.
  *
  * A runner that kills a job never lets the binary release its lock, and the
@@ -23,7 +23,7 @@
  * choudoufu's live resource markers, which take no lock, and words the
  * command and the messages. A comment never runs it (comment.ts refuses
  * `unlock-state`): a person runs it at a shell. The `done.jsonl` lines older
- * releases wrote stay readable by `terragucci audit`; nothing writes them now.
+ * releases wrote stay readable by `terragucci audit record`; nothing writes them now.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
@@ -46,7 +46,7 @@ export type { LockInfo };
 
 export const UNLOCK_OP = "tf-unlock";
 export const UNLOCK_LEDGER = `_gates/${UNLOCK_OP}.jsonl`;
-/** Beside the ledger: the line older releases wrote for each lock released, which `terragucci audit` still reads. */
+/** Beside the ledger: the line older releases wrote for each lock released, which `terragucci audit record` still reads. */
 export const UNLOCK_DONE = `_gates/${UNLOCK_OP}/done.jsonl`;
 
 /** The command that approves releasing a lock. */
@@ -108,7 +108,7 @@ export async function unlockState(repo: string, root: string, options: UnlockOpt
   // An instance (`<directory>@<name>`) runs in its directory, with the files its own settings name.
   const dir = resolve(repo, rootDirOf(repo, rel));
   if (!rel || rel.split("/").includes("..") || !existsSync(dir) || !statSync(dir).isDirectory()) throw new ConfigError(`${root} is not a root of this repository`);
-  if (config.projects) throw new ConfigError("unlock-state runs in a project's own checkout, not a control repo");
+  if (config.projects) throw new ConfigError("state unlock runs in a project's own checkout, not a control repo");
   const settings: ResolvedSettings = resolveRepo(config);
   const shape = detectShape(repo, settings);
   const binary = options.binary ?? settings.binary ?? shape.binary([rel]).value;
@@ -128,10 +128,10 @@ export async function unlockState(repo: string, root: string, options: UnlockOpt
   const liveRuns = async () => {
     const target = forgeOf(repo, settings, env);
     const tokenEnv = settings.token_env ?? DEFAULT_TOKEN_ENV[target.kind];
-    if (!target.token) throw new ConfigError(`${tokenEnv} is not set; unlock-state reads the forge's runs with it, to know no run holding the lock is alive`);
-    return forgeTargetLiveRuns(target, fetchFn as never);
+    if (!target.token) throw new ConfigError(`${tokenEnv} is not set; state unlock reads the forge's runs with it, to know no run holding the lock is alive`);
+    return forgeTargetLiveRuns(target, fetchFn);
   };
-  const fetchFn = options.fetch ?? (globalThis.fetch as unknown as Fetch);
+  const fetchFn = options.fetch ?? (globalThis.fetch);
   const now = options.now ?? new Date().toISOString();
   const rule = await approvalRule(repo, { at: "HEAD", ...(configPath ? { config: configPath } : {}) });
   const sealed = rule.mode === "sealed";

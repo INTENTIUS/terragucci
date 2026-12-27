@@ -23,7 +23,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { OpWave, OpWaveCostHold, OpWaveDecision, OpWaveHook, OpWaveHolds, OpWavesSpec } from "@intentius/chant/op";
-import { isEmptyBase, type GateQuorumRule } from "@intentius/chant/gate-decision";
+import { isEmptyBase, type GateQuorumNode } from "@intentius/chant/gate-decision";
+import { productWavesSpec } from "@intentius/chant/ci-product";
+import { TERRAGUCCI_WORDS } from "./ci-words";
 import { ConfigError } from "./config";
 
 /** The op, and the spec's name: the waves' gates stay `tf-apply` / `wave-<k>`. */
@@ -67,6 +69,8 @@ export interface WavesSpecInput {
   migrations: boolean;
   /** `apply.point` at base: every wave's gate asks this decision point in place of the ledger (chant#3836). */
   point?: string;
+  /** `apply.runtime`: the op runtime every wave's applying jobs start a machine on, with its profile (./apply-runtime.ts). */
+  runtime?: { name: string; profile?: string };
 }
 
 /** The op-waves spec of a repo's apply. */
@@ -87,6 +91,7 @@ export function wavesSpec(input: WavesSpecInput): OpWavesSpec {
       ...(input.shares?.wave === k ? { shares: input.shares.shares } : {}),
       // A deciding job plans every run and decides the gate; each group's job applies its runs (chant#3914).
       ...(input.jobs?.wave === k ? { jobs: input.jobs.groups.map((g) => ({ name: g.name, runs: g.runs, ...(g.shares !== undefined && g.shares > 1 ? { shares: g.shares } : {}) })) } : {}),
+      ...(input.runtime ? { runtime: { ...input.runtime } } : {}),
       // A state migration in the change runs before wave 1 plans, behind its own gate: proved first, then held on that gate.
       ...(k === 1 && input.migrations ? { hooks: { before: { plan: [hook("migrations", "migrate-check"), hook("migration gate", "migrate", "approve")] } } } : {}),
     });
@@ -131,7 +136,7 @@ export interface WavesStepInput extends WavesSpecInput {
   /** The directory each instance root (`<directory>@<name>`, ./root-config.ts) plans and applies in, where its name is not a path. */
   dirs?: Record<string, string>;
   /** Who counts at the gate (chant#4859): the pull request's review lines on terragucci's own ledger, the involved people left out, and `approval_rules`. */
-  approvals?: { reviewLedger?: string; involved?: { agents?: string[]; exclude: true }; quorum?: GateQuorumRule[] };
+  approvals?: { reviewLedger?: string; involved?: { agents?: string[]; exclude: true }; quorum?: GateQuorumNode[] };
   /** A pull request's base, for a choudoufu live root's cone plan. */
   cone?: string;
   /** How long a plan or an apply waits for a state lock. Default: the lexicon's 5m. */
@@ -201,6 +206,21 @@ export function wavesStepSpec(input: WavesStepInput): OpWavesSpec {
     // A Terragrunt wave plans its units as one run --all, as a layer of the graph runs.
     waves: rest.waves.map((w, i) => ({ ...w, ...(approval ? { approval } : {}), ...(input.terragrunt || input.together === i + 1 ? { together: true } : {}), runs: (w.runs ?? []).map((r) => { const i = runInput(r.target); return i ? { ...r, input: i } : r; }) })),
   } as OpWavesSpec;
+}
+
+/** The gate of a pull request's approval on the `tf-apply` ledger, which `apply.approval: pull-request` and `promote.approval: pull-request` read. */
+export const PULL_REQUEST_GATE = "pull-request";
+
+/**
+ * `spec` with every wave taking the pull request's approval
+ * (`apply.approval: pull-request`), as chant writes it for a product whose
+ * words say so (`productWavesSpec`, chant issue 4550): a wave applies while an
+ * approval at {@link PULL_REQUEST_GATE} covers its plan, and waits at its own
+ * gate otherwise. TERRAGUCCI_WORDS say `per-wave`, the default.
+ */
+export function wavesByPullRequest(spec: OpWavesSpec): OpWavesSpec {
+  const words = { ...TERRAGUCCI_WORDS, approval: "pull-request" as const, prGate: PULL_REQUEST_GATE };
+  return productWavesSpec({ ...spec, waves: spec.waves.map(({ approval: _own, ...w }) => w as OpWave) }, words);
 }
 
 const GIT_ID = { GIT_AUTHOR_NAME: "terragucci", GIT_AUTHOR_EMAIL: "terragucci@localhost", GIT_COMMITTER_NAME: "terragucci", GIT_COMMITTER_EMAIL: "terragucci@localhost" };

@@ -41,7 +41,7 @@ describe("environments in config check", () => {
   it("names the environment and the key it does not take", () => {
     const p = problems({ environments: { prod: { roots: ["envs/prod/**"], drift: "0 * * * *" } } });
     expect(p).toEqual([`config.environments.prod.drift is not a per-environment setting (settings: ${ENVIRONMENT_KEYS.join(", ")})`]);
-    expect(ENVIRONMENT_KEYS.slice(0, 6)).toEqual(["roots", "gate", "oidc", "runner", "parallelism", "forge_environment"]);
+    expect(ENVIRONMENT_KEYS.slice(0, 7)).toEqual(["roots", "targets", "gate", "oidc", "runner", "parallelism", "forge_environment"]);
     expect(configSchemaProblems({ environments: { prod: { roots: ["envs/prod/**"], drift: "0 * * * *" } } }).length).toBeGreaterThan(0);
   });
 

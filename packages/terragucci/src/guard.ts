@@ -1,25 +1,31 @@
 /**
- * `terragucci guard`: a local guard that keeps a coding agent in a checkout
- * from applying a root the pipeline owns.
+ * `terragucci guard install`: a guard that keeps a coding agent in a checkout
+ * from applying a root the pipeline owns, and `terragucci guard check`, which
+ * says whether it lets a command line run.
  *
  * The guard itself is chant's `installAgentGuard` (@intentius/chant/agent-guard);
  * this file holds terragucci's words and rules and maps the pipeline's roots
- * onto it. It writes, under the checkout's git directory (`<git-dir>/terragucci/guard`,
- * so nothing of it is committed):
- * - `guard.mjs`, one Node script holding the rule, the repo and its roots;
- * - `bin/<binary>` for tofu, terraform, terragrunt and choudoufu, each a
+ * onto it. It writes files to commit, so every checkout is guarded:
+ * - `.claude/hooks/terragucci-guard.mjs`, one Node script holding the rule and
+ *   the roots;
+ * - `.terragucci/agent-bin/<binary>` for tofu, terraform, terragrunt and choudoufu, each a
  *   wrapper that runs the script, for the agent's shell to put ahead of the
  *   real binary on PATH. The wrapper refuses `apply`, `destroy`, `import`,
  *   `taint`, `untaint`, `force-unlock`, `state rm|mv|push|replace-provider`
  *   and `-auto-approve` in a root of the pipeline (for Terragrunt's `--all`
  *   and `run-all`, in a directory that holds one), and runs the next binary of
  *   that name on PATH for everything else;
- * - a PreToolUse hook in `.claude/settings.local.json`, the file Claude Code
- *   reads, which refuses the same commands in the agent's Bash tool, and the
- *   terragucci commands that approve, apply, deploy, override or merge
- *   anywhere (`stage tf-apply`, `approve`, `override`, `unlock-state`,
- *   `pr-merge`, `promote`, `rollback`, `--mode apply`). The file is listed in `.git/info/exclude` unless git
- *   already ignores it.
+ * - a PreToolUse hook in `.claude/settings.json`, which Claude Code reads. It
+ *   refuses the same commands in the agent's Bash tool, and the terragucci
+ *   commands that approve, apply, deploy, override or merge anywhere
+ *   (`apply`, `approve`, `override`, `state unlock`, `pr-merge`, `promote`,
+ *   `rollback`, `--mode apply`, and `--apply` on `rollout` and `control
+ *   reconcile`).
+ *
+ * With `--dir` the script, the wrappers and the hook are this checkout's
+ * alone: the hook goes in `.claude/settings.local.json`, listed in
+ * `.git/info/exclude`. Claude Code reads both files, so a hook an earlier
+ * release wrote there still guards.
  *
  * Each refusal names `propose` on `terragucci mcp --propose` as the way to get
  * the change applied: a pull request, planned by the pipeline, approved by a
@@ -32,7 +38,7 @@
  * guard is written, so it is written again after the roots change.
  */
 import { relative, resolve } from "node:path";
-import { installAgentGuard, type AgentGuardEngine, type AgentGuardSpec } from "@intentius/chant/agent-guard";
+import { agentGuard, installAgentGuard, type AgentGuardEngine, type AgentGuardSpec, type AgentGuardVerdict } from "@intentius/chant/agent-guard";
 import { ConfigError, type ResolvedSettings } from "./config";
 import { findRoots } from "./detect";
 import { detectShape } from "./shape";
@@ -69,10 +75,11 @@ export const GUARD_SPEC: AgentGuardSpec = {
       choudoufu: engine,
     },
     product: {
-      commands: [["stage", "tf-apply"], ["approve"], ["override"], ["unlock-state"], ["pr-merge"], ["promote"], ["rollback"]],
+      // `stage tf-apply` and `unlock-state` are earlier names the CLI still reads.
+      commands: [["apply"], ["stage", "tf-apply"], ["approve"], ["override"], ["state", "unlock"], ["unlock-state"], ["pr-merge"], ["promote"], ["rollback"]],
       flagValues: [["--mode", "apply"]],
+      flags: [["rollout", "--apply"], ["control", "reconcile", "--apply"]],
     },
-    wrapperExit: 3,
   },
 };
 
@@ -82,20 +89,28 @@ export function guardRoots(repo: string, settings: ResolvedSettings): string[] {
   return shape.kind === "terragrunt" ? walkUnits(repo, settings.terragrunt?.exclude).map((u) => u.path) : findRoots(repo, settings.roots);
 }
 
+/** The roots relative to the repo, as chant's guard takes them. */
+const relativeRoots = (repo: string, roots: string[]): string[] => roots.map((x) => relative(repo, rootPath(repo, x)) || ".");
+
+/** `guard check`: what the guard refuses of a command line run in `cwd`, or undefined when it lets the line run. */
+export function checkGuard(o: { repo: string; settings: ResolvedSettings; cwd: string }, line: string): AgentGuardVerdict | undefined {
+  const repo = resolve(o.repo);
+  return agentGuard(GUARD_SPEC, { repo, roots: relativeRoots(repo, guardRoots(repo, o.settings)) }).checkCommand(line, o.cwd);
+}
+
 export interface GuardOptions {
   /** The checkout's top directory. */
   repo: string;
   settings: ResolvedSettings;
-  /** Where to write the guard, in place of `<git-dir>/terragucci/guard`. */
+  /** Write the guard for this checkout alone, in this directory, with the hook in `.claude/settings.local.json`. */
   dir?: string;
-  /** The Node the wrappers and the hook run. Default: this one. */
-  node?: string;
   /** Leave Claude Code's settings alone. */
   noHook?: boolean;
 }
 
 export interface GuardResult {
-  dir: string;
+  /** The files to commit; absent for a guard of this checkout alone. */
+  commit?: string[];
   bin: string;
   script: string;
   roots: string[];
@@ -112,23 +127,22 @@ export function writeGuard(o: GuardOptions): GuardResult {
   const r = installAgentGuard({
     ...GUARD_SPEC,
     repo,
-    install: "local",
-    roots: roots.map((x) => relative(repo, rootPath(repo, x)) || "."),
-    ...(o.dir ? { dir: o.dir } : {}),
-    ...(o.node ? { node: o.node } : {}),
+    ...(o.dir ? { install: "local", dir: o.dir } : { install: "project" }),
+    roots: relativeRoots(repo, roots),
     ...(o.noHook ? { noHook: true } : {}),
     fail: (m) => new ConfigError(m),
   });
-  return { dir: resolve(r.script, ".."), bin: r.bin, script: r.script, roots, ...(r.hook ? { hook: r.hook } : {}), path: r.path };
+  return { bin: r.bin, script: r.script, roots, ...(r.hook ? { hook: r.hook } : {}), path: r.path, ...(o.dir ? {} : { commit: r.written.filter((f) => !f.startsWith(".terragucci/")).concat(".terragucci/agent-bin") }) };
 }
 
-/** What `terragucci guard` prints. */
+/** What `terragucci guard install` prints. */
 export function describeGuard(r: GuardResult): string {
   return [
-    `terragucci guard: wrote ${GUARD_BINARIES.join(", ")} wrappers to ${r.bin}, guarding ${r.roots.length} root${r.roots.length === 1 ? "" : "s"}.`,
+    `terragucci guard install: wrote ${GUARD_BINARIES.join(", ")} wrappers to ${r.bin}, guarding ${r.roots.length} root${r.roots.length === 1 ? "" : "s"}.`,
     `In the agent's shell, put them ahead of the binaries:`,
     `  ${r.path}`,
     r.hook ? `Claude Code's hook is in ${r.hook}: it refuses the same commands in the agent's Bash tool.` : `No hook was written (--no-hook).`,
-    `The guard is a speed bump, not the control: the agent's credentials are. Run terragucci guard again after the roots change.`,
+    ...(r.commit ? [`Commit ${r.commit.join(", ")}, so every checkout is guarded.`] : []),
+    `The guard is a speed bump, not the control: the agent's credentials are. Run terragucci guard install again after the roots change.`,
   ].join("\n");
 }

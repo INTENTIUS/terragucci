@@ -1,0 +1,92 @@
+---
+title: Choose when to apply
+description: Apply each environment from a release, apply on merge, or apply before the merge, and move an existing repository to releases.
+prompt: |
+  Read https://intentius.io/terragucci/guides/choose-when-to-apply/.
+  Read terragucci.yml in this repo and tell me which way it applies, and which settings would have to change to apply from a release.
+  Run `npx terragucci config check` and show me its warnings.
+  Read only. Never apply, approve (a pull request review or `terragucci approve`), override a policy denial (`terragucci override`), use `--mode apply`, or merge; never touch `.chant/allowed_signers` or `chant/lifecycle`.
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+`apply.when` in `terragucci.yml` holds the choice. Pull requests are planned the same way under all three, and waves wait at the same gates.
+
+| `apply.when` | Roots change | Default for |
+|---|---|---|
+| `release` | when a person promotes the release cut from its merge, one environment at a time | a repo with [`promotion`](/terragucci/reference/config/#promotion) |
+| `merge` | in the waves the merge starts | a repo without `promotion`, or with a setting [that needs a merge](#apply-on-merge) |
+| `pull-request` | from the open pull request, on `/terragucci apply` | set it yourself |
+
+## Apply from a release
+
+List the environments in order:
+
+```yaml
+environments:
+  dev:  { roots: ["envs/dev/**"], gate: never }
+  prod: { roots: ["envs/prod/**"], gate: always }
+promotion: [dev, prod]
+```
+
+A merge then cuts a release, which a person promotes to dev and later to prod. [Promote a release through environments](/terragucci/guides/promote-a-release/) walks through it.
+
+`/terragucci plan` on the pull request plans it again. `/terragucci lock` and `/terragucci unlock` work with `locks: plan`. A promote takes the place of `/terragucci apply`.
+
+`promotion` needs two environments or more. A repo with fewer gets `when: merge`, and `init` prints a note about it.
+
+## Apply on merge
+
+```yaml
+apply:
+  when: merge
+```
+
+The push to the default branch starts the waves of every environment it changed. These need it:
+
+- `apply.branches` and `apply.resume`
+- `waves.jobs` above 1
+- `control`
+- `agent.apply-failed`
+- `runtime: prow`
+- a `migrations/` directory of state moves
+- a root outside every environment in `promotion`
+- an environment whose roots use more than one cloud identity
+- a `.chant/pipeline.ts` you wrote yourself
+
+A repo with `promotion` and one of these applies on merge when `apply.when` is left out. `init`, `ci` and `config check` print a notice that names each one and the way to releases. With `apply: { when: release }` they stop with an error that names it.
+
+## Apply before the merge
+
+```yaml
+apply:
+  when: pull-request
+```
+
+This one goes in a `terragucci.yml` without `environments`. [Apply a pull request before it merges](/terragucci/guides/apply-before-merge/) has the steps, and GitLab's extra settings.
+
+## Move an existing repository to releases
+
+With `promotion` set and `apply.when` left out, the next `init` or `ci` writes the release workflows. `terragucci ci --check` and `terragucci config check` print that beforehand. Until you commit new workflows, the old ones keep running.
+
+A repo that uses something from the [list above](#apply-on-merge) stays on merge, and `init` writes the same workflows as before. Set `apply: { when: merge }` to stay on merge in any repo.
+
+To move:
+
+<Steps>
+
+1. Let the waves that are running finish, and approve or reject the ones that wait.
+
+2. Run `npx terragucci config check`. Its notice names everything that keeps the repo on merge, with the change that moves each one. Make those changes first.
+
+3. Set `apply: { when: release }`. From then on, a setting that needs a merge is an error.
+
+4. Run `npx terragucci init` and commit every file it writes in one pull request.
+
+5. Let the promote jobs use the apply identity. They run on the default branch, in the same forge environment as the apply jobs. A trust policy that names the workflow file needs `terragucci-promote` added.
+
+6. Merge. The `release-cut` job cuts the first release. Promote it to the first environment, then to each next one.
+
+</Steps>
+
+The history on [`chant/lifecycle`](/terragucci/concepts/glossary/#chantlifecycle) stays readable. `terragucci rollback` takes a release cut before the move too.

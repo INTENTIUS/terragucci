@@ -28,9 +28,8 @@ import {
   type KeylessCertificate,
 } from "@intentius/chant/workspace/trust/keyless";
 import { ciRunnerIdentity, DEFAULT_TRUSTED_ROOT_PATH } from "@intentius/chant/workspace/trust/runner-identity";
-import { ConfigError, forgeFromHost, type ForgeName, type KeylessAttest, type ModulesSettings } from "../config";
-import { hostOfRemote } from "../detect";
-import { pathOfRemote } from "../identities";
+import { ConfigError, type ForgeName, type KeylessAttest, type ModulesSettings } from "../config";
+import { remoteRepository } from "../remote";
 import { signingWorkflow, defaultBranchOf } from "../trust";
 import { sha256 } from "./archive";
 import type { Signer } from "./attest";
@@ -62,12 +61,12 @@ export interface SigningIdentity {
  */
 export function signingIdentity(repo: string, s: KeylessAttest, origin: string | undefined, defaultBranch = defaultBranchOf(repo), forge?: ForgeName): SigningIdentity {
   if (s.issuer && s.subject) return { issuer: s.issuer, subject: s.subject };
-  const host = origin ? hostOfRemote(origin) : undefined;
-  const f = forge ?? (host ? forgeFromHost(host) : undefined);
-  const repository = origin ? pathOfRemote(origin) : undefined;
-  if (!f || f === "forgejo" || !repository || !host) {
+  const at = remoteRepository(origin);
+  const f = forge ?? at?.forge;
+  if (!f || f === "forgejo" || !at) {
     throw new ConfigError(`modules.attest.identity: oidc cannot work out the publish job's identity from ${origin ? `the origin ${origin}` : "an origin that is not set"}; set modules.attest.issuer and modules.attest.subject, the OIDC issuer and the certificate subject of the publish job`);
   }
+  const { host, path: repository } = at;
   const server = `https://${host}`;
   const id = ciRunnerIdentity({ forge: f, repository, workflow: signingWorkflow(f), ref: `refs/heads/${defaultBranch}`, ...(host === "github.com" || host === "gitlab.com" ? {} : { server, ...(f === "github" ? { issuer: `${server}/_services/token` } : {}) }) });
   return { issuer: s.issuer ?? id.issuer, subject: s.subject ?? id.subject };

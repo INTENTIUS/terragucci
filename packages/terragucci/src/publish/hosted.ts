@@ -23,7 +23,8 @@ import { ConfigError } from "../config";
 import { createRedactor } from "@intentius/chant/lifecycle/publish-credentials";
 import { PublishTargetError } from "@intentius/chant/lifecycle/release-publish";
 import { artifactoryModuleTarget, gitlabModuleTarget, hcpModuleTarget, nexusModuleTarget } from "@intentius/chant-lexicon-terraform/registry";
-import type { ChantModuleAddress, ChantModuleFetch, ChantModuleTarget, ChantModuleTargets, ChantModuleVersionContext } from "../chant-next";
+import type { ModuleTargetDeps } from "@intentius/chant-lexicon-terraform/product";
+import type { ChantModuleAddress, ChantModuleTarget, ChantModuleTargets, ChantModuleVersionContext } from "../chant-next";
 import { gzip, moduleTarAt, sha256 } from "./archive";
 import { tryGit } from "./git";
 import { readModuleLedger } from "./ledger";
@@ -49,16 +50,16 @@ export interface HostedOptions {
   /** Whether `modules.publish` also lists `git-tags`, whose tags give a version with no record its revision. */
   gitTags: boolean;
   /** The fetch for the host's API and its registry reads, for tests. */
-  fetch?: ChantModuleFetch;
-  sleep?: (ms: number) => Promise<void>;
-  now?: () => number;
+  fetch?: NonNullable<ModuleTargetDeps["fetch"]> & NonNullable<ModuleTargetDeps["registryFetch"]>;
+  sleep?: ModuleTargetDeps["sleep"];
+  now?: ModuleTargetDeps["now"];
 }
 
 /** The terraform lexicon's module targets (chant#4603-#4605), with core's redactor and error class (chant#4602). */
-export const MODULE_TARGETS = { gitlabModuleTarget, hcpModuleTarget, artifactoryModuleTarget, nexusModuleTarget, createRedactor, PublishTargetError } as unknown as ChantModuleTargets;
+export const MODULE_TARGETS: ChantModuleTargets = { gitlabModuleTarget, hcpModuleTarget, artifactoryModuleTarget, nexusModuleTarget, createRedactor, PublishTargetError };
 
 /** A hosted target, given the lexicon's factories. */
-export type HostedFactory = (lib: ChantModuleTargets, deps: { fetch?: ChantModuleFetch; registryFetch?: ChantModuleFetch; sleep?: (ms: number) => Promise<void>; now?: () => number }) => ChantModuleTarget;
+export type HostedFactory = (lib: ChantModuleTargets, deps: ModuleTargetDeps) => ChantModuleTarget;
 
 /**
  * The address a module goes under on a host: the registry's name and system

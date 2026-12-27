@@ -8,7 +8,7 @@ import { dependencies } from "../package.json";
 import { CHANT_PIN, chantAtLeast, chantCarriesCommentAllow, chantCommentAllow, COMMENT_ALLOW_CHANT_FLOOR, commentAllowAt, commentAllowForgeProblems, commentAllowProblems, mayRun, TeamReadError, teamReads, type TeamReads } from "../src/comment-allow";
 import { chantAgentFiles, chantAgentOptions } from "../src/render-chant-agent";
 import { agentCommentInput } from "../src/agent-comment";
-import { githubCommentJob, githubPlanJobs, type PlanJobsInput } from "../src/product-plan";
+import { githubCommentJob, githubPlanJobs, githubRejectJob, type PlanJobsInput } from "../src/product-plan";
 import { MARKER } from "../src/render";
 import { decideComment } from "../src/comment";
 import { pollGitLabComments } from "../src/comment-gitlab";
@@ -320,7 +320,7 @@ describe("pollGitLabComments with comment_allow", () => {
     if (path === "/projects/7/merge_requests/3/pipelines" && method === "POST") return ok({ id: 77, web_url: "http://gitlab/p/77" }, 201);
     return ok({ message: `no route ${method} ${path}` }, 404);
   };
-  const note = (id: number, body: string, username: string) => ({ id, body, author: { id: users[username], username }, created_at: "2026-10-07T11:58:00Z", system: false });
+  const note = (id: number, body: string, username: string) => ({ id, body, author: { id: users[username], username }, created_at: "2026-10-07T11:58:00Z", updated_at: "2026-10-07T11:58:00Z", system: false });
   const run = (allow: any, teams: TeamReads) => { posted.length = 0; return pollGitLabComments({ layers: [["envs/dev/app"]], env, fetch, now: NOW, log: memoryNoteLog(), allow, teams }); };
 
   it("a Developer outside the group gets the reason and no pipeline; a member of it plans", async () => {
@@ -329,6 +329,14 @@ describe("pollGitLabComments with comment_allow", () => {
     expect(r.outcomes.map((o) => [o.note, o.ran])).toEqual(expect.arrayContaining([[101, false], [102, true]]));
     expect(posted.some((p) => p.includes("dev may not run `/terragucci plan` here"))).toBe(true);
     expect(posted.filter((p) => p.includes("started pipeline"))).toHaveLength(1);
+  });
+
+  it("an edited note runs nothing, by someone on the list or with no list for the command", async () => {
+    notes.splice(0, notes.length, { ...note(104, "/terragucci plan", "ops"), updated_at: "2026-10-07T11:59:00Z" });
+    const r = await run({ plan: ["ops"] }, table({}));
+    expect(r.outcomes[0]).toMatchObject({ ran: false, replied: true, reason: expect.stringMatching(/was edited after it was written/) });
+    // chant's poll holds every command to the same rule: GitLab does not say who edited the note.
+    expect((await run({ apply: ["alice"] }, table({}))).outcomes[0]).toMatchObject({ ran: false, reason: expect.stringMatching(/was edited after it was written/) });
   });
 
   it("fails the note when the group cannot be read", async () => {
@@ -396,6 +404,22 @@ describe("comment_allow for chant's jobs, from the chant release that carries it
     expect(chantCommentAllow(undefined, {}, "0.124.98")).toBeUndefined();
   });
 
+  it("limits reject with promotion on GitHub and Forgejo, and refuses a list no job would read", () => {
+    const allow = { reject: ["team:acme/release"] };
+    for (const forge of ["github", "forgejo"]) {
+      expect(commentAllowForgeProblems(allow, { forge, promotion: {} }, "c", "0.124.98")).toEqual([]);
+      expect(commentAllowForgeProblems(allow, { forge }, "c", "0.124.98")).toEqual(["c.reject is not read here: a comment turns down the release a stage of promotion waits on, and promotion is not set"]);
+    }
+    expect(commentAllowForgeProblems(allow, { forge: "gitlab", promotion: {} }, "c", "0.124.98")).toEqual(["c.reject is not read here: a merge request note records no rejection; it is answered with the `terragucci reject` line"]);
+    expect(chantCommentAllow(allow, {}, "0.124.98")).toEqual({ allow, tokenSecret: "TG_TEAM_TOKEN" });
+    for (const forge of ["github", "forgejo"] as const) {
+      const job = JSON.stringify(githubRejectJob(planInput({ forge, planEnv: "dev", commentAllow: { allow, tokenSecret: "TG_TEAM_TOKEN" } })));
+      expect(job, forge).toContain("team:acme/release");
+      expect(job, forge).toContain("secrets.TG_TEAM_TOKEN");
+      expect(JSON.stringify(githubRejectJob(planInput({ forge, planEnv: "dev" }))), forge).not.toContain("TG_TEAM_TOKEN");
+    }
+  });
+
   it("passes the agent's list and the team secret to chant's agent job, and none without a list for agent", () => {
     const agent = agentCommentInput(validateConfig({ agent: { via: "forge", token_env: "AGENT_FORGE_TOKEN", comment: {} } }, "t"))!;
     expect(chantAgentOptions(agent, { allow: { agent: ["team:acme/ai"], apply: ["x"] }, tokenSecret: "TG_TEAM_TOKEN" })).toMatchObject({ commentAllow: { agent: ["team:acme/ai"] }, commentAllowTokenEnv: "TG_TEAM_TOKEN" });
@@ -403,16 +427,8 @@ describe("comment_allow for chant's jobs, from the chant release that carries it
     expect(chantAgentOptions(agent, { allow: { default: ["carol"] } })).not.toHaveProperty("commentAllowTokenEnv");
     expect(chantAgentOptions(agent, { allow: { apply: ["x"] } })).not.toHaveProperty("commentAllow");
     expect(chantAgentOptions(agent)).not.toHaveProperty("commentAllow");
-    const seen: unknown[] = [];
-    const chant = {
-      CI_AGENT_FLOOR: "0.124.55",
-      productPipelineJobs: (_f: string, _e: string, o: { agent: Record<string, unknown> }) => (seen.push(o.agent), { agent: { comment: "/terragucci agent", name: "terragucci-agent", spec: { name: "terragucci-agent", agent: { on: "comment" } } } }),
-      productDriftAgent: () => ({}),
-      setActiveProductWords: () => undefined,
-      generate: { github: () => ({ files: [{ name: "a.yml", yaml: "x: 1\n" }] }), gitlab: () => ({ files: [] }), forgejo: () => ({ files: [{ name: "a.yml", yaml: "x: 1\n" }] }) },
-    };
-    chantAgentFiles("github", "img", agent, MARKER, chant as never, { allow: { agent: ["bob"] }, tokenSecret: "TG_TEAM_TOKEN" });
-    expect(seen[0]).toMatchObject({ commentAllow: { agent: ["bob"] }, commentAllowTokenEnv: "TG_TEAM_TOKEN" });
+    const files = chantAgentFiles("github", "img", agent, MARKER, { allow: { agent: ["bob"] }, tokenSecret: "TG_TEAM_TOKEN" })!.files;
+    expect(JSON.parse(files[0]!.content).ops[0].agent).toMatchObject({ commentAllow: { agent: ["bob"] }, commentAllowTokenEnv: "TG_TEAM_TOKEN" });
   });
 
   const planInput = (extra: Partial<PlanJobsInput> = {}): PlanJobsInput => ({ forge: "github", image: "img", command: "terragucci plan", env: {}, setup: [], others: [], ...extra });

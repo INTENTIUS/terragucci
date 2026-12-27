@@ -58,7 +58,7 @@ export const CODE_RULES: Readonly<Record<string, PostSynthCheck>> = {
  * turns it on. It reads the job's environment to know it runs in CI.
  */
 export async function codeRules(env: NodeJS.ProcessEnv = process.env): Promise<Readonly<Record<string, PostSynthCheck>>> {
-  const lib = tf046Lib as unknown as ChantTf046;
+  const lib: ChantTf046 = tf046Lib;
   return { ...CODE_RULES, TF046: { ...lib.tf046, check: (ctx: PostSynthContext) => lib.checkLocalRecordStore(ctx, env) } };
 }
 
@@ -225,7 +225,7 @@ export async function repoTips(repo: string, roots: readonly string[], options: 
     const floating = new Set<string>();
     const users = new Map<string, Set<string>>();
     const choudoufu = new Set(options.choudoufuRoots ?? (options.settings.binary === "choudoufu" ? roots : []));
-    const catalog = choudoufu.size > 0 ? (moduleCatalogLib as unknown as ChantModuleCatalog) : undefined;
+    const catalog = choudoufu.size > 0 ? moduleCatalogLib : undefined;
     for (const dir of options.configDirs ?? []) {
       const entities = await parseTerraformRootDir(join(repo, dir), dir, parser);
       const ctx = { outputs: new Map(), entities } as unknown as PostSynthContext;

@@ -21,6 +21,7 @@ import type { ForgeName } from "../config";
 import type { Fetch, ForgeTarget } from "../forge";
 import { OTHER_SCHEDULES, PIPELINE_PATHS, SCHEDULE_VAR } from "../render";
 import { CHANT_DRIFT_PATHS } from "../render-chant-drift";
+import { RECHECK_SCHEDULE } from "../render-release";
 
 /** The name the drift job goes by in chant's verdict and the report. */
 export const DRIFT_OP = "tf-drift";
@@ -31,15 +32,17 @@ export async function driftRuns(fetch: Fetch, t: ForgeTarget, workflow: string =
 }
 
 /** GitLab: the drift job's schedule selector, every schedule whose TERRAGUCCI_SCHEDULE names none of terragucci's others. A function, since ../render.ts reads this file while it loads. */
-const driftSchedule = (): { variable: string; not: readonly string[] } => ({ variable: SCHEDULE_VAR, not: OTHER_SCHEDULES });
+const driftSchedule = (recheck = true): { variable: string; not: readonly string[] } => ({ variable: SCHEDULE_VAR, not: [...OTHER_SCHEDULES, ...(recheck ? [RECHECK_SCHEDULE] : [])] });
 
 /**
  * The drift job's watch for chant's check: the files it runs in, chant's
  * drift Op file (chant issue 4622) first, then the pipeline's, where a
  * Forgejo repo with oidc keeps it; on GitLab, the schedule selector.
+ * `recheck` false leaves the rechecks' schedule out of it, as a pipeline
+ * whose rechecks have no schedule of their own is written.
  */
-export function driftWatch(cron: string, forge: ForgeName): ScheduledWatch {
-  return { op: DRIFT_OP, cron, files: [CHANT_DRIFT_PATHS[forge], PIPELINE_PATHS[forge]], ...(forge === "gitlab" ? { schedule: driftSchedule() } : {}) };
+export function driftWatch(cron: string, forge: ForgeName, recheck = true): ScheduledWatch {
+  return { op: DRIFT_OP, cron, files: [CHANT_DRIFT_PATHS[forge], PIPELINE_PATHS[forge]], ...(forge === "gitlab" ? { schedule: driftSchedule(recheck) } : {}) };
 }
 
 /**

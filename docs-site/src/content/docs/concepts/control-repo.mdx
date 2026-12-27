@@ -64,14 +64,14 @@ projects:
 
 ## Reconcile
 
-`terragucci reconcile` clones each project and writes its pipeline in the clone, as `init` would with the project's settings.
+`terragucci control reconcile` clones each project and writes its pipeline in the clone, as `init` would with the project's settings.
 
 | Run | Result per project |
 |---|---|
-| `reconcile`, the preview | unchanged or would change, the files, and setup tips; nothing is written |
-| `reconcile --mode apply` | for a project that changes, a commit on `terragucci/pipeline` and a pull request (a merge request on GitLab), opened or updated; an unchanged project gets none |
+| `control reconcile`, the preview | unchanged or would change, the files, and setup tips; nothing is written |
+| `control reconcile --apply` | for a project that changes, a commit on `terragucci/pipeline` and a pull request (a merge request on GitLab), opened or updated; an unchanged project gets none |
 
-`--mode apply` never writes a default branch and runs no `terraform apply`. One project failing does not stop the others; the command names it and exits 1. A later run opens a pull request only where something changed.
+`--apply` never writes a default branch and runs no `terraform apply`. One project failing does not stop the others; the command names it and exits 1. A later run opens a pull request only where something changed.
 
 The pull request carries:
 
@@ -92,7 +92,7 @@ The pull request carries:
 | plan, approvals and apply | the project's own pipeline runs them, and approvals land on its own [`chant/lifecycle`](/terragucci/concepts/glossary/#chantlifecycle) |
 | its own `terragucci.yml` | kept; when a key the jobs read differs from the control repo's, `reconcile` fails that project and names the key |
 
-`unlock-state` and `ephemeral` run in a project's checkout, never in the control repo.
+`state unlock` and `ephemeral` run in a project's checkout, never in the control repo.
 
 Each plan reads the control repo's entries for estate ownership. The plan job runs chant's read step ([chant#4619](https://github.com/INTENTIUS/chant/issues/4619)), which fetches only the control repo's `chant/lifecycle` and sets `CHANT_CONTROL_DIR`, and the plan reads the entries from it.
 
@@ -100,7 +100,7 @@ Each plan reads the control repo's entries for estate ownership. The plan job ru
 
 | From the control repo | Does |
 |---|---|
-| `reconcile` | one pipeline pull request per project that changes |
+| `control reconcile` | one pipeline pull request per project that changes |
 | [`defaults.policy.source`](/terragucci/reference/policy/#from-a-control-repo) | one policy repo, at a pinned ref, for every project |
 | [`rollout`](/terragucci/guides/roll-out-a-module-version/) | wave 1 holds every project's canaries, then each project in config order, a pull request per project per wave; `respond rollout --mode apply` on a schedule continues it |
 | [`estate`](/terragucci/guides/see-every-project/) | one page from each project's own reports bucket, written under `defaults.reports` |

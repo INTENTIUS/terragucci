@@ -26,7 +26,7 @@
  * commit give the first two.
  *
  * Two things are not rules and come from the job's checkout, as they did in
- * `stage tf-apply`: each root's workspace and its Atmos reads (the run's
+ * `apply`: each root's workspace and its Atmos reads (the run's
  * `input`). Wave 1 always carries the state migration hooks; they look for
  * migrations in the checkout and do nothing when there are none, since a
  * migration comes with the change and the spec is read at base.
@@ -34,7 +34,7 @@
  * The job's own render at the applied commit (chant's `renderSpec:
  * { runsAtHead: true }`, chant issue 5046) also gets `CHANT_WAVES_SPEC_BASE`,
  * the base commit. With it the runs are what the change base..AT reaches,
- * as `stage tf-apply` works them out: with `waves.compose` on, the roots it
+ * as `apply` works them out: with `waves.compose` on, the roots it
  * reaches run as one composed run in the earliest wave they are in
  * (`together`), and a root a pending estate migration plans is left out of
  * its wave until the migration applies. The rules still come from chant's
@@ -43,11 +43,11 @@
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import type { OpWave, OpWaveCostHold, OpWaveHook, OpWaveHolds, OpWavesSpec } from "@intentius/chant/op";
-import type { GateQuorumRule } from "@intentius/chant/gate-decision";
+import type { GateQuorumNode } from "@intentius/chant/gate-decision";
 import { atmosStateReads as terraformAtmosReads } from "@intentius/chant-lexicon-terraform/state-reads";
 import { approvalRule } from "./approval";
 import { atmosEdges } from "./atmos";
-import { WAVES_APPROVALS, WAVES_OP, WAVES_SPEC, waveCallArgv, wavesSpecText } from "./chant-waves";
+import { WAVES_APPROVALS, WAVES_OP, WAVES_SPEC, waveCallArgv, wavesByPullRequest, wavesSpecText } from "./chant-waves";
 import { isComposeTarget, stepWavesWithRun, type Composition } from "./compose";
 import type { WaveMember } from "@intentius/chant/gated-waves";
 import { ConfigError, LEDGER_PROVES_NOBODY, normalizeGate, resolveRepo, type Gate } from "./config";
@@ -151,7 +151,7 @@ export async function wavesSpecReach(repo: string, o: WavesSpecAtOptions): Promi
   const rule = await approvalRule(repo, { at: sha, ...(o.config ? { config: o.config } : {}) });
   if (rule.point && rule.mode !== "ledger") throw new ConfigError(`apply.point is set at base and approval is ${rule.mode}; a wave gate that asks a decision point takes its quorum from the point, so set approval to ledger or drop apply.point`);
   if (rule.point && rule.approvalRules) throw new ConfigError("apply.point and approval_rules are both set at base; a wave gate that asks a decision point takes its deciders and quorum from the point, so drop one of them");
-  if (rule.mode === "ledger" && rule.approvalRules?.some((r) => r.roles?.length || r.notAuthor)) throw new ConfigError(`approval_rules at base names roles or not_author, and approval is ledger (${rule.source}): ${LEDGER_PROVES_NOBODY}`);
+  if (rule.mode === "ledger" && rule.rulesNeedProof) throw new ConfigError(`approval_rules at base names roles or not_author, and approval is ledger (${rule.source}): ${LEDGER_PROVES_NOBODY}`);
   // allow_unattended at base: chant's gate is never, and terragucci's after-plan hook holds a wave its gate would hold.
   const unattended = rule.policyOutcomes?.includes("allow_unattended") === true;
 
@@ -205,7 +205,7 @@ export async function wavesSpecReach(repo: string, o: WavesSpecAtOptions): Promi
     agent = users.find((u) => u.which.startsWith("the agent's token") && u.login)?.login;
     if (!agent) log(`terragucci waves-spec: ${AGENT_NOT_EXCLUDED}`);
   }
-  const quorum: GateQuorumRule[] | undefined = rule.approvalRules?.length && !rule.point ? rule.approvalRules : undefined;
+  const quorum: GateQuorumNode[] | undefined = rule.approvalRules?.length && !rule.point ? rule.approvalRules : undefined;
   // chant's spend rules (chant issue 5047), with who counts at the gate.
   const approvals = rule.point ? { ...WAVES_APPROVALS } : { ...WAVES_APPROVALS, reviewLedger: WAVES_OP, involved: { ...(agent ? { agents: [agent] } : {}), exclude: true as const }, ...(quorum ? { quorum } : {}) };
 
@@ -298,7 +298,8 @@ export async function wavesSpecReach(repo: string, o: WavesSpecAtOptions): Promi
     ...(staged.replanDependents?.length ? { replanDependents: [...staged.replanDependents] } : {}),
     waves,
   } as OpWavesSpec;
-  return { spec, ...(composition ? { composition } : {}), migrationMembers, nothing };
+  // apply.approval: pull-request at this commit: chant's product spec gives each wave the pull request's approval.
+  return { spec: rule.byPullRequest ? wavesByPullRequest(spec) : spec, ...(composition ? { composition } : {}), migrationMembers, nothing };
 }
 
 /**

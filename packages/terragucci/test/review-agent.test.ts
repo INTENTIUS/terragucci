@@ -25,6 +25,7 @@ import {
   reviewSubject,
   untrustedRun,
   writeReviewPrompt,
+  REVIEW_INSTRUCTIONS,
 } from "../src/review-agent";
 import { git, tmp, write } from "./helpers";
 import { reviewForge } from "../src/review";
@@ -58,7 +59,7 @@ describe("review in terragucci.yml", () => {
     expect(reviewInput(validateConfig({ review: { agent: true } }, "t"))).toEqual({
       command: REVIEW_COMMAND,
       keySecret: "ANTHROPIC_API_KEY",
-      instructions: ".terragucci/review.md",
+      instructions: ".chant/review.md",
       timeout: 10,
     });
     expect(reviewInput(validateConfig({ review: { agent: true, command: "my-reviewer", key_secret: "MY_KEY", instructions: "docs/review.md", timeout: 3 } }, "t"))).toEqual({
@@ -81,7 +82,7 @@ describe("review in terragucci.yml", () => {
       "config.review.agent must be true or false",
       "config.review.command must be one command line that reads the prompt on stdin and prints the review, such as claude -p",
       "config.review.key_secret must name the secret holding the model's API key, such as ANTHROPIC_API_KEY",
-      "config.review.instructions must be a file path inside the repository, such as .terragucci/review.md",
+      "config.review.instructions must be a file path inside the repository, such as .chant/review.md",
       "config.review.timeout must be a whole number of 1 or more",
     ]);
     expect(() => validateConfig({ review: { command: "x" } }, "t")).toThrow(/config.review.agent is missing, so no review runs/);
@@ -248,6 +249,22 @@ describe("terragucci review prompt", () => {
     expect(readFileSync(join(out, "work", ".smoke/review.sh"), "utf-8")).toBe("echo main's reviewer\n");
     expect(readFileSync(join(out, "out", "instructions"), "utf-8")).toBe("default changed\n");
     expect(JSON.parse(readFileSync(join(out, "out", "reviewed.json"), "utf-8"))).toEqual({ pr: 7, head, base: "main" });
+  });
+
+  it("reads .terragucci/review.md at the default path while the default branch has no .chant/review.md, and the new file once it has", () => {
+    const { dir, event } = repoWithChange();
+    const prompt = (): string => {
+      const out = tmp("terragucci-review-dir-");
+      expect(writeReviewPrompt({ report: tmp(), dir: out, instructions: REVIEW_INSTRUCTIONS, cwd: dir, env: { GITHUB_EVENT_PATH: event } })).toMatchObject({ instructions: "default", changed: true });
+      return readFileSync(join(out, "prompt.md"), "utf-8");
+    };
+    expect(prompt()).toContain('<instructions source=".terragucci/review.md on main">\nMAIN-INSTRUCTIONS');
+    const origin = git(dir, "remote", "get-url", "origin").trim();
+    write(origin, { ".chant/review.md": "NEW-INSTRUCTIONS\n" });
+    git(origin, "add", ".chant/review.md");
+    git(origin, "-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "move");
+    git(dir, "fetch", "-q", "origin");
+    expect(prompt()).toContain('<instructions source=".chant/review.md on main">\nNEW-INSTRUCTIONS');
   });
 
   it("takes the pull request a caller read, as on GitHub's workflow_run, over the event", () => {

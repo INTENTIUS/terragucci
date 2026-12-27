@@ -68,7 +68,8 @@ export function gitlabCi(before: string | undefined, included: string): string {
   if (before === undefined || before.startsWith(MARKER) || before.trim() === "") return NEW_FILE;
   const doc = read(before);
   const ours = read(included);
-  const jobs = Object.keys(ours).filter((k) => k !== "stages");
+  // `include` names no job: the pipeline's own file includes the drift, delivery and commit files beside it.
+  const jobs = Object.keys(ours).filter((k) => k !== "stages" && k !== "include");
   const clash = jobs.filter((j) => j in doc);
   if (clash.length) {
     throw new ConfigError(`${GL_ROOT_FILE} has jobs named ${clash.join(", ")}, as ${PIPELINE_PATHS.gitlab} does, and GitLab would merge the two; rename yours`);

@@ -99,16 +99,21 @@ export function estimatorName(command: string): string {
   return command.trim().split(/\s+/)[0]?.split("/").pop() ?? "estimator";
 }
 
+/** The estimator as chant takes it: the argv, the JSON it prints (Infracost's unless `cost.format` says chant's) and `cost.currency`. */
+function chantEstimator(setting: CostSettings): Pick<CostEstimateSettings, "command" | "currency"> & { format: "infracost" | "chant" } {
+  const own = setting === true ? {} : setting;
+  return { command: costArgv(costCommand(setting)), format: own.format ?? "infracost", ...(own.currency ? { currency: own.currency } : {}) };
+}
+
 /** chant's `ci.cost` settings for a `cost` setting, with the amount at base when there is one. */
 export function chantCostSettings(setting: CostSettings, approveAbove?: number): CostEstimateSettings {
-  return { command: costArgv(costCommand(setting)), format: "infracost", ...(approveAbove !== undefined ? { approveAbove } : {}) };
+  return { ...chantEstimator(setting), ...(approveAbove !== undefined ? { approveAbove } : {}) };
 }
 
 /** chant's `holds.cost` for the waves' spec: the estimator, the amount at base, and what the command loses ({@link costHoldEnv}). */
 export function costHold(setting: CostSettings, approveAbove: number, env: CostHoldEnv = { dropEnv: [...COST_DROP_ENV] }): OpWaveCostHold {
   return {
-    command: costArgv(costCommand(setting)),
-    format: "infracost",
+    ...chantEstimator(setting),
     approveAbove,
     ...(env.redactEnv?.length ? { redactEnv: [...env.redactEnv] } : {}),
     ...(env.dropEnv?.length ? { dropEnv: [...env.dropEnv] } : {}),
@@ -251,10 +256,12 @@ const runCosts = (e: CostEstimate): OpWaveRunCost[] => e.members.map(({ member, 
 /**
  * A wave's cost hold as chant decides it (`opWaveCostVerdict`): the digest
  * member chant adds to the wave's set digest and, over the amount, the hold.
- * The plan note's digest takes the same member, so it matches the wave's.
+ * The plan note's digest takes the same member, so it matches the wave's:
+ * `setting` gives the `cost.currency` the hold carries, which the member names.
  */
-export function waveCostVerdict(estimate: CostEstimate, roots: readonly string[], approveAbove: number): { member: WaveMember; hold?: string } {
-  const v = opWaveCostVerdict({ command: [estimate.estimator], approveAbove }, runCosts(waveEstimate(estimate, roots)));
+export function waveCostVerdict(estimate: CostEstimate, roots: readonly string[], approveAbove: number, setting?: CostSettings): { member: WaveMember; hold?: string } {
+  const currency = setting && setting !== true ? setting.currency : undefined;
+  const v = opWaveCostVerdict({ command: [estimate.estimator], approveAbove, ...(currency ? { currency } : {}) }, runCosts(waveEstimate(estimate, roots)));
   return { member: v.member, ...(v.hold ? { hold: v.hold } : {}) };
 }
 

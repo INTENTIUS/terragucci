@@ -24,6 +24,7 @@ import { rootWorkspace, workspaceEnv, workspaceInit } from "./workspace";
 import { rootConfigOf, rootDir, rootInputsEnv } from "./root-config";
 import { ConfigError, type Binary, type ResolvedSettings } from "./config";
 import { applyLayers, detectBinary, explicitOrder, findRootsWithReasons, rootDependencies, rootOrder, rootStates, type Detected, type WavesAfter, type RootReason, type StateAddress } from "./detect";
+import { environmentWaves } from "./environments";
 import { refusal, shapeProblems, type Feature, type ShapeKind } from "./refusals";
 import { detectTerragrunt, discoverUnits, unitWaves, type TerragruntDetection } from "./terragrunt";
 import { detectTerramate, TERRAMATE_GENERATE, terramateDiscover } from "./terramate";
@@ -164,7 +165,14 @@ export function detectShape(repo: string, settings: ResolvedSettings): Shape {
     return instances?.find((i) => i.path === root)?.componentPath ?? atmosEdges(join(repo, root))?.component ?? root;
   };
 
+  // The other shapes put their canary first themselves; applyWaves does it for plain roots.
   const discover = async (options: DiscoverOptions = {}): Promise<Discovered> => {
+    const found = await discoverByDependency(options);
+    const ordered = environmentWaves(found.layers, found.order, settings, kind === "roots" || kind === "synth" ? [] : canary);
+    return { ...found, layers: ordered.layers, notes: [...found.notes, ...ordered.notes] };
+  };
+
+  const discoverByDependency = async (options: DiscoverOptions = {}): Promise<Discovered> => {
     if (kind === "atmos") {
       instances = atmosInstances(await describeStacks(repo, { ...(options.atmos ? { atmos: options.atmos } : {}), ...(options.exec ? { exec: options.exec } : {}) }));
       if (instances.length === 0) throw new ConfigError(`found no Atmos instances (${atmos} turned Atmos mode on): atmos describe stacks lists no Terraform component that is neither abstract nor disabled`);

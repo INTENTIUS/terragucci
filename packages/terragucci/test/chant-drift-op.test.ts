@@ -2,28 +2,12 @@
 import { describe, expect, it } from "vitest";
 import { parseYAML } from "@intentius/chant/yaml";
 import { agentDriftInput } from "../src/agent-comment";
-import { type ChantAgentJob, type ChantScheduledOpSpec } from "../src/chant-next";
 import { validateConfig } from "../src/config";
 import { AGENT_RUN_LEDGERS } from "../src/report/audit";
 import { CHANT_DRIFT_EXIT, CHANT_DRIFT_OP, CHANT_DRIFT_OP_FILE, CHANT_DRIFT_PATHS, CHANT_DRIFT_SCRIPT_FILE, CHANT_DRIFT_SPEC_FILE, chantDriftFiles, chantDriftOpFile, rootDriftOpName } from "../src/render-chant-drift";
 import { driftScript, MARKER, renderPipeline } from "../src/render";
 
 const agent = agentDriftInput(validateConfig({ drift: "0 6 * * *", respond: { drift: "off" }, agent: { via: "forge", token_env: "AGENT_FORGE_TOKEN", drift: { max_cost_usd: 2 } } }, "t"))!;
-
-function fakeAgentJob(seen: { specs?: ChantScheduledOpSpec[]; options?: unknown[] } = {}): ChantAgentJob {
-  return {
-    CI_AGENT_FLOOR: "0.124.55",
-    productPipelineJobs: () => ({}),
-    productDriftAgent: (_w, _op, o) => ({ on: "drift", ...(o ?? {}) }),
-    setActiveProductWords: () => undefined,
-    generate: Object.fromEntries(["github", "gitlab", "forgejo"].map((f) => [f, (ops: ChantScheduledOpSpec[], options?: unknown) => {
-      (seen.specs ??= []).push(...ops);
-      (seen.options ??= []).push(options);
-      return { files: [{ name: `${ops[0]!.name}.yml`, yaml: `# ${f} drift op\n` }] };
-    }])) as ChantAgentJob["generate"],
-  };
-}
-
 
 const input = { forge: "github" as const, binary: "tofu" as const, version: "1.13.1", image: "img:1", layers: [["net"], ["app/web"]], env: {}, drift: "0 6 * * *", respond: { drift: "off" as const }, agentDrift: agent };
 
@@ -39,8 +23,8 @@ describe("the drift job as a chant drift Op", () => {
     expect(spec.ops[0]).toMatchObject({ name: CHANT_DRIFT_OP, trigger: { kind: "cron", schedule: "0 6 * * *" }, findingMode: "issue", agent: { on: "drift", maxCostUsd: 2, tokenEnv: "AGENT_FORGE_TOKEN" } });
     expect(spec.options.runCommand).toEqual(["bash", CHANT_DRIFT_SCRIPT_FILE]);
     const script = out.extra!.find((f) => f.path === CHANT_DRIFT_SCRIPT_FILE)!.content;
-    expect(script).toContain("terragucci stage tf-drift");
-    expect(script).toContain("rc=2");
+    expect(script).toContain("terragucci drift --out");
+    expect(script).toContain("rc=0; fi");
     expect(script).not.toContain("GITHUB_OUTPUT");
   });
 
@@ -70,9 +54,8 @@ describe("the drift job as a chant drift Op", () => {
   });
 
   it("asks for pull request scopes with respond.drift: pull-request, and id-token with oidc", () => {
-    const seen: { specs?: ChantScheduledOpSpec[] } = {};
-    chantDriftFiles({ forge: "github", image: "img:1", schedule: "0 6 * * *", script: "true", workflowEnv: {}, jobEnv: {}, pullRequest: true, oidc: true, agent, artifacts: [], marker: MARKER }, fakeAgentJob(seen));
-    expect(seen.specs![0]).toMatchObject({ findingMode: "pull-request", permissions: { issues: "write", "id-token": "write" } });
+    const files = chantDriftFiles({ forge: "github", image: "img:1", schedule: "0 6 * * *", script: "true", workflowEnv: {}, jobEnv: {}, pullRequest: true, oidc: true, agent, artifacts: [], marker: MARKER })!;
+    expect(JSON.parse(files.find((f) => f.path === CHANT_DRIFT_SPEC_FILE)!.content).ops[0]).toMatchObject({ findingMode: "pull-request", permissions: { issues: "write", "id-token": "write" } });
   });
 
   const plain = { forge: "github" as const, binary: "tofu" as const, version: "1.13.1", image: "img:1", layers: [["net"], ["app/web"]], env: {}, drift: "0 6 * * *", respond: { drift: "off" as const } };
@@ -87,8 +70,9 @@ describe("the drift job as a chant drift Op", () => {
     const spec = specOf(out);
     expect(spec.ops[0].agent).toBeUndefined();
     expect(spec.ops[0].artifacts).toEqual([{ name: "terragucci-report-drift", paths: ["terragucci-report/"] }]);
-    expect(scriptOf(out)).toContain("terragucci stage tf-drift");
-    expect(scriptOf(out)).not.toContain("rc=2");
+    expect(scriptOf(out)).toContain("terragucci drift --out");
+    expect(scriptOf(out)).not.toContain("rc=0");
+    expect(scriptOf(out).trimEnd().split("\n").at(-1)).toBe('exit "$rc"');
   });
 
   it("keeps respond.drift: agent's input as a second artifact, and installs attribution's AWS CLI in the script", () => {
@@ -119,10 +103,10 @@ describe("the drift job as a chant drift Op", () => {
   });
 });
 
-// terragucci#1528: chant's drift Op ends the drift job green on the drift code and renders the found job that keeps the run red; terragucci's script only hands chant the code.
+// terragucci#1528: chant's drift Op ends the drift job green on the drift code, so the forge publishes its outputs; terragucci's script only hands chant the code.
 describe("the drift agent's jobs read the drift job's outputs from a job that succeeded", () => {
   type Job = { needs?: string | string[]; if?: string; outputs?: Record<string, string>; steps?: { id?: string; run?: string }[] };
-  it.each(["github", "forgejo"] as const)("%s: chant renders the found job, the agent job reads the drift output, and the script exits with chant's drift code", (forge) => {
+  it.each(["github", "forgejo"] as const)("%s: the run stays green on drift, the agent job reads the drift output, and the script exits with chant's drift code", (forge) => {
     const out = renderPipeline({ ...input, forge });
     const wf = parseYAML(out.extra!.find((f) => f.path === CHANT_DRIFT_PATHS[forge])!.content) as { jobs: Record<string, Job> };
     const drift = wf.jobs[CHANT_DRIFT_OP]!;
@@ -131,11 +115,12 @@ describe("the drift agent's jobs read the drift job's outputs from a job that su
     expect(run).toContain(`bash ${CHANT_DRIFT_SCRIPT_FILE}`);
     expect(run).toContain('if [ "$code" -eq 2 ]; then echo "drift=true" >>"$GITHUB_OUTPUT"; fi');
     expect(run).toContain('if [ "$code" -eq 2 ]; then exit 0; fi');
-    expect(wf.jobs[`${CHANT_DRIFT_OP}-found`]).toMatchObject({ needs: CHANT_DRIFT_OP, if: `needs.${CHANT_DRIFT_OP}.outputs.drift == 'true'` });
-    expect(wf.jobs[`${CHANT_DRIFT_OP}-found`]!.steps!.at(-1)!.run).toMatch(/exit 2$/);
+    // Drift is reported, so no job of the run is red for it.
+    expect(wf.jobs[`${CHANT_DRIFT_OP}-found`]).toBeUndefined();
     expect(wf.jobs[`${CHANT_DRIFT_OP}-agent`]!.if).toBe(`always() && needs.${CHANT_DRIFT_OP}.outputs.drift == 'true'`);
     const script = out.extra!.find((f) => f.path === CHANT_DRIFT_SCRIPT_FILE)!.content;
-    expect(script).toContain(`then rc=${CHANT_DRIFT_EXIT}; fi`);
+    // The command's drift code starts the agent for the run that opened an issue, and no later one.
+    expect(script).toMatch(new RegExp(`if \\[ "\\$rc" -eq ${CHANT_DRIFT_EXIT} \\] && ! node .*'agent=1'; then .*rc=0; fi`));
     expect(script.trimEnd().split("\n").at(-1)).toBe('exit "$rc"');
   });
 });

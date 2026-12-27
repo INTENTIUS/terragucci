@@ -150,19 +150,19 @@ export async function writeHeadersFile(store: RegistryStore, reg: Pick<RegistryS
 
 // ---- reading a registry, as Terraform and OpenTofu do ------------------------
 
-const asRegistryFetch = (fetchFn: Fetch): RegistryFetch => fetchFn as unknown as RegistryFetch;
+const asRegistryFetch = (fetchFn: Fetch): RegistryFetch => fetchFn;
 
 /** Every version a registry lists for a module. */
-export async function registryVersions(source: string, fetchFn: Fetch = fetch as unknown as Fetch): Promise<string[]> {
+export async function registryVersions(source: string, fetchFn: Fetch = fetch): Promise<string[]> {
   return lexiconRegistryVersions(source, { fetch: asRegistryFetch(fetchFn) });
 }
 
 /** Where a registry says one version is: the download answer's header or JSON `location`, resolved against its URL. */
-export async function registryLocation(source: string, version: string, fetchFn: Fetch = fetch as unknown as Fetch): Promise<string> {
+export async function registryLocation(source: string, version: string, fetchFn: Fetch = fetch): Promise<string> {
   return lexiconRegistryLocation(source, version, { fetch: asRegistryFetch(fetchFn) });
 }
 
 /** The module archive a tarball location holds, uncompressed: the bytes a release's digest is of. */
-export async function fetchTarball(location: string, fetchFn: Fetch = fetch as unknown as Fetch): Promise<Buffer> {
+export async function fetchTarball(location: string, fetchFn: Fetch = fetch): Promise<Buffer> {
   return lexiconFetchTarball(location, { fetch: asRegistryFetch(fetchFn) });
 }

@@ -6,7 +6,8 @@ import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import { main } from "../src/cli";
 import { readInlineReport } from "../src/report/html";
-import { affectedRoots, eachLimited, emptyStateText, providerDownloads, rootsParallelism, runStage } from "../src/report/stage";
+import { mapLimited } from "@intentius/chant/parallelism";
+import { affectedRoots, emptyStateText, providerDownloads, rootsParallelism, runStage } from "../src/report/stage";
 import { git, tmp, write } from "./helpers";
 import { plan as planJson, rc } from "./report-fixtures";
 
@@ -78,16 +79,23 @@ describe.skipIf(!TOFU)("terragucci stage tf-plan", () => {
     console.log = (s: string) => out.push(s);
     try {
       process.chdir(repo);
-      expect(await main(["stage", "tf-plan", "--json", "--out", "r"])).toBe(0);
+      expect(await main(["plan", "--json", "--out", "r"])).toBe(0);
       expect(await main(["stage", "tf-nope", "--json"])).toBe(USAGE);
+      // The older spelling writes the report where it always did, and `plan` alone writes none.
+      expect(await main(["plan", "--json"])).toBe(0);
+      expect(existsSync(join(repo, "terragucci-report"))).toBe(false);
+      expect(await main(["stage", "tf-plan", "--json"])).toBe(0);
     } finally {
       console.log = log;
       process.chdir(cwd);
     }
     const ok = JSON.parse(out[0]);
-    expect(ok).toMatchObject({ schema: 1, command: "stage", exit: 0, status: "ok", results: { stage: "tf-plan", uploaded: null } });
+    expect(ok).toMatchObject({ schema: 1, command: "plan", exit: 0, status: "ok", results: { stage: "tf-plan", uploaded: null } });
     expect(existsSync(ok.results.files.html)).toBe(true);
-    expect(JSON.parse(out[1])).toMatchObject({ command: "stage", exit: USAGE, status: USAGE === 1 ? "failed" : "usage" });
+    expect(JSON.parse(out[1])).toMatchObject({ command: "stage", exit: USAGE, status: "failed" });
+    expect(JSON.parse(out[2]).results).toEqual({ roots: [{ root: "a", ok: true, summary: expect.stringContaining("Plan: 1 to add") }] });
+    expect(JSON.parse(out[3])).toMatchObject({ command: "plan", results: { stage: "tf-plan" } });
+    expect(existsSync(join(repo, "terragucci-report/report.json"))).toBe(true);
   });
 });
 
@@ -326,7 +334,7 @@ describe("roots of a layer plan at once", () => {
     let running = 0;
     let most = 0;
     const seen: number[] = [];
-    await eachLimited([1, 2, 3, 4, 5, 6, 7], 3, async (n) => {
+    await mapLimited([1, 2, 3, 4, 5, 6, 7], 3, async (n) => {
       running++;
       most = Math.max(most, running);
       await new Promise((r) => setTimeout(r, 10 * (8 - n)));
@@ -337,7 +345,7 @@ describe("roots of a layer plan at once", () => {
     expect([...seen].sort()).toEqual([1, 2, 3, 4, 5, 6, 7]);
 
     const started: number[] = [];
-    await expect(eachLimited([1, 2, 3, 4], 1, async (n) => {
+    await expect(mapLimited([1, 2, 3, 4], 1, async (n) => {
       started.push(n);
       if (n === 2) throw new Error("boom");
     })).rejects.toThrow("boom");

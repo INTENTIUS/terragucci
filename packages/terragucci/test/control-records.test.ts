@@ -3,7 +3,7 @@ import { configFromEntries, estateClaims, putEntryAt, type ControlEntry } from "
 import { checkOwnership, controlClaimsAt, projectKeyFromEnv } from "../src/estate-ownership";
 import { git, tmp } from "./helpers";
 
-const entry = (project: string, estates: string[]): ControlEntry => ({ id: project, path: "", digest: "", entry: "project", project, settings: {}, estates });
+const entry = (project: string, estates: string[]): ControlEntry => ({ id: project, path: "", at: "2026-01-01T00:00:00Z", digest: "", entry: "project", project, settings: {}, estates });
 
 /** A control repo with one commit on main, so chant can put its ledger beside it. */
 function controlRepo(): string {
@@ -16,7 +16,7 @@ function controlRepo(): string {
 describe("control entries: the config they stand for", () => {
   it("reads active entries into the config terragucci.yml held, projects sorted", () => {
     const cfg = configFromEntries([
-      { id: "ctl-001", path: "", digest: "", entry: "defaults", settings: { gate: "always" }, estates: [] },
+      { id: "ctl-001", path: "", at: "2026-01-01T00:00:00Z", digest: "", entry: "defaults", settings: { gate: "always" }, estates: [] },
       { ...entry("github.com/acme/web", []), settings: { binary: "tofu" } },
       entry("github.com/acme/api", []),
     ]);

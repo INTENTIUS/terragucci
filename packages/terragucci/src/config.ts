@@ -16,16 +16,19 @@ import { dirname, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { assertGatePolicySource, type GatePolicySource } from "@intentius/chant/policy-source";
 import { parseYAMLDocument } from "@intentius/chant/yaml";
+import { changeRiskProblems, type ChangeRiskQuestion } from "@intentius/chant/change-risk";
 import { productConfigProblems } from "@intentius/chant/ci-product";
 import { pipelineFromConfig, type PipelineEnvironmentConfig, type StageHookConfig } from "@intentius/chant/pipeline";
+import { productApprovalSource, productDefault } from "@intentius/chant/product/defaults";
 import { type BucketRef } from "@intentius/chant/object-store";
 import { parseReportsBucket } from "./report/object-store";
 import { checkGenerate, combineGenerate, type GenerateSettings } from "./generate-config";
 import { declaredKind, shapeProblems } from "./refusals";
 import { commentAllowForgeProblems, commentAllowProblems, type CommentAllow } from "./comment-allow";
 import { noteRootConfig } from "./root-config";
-import { readVocabulary, vocabularyPairErrors, vocabularyWarnings } from "./config-vocabulary";
+import { readVocabulary } from "./config-vocabulary";
 import { prowProblems, type ProwSettings } from "./prow-config";
+import { applyRuntimeNeeds, applyRuntimeProblems, type ApplyRuntimeSettings } from "./apply-runtime";
 export { PROW_JOBS_PATH, PROW_KEYS, PROW_TOKEN_KEY, type ProwSettings } from "./prow-config";
 export { ROOTS_NOT_ATMOS, ROOTS_NOT_TERRAGRUNT, SYNTH_DRIFT_PR, SYNTH_DRIFT_PR_SHORT, SYNTH_GENERATE, SYNTH_ROLLOUTS } from "./refusals";
 
@@ -44,7 +47,7 @@ export function normalizeGate(v: unknown): Gate | undefined {
 }
 /**
  * What counts as the approval of a waiting wave (`approval:`). `ledger` (the
- * default): any `chant approve` of the wave's set digest on chant/lifecycle,
+ * default without `approval_rules`): any `chant approve` of the wave's set digest on chant/lifecycle,
  * signed or not. `pr-review`: also the merged pull request's approving review
  * of its head (on GitLab, an approval after its latest push), when the plans
  * have not moved since (./review.ts). `sealed`: only one sealed with a key the signers file at base
@@ -72,6 +75,17 @@ export interface ApprovalSettings {
 export function approvalModeOf(v: Approval | ApprovalSettings | undefined): Approval | undefined {
   if (typeof v === "string") return v;
   return v && typeof v === "object" && typeof v.mode === "string" ? v.mode : undefined;
+}
+
+/**
+ * The mode of a config whose `approval` is unset: chant's default, the pull
+ * request's review where `approval_rules` has a rule, else the ledger. A
+ * Prow flow has no review to read, so there it is the ledger's either way,
+ * and so it is for `approval` as a map with no `mode`, which was written
+ * against the ledger.
+ */
+export function defaultApprovalOf(c: Pick<ProjectSettings, "approval" | "approval_rules" | "runtime">): "ledger" | "pr-review" {
+  return productApprovalSource(c.approval === undefined && c.runtime !== "prow" && Array.isArray(c.approval_rules) ? c.approval_rules : undefined);
 }
 
 /** Whether an `approval:` value refuses unsigned ledger approvals. */
@@ -102,8 +116,8 @@ export const APPROVAL_RULE_KEYS = ["roots", "count", "roles", "not_author", "pro
  * One `approval_rules` entry, judged as chant's `approvals.quorum` rule (../approval.ts quorumOf): a wave with a root a glob
  * of `roots` matches waits for `count` distinct approvers of its set digest
  * (default 1), each holding one of `roles` in `.chant/trust.json` at base when
- * `roles` is set, and with `not_author` at least one who is not the change's
- * author. Read at base, like `approval:`.
+ * `roles` is set, and at least one who is not the change's author unless
+ * `not_author` is false. Read at base, like `approval:`.
  */
 export interface ApprovalRuleSettings {
   roots: string[];
@@ -115,6 +129,17 @@ export interface ApprovalRuleSettings {
   /** The rule's name, shown in its progress line, the plan note and the pending fact. */
   name?: string;
 }
+/** The keys of an `approval_rules` group. */
+export const APPROVAL_GROUP_KEYS = ["name", "all", "any"] as const;
+/**
+ * A group of rules (chant's `GateQuorumAll` and `GateQuorumAny`): `all` is
+ * met when every rule in it is, `any` when one is. A wave takes the rules of
+ * the group its roots match, and a group none of whose rules it takes asks
+ * for nothing.
+ */
+export type ApprovalGroupSettings = { name?: string; all: ApprovalRuleNode[] } | { name?: string; any: ApprovalRuleNode[] };
+/** An `approval_rules` entry: a rule, or an `all`/`any` group of them. */
+export type ApprovalRuleNode = ApprovalRuleSettings | ApprovalGroupSettings;
 /** Where the stages run: the forge's CI, or ProwJobs on a Prow installation in front of a GitHub repository (./prow-config.ts). */
 export const RUNTIMES = ["forge", "prow"] as const;
 export const DEPENDENTS = ["follow", "plan"] as const;
@@ -148,10 +173,34 @@ export const POLICY_INPUTS = ["plan", "hcp"] as const;
  * `/terragucci unlock`.
  */
 export const LOCKS = ["apply", "plan"] as const;
-/** When a change applies: after it merges (default), or from its open pull request before it merges. */
-export const APPLY_WHEN = ["merge", "pull-request"] as const;
+/**
+ * When a change applies: from a release each environment of `promotion` takes
+ * by a promote, after it merges, or from its open pull request before it
+ * merges.
+ */
+export const APPLY_WHEN = ["release", "merge", "pull-request"] as const;
+/** `apply.when` where `promotion` is set and the key is not. A repo with no `promotion` applies on merge, and so does one that uses a setting only a merge carries (./delivery.ts). */
+export const DEFAULT_APPLY_WHEN = "release" as const;
+/**
+ * `promote.approval`: what one approval of a promote covers. `per-wave`: each
+ * wave's own plan. `promotion`: the plans of every wave of the stage at once.
+ * `pull-request`: the merged pull request's approval, for the plans it named.
+ * The default is chant's, `per-wave`: an unset key is left out of
+ * `.chant/pipeline.ts`, so terragucci holds no default of its own.
+ */
+export const PROMOTE_APPROVALS = ["per-wave", "pull-request", "promotion"] as const;
+/**
+ * `apply.approval`: the waves one approval of a merged pull request covers.
+ * `per-wave` (chant's default for every CI product): each wave's own plan.
+ * `pull-request`: every wave whose plan the pull request's approval covers
+ * (./approve-pull-request.ts), and a wave whose plan moved waits at its own gate.
+ */
+export const MERGE_APPROVALS = ["per-wave", "pull-request"] as const;
+export type MergeApproval = (typeof MERGE_APPROVALS)[number];
 /** With `apply.when: pull-request`, who merges once every wave applied: a person (default), or terragucci. */
 export const APPLY_MERGE = ["manual", "auto"] as const;
+/** `apply.merge_method`: how `merge: auto` merges. GitLab's API has no rebase merge. Unset, the forge's own default. */
+export const APPLY_MERGE_METHODS = ["merge", "squash", "rebase"] as const;
 /**
  * With `apply.when: pull-request`, what an open pull request needs before a
  * comment applies it: a reviewer's approval of its head (`approved`), a
@@ -195,12 +244,22 @@ export type PolicyEngine = (typeof POLICY_ENGINES)[number];
 export type RegoEngine = (typeof REGO_ENGINES)[number];
 export type PolicyInput = (typeof POLICY_INPUTS)[number];
 export type ApplyWhen = (typeof APPLY_WHEN)[number];
+export type PromoteApprovalSetting = (typeof PROMOTE_APPROVALS)[number];
+
+/** How the repo delivers: `apply.when` as set, else a release where `promotion` orders the environments, else the merge. */
+export function applyWhenOf(settings: Pick<ProjectSettings, "apply" | "promotion">): ApplyWhen {
+  return settings.apply?.when ?? (settings.promotion?.length ? DEFAULT_APPLY_WHEN : "merge");
+}
 export type Locks = (typeof LOCKS)[number];
 export type ApplyMerge = (typeof APPLY_MERGE)[number];
+export type ApplyMergeMethod = (typeof APPLY_MERGE_METHODS)[number];
 export type ApplyRequire = (typeof APPLY_REQUIRES)[number];
 
 /**
- * `apply:`: when a change applies. `when: merge` (the default) applies the
+ * `apply:`: when a change applies. `when: release` (the default with
+ * `promotion`) cuts a release on a merge and applies nothing there: each
+ * environment, the first one included, takes the release by a promote through
+ * its waves. `when: merge` (the default with no `promotion`) applies the
  * default branch after a merge. `when: pull-request` applies an open pull
  * request's head on `/terragucci apply`, under the same waves and gates, and
  * the push after the merge plans and reports drift without applying.
@@ -217,8 +276,12 @@ export type ApplyRequire = (typeof APPLY_REQUIRES)[number];
  */
 export interface ApplySettings {
   when?: ApplyWhen;
+  /** With `when: merge`, the waves one approval covers (MERGE_APPROVALS). */
+  approval?: MergeApproval;
   merge?: ApplyMerge;
   merge_token_env?: string;
+  /** With `merge: auto`, how the merge is made (APPLY_MERGE_METHODS). */
+  merge_method?: ApplyMergeMethod;
   requires?: ApplyRequire[];
   /**
    * Minutes between runs of the resume job, which applies a waiting wave once
@@ -242,6 +305,12 @@ export interface ApplySettings {
    * stays `ledger`.
    */
   point?: string;
+  /**
+   * The waves of a merge apply on a machine of the team's own, through one of
+   * chant's op runtimes, and no job of the forge takes an apply identity
+   * (./apply-runtime.ts). Off when unset.
+   */
+  runtime?: ApplyRuntimeSettings;
 }
 
 /**
@@ -439,15 +508,16 @@ export interface AtmosSettings {
 
 /**
  * Pipeline events and the responses each takes. The first mode is the
- * default and needs no model. `drift: attribute` also names who changed each drifted attribute (a known-writes
- * table, then the audit log, then a typed decision when `decide:` is set).
+ * default and needs no model. The drift issue is kept under every `drift` response: `issue` is that alone, `pull-request`
+ * also opens the pull request that codifies the drift, and `attribute` does both and names who changed each drifted
+ * attribute (a known-writes table, then the audit log, then a typed decision when `decide:` is set).
  */
 export const RESPONSES = {
   plan: ["summary"],
   /** summary: chant's note on a refused wave carries a model's summary above the diff, with `agent.wave-refused`'s settings. */
   "wave-refused": ["diff", "summary", "off"],
   "apply-failed": ["triage", "off"],
-  drift: ["pull-request", "attribute", "off"],
+  drift: ["issue", "pull-request", "attribute", "off"],
   tips: ["pull-request", "off"],
   fmt: ["commit", "off"],
   publish: ["notes", "off"],
@@ -458,6 +528,14 @@ export const RESPONSES = {
   description: ["off", "check"],
 } as const;
 export type RespondEvent = keyof typeof RESPONSES;
+
+/**
+ * `respond:`. Beside the events' responses, `commit: true` answers
+ * `/terragucci fmt` on a pull request with a commit of what the formatter
+ * changes (./render-commit.ts). `respond.fmt` is the response to a push whose
+ * check found formatting, and is on without a comment.
+ */
+export type RespondSettings = Partial<Record<RespondEvent, string>> & { commit?: boolean };
 export const AGENT_VIA = ["forge"] as const;
 
 /** The services `decide:` can name; each speaks the Jev request and response shape. */
@@ -597,11 +675,13 @@ export interface ControlSettings {
 }
 
 /** `templates`' settings. */
-export const TEMPLATES_KEYS = ["registry", "apps", "require"] as const;
+export const TEMPLATES_KEYS = ["registry", "apps", "require", "token_env"] as const;
 /** `templates.require`: `signed` takes a signed or verified version, `any` an unsigned one too. */
 export const TEMPLATES_REQUIRE = ["signed", "any"] as const;
 export const WATCH_KEYS = ["module", "provider", "follow", "min_age"] as const;
-export const ROLLOUTS_KEYS = ["schedule", "watch", "soak"] as const;
+export const ROLLOUTS_KEYS = ["schedule", "watch", "soak", "repositories", "canary", "token_env"] as const;
+/** A repository's path on its forge, as `rollouts.repositories` lists it. */
+export const ROLLOUTS_REPOSITORY = /^[A-Za-z0-9_][A-Za-z0-9_.-]*(?:\/[A-Za-z0-9_][A-Za-z0-9_.-]*)+$/;
 /**
  * `rollouts.soak` takes the stage soak's words (`environments.<name>.soak`,
  * chant's soak): `duration` and `checks`, each check a `kind` and `on_fail`.
@@ -681,7 +761,24 @@ export interface RolloutsSettings {
   watch?: WatchRule[];
   /** A duration (`24h`) for the whole soak, or its map in either spelling (rolloutsSoak reads it). */
   soak?: string | (Partial<SoakSettings> & SoakWritten);
+  /** The other repositories on this forge whose roots a rollout moves, by path (`acme/orders`). */
+  repositories?: string[];
+  /** The ones of `repositories` whose roots move in the first wave. */
+  canary?: string[];
+  /** The variable holding the token the rollout's pull requests are opened with. Default: `token_env`. */
+  token_env?: string;
 }
+
+/** The settings a rollout's or a request's pull request is opened with: `rollouts.token_env` or `templates.token_env` in place of `token_env`. */
+export function deliverySettings<S extends Pick<ProjectSettings, "token_env" | "rollouts" | "templates">>(settings: S, of: "rollouts" | "templates"): S {
+  const own = settings[of];
+  const tokenEnv = own && typeof own === "object" ? own.token_env : undefined;
+  return tokenEnv ? { ...settings, token_env: tokenEnv } : settings;
+}
+
+/** The other repositories a rollout moves roots in, and whether each is a canary. */
+export const rolloutsRepositories = (r: ResolvedSettings["rollouts"]): { path: string; canary: boolean }[] =>
+  r && typeof r === "object" ? (r.repositories ?? []).map((path) => ({ path, canary: r.canary?.includes(path) ?? false })) : [];
 
 /** The cron `rollouts` names, in either of its forms. */
 export const rolloutsSchedule = (r: ResolvedSettings["rollouts"]): string | undefined => (typeof r === "string" ? r : r && typeof r === "object" ? r.schedule : undefined);
@@ -777,7 +874,15 @@ export function rolloutsProblems(v: unknown, where: string): string[] {
       });
     }
   }
+  if (v.token_env !== undefined && !(typeof v.token_env === "string" && SECRET_NAME.test(v.token_env))) out.push(`${where}.token_env must name the secret holding the token a rollout's pull requests are opened with, such as ROLLOUT_TOKEN`);
   if (v.soak !== undefined) out.push(...soakProblems(v.soak, `${where}.soak`));
+  for (const k of ["repositories", "canary"] as const) {
+    const list = v[k];
+    if (list === undefined) continue;
+    if (!Array.isArray(list) || list.length === 0 || !list.every((p) => typeof p === "string" && ROLLOUTS_REPOSITORY.test(p))) out.push(`${where}.${k} must list repositories by their path on this forge, such as [acme/orders]`);
+    else if (new Set(list).size !== list.length) out.push(`${where}.${k} names a repository twice`);
+  }
+  if (Array.isArray(v.canary)) for (const c of v.canary) if (typeof c === "string" && !(Array.isArray(v.repositories) && v.repositories.includes(c))) out.push(`${where}.canary names ${c}, which ${where}.repositories does not list`);
   return out;
 }
 
@@ -791,6 +896,8 @@ export interface TemplatesSettings {
   apps?: string;
   /** The lowest attestation a template version needs. Default `signed`. */
   require?: (typeof TEMPLATES_REQUIRE)[number];
+  /** The variable holding the token a request's pull request is opened with. Default: `token_env`. */
+  token_env?: string;
 }
 
 /** The problems of a `templates` value. */
@@ -804,6 +911,7 @@ export function templatesProblems(v: unknown, where: string): string[] {
     else if (v.apps.startsWith("/") || v.apps.split("/").some((p) => p === ".." || p === "")) out.push(`${where}.apps must be a relative path inside the repo, such as apps/{name}`);
   }
   if (v.require !== undefined && !(TEMPLATES_REQUIRE as readonly string[]).includes(v.require as string)) out.push(`${where}.require must be one of ${TEMPLATES_REQUIRE.join(", ")}`);
+  if (v.token_env !== undefined && !(typeof v.token_env === "string" && SECRET_NAME.test(v.token_env))) out.push(`${where}.token_env must name the secret holding the token a request's pull request is opened with, such as REQUEST_TOKEN`);
   return out;
 }
 
@@ -930,7 +1038,7 @@ export const AGENT_TASK_MAX = 4000;
 export const AGENT_DRIFT_KEYS = AGENT_COMMENT_KEYS;
 
 /** Why `agent.drift` and `respond.drift: pull-request` do not go together. */
-export const AGENT_DRIFT_RESPOND = "agent.drift opens the drift pull request itself, so the codified one would be a second; set respond.drift to attribute or off";
+export const AGENT_DRIFT_RESPOND = "agent.drift opens the drift pull request itself, so the codified one would be a second; set respond.drift to issue, attribute or off";
 
 /**
  * `review`: a model reviews each pull request's intent against its plan
@@ -944,7 +1052,7 @@ export interface ReviewSettings {
   command?: string;
   /** The secret holding the model's API key, mapped into the review command's step alone. Default `ANTHROPIC_API_KEY`. */
   key_secret?: string;
-  /** The instructions file, read from the default branch. Default `.terragucci/review.md`. */
+  /** The instructions file, read from the default branch. Default `.chant/review.md`, then `.terragucci/review.md`. */
   instructions?: string;
   /** Minutes before the review job is stopped. Default 10. */
   timeout?: number;
@@ -989,9 +1097,11 @@ export interface ProjectSettings {
   /** What counts as a waiting wave's approval; see APPROVALS, or a map with the mode and `require_signed` (ApprovalSettings). Read from the config at base, never the applied commit's own. */
   approval?: Approval | ApprovalSettings;
   /** More approvers, or approvers with a role, for the waves whose roots a glob names; see ApprovalRuleSettings. Read from the config at base. */
-  approval_rules?: ApprovalRuleSettings[];
+  approval_rules?: ApprovalRuleNode[];
   /** When a change applies; see ApplySettings. */
   apply?: ApplySettings;
+  /** A pull request label to root globs: a pull request that carries one plans only the roots they match (./plan-labels.ts). Read from the config at base. */
+  labels?: Record<string, string[]>;
   /** When a pull request takes its root locks; see LOCKS. */
   locks?: Locks;
   /**
@@ -1102,11 +1212,13 @@ export interface ProjectSettings {
    */
   secrets?: SecretSource[];
   /**
-   * The secret holding `OTEL_EXPORTER_OTLP_HEADERS`, such as a collector's API
+   * `endpoint`, the collector's OTLP/HTTP base URL, which the jobs get as
+   * `OTEL_EXPORTER_OTLP_ENDPOINT` ({@link jobEnvOf}); `headers_secret`, the
+   * secret holding `OTEL_EXPORTER_OTLP_HEADERS`, such as a collector's API
    * key, and `trace_url`: a link to a run's trace with `{trace_id}` in it
    * (Grafana's Explore, Tempo, Jaeger), which the report links.
    */
-  telemetry?: { headers_secret?: string; trace_url?: string };
+  telemetry?: { endpoint?: string; headers_secret?: string; trace_url?: string };
   tips?: boolean;
   modules?: ModulesSettings;
   /**
@@ -1143,7 +1255,7 @@ export interface ProjectSettings {
    */
   comment_allow?: CommentAllow;
   /** The response to each pipeline event; see RESPONSES. */
-  respond?: Partial<Record<RespondEvent, string>>;
+  respond?: RespondSettings;
   /**
    * The agent integration behind `agent.comment` and `agent.drift`. Its token
    * can comment, push a branch and open a pull request; the agent itself never
@@ -1158,7 +1270,7 @@ export interface ProjectSettings {
   audit_region?: string;
   /**
    * The CloudWatch Logs group a CloudTrail trail delivers the state buckets'
-   * S3 data events to, in `audit_region`: `terragucci audit` reads it to name
+   * S3 data events to, in `audit_region`: `terragucci audit record` reads it to name
    * who wrote a state version no wave or migration recorded. Read by the
    * audit job where it runs; no project's jobs read it.
    */
@@ -1205,6 +1317,8 @@ export interface ProjectSettings {
   config_sets?: Record<string, EnvironmentSetSettings>;
   /** `release.cut` and `release.label`: the release a merge cuts once the first stage applied (`.chant/pipeline.ts` `release`). */
   release?: ReleaseSettings;
+  /** `promote.approval`: what an approval of a promote covers (`.chant/pipeline.ts` `promote`). */
+  promote?: PromoteSettings;
   /** `recheck.schedule`: the cron line a promotion a soak holds is tried again on (`.chant/pipeline.ts` `recheck`). */
   recheck?: { schedule: string };
 }
@@ -1215,6 +1329,33 @@ export interface RiskSettings {
   approve_above?: number;
   /** Under an environment only: the approval rules the stage's gate takes on top of its own when the risk is over its score. */
   approval_rules?: StageApprovalRule[];
+  /** At the top level only: questions the review of each pull request answers, whose answers count in the score. */
+  questions?: RiskQuestion[];
+}
+
+/** One of `risk.questions`: chant's change risk question in the config's words. */
+export interface RiskQuestion {
+  id: string;
+  text: string;
+  /** Its weight in the score, from 0 to 1. */
+  weight: number;
+  /** An answer above this asks for an approval whatever the score; so does no answer. */
+  approve_above?: number;
+}
+
+/** `risk.questions` in chant's words. */
+export const riskQuestionsOf = (s: Pick<ProjectSettings, "risk">): ChangeRiskQuestion[] =>
+  (s.risk?.questions ?? []).map(({ approve_above, ...q }) => ({ ...q, ...(approve_above !== undefined ? { approveAbove: approve_above } : {}) }));
+
+/** What is wrong with `risk.questions`: chant's own checks, then what has to be set for them to be answered and read. */
+export function riskQuestionProblems(s: Record<string, unknown>, where: string): string[] {
+  const risk = isObject(s.risk) ? s.risk : {};
+  if (risk.questions === undefined) return [];
+  const words = Array.isArray(risk.questions) ? risk.questions.map((q) => (isObject(q) ? Object.fromEntries(Object.entries(q).map(([k, v]) => [k === "approve_above" ? "approveAbove" : k, v])) : q)) : risk.questions;
+  const out = changeRiskProblems("risk", { questions: words }, { quorum: false, questions: true }).map((p) => `${where}.${p.replaceAll("`", "").replaceAll("approveAbove", "approve_above")}`);
+  if (!(isObject(s.review) && s.review.agent === true)) out.push(`${where}.risk.questions: the review answers them, so set review.agent to true`);
+  if (risk.approve_above === undefined) out.push(`${where}.risk.questions: an answer counts in the risk score, so set risk.approve_above, the score above which a wave waits for an approval`);
+  return out;
 }
 
 /** `release`: whether a merge cuts a release once the first stage applied, and its label. */
@@ -1222,6 +1363,14 @@ export interface ReleaseSettings {
   cut?: boolean;
   /** A label, or `auto` for the next version. */
   label?: string;
+  /** The version an `auto` cut starts from in a repo with no release. */
+  first?: string;
+}
+
+/** `promote`: how a promote takes a release into an environment under `apply.when: release`. */
+export interface PromoteSettings {
+  /** What one approval covers (PROMOTE_APPROVALS). Unset: each wave's gate decides its own plan. */
+  approval?: PromoteApprovalSetting;
 }
 
 /** One environment's or shared set's config and secrets (chant's `EnvironmentSet`, in snake_case). */
@@ -1274,7 +1423,7 @@ export const STAGE_HOOK_MOMENTS = ["before-observe", "before-plan", "after-plan"
 export const STAGE_HOOK_KEYS = ["command", "name", "on_failure", "per_run", "targets"] as const;
 
 /** The keys an environment takes. */
-export const ENVIRONMENT_KEYS = ["roots", "gate", "oidc", "runner", "parallelism", "forge_environment", ...ENVIRONMENT_STAGE_KEYS] as const;
+export const ENVIRONMENT_KEYS = ["roots", "targets", "gate", "oidc", "runner", "parallelism", "forge_environment", ...ENVIRONMENT_STAGE_KEYS] as const;
 /** The keys of an environment's `oidc`. */
 export const ENVIRONMENT_OIDC_KEYS = ["plan_role", "apply_role", "audience", "gcp", "azure"] as const;
 
@@ -1285,6 +1434,8 @@ export const ENVIRONMENT_OIDC_KEYS = ["plan_role", "apply_role", "audience", "gc
  */
 export interface EnvironmentSettings {
   roots: string[];
+  /** `targets.<component>`: the root a release applies for a component here, where two roots of the environment make the same component. */
+  targets?: Record<string, string>;
   /** The gate of a wave that holds the environment's roots. A wave of roots in several environments takes the strictest of their gates. */
   gate?: GateName;
   /** The environment's identities: its roots plan and apply with them, as `oidc.roles` gives a root glob a pair. */
@@ -1368,7 +1519,25 @@ export interface EphemeralSettings {
   ttl?: string;
   /** Minutes between the sweep's runs, which destroy the copies whose TTL passed or whose pull request closed. 5 to 60; default 30. */
   sweep?: number;
+  /**
+   * When a job takes the apply identity. `plan-then-apply` (the default): one
+   * job plans the head with the plan identity, one asks whether a person
+   * approved that head commit with that plan, and the apply job starts only
+   * then. `apply`: one job plans and applies with the apply identity, and an
+   * approval names the plan's digest alone.
+   */
+  identity?: EphemeralIdentity;
 }
+
+/** `ephemeral.identity`'s values, as chant's pull request environments take them. */
+export const EPHEMERAL_IDENTITIES = ["plan-then-apply", "apply"] as const;
+export type EphemeralIdentity = (typeof EPHEMERAL_IDENTITIES)[number];
+/** The output of the job that reads the approval, which the job that applies a pull request's copy starts on. The name is chant's own pull request environments'. */
+export const EPHEMERAL_APPROVED_VAR = "CHANT_PR_ENV_APPROVED";
+/** GitLab's exit code for a copy's run that failed and left a record: the job allows it, so the pipeline goes on to the job that pushes the record. */
+export const EPHEMERAL_UNRECORDED = 10;
+/** `ephemeral.identity`, or chant's default for it. */
+export const ephemeralIdentity = (e: { identity?: EphemeralIdentity } | undefined): EphemeralIdentity => e?.identity ?? productDefault<EphemeralIdentity>("credential.ephemeral", "terragucci")!;
 
 /** `ephemeral.ttl` when unset. */
 export const EPHEMERAL_TTL = "24h";
@@ -1396,11 +1565,22 @@ export function responseTo(settings: ProjectSettings, event: RespondEvent): stri
   return settings.respond?.[event] ?? RESPONSES[event][0];
 }
 
+/** Whether the drift job also opens the drift pull request: `respond.drift: pull-request`, or `attribute`, which adds who changed each attribute. */
+export const opensDriftPr = (settings: Pick<ProjectSettings, "respond">): boolean => ["pull-request", "attribute"].includes(responseTo(settings, "drift"));
+
 /** One runner: a label, every label of a list, or a GitHub runner group with any labels its runners must also carry. */
 export type RunnerSpec = string | string[] | { group: string; labels?: string[] };
 
+/** `runner.apply` with `require: ephemeral`: the apply jobs refuse a runner that was not started for them (./check-runner.ts). `group` and `labels` place them; with neither they keep `runner.default`. */
+export interface RequiredRunner {
+  require: "ephemeral";
+  group?: string;
+  labels?: string[];
+}
+
 /** `runner`: one runner for every job, or one per stage over a default. */
-export type RunnerSettings = RunnerSpec | Partial<Record<RunnerStage | "default", RunnerSpec>>;
+export type RunnerSettings = RunnerSpec | StageRunners;
+export type StageRunners = Partial<Record<Exclude<RunnerStage, "apply"> | "default", RunnerSpec>> & { apply?: RunnerSpec | RequiredRunner };
 
 /** The stages `runner` can name apart; every other job runs on `default`. */
 export const JOB_STAGES = ["plan", "apply", "drift"] as const;
@@ -1510,7 +1690,7 @@ export function secretsProblems(v: unknown, where: string, s: ProjectSettings, w
 }
 
 /** Whether `runner` is a map of stage to runner, rather than one runner. */
-export function runnerByStage(v: RunnerSettings): v is Partial<Record<RunnerStage | "default", RunnerSpec>> {
+export function runnerByStage(v: RunnerSettings): v is StageRunners {
   return isObject(v) && !("group" in v);
 }
 
@@ -1531,12 +1711,61 @@ function runnerSpecProblems(v: unknown, where: string, forge: unknown): string[]
   return out;
 }
 
-/** The problems with `runner`, for `forge` when it is known. */
-export function runnerProblems(v: unknown, where: string, forge?: unknown): string[] {
+/** Whether the apply jobs refuse a runner that was not started for them: `runner.apply.require: ephemeral`. */
+export function requiresStartedRunner(v: RunnerSettings | undefined): boolean {
+  return v !== undefined && runnerByStage(v) && isObject(v.apply) && "require" in v.apply;
+}
+
+/** Whether `at`, a runner spec, is one the forge hosts: none named (Forgejo has no hosted runners), or a hosted label. */
+function hostedRunner(at: unknown, forge: unknown): boolean {
+  const labels = typeof at === "string" ? [at] : Array.isArray(at) ? at : undefined;
+  if (forge === "forgejo") return false;
+  return forge === "gitlab" ? labels?.every((l) => typeof l === "string" && l.startsWith("saas-")) === true : at === undefined || labels?.some((l) => typeof l === "string" && /^(ubuntu|windows|macos)-/.test(l)) === true;
+}
+
+/**
+ * Whether the wave jobs check their runner's start statement. Under
+ * `apply.runtime` nothing applies on the forge's runner: each run gets a
+ * machine started for it alone, which is what `require: ephemeral` asks for,
+ * so the check stays only where the wave jobs are placed on runners of the
+ * team's own, whose provisioner signs a statement.
+ */
+export function checksRunnerStart(v: RunnerSettings | undefined, forge: ForgeName, onRuntime: boolean): boolean {
+  if (!requiresStartedRunner(v)) return false;
+  if (!onRuntime) return true;
+  const { apply, default: fallback } = v as { apply: { group?: string; labels?: string[] }; default?: unknown };
+  if (apply.group !== undefined) return true;
+  const at = apply.labels ?? fallback;
+  return at !== undefined && !hostedRunner(at, forge);
+}
+
+/**
+ * The problems with `runner.apply` when it sets `require`: `ephemeral` alone,
+ * with `group` and `labels` as a runner has them, on runners the team starts
+ * itself. The forge's hosted runners start clean for each job already, and
+ * nothing signs a runner-start statement on one. With `apply.runtime`
+ * (`onRuntime`) a wave applies on a machine started for it alone, so the
+ * forge's own jobs may run on any runner.
+ */
+function requiredRunnerProblems(v: Record<string, unknown>, fallback: unknown, where: string, forge: unknown, onRuntime: boolean): string[] {
+  const { require, ...placed } = v;
+  const out: string[] = [];
+  if (require !== "ephemeral") out.push(`${where}.require must be ephemeral`);
+  for (const k of Object.keys(placed)) if (k !== "group" && k !== "labels") out.push(`${where}.${k} is not a setting (settings: require, group, labels)`);
+  if (out.length > 0) return out;
+  const spec = "group" in placed ? placed : "labels" in placed ? placed.labels : undefined;
+  if (spec !== undefined && !("group" in placed) && !Array.isArray(spec)) return [`${where}.labels must be a list of distinct runner labels`];
+  if (spec !== undefined) out.push(...runnerSpecProblems(spec, "group" in placed ? where : `${where}.labels`, forge));
+  if (!onRuntime && hostedRunner(spec ?? fallback, forge)) out.push(`${where}.require: ephemeral needs runners of your own, whose provisioner signs a statement for each job it starts one for; name them with ${where}.labels${forge === "gitlab" ? "" : ` or ${where}.group`}. The forge's hosted runners start clean for each job and carry no statement`);
+  return out;
+}
+
+/** The problems with `runner`, for `forge` when it is known; `onRuntime` when `apply.runtime` is set. */
+export function runnerProblems(v: unknown, where: string, forge?: unknown, onRuntime = false): string[] {
   if (!runnerByStage(v as RunnerSettings)) return runnerSpecProblems(v, where, forge);
   const m = v as Record<string, unknown>;
   if (Object.keys(m).length === 0) return [`${where} must name a runner, or map ${JOB_STAGE_KEYS.join(", ")} to one`];
-  return Object.entries(m).flatMap(([k, spec]) => (JOB_STAGE_KEYS.includes(k) ? runnerSpecProblems(spec, `${where}.${k}`, forge) : [`${where}.${k} is not a setting (settings: ${JOB_STAGE_KEYS.join(", ")}, or group and labels for one GitHub runner group)`]));
+  return Object.entries(m).flatMap(([k, spec]) => (k === "apply" && isObject(spec) && "require" in spec ? requiredRunnerProblems(spec, m.default, `${where}.apply`, forge, onRuntime) : JOB_STAGE_KEYS.includes(k) ? runnerSpecProblems(spec, `${where}.${k}`, forge) : [`${where}.${k} is not a setting (settings: ${JOB_STAGE_KEYS.join(", ")}, or group and labels for one GitHub runner group)`]));
 }
 
 /** Names `pass` refuses: the forges refuse a secret under these prefixes, and terragucci sets the rest in the jobs itself. */
@@ -1568,8 +1797,13 @@ export function passProblems(v: unknown, where: string, env?: unknown): string[]
   return out;
 }
 
-/** `cost: true`, or the secret holding the estimator's key and the command to run instead of Infracost. */
-export type CostSettings = true | { key_secret?: string; command?: string; approve_above?: number };
+/** The JSON a `cost.command` prints, as chant reads it: Infracost's document, or chant's own `{ monthlyDelta, monthlyTotal?, pastMonthlyTotal?, currency? }`. */
+export const COST_FORMATS = ["infracost", "chant"] as const;
+/** A currency's three-letter code. */
+export const CURRENCY = /^[A-Z]{3}$/;
+
+/** `cost: true`, or the secret holding the estimator's key, the command to run instead of Infracost and the JSON it prints (`format`, infracost by default), the currency its amounts are in, and the monthly change a wave waits over. */
+export type CostSettings = true | { key_secret?: string; command?: string; format?: (typeof COST_FORMATS)[number]; currency?: string; approve_above?: number };
 
 /** The secret Infracost's key is read from when `cost.key_secret` is unset; the job gets it as this variable too. */
 export const COST_KEY_SECRET = "INFRACOST_API_KEY";
@@ -1609,6 +1843,7 @@ export const PROJECT_FILE_KEYS = [
   "reports",
   "approval",
   "approval_rules",
+  "labels",
   "gate",
   "roots",
   "backend_config",
@@ -1664,8 +1899,8 @@ export function findConfig(dir: string): string | undefined {
 // ── validation ───────────────────────────────────────────────────────────────
 
 export const SETTING_KEYS = new Set([
-  "roots", "binary", "version", "forge", "url", "forge_url", "gate", "approval", "approval_rules", "apply", "branches", "locks", "waves", "drift", "comments", "gitlab", "runtime",
-  "reports", "token_env", "env", "telemetry", "tips", "modules", "oidc", "identity", "parallelism", "terragrunt", "atmos", "policy", "sources", "comment_allow", "check", "evidence", "respond", "agent", "decide", "audit_region", "audit_log_group", "dashboards", "synth", "image", "notify", "cost", "rollouts", "control", "atlantis_comments", "generate", "review", "own_jobs", "ephemeral", "runner", "pass", "environments", "promotion", "risk", "replan_dependents", "config_sets", "release", "recheck", "secrets", "templates", "backend_config", "var_files", "instances", "prow",
+  "roots", "binary", "version", "forge", "url", "forge_url", "gate", "approval", "approval_rules", "apply", "branches", "labels", "locks", "waves", "drift", "comments", "gitlab", "runtime",
+  "reports", "token_env", "env", "telemetry", "tips", "modules", "oidc", "identity", "parallelism", "terragrunt", "atmos", "policy", "sources", "comment_allow", "check", "evidence", "respond", "agent", "decide", "audit_region", "audit_log_group", "dashboards", "synth", "image", "notify", "cost", "rollouts", "control", "atlantis_comments", "generate", "review", "own_jobs", "ephemeral", "runner", "pass", "environments", "promotion", "risk", "replan_dependents", "config_sets", "release", "promote", "recheck", "secrets", "templates", "backend_config", "var_files", "instances", "prow",
 ]);
 
 export const TERRAGRUNT_KEYS = ["version", "exclude", "parallelism", "dependents", "credentials"];
@@ -1778,7 +2013,15 @@ function checkSettings(s: unknown, where: string, problems: string[]): void {
   } else oneOf(s.approval, APPROVALS, `${where}.approval`, problems);
   const mode = isObject(s.approval) ? s.approval.mode : s.approval;
   if (s.apply !== undefined) checkApply(s.apply, `${where}.apply`, problems, s.forge, mode);
-  if (s.approval_rules !== undefined) checkApprovalRules(s.approval_rules, `${where}.approval_rules`, problems, mode, isObject(s.apply) && s.apply.point !== undefined);
+  if (isObject(s.apply) && s.apply.approval !== undefined) problems.push(...mergeApprovalProblems(s, s.apply, `${where}.apply.approval`, mode));
+  if (s.labels !== undefined) {
+    if (!isObject(s.labels) || Object.keys(s.labels).length === 0) problems.push(`${where}.labels must map pull request labels to lists of root globs, such as prod: ["envs/prod/**"]`);
+    else for (const [label, globs] of Object.entries(s.labels)) {
+      if (!PLAN_LABEL.test(label)) problems.push(`${where}.labels: ${JSON.stringify(label)} is not a label terragucci reads: one line, with no comma`);
+      else if (!Array.isArray(globs) || globs.length === 0 || !globs.every((g) => typeof g === "string" && g.trim() !== "" && !/[\s,;=']/.test(g))) problems.push(`${where}.labels.${label} must be a list of root globs, such as ["envs/prod/**"]`);
+    }
+  }
+  if (s.approval_rules !== undefined) checkApprovalRules(s.approval_rules, `${where}.approval_rules`, problems, mode ?? defaultApprovalOf(s as ProjectSettings), isObject(s.apply) && s.apply.point !== undefined);
   if (s.forge === "gitlab") problems.push(...gitlabPrApplyProblems(s, where));
   oneOf(s.locks, LOCKS, `${where}.locks`, problems);
   if (s.forge === "gitlab" && s.locks === "plan") problems.push(`${where}.locks: ${NO_GITLAB_PLAN_LOCKS}`);
@@ -1791,7 +2034,7 @@ function checkSettings(s: unknown, where: string, problems: string[]): void {
   checkVersion(s.version, s.binary, where, problems);
   checkGenerate(s.generate, `${where}.generate`, problems);
   if (s.audit_region !== undefined && !(typeof s.audit_region === "string" && /^[a-z]{2}(-[a-z]+)+-\d+$/.test(s.audit_region))) {
-    problems.push(`${where}.audit_region must be an AWS region, such as us-east-1`);
+    problems.push(`${where}.drift.audit_log must be aws or aws:<region>, such as aws:us-east-1: drift attribution reads CloudTrail (audit_region: us-east-1 says the same)`);
   }
   if (s.audit_log_group !== undefined && !(typeof s.audit_log_group === "string" && /^[A-Za-z0-9._\-/#]{1,512}$/.test(s.audit_log_group))) {
     problems.push(`${where}.audit_log_group must be a CloudWatch Logs group name, such as aws-cloudtrail-logs-state`);
@@ -1817,18 +2060,21 @@ function checkSettings(s: unknown, where: string, problems: string[]): void {
     }
   }
   if (s.cost !== undefined && s.cost !== true) {
-    if (!isObject(s.cost)) problems.push(`${where}.cost must be true or a map (settings: key_secret, command, approve_above)`);
+    if (!isObject(s.cost)) problems.push(`${where}.cost must be true or a map (settings: ${COST_KEYS.join(", ")})`);
     else {
-      for (const k of Object.keys(s.cost)) if (!COST_KEYS.includes(k)) problems.push(`${where}.cost.${k} is not a setting (settings: key_secret, command, approve_above)`);
+      for (const k of Object.keys(s.cost)) if (!COST_KEYS.includes(k)) problems.push(`${where}.cost.${k} is not a setting (settings: ${COST_KEYS.join(", ")})`);
+      oneOf(s.cost.format, COST_FORMATS, `${where}.cost.format`, problems);
+      if (s.cost.format === "chant" && s.cost.command === undefined) problems.push(`${where}.cost.format is chant, and with no cost.command the estimator is Infracost, which prints its own JSON; name the command that prints chant's, or drop format`);
+      if (s.cost.currency !== undefined && !(typeof s.cost.currency === "string" && CURRENCY.test(s.cost.currency))) problems.push(`${where}.cost.currency must be a three-letter currency code, such as USD`);
       if (s.cost.approve_above !== undefined && !(typeof s.cost.approve_above === "number" && Number.isFinite(s.cost.approve_above) && s.cost.approve_above >= 0)) problems.push(`${where}.cost.approve_above must be an amount of 0 or more, in the estimator's currency a month, such as 100`);
       if (s.cost.key_secret !== undefined && !(typeof s.cost.key_secret === "string" && /^[A-Za-z_][A-Za-z0-9_]*$/.test(s.cost.key_secret))) problems.push(`${where}.cost.key_secret must name the secret that holds the estimator's key, such as INFRACOST_API_KEY`);
-      if (s.cost.command !== undefined && !(typeof s.cost.command === "string" && s.cost.command.trim() !== "")) problems.push(`${where}.cost.command must be a command that prints Infracost's JSON`);
+      if (s.cost.command !== undefined && !(typeof s.cost.command === "string" && s.cost.command.trim() !== "")) problems.push(`${where}.cost.command must be a command that prints Infracost's JSON, or chant's with format: chant`);
     }
   }
   if (s.atlantis_comments !== undefined && typeof s.atlantis_comments !== "boolean") problems.push(`${where}.atlantis_comments must be true or false`);
   if (s.comment_allow !== undefined) {
     const own = commentAllowProblems(s.comment_allow, `${where}.comment_allow`);
-    problems.push(...own, ...(own.length === 0 ? commentAllowForgeProblems(s.comment_allow as CommentAllow, s as { forge?: string; locks?: unknown; apply?: { when?: unknown } }, `${where}.comment_allow`) : []));
+    problems.push(...own, ...(own.length === 0 ? commentAllowForgeProblems(s.comment_allow as CommentAllow, s as Parameters<typeof commentAllowForgeProblems>[1], `${where}.comment_allow`) : []));
   }
   if (s.synth !== undefined && !(typeof s.synth === "string" && s.synth.trim() !== "")) {
     problems.push(`${where}.synth must be the command that writes the roots, such as npx cdktn synth`);
@@ -1837,7 +2083,7 @@ function checkSettings(s: unknown, where: string, problems: string[]): void {
   problems.push(...shapeProblems(declaredKind(s as ProjectSettings), s as ProjectSettings, where));
   if (s.own_jobs !== undefined) problems.push(...ownJobsProblems(s.own_jobs, `${where}.own_jobs`));
   if (s.ephemeral !== undefined) checkEphemeral(s.ephemeral, `${where}.ephemeral`, problems, s);
-  if (s.runner !== undefined) problems.push(...runnerProblems(s.runner, `${where}.runner`, s.forge));
+  if (s.runner !== undefined) problems.push(...runnerProblems(s.runner, `${where}.runner`, s.forge, isObject(s.apply) && s.apply.runtime !== undefined));
   if (s.pass !== undefined) problems.push(...passProblems(s.pass, `${where}.pass`, s.env));
   if (s.secrets !== undefined) problems.push(...secretsProblems(s.secrets, `${where}.secrets`, s as ProjectSettings, where === "config"));
   if (s.image !== undefined) problems.push(...imageProblems(s.image, `${where}.image`));
@@ -1891,10 +2137,15 @@ function checkSettings(s: unknown, where: string, problems: string[]): void {
   }
   if (s.telemetry !== undefined) {
     const t = s.telemetry;
-    if (!isObject(t)) problems.push(`${where}.telemetry must be a map (settings: headers_secret, trace_url)`);
+    if (!isObject(t)) problems.push(`${where}.telemetry must be a map (settings: ${TELEMETRY_KEYS.join(", ")})`);
     else {
-      for (const k of Object.keys(t)) if (!TELEMETRY_KEYS.includes(k)) problems.push(`${where}.telemetry.${k} is not a setting (settings: headers_secret, trace_url)`);
-      if (t.headers_secret === undefined && t.trace_url === undefined) problems.push(`${where}.telemetry must set headers_secret, trace_url or both`);
+      for (const k of Object.keys(t)) if (!TELEMETRY_KEYS.includes(k)) problems.push(`${where}.telemetry.${k} is not a setting (settings: ${TELEMETRY_KEYS.join(", ")})`);
+      if (TELEMETRY_KEYS.every((k) => t[k] === undefined)) problems.push(`${where}.telemetry must set one or more of ${TELEMETRY_KEYS.join(", ")}`);
+      if (t.endpoint !== undefined && !(typeof t.endpoint === "string" && OTLP_ENDPOINT.test(t.endpoint))) {
+        problems.push(`${where}.telemetry.endpoint must be the collector's OTLP/HTTP base URL, such as https://otel-collector.example.com:4318`);
+      } else if (typeof t.endpoint === "string" && /@|[?&](?:token|key)=/i.test(t.endpoint)) {
+        problems.push(`${where}.telemetry.endpoint carries a credential; put it in a secret and name the secret in ${where}.telemetry.headers_secret`);
+      }
       if (t.headers_secret !== undefined && (typeof t.headers_secret !== "string" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(t.headers_secret))) {
         problems.push(`${where}.telemetry.headers_secret must name the secret holding the OTLP headers, such as OTLP_HEADERS`);
       }
@@ -1925,12 +2176,15 @@ function checkSettings(s: unknown, where: string, problems: string[]): void {
     }
   }
   if (s.oidc !== undefined) checkOidc(s.oidc, `${where}.oidc`, problems);
+  if (isObject(s.apply) && s.apply.when === "pull-request") problems.push(...beforeMergePlanProblems(s.oidc).map((p) => `${where}.apply.when: ${p}`));
   // A repo's own file holds whole environments; a control repo's defaults and projects may each hold part of one, merged by name (resolveProject).
   if (s.environments !== undefined) checkEnvironments(s.environments, `${where}.environments`, problems, s);
   if (where === "config" && isObject(s.environments)) problems.push(...environmentNeeds(s as ProjectSettings, where));
+  if (where === "config") problems.push(...applyRuntimeNeeds(s as ProjectSettings, where));
   if (s.promotion !== undefined) checkPromotion(s.promotion, `${where}.promotion`, problems, s);
+  if (s.promote !== undefined) checkPromote(s.promote, `${where}.promote`, problems);
   if (where === "config" && s.promotion !== undefined) problems.push(...promotionNeeds(s as ProjectSettings, where));
-  if (where === "config") problems.push(...stageKeyProblems(s));
+  if (where === "config") problems.push(...stageKeyProblems(s), ...riskQuestionProblems(s, where));
   if (s.parallelism !== undefined && !(Number.isInteger(s.parallelism) && (s.parallelism as number) >= 1)) {
     problems.push(`${where}.parallelism must be a whole number of 1 or more`);
   }
@@ -1957,8 +2211,10 @@ function checkSettings(s: unknown, where: string, problems: string[]): void {
     else {
       for (const [event, mode] of Object.entries(s.respond)) {
         const modes = (RESPONSES as Record<string, readonly string[]>)[event];
-        if (event === "question") problems.push(`${where}.respond.question is not supported; remove it`);
-        else if (!modes) problems.push(`${where}.respond.${event} is not an event (events: ${Object.keys(RESPONSES).join(", ")})`);
+        if (event === "commit") {
+          if (typeof mode !== "boolean") problems.push(`${where}.respond.commit must be true or false; the response to a push whose check found formatting is respond.fmt`);
+        } else if (event === "question") problems.push(`${where}.respond.question is not supported; remove it`);
+        else if (!modes) problems.push(`${where}.respond.${event} is not an event (events: ${Object.keys(RESPONSES).join(", ")}, and commit)`);
         else if (mode === "agent") problems.push(`${where}.respond.${event}: agent is not supported; remove it, and ${event} takes its default response, ${modes[0]}`);
         else oneOf(mode, modes, `${where}.respond.${event}`, problems);
       }
@@ -2021,9 +2277,20 @@ export const OIDC_KEYS = ["plan_role", "apply_role", "audience", "roles", "gcp",
 /** The stages `oidc.audience` takes as a map: the jobs that plan a change, the jobs that apply (confirm among them), and drift. */
 export const AUDIENCE_STAGES = ["plan", "apply", "drift"] as const;
 export type AudienceStage = (typeof AUDIENCE_STAGES)[number];
-export const TELEMETRY_KEYS = ["headers_secret", "trace_url"];
+export const TELEMETRY_KEYS = ["endpoint", "headers_secret", "trace_url"];
+/** A collector's base URL, as `telemetry.endpoint` takes one: http(s), with no space, quote or `$` a job's environment would read. */
+export const OTLP_ENDPOINT = /^https?:\/\/[^\s"'`$\\]+$/;
+
+/**
+ * The environment every generated job gets: `env`, with
+ * `OTEL_EXPORTER_OTLP_ENDPOINT` from `telemetry.endpoint` unless `env` sets
+ * it, the way configs named the collector before the key.
+ */
+export function jobEnvOf(settings: Pick<ResolvedSettings, "env" | "telemetry">): Record<string, string> {
+  return { ...(settings.telemetry?.endpoint ? { OTEL_EXPORTER_OTLP_ENDPOINT: settings.telemetry.endpoint } : {}), ...settings.env };
+}
 export const TOKEN_PROTECTION_KEYS = ["token"];
-export const COST_KEYS = ["key_secret", "command", "approve_above"];
+export const COST_KEYS = ["key_secret", "command", "format", "currency", "approve_above"];
 export const PASS_KEYS = ["secrets", "vars"];
 export const AGENT_KEYS = ["via", "token_env", "login", "comment", "drift", "alert", "apply-failed", "verify-failed", "schedule", "wave-refused"];
 
@@ -2441,6 +2708,7 @@ export const PR_APPLY_NEEDS_ON_GITLAB = {
  */
 export const NEEDS_COMMENTS_ON_GITLAB = {
   agent: "agent.comment on GitLab needs comments: <cron>: a merge request note starts no pipeline, so the comments schedule's job reads `/terragucci agent` and starts the agent's pipeline on the default branch",
+  commit: "respond.commit on GitLab needs comments: <cron>: a merge request note starts no pipeline, so the comments schedule's job reads `/terragucci fmt` and starts the commit's pipeline on the default branch",
   review: "review on GitLab needs comments: <cron>: a merge request's own pipeline runs the merge request's own pipeline file, so the comments schedule's job starts each review in a pipeline of the default branch",
 };
 
@@ -2450,6 +2718,7 @@ export function gitlabPrApplyProblems(s: Record<string, unknown>, where: string)
   const reviewOn = isObject(s.review) && s.review.agent === true;
   const token = [
     ...(agentOn && !s.comments ? [`${where}.agent.comment: ${NEEDS_COMMENTS_ON_GITLAB.agent}`] : []),
+    ...(isObject(s.respond) && s.respond.commit === true && !s.comments ? [`${where}.respond.commit: ${NEEDS_COMMENTS_ON_GITLAB.commit}`] : []),
     ...(reviewOn && !s.comments ? [`${where}.review: ${NEEDS_COMMENTS_ON_GITLAB.review}`] : []),
   ];
   const a = s.apply;
@@ -2463,6 +2732,28 @@ export function gitlabPrApplyProblems(s: Record<string, unknown>, where: string)
 
 /** Why GitLab has no plan-time locks: no merge request event runs a pipeline from the default branch. */
 export const NO_GITLAB_PLAN_LOCKS = "plan is not supported on GitLab, where no merge request event runs a job from the default branch that could hold the lock; leave locks unset, and with apply.when: pull-request a merge request locks its roots on `/terragucci apply` or `/terragucci lock`";
+
+/**
+ * The problems with `apply.approval`. It is for the waves of a merge, and
+ * `pull-request` is an approval on the ledger for the pull request's plans, so
+ * a setting that says otherwise who approves a wave is refused beside it.
+ */
+function mergeApprovalProblems(s: Record<string, unknown>, a: Record<string, unknown>, where: string, mode: unknown): string[] {
+  const problems: string[] = [];
+  oneOf(a.approval, MERGE_APPROVALS, where, problems);
+  if (a.when !== undefined && a.when !== "merge") problems.push(`${where} is for the waves a merge applies; set apply.when to merge, or drop it${a.when === "release" ? " and set promote.approval" : ""}`);
+  if (a.approval !== "pull-request") return problems;
+  const no = (key: string, why: string): void => void problems.push(`${where}: pull-request and ${key} do not go together: ${why}`);
+  if (mode === "pr-review") no("approval: pr-review", "a review of the pull request's head already covers every wave whose plan it saw; drop one of them");
+  else if (mode !== undefined && mode !== "ledger") no(`approval: ${String(mode)}`, "the pull request's approval is one line on the ledger; set approval to ledger, or keep per-wave");
+  if (isObject(s.approval) && s.approval.require_signed === true) no("approval.require_signed", "the pull request's approval is one line on the ledger; drop require_signed, or keep per-wave");
+  // The rules judge the pull request's approvals too. With approval unset they make it pr-review, whose approval is a review.
+  if (mode === undefined && defaultApprovalOf(s as ProjectSettings) === "pr-review") no("approval_rules with approval unset", "the rules then count reviews, and the pull request's approval is on the ledger; set approval to ledger, or keep per-wave");
+  if (a.point !== undefined) no("apply.point", "the point's answer decides each wave; drop one of them");
+  if (isObject(s.waves) && s.waves.compose === true) no("waves.compose", "a composed wave plans its roots as one, which no root's plan in the pull request covers; drop one of them");
+  if (s.runtime === "prow") no("runtime: prow", "Prow keeps the plan report in its own storage, where terragucci approve does not read it; keep per-wave");
+  return problems;
+}
 
 function checkApply(a: unknown, where: string, problems: string[], forge?: unknown, approval?: unknown): void {
   if (!isObject(a)) {
@@ -2480,10 +2771,14 @@ function checkApply(a: unknown, where: string, problems: string[], forge?: unkno
     // On GitLab the token also starts the apply pipeline, so it is set with merge: manual too.
     else if (a.merge !== "auto" && forge !== "gitlab") problems.push(`${where}.merge_token_env is set, and only apply.merge: auto merges; set ${where}.merge to auto or drop merge_token_env (on GitLab, where the token also starts the apply pipeline, set forge: gitlab)`);
   }
+  oneOf(a.merge_method, APPLY_MERGE_METHODS, `${where}.merge_method`, problems);
+  if (a.merge_method !== undefined && a.merge !== "auto") problems.push(`${where}.merge_method is set, and only apply.merge: auto merges; set ${where}.merge to auto or drop merge_method`);
+  if (a.merge_method === "rebase" && forge === "gitlab") problems.push(`${where}.merge_method is rebase, and GitLab's API has no rebase merge; use merge or squash`);
   if (a.point !== undefined) {
     if (typeof a.point !== "string" || !POINT_NAME.test(a.point)) problems.push(`${where}.point must name a decision point the workspace declares: lower case letters, digits and hyphens, starting with a letter`);
     else if (approval !== undefined && approval !== "ledger") problems.push(`${where}.point is set, and a wave gate that asks a decision point takes its quorum from the point; set approval to ledger or drop ${where}.point`);
   }
+  if (a.runtime !== undefined) problems.push(...applyRuntimeProblems(a.runtime, `${where}.runtime`));
   if (a.branches !== undefined) checkApplyBranches(a.branches, `${where}.branches`, problems, a.when);
   if (a.requires !== undefined) {
     if (!Array.isArray(a.requires) || a.requires.some((r) => !(APPLY_REQUIRES as readonly unknown[]).includes(r))) problems.push(`${where}.requires must be a list of ${APPLY_REQUIRES.join(", ")}`);
@@ -2513,7 +2808,7 @@ export function ownJobsProblems(v: unknown, where: string): string[] {
   return problems;
 }
 
-export const EPHEMERAL_KEYS = ["roots", "ttl", "sweep"];
+export const EPHEMERAL_KEYS = ["roots", "ttl", "sweep", "identity"];
 
 function checkEphemeral(e: unknown, where: string, problems: string[], s: Record<string, unknown>): void {
   if (!isObject(e)) {
@@ -2526,16 +2821,20 @@ function checkEphemeral(e: unknown, where: string, problems: string[], s: Record
   }
   if (e.ttl !== undefined && !(typeof e.ttl === "string" && ttlMs(e.ttl) !== undefined)) problems.push(`${where}.ttl must be a duration in minutes, hours or days, such as 30m, 24h or 3d`);
   if (e.sweep !== undefined && !(Number.isInteger(e.sweep) && (e.sweep as number) >= 5 && (e.sweep as number) <= 60)) problems.push(`${where}.sweep must be a whole number of minutes from 5 to 60`);
+  if (e.identity !== undefined && !(EPHEMERAL_IDENTITIES as readonly unknown[]).includes(e.identity)) problems.push(`${where}.identity must be ${EPHEMERAL_IDENTITIES.join(" or ")}`);
   if (s.forge === "gitlab" && isObject(s.gitlab) && s.gitlab.token === "protected") problems.push(`${where}: ${EPHEMERAL_NOT_PROTECTED}`);
 }
 
-export const APPLY_KEYS = ["when", "merge", "merge_token_env", "requires", "resume", "branches", "point"];
+export const APPLY_KEYS = ["when", "approval", "merge", "merge_token_env", "merge_method", "requires", "resume", "branches", "point", "runtime"];
 
 /** A decision point's name, as chant's points file declares it. */
 export const POINT_NAME = /^[a-z][a-z0-9-]*$/;
 
 /** A branch name `apply.branches` may name: what a forge's rule and the job's shell both take as it is. */
 export const APPLY_BRANCH = /^[A-Za-z0-9._][A-Za-z0-9._/-]*$/;
+
+/** A pull request label `labels` may name. GitLab hands a job its merge request's labels in one line, split by commas, so a label holds neither. */
+export const PLAN_LABEL = /^[^\s,](?:[^\r\n,]*[^\s,])?$/;
 
 /** Why `apply.branches` is refused with `apply.when: pull-request`. */
 export const BRANCHES_NOT_PR_APPLY = "apply.when: pull-request applies an open pull request into the default branch, and a push applies nothing, so no branch could apply its roots; leave apply.branches unset";
@@ -2572,18 +2871,37 @@ export const LEDGER_PROVES_NOBODY = "approval: ledger does not prove who wrote a
 
 /** A rule's or group's name (chant's `GateQuorumNode.name`). */
 export const RULE_NAME = /^[a-z0-9_-]+$/;
+/** chant's deepest nesting of `all` and `any` groups (its `QUORUM_MAX_DEPTH`). */
+export const RULE_GROUP_DEPTH = 3;
 
 function checkApprovalRules(v: unknown, where: string, problems: string[], mode: unknown, point: boolean): void {
   if (!Array.isArray(v) || v.length === 0) {
-    problems.push(`${where} must be a list of rules, each with roots and count, roles or not_author, such as - roots: ["envs/prod/**"]`);
+    problems.push(`${where} must be a list of rules, each with roots and count, roles or not_author, such as - roots: ["envs/prod/**"], or of all or any groups of them`);
     return;
   }
   if (point) problems.push(`${where} is set, and apply.point is too: a wave gate that asks a decision point takes its deciders and quorum from the point; drop one of them`);
   const proves = mode === "sealed" || mode === "pr-review";
-  v.forEach((r, i) => {
-    const at = `${where}[${i}]`;
+  const names = new Set<string>();
+  const nameProblem = (r: Record<string, unknown>, at: string): void => {
+    if (r.name === undefined) return;
+    if (!(typeof r.name === "string" && RULE_NAME.test(r.name))) problems.push(`${at}.name must be lowercase letters, digits, "-" and "_"`);
+    else if (names.has(r.name)) problems.push(`${at}.name is ${r.name}, which another rule already names`);
+    else names.add(r.name);
+  };
+  const check = (r: unknown, at: string, depth: number): void => {
     if (!isObject(r)) {
-      problems.push(`${at} must be a map (keys: ${APPROVAL_RULE_KEYS.join(", ")})`);
+      problems.push(`${at} must be a map (keys: ${APPROVAL_RULE_KEYS.join(", ")}; or a group: ${APPROVAL_GROUP_KEYS.join(", ")})`);
+      return;
+    }
+    if (r.all !== undefined || r.any !== undefined) {
+      const kind = r.all !== undefined ? "all" : "any";
+      nameProblem(r, at);
+      for (const k of Object.keys(r)) if (!(APPROVAL_GROUP_KEYS as readonly string[]).includes(k)) problems.push(`${at}.${k} is not a key of an approval group (keys: ${APPROVAL_GROUP_KEYS.join(", ")})`);
+      if (r.all !== undefined && r.any !== undefined) problems.push(`${at} names both all and any; a group is one of them`);
+      const rules = r[kind];
+      if (depth >= RULE_GROUP_DEPTH) problems.push(`${at} nests groups deeper than ${RULE_GROUP_DEPTH}`);
+      else if (!Array.isArray(rules) || rules.length === 0) problems.push(`${at}.${kind} must be a list of rules or groups`);
+      else rules.forEach((n, i) => check(n, `${at}.${kind}[${i}]`, depth + 1));
       return;
     }
     for (const k of Object.keys(r)) if (!(APPROVAL_RULE_KEYS as readonly string[]).includes(k)) problems.push(`${at}.${k} is not a key of an approval rule (keys: ${APPROVAL_RULE_KEYS.join(", ")})`);
@@ -2596,11 +2914,13 @@ function checkApprovalRules(v: unknown, where: string, problems: string[], mode:
     }
     if (r.not_author !== undefined && typeof r.not_author !== "boolean") problems.push(`${at}.not_author must be true or false`);
     if (r.proven !== undefined && typeof r.proven !== "boolean") problems.push(`${at}.proven must be true or false`);
-    if (r.name !== undefined && !(typeof r.name === "string" && RULE_NAME.test(r.name))) problems.push(`${at}.name must be lowercase letters, digits, "-" and "_"`);
+    nameProblem(r, at);
     if (r.proven === true && !proves) problems.push(`${at}.proven: ${LEDGER_PROVES_NOBODY}`);
-    if (r.count === undefined && r.roles === undefined && r.not_author !== true && r.proven !== true) problems.push(`${at} asks for nothing more than one approval; give count, roles or not_author: true`);
+    // A rule leaves out the author unless it says otherwise, so only one that lets the author count can ask for nothing.
+    if (r.count === undefined && r.roles === undefined && r.not_author === false && r.proven !== true) problems.push(`${at} asks for nothing more than one approval; give count or roles, or drop not_author: false`);
     if (!proves && (r.roles !== undefined || r.not_author === true)) problems.push(`${at}: ${LEDGER_PROVES_NOBODY}`);
-  });
+  };
+  v.forEach((r, i) => check(r, `${where}[${i}]`, 0));
 }
 
 /** Why an override's role needs `approval: sealed`. */
@@ -2858,7 +3178,7 @@ function checkReview(r: unknown, where: string, problems: string[]): void {
   if (r.instructions !== undefined) {
     const p = typeof r.instructions === "string" ? r.instructions.replace(/^\.\//, "") : "";
     if (!p || p.startsWith("/") || p.split("/").some((x) => x === ".." || x === "") || !/^[A-Za-z0-9_.\/-]+$/.test(p)) {
-      problems.push(`${where}.instructions must be a file path inside the repository, such as .terragucci/review.md`);
+      problems.push(`${where}.instructions must be a file path inside the repository, such as .chant/review.md`);
     }
   }
   if (r.timeout !== undefined && !(Number.isInteger(r.timeout) && (r.timeout as number) >= 1)) problems.push(`${where}.timeout must be a whole number of 1 or more`);
@@ -2983,6 +3303,24 @@ function checkTerragrunt(t: unknown, where: string, problems: string[]): void {
   }
 }
 
+/**
+ * Why `apply.when: pull-request` refuses an apply identity with no plan
+ * identity beside it, a line per cloud. Each wave's plan job runs the pull
+ * request's code before anyone approved it, so it never takes the apply one.
+ */
+export function beforeMergePlanProblems(oidc: unknown): string[] {
+  if (!isObject(oidc)) return [];
+  const set = (v: unknown): boolean => typeof v === "string" && v !== "";
+  const pairs: Array<[cloud: string, plan: unknown, apply: unknown]> = [
+    ["aws", oidc.plan_role, oidc.apply_role],
+    ["gcp", isObject(oidc.gcp) ? oidc.gcp.plan_service_account : undefined, isObject(oidc.gcp) ? oidc.gcp.apply_service_account : undefined],
+    ["azure", isObject(oidc.azure) ? oidc.azure.plan_client_id : undefined, isObject(oidc.azure) ? oidc.azure.apply_client_id : undefined],
+  ];
+  return pairs
+    .filter(([, plan, apply]) => set(apply) && !set(plan))
+    .map(([cloud]) => `an apply before merge plans with the plan identity, and identity.plan.${cloud} names none; set identity.plan.${cloud} to a read-only identity (the apply identity serves an approved plan)`);
+}
+
 /** The GCP Workload Identity Federation provider's resource name. */
 export const WIF_PROVIDER = /^projects\/[0-9]+\/locations\/global\/workloadIdentityPools\/[^/\s]+\/providers\/[^/\s]+$/;
 
@@ -3069,6 +3407,8 @@ function checkRoles(r: unknown, where: string, problems: string[], what = "role"
 export const DEFAULT_GROUP = "default";
 /** Names an apply group cannot take: the rest group's, and chant's own job names (decide, share-<i>). */
 export const reservedGroupName = (name: string): boolean => name === DEFAULT_GROUP || name === "decide" || /^share-\d+$/.test(name);
+/** A release component's name, as init writes it into terragucci.component.ts. */
+export const COMPONENT_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 /** The per-environment keys config check accepts, as its problems list them. */
 const ENVIRONMENT_ACCEPTED: readonly string[] = ENVIRONMENT_KEYS;
 /** Why an environment's `runner.plan` is refused: a plan job plans the roots of every environment. */
@@ -3078,7 +3418,7 @@ export const FORGE_ENVIRONMENT_NAME = /^[A-Za-z0-9_][A-Za-z0-9_./-]*$/;
 /** Why an environment cannot take a name the apply jobs use for their own. */
 export const ENVIRONMENT_RESERVED = "names the apply jobs use for their own (default holds the roots in no environment; decide and share-<n> are a wave's own jobs)";
 /** Why `environments` refuses `apply.when: pull-request`: a comment's one job applies every environment's roots. */
-export const ENVIRONMENTS_PR_APPLY = "with environments each environment's roots apply in jobs of their own, with their own identities, and apply.when: pull-request applies every wave in the one job a comment starts; leave apply.when at merge";
+export const ENVIRONMENTS_PR_APPLY = "with environments each environment's roots apply in jobs of their own, with their own identities, and apply.when: pull-request applies every wave in the one job a comment starts; set apply.when to merge, or to release with promotion";
 /** Why `environments` refuses `apply.resume` on GitHub and Forgejo: the resume job applies every wave in one job. */
 export const ENVIRONMENTS_RESUME = "with environments each environment's roots apply in jobs of their own, and on GitHub and Forgejo the resume job applies every wave in one job; leave apply.resume unset and re-run the waiting wave's job once it is approved";
 /** Why `environments` refuses `ephemeral`: a pull request's copies apply in one job with the apply identities. */
@@ -3120,7 +3460,8 @@ function checkEnvironments(v: unknown, where: string, problems: string[], s: Rec
           if (k === "plan") problems.push(`${at}.runner.plan: ${ENVIRONMENT_PLAN_RUNNER}`);
           else if (k !== "apply") problems.push(`${at}.runner.${k} is not a setting (settings: apply)`);
         }
-        if (e.runner.apply === undefined) problems.push(`${at}.runner must name the apply jobs' runner, such as { apply: [self-hosted, ${name}] }`);
+        if (isObject(e.runner.apply) && "require" in e.runner.apply) problems.push(`${at}.runner.apply.require: runner.apply.require at the top level covers every environment's apply jobs; set it there`);
+        else if (e.runner.apply === undefined) problems.push(`${at}.runner must name the apply jobs' runner, such as { apply: [self-hosted, ${name}] }`);
         else problems.push(...runnerProblems(e.runner.apply, `${at}.runner.apply`, s.forge));
       } else problems.push(...runnerProblems(e.runner, `${at}.runner`, s.forge));
     }
@@ -3137,6 +3478,11 @@ function checkEnvironments(v: unknown, where: string, problems: string[], s: Rec
         if (other !== undefined && other !== name) problems.push(`${where}: ${g} is a root glob of both ${other} and ${name}; a root belongs to one environment`);
         else globOwner.set(g, name);
       }
+    }
+    if (e.targets !== undefined) {
+      if (!isObject(e.targets) || Object.keys(e.targets).length === 0 || !Object.values(e.targets).every((r) => typeof r === "string" && r.trim() !== "" && !r.startsWith("/") && !r.split("/").includes(".."))) {
+        problems.push(`${at}.targets must map a component of a release to its root here, such as { network: envs/${name}/net }`);
+      } else for (const c of Object.keys(e.targets)) if (!COMPONENT_NAME.test(c)) problems.push(`${at}.targets: ${JSON.stringify(c)} is not a component name; use lower-case letters, digits and "-"`);
     }
     if (e.gate !== undefined && normalizeGate(e.gate) === undefined) problems.push(`${at}.gate is ${JSON.stringify(e.gate)}; use one of ${GATES.join(", ")}`);
     if (e.parallelism !== undefined && !(Number.isInteger(e.parallelism) && (e.parallelism as number) >= 1)) problems.push(`${at}.parallelism must be a whole number of 1 or more`);
@@ -3213,6 +3559,42 @@ export function environmentNeeds(s: ProjectSettings, where: string): string[] {
 /** Why `promotion` is refused beside Terragrunt or Atmos: a release deploys roots that chant.config.ts names, and those shapes have none. */
 export const PROMOTION_PLAIN_ROOTS = "a release moves plain roots, each a terraform.roots entry of chant.config.ts, and Terragrunt units and Atmos instances are not";
 
+/** Why `apply.when: release` is refused with no `promotion`. */
+export const RELEASE_NEEDS_PROMOTION = "a release is promoted through the environments promotion lists in order; list them there, or set apply.when to merge";
+
+/** `promote`: one key, `approval`, with one of its three values. */
+function checkPromote(v: unknown, where: string, problems: string[]): void {
+  if (!isObject(v)) return void problems.push(`${where} must be a map (settings: approval)`);
+  for (const k of Object.keys(v)) if (k !== "approval") problems.push(`${where}.${k} is not a setting (settings: approval)`);
+  oneOf(v.approval, PROMOTE_APPROVALS, `${where}.approval`, problems);
+}
+
+/** Something only the waves of a merge do: the setting or file, the work they do for it, and what moves the repo to releases. */
+export interface MergeOnly {
+  at: string;
+  why: string;
+  move: string;
+}
+
+/**
+ * The settings a release cannot carry, whose work the merge's waves do. Beside
+ * `apply.when: release` they are refused; with `promotion` and no
+ * `apply.when` they keep the repo on merge (./delivery.ts, which adds what
+ * the repo's files and roots say).
+ */
+export function mergeOnlySettings(s: ProjectSettings): MergeOnly[] {
+  const out: MergeOnly[] = [];
+  const no = (key: string, why: string): void => void out.push({ at: `config.${key}`, why, move: `drop ${key}` });
+  if (s.apply?.branches && Object.keys(s.apply.branches).length > 0) no("apply.branches", "a push to a named branch applies its roots");
+  if (s.apply?.resume !== undefined) no("apply.resume", "the resume job applies a waiting wave of a merge");
+  if (s.apply?.approval !== undefined) no("apply.approval", "it says which waves of a merge one approval covers, and promote.approval says it for a release");
+  if ((s.waves?.jobs ?? 1) > 1) no("waves.jobs", "a wide wave of a merge applies in several jobs");
+  if (s.control !== undefined) no("control", "the control repo is told once the waves of a merge applied");
+  if (s.agent?.["apply-failed"]) no("agent.apply-failed", "the agent reads the failed applies the waves of a merge record");
+  if (s.runtime === "prow") no("runtime", "Prow's jobs apply the waves of a merge");
+  return out;
+}
+
 /** `promotion`'s own shape: a list of environment names, each once. Whether each is an environment is promotionNeeds'. */
 function checkPromotion(v: unknown, where: string, problems: string[], s: Record<string, unknown>): void {
   if (!Array.isArray(v) || v.length < 2 || !v.every((n) => typeof n === "string" && ENVIRONMENT_NAME.test(n))) {
@@ -3229,14 +3611,14 @@ function checkPromotion(v: unknown, where: string, problems: string[], s: Record
 
 /** What `promotion` needs once the settings are whole: each name a key of `environments`. */
 export function promotionNeeds(s: ProjectSettings, where: string): string[] {
-  if (!Array.isArray(s.promotion)) return [];
+  if (!Array.isArray(s.promotion)) return isObject(s.apply) && s.apply.when === "release" ? [`${where}.apply.when: ${RELEASE_NEEDS_PROMOTION}`] : [];
   const names = isObject(s.environments) ? Object.keys(s.environments) : [];
   if (names.length === 0) return [`${where}.promotion needs environments: each name it lists is an environment with its own roots`];
   return s.promotion.filter((n) => typeof n === "string" && !names.includes(n)).map((n) => `${where}.promotion lists ${n}, which is not one of environments (${names.join(", ")})`);
 }
 
 /** The top-level keys whose values chant checks: the stage keys of its vocabulary page. */
-const STAGE_TOP_KEYS = ["promotion", "risk", "replan_dependents", "config_sets", "release", "recheck", "approval_rules"];
+const STAGE_TOP_KEYS = ["promotion", "risk", "replan_dependents", "config_sets", "release", "promote", "recheck", "approval_rules"];
 
 /**
  * The problems chant finds with the stage keys (./pipeline.ts maps them onto
@@ -3284,10 +3666,8 @@ export function validateConfig(given: unknown, where: string): TerragucciConfig 
     throw new ConfigError(`${where}: the config must be a mapping of setting names to values (key: value at the top level), and this file holds ${got}`);
   }
   // chant's vocabulary keys: a key set beside its earlier spelling is refused, and each key moves onto the spelling the checks below read.
-  const pairs = vocabularyPairErrors(given);
+  const { config: raw, warnings, pairs } = readVocabulary(given);
   if (pairs.length) throw new ConfigError(`${where} has ${pairs.length} problem(s):\n  ${pairs.join("\n  ")}`, pairs);
-  const warnings = vocabularyWarnings(given);
-  const raw = readVocabulary(given);
   const { defaults, projects, ...rest } = raw;
   if (projects !== undefined) {
     if (!isObject(projects)) problems.push(`${where}: projects must map <host>/<path> to settings`);
@@ -3454,7 +3834,7 @@ export function forgeFromHost(host: string): ForgeName | undefined {
 /** One repo's settings: built-in defaults, then the file's own keys. */
 export function resolveRepo(config: TerragucciConfig): ResolvedSettings {
   if (config.projects) {
-    throw new ConfigError("this config lists projects, so it belongs to a control repo; run terragucci reconcile instead");
+    throw new ConfigError("this config lists projects, so it belongs to a control repo; run terragucci control reconcile instead");
   }
   return merge(BUILT_IN, config);
 }
@@ -3471,6 +3851,7 @@ export function resolveProject(config: TerragucciConfig, key: string): ResolvedS
     needs.push(...environmentNeeds(out, `projects["${key}"]`));
   }
   if (out.promotion !== undefined) needs.push(...promotionNeeds(out, `projects["${key}"]`));
+  needs.push(...applyRuntimeNeeds(out, `projects["${key}"]`));
   const choudoufu = choudoufuEngineProblem(out, `projects["${key}"]`);
   if (choudoufu) needs.push(choudoufu);
   if (needs.length) throw new ConfigError(`projects["${key}"] has ${needs.length} problem(s) once the defaults are merged in:\n  ${needs.join("\n  ")}`, needs);

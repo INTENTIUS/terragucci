@@ -10,7 +10,7 @@
  * (`plan`, `plan-note`, `replan`, `replan-note`), the required check
  * `terragucci/plan` and the `terragucci-report` artifacts stay as they were.
  *
- * The plan verb is terragucci's: `terragucci stage tf-plan` writes the
+ * The plan verb is terragucci's: `terragucci plan --out` writes the
  * report, and `terragucci plan-handoff` turns it into the plan note hand-off
  * (`pr-plan-note.json`), which `pr-post` renders with terragucci's note
  * words, the waves marker among them, and the `terragucci:plan roots=` line
@@ -28,6 +28,7 @@ import { resolveCloudIdentity, type CloudIdentityDeclaration, type CloudIdentity
 import type { CloudLoginSpec } from "@intentius/chant/ci-login";
 import type { ScheduledWatch } from "@intentius/chant/op/schedule-overdue";
 import type { PipelineEvidence } from "@intentius/chant/ci-evidence-jobs";
+import type { CiProductWordsInput, ProductPipelineOptions } from "@intentius/chant/product/api";
 import type { ForgeName, OidcSettings, RolePair } from "./config";
 import { TERRAGUCCI_WORDS } from "./ci-words";
 import { rootRoles } from "./cloud-identity";
@@ -105,10 +106,12 @@ export interface PlanJobsInput {
    * the chant terragucci is built on carries it.
    */
   commentAllow?: { allow: Record<string, string[]>; tokenSecret?: string };
+  /** GitLab: the variables that hold the models' keys, which the plan job drops before the change's code runs. */
+  modelKeys?: readonly string[];
 }
 
 /** chant's `commentAllow` option for these jobs, or nothing. */
-const commentAllowOption = (input: Pick<PlanJobsInput, "commentAllow">): Record<string, unknown> => (input.commentAllow ? { commentAllow: input.commentAllow } : {});
+const commentAllowOption = (input: Pick<PlanJobsInput, "commentAllow">): Pick<ProductPipelineOptions, "commentAllow"> => (input.commentAllow ? { commentAllow: input.commentAllow } : {});
 
 /** The product plan's options for terragucci, on every forge. */
 export function planOptions(input: PlanJobsInput, o: { noReply?: boolean; reach?: string } = {}): ProductPlanOptions {
@@ -126,7 +129,7 @@ export function planOptions(input: PlanJobsInput, o: { noReply?: boolean; reach?
     ...(input.trade ? { trade: input.trade } : {}),
     ...(input.login && Object.keys(input.login).length > 0 ? { login: input.login } : {}),
     ...(github ? { pending: true } : {}),
-    ...(input.control ? { controlRead: chantControlTarget(input.control) as never } : {}),
+    ...(input.control ? { controlRead: chantControlTarget(input.control) } : {}),
     ...(input.setup.length > 0 ? { setup: input.setup } : {}),
     ...(input.watches?.length ? { watches: input.watches } : {}),
     // GitLab's re-plan stays the comments poll's, which plans the merge request again in its own pipeline.
@@ -148,7 +151,7 @@ function planWords(atlantis: boolean): typeof TERRAGUCCI_WORDS {
 /** GitHub and Forgejo: chant's plan, plan-note, replan and replan-note jobs, as the workflow's jobs. */
 export function githubPlanJobs(input: PlanJobsInput): Array<[string, Record<string, unknown>]> {
   const forge = input.forge as "github" | "forgejo";
-  const { doc } = buildProductPlanGithubDoc(forge, input.planEnv ?? PLAN_ENV, { words: planWords(input.atlantis === true), image: input.image, productPlan: planOptions(input), ...(input.evidence ? { evidence: input.evidence } : {}), ...commentAllowOption(input) } as never);
+  const { doc } = buildProductPlanGithubDoc(forge, input.planEnv ?? PLAN_ENV, { words: planWords(input.atlantis === true), image: input.image, productPlan: planOptions(input), ...(input.evidence ? { evidence: input.evidence } : {}), ...commentAllowOption(input) });
   const jobs = doc.jobsDoc as Record<string, Record<string, unknown>>;
   const names = PLAN_NAMES.jobNames;
   const out: Array<[string, Record<string, unknown>]> = [];
@@ -169,16 +172,43 @@ export function githubPlanJobs(input: PlanJobsInput): Array<[string, Record<stri
  * `waves` are the product pipeline's options for them: the waves' shape,
  * the spec file, the job names and the before-merge settings.
  */
-export function githubCommentJob(input: PlanJobsInput, waves: Record<string, unknown>, cond: string, reach?: string): Record<string, unknown> {
+export function githubCommentJob(input: PlanJobsInput, waves: Partial<ProductPipelineOptions>, cond: string, reach?: string): Record<string, unknown> {
   const forge = input.forge as "github" | "forgejo";
   // Before merge (`reach`) it answers lock and unlock too (chant issue 5061).
-  const words = { ...TERRAGUCCI_WORDS, commands: { plan: "plan", apply: "apply", ...(reach ? { lock: "lock", unlock: "unlock" } : {}) }, aliases: input.atlantis ? TERRAGUCCI_WORDS.aliases.filter((a) => a.command === "plan" || a.command === "apply") : [] };
-  const { doc } = buildProductPlanGithubDoc(forge, input.planEnv ?? PLAN_ENV, { words, image: input.image, productPlan: planOptions(input, { noReply: true, ...(reach ? { reach } : {}) }), ...commentAllowOption(input), ...waves } as never);
+  const words: CiProductWordsInput = { ...TERRAGUCCI_WORDS, commands: { plan: "plan", apply: "apply", ...(reach ? ({ lock: "lock", unlock: "unlock" } as const) : {}) }, aliases: input.atlantis ? TERRAGUCCI_WORDS.aliases.filter((a) => a.command === "plan" || a.command === "apply") : [] };
+  const { doc } = buildProductPlanGithubDoc(forge, input.planEnv ?? PLAN_ENV, { words, image: input.image, productPlan: planOptions(input, { noReply: true, ...(reach ? { reach } : {}) }), ...commentAllowOption(input), ...waves });
   const job = (doc.jobsDoc as Record<string, Record<string, unknown>>)["apply-comment"];
   if (!job) throw new Error("chant's product pipeline wrote no apply-comment job");
   const container = typeof job.container === "string" ? { image: job.container } : job.container;
   // The re-plan answers every other comment (its reply), and terragucci's other jobs their own: this job starts on `/terragucci apply`.
   return { ...job, container, if: cond };
+}
+
+/** The job that answers `/terragucci reject` on GitHub and Forgejo, with `promotion`. */
+export const REJECT_JOB = "reject-comment";
+
+/** What a comment begins with for {@link REJECT_JOB} to start. */
+export const REJECT_COMMENT = `/${TERRAGUCCI_WORDS.product} reject`;
+
+/**
+ * GitHub and Forgejo: chant's comment job under the name `reject-comment`
+ * (chant issue 5354). `/terragucci reject [--stage <stage>] <reason>` records
+ * a rejection of the release a stage of `.chant/pipeline.ts` waits on, under
+ * the commenter's forge identity; a stage that counts only signed or proven
+ * approvals is answered with the `terragucci reject` line. It runs from the
+ * default branch's workflow, with no cloud credential. Its token writes two
+ * things: the rejection on `chant/lifecycle`, and the reply.
+ */
+export function githubRejectJob(input: PlanJobsInput): Record<string, unknown> {
+  const forge = input.forge as "github" | "forgejo";
+  const words: CiProductWordsInput = { ...TERRAGUCCI_WORDS, commands: { plan: "plan", reject: "reject" }, aliases: [] };
+  const { doc } = buildProductPlanGithubDoc(forge, input.planEnv ?? PLAN_ENV, { words, image: input.image, productPlan: planOptions(input, { noReply: true }), ...commentAllowOption(input), commentJob: { jobName: REJECT_JOB } });
+  const job = (doc.jobsDoc as Record<string, Record<string, unknown>>)[REJECT_JOB];
+  if (!job) throw new Error(`chant's product pipeline wrote no ${REJECT_JOB} job`);
+  const container = typeof job.container === "string" ? { image: job.container } : job.container;
+  // The ledger's branch and the pipeline at base are read from the checkout, so it has the whole history.
+  const steps = (job.steps as Array<Record<string, unknown>>).map((s) => (typeof s.uses === "string" && s.uses.includes("/checkout@") ? { ...s, with: { ...(s.with as Record<string, unknown> | undefined), "fetch-depth": 0 } } : s));
+  return { ...job, container, steps, permissions: { contents: "write", "pull-requests": "write" } };
 }
 
 /** GitLab: the job of the plan notes pipeline that signs the plan job's checks, with `evidence`. */
@@ -189,7 +219,7 @@ export const PLAN_EVIDENCE_JOB = `${PLAN_NAMES.jobNames.plan}-evidence`;
  * pipeline, and with `evidence` the `plan-evidence` job before the note.
  */
 export function gitlabPlanJobs(input: PlanJobsInput): { plan: Record<string, unknown>; note: Record<string, unknown>; evidence?: Record<string, unknown> } {
-  const { entries } = generateGitlabProductPlanPipeline(input.planEnv ?? PLAN_ENV, { words: planWords(input.atlantis === true), image: input.image, productPlan: planOptions(input), ...(input.cache !== undefined ? { cache: input.cache } : {}), ...(input.evidence ? { evidence: input.evidence } : {}) });
+  const { entries } = generateGitlabProductPlanPipeline(input.planEnv ?? PLAN_ENV, { words: planWords(input.atlantis === true), image: input.image, productPlan: planOptions(input), ...(input.cache !== undefined ? { cache: input.cache } : {}), ...(input.evidence ? { evidence: input.evidence } : {}), ...(input.modelKeys?.length ? { modelKeys: input.modelKeys } : {}) });
   const found = new Map(entries);
   const plan = found.get(PLAN_NAMES.jobNames.plan) as Record<string, unknown> | undefined;
   const note = found.get(PLAN_NAMES.jobNames.note) as Record<string, unknown> | undefined;

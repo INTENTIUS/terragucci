@@ -58,16 +58,16 @@
  * The job runs nothing it reads: it calls GitLab's API with the project's
  * token and holds no cloud credentials.
  */
-import { gitlabPipelines, memoryNoteLog, noteCommandMarker, NOTE_COMMANDS_WINDOW_MINUTES, pollNoteCommands, type GitlabPipelines, type NoteCommand, type NoteLog, type NoteOutcome, type NoteRun } from "@intentius/chant/ci-note-commands";
+import { EDITED_NOTE, gitlabPipelines, memoryNoteLog, noteCommandMarker, noteEdited, NOTE_COMMANDS_WINDOW_MINUTES, pollNoteCommands, type GitlabPipelines, type NoteCommand, type NoteLog, type NoteOutcome, type NoteRun } from "@intentius/chant/ci-note-commands";
 import type { ForgeReads } from "@intentius/chant/pr-forge-reads";
-import { commentProductWords, productWords } from "./ci-words";
+import { commentProductWords, commitProductWords, productWords } from "./ci-words";
 import { allowRoot, parseComment, parseOptions, SHA } from "./comment";
 import { WAVES_OP } from "./chant-waves";
 import { ConfigError, type ApplyRequire, type ApplyWhen } from "./config";
 import { PLAN_NAMES } from "./product-plan";
 import { jobReads, poster, type Fetch } from "./forge";
 import { jobTeamReads, mayRun, type CommentAllow, type TeamReads } from "./comment-allow";
-import { CHANT_AGENT_ASK_VAR, CHANT_AGENT_PR_VAR } from "./render-chant-agent";
+import { GITLAB_AGENT_ASK_VAR, GITLAB_AGENT_NOTE_VAR, GITLAB_AGENT_PR_VAR } from "@intentius/chant/ci-agent";
 import { AGENT_HEAD_VAR, AGENT_MR_VAR, AGENT_NOTE_VAR, defaultPipelines, startReview, type ReviewStart } from "./gitlab-agent";
 
 export type { NoteOutcome } from "@intentius/chant/ci-note-commands";
@@ -104,11 +104,14 @@ export interface GitLabPollOptions {
   /**
    * `agent.comment`: a `/terragucci agent <ask>` note starts the agent's
    * pipeline. `"chant"`: the agent's jobs are chant's (chant#4616), and the
-   * pipeline is started with CHANT_AGENT_PR and CHANT_AGENT_ASK.
+   * pipeline is started with CHANT_AGENT_PR, CHANT_AGENT_NOTE and
+   * CHANT_AGENT_ASK. The note's author is who asked.
    */
   agent?: boolean | "chant";
   /** `review.agent`: start the review of each open merge request's head once its plan ended. */
   review?: boolean;
+  /** `respond.commit`: a `/terragucci fmt` note starts chant's commit jobs (./render-commit.ts). */
+  commit?: boolean;
   /** `comment_allow`, read from the default branch's terragucci.yml: who may run each command beyond Developer (./comment-allow.ts). */
   allow?: CommentAllow;
   /** Team (group) membership, for `allow`'s teams. Default: GitLab's API with the job's token. */
@@ -157,7 +160,7 @@ export async function pollGitLabComments(o: GitLabPollOptions): Promise<GitLabPo
     reads,
     forge,
     pipelines: pipelinesWith(env, env.TG_TOKEN, doFetch),
-    words: commentProductWords() ?? productWords(),
+    words: o.commit ? commitProductWords() : (commentProductWords() ?? productWords()),
     base,
     log,
     now,
@@ -227,8 +230,8 @@ async function beforeMergeRun(ask: Ask, c: NoteCommand): Promise<NoteRun> {
   const { defaultPipelineFiles } = await import("@intentius/chant/op/before-merge-decide");
   const waves = { op: WAVES_OP, count: ask.waves ?? ask.layers.length };
   const wavesBeforeMerge = { ...(ask.requires ? { requires: [...ask.requires] } : {}), plan: [PLAN_NAMES.statusContext], pipelineFiles: defaultPipelineFiles("gitlab"), ...(ask.env.CHANT_LOCK_REACH ? { locks: { gate: "tf-apply" } } : {}) };
-  const deps = await beforeMergeDeps(ask.forge as never, { waves, wavesBeforeMerge } as never, ask.env);
-  return chantNoteRuns({ waves, wavesBeforeMerge }, { beforeMerge: deps })(c as never) as Promise<NoteRun>;
+  const deps = await beforeMergeDeps(ask.forge, { waves, wavesBeforeMerge }, ask.env);
+  return chantNoteRuns({ waves, wavesBeforeMerge }, { beforeMerge: deps })(c) as Promise<NoteRun>;
 }
 
 /** What a Developer's command runs: terragucci's answer to chant's poll. */
@@ -240,12 +243,25 @@ async function answer(ask: Ask, c: NoteCommand): Promise<NoteRun> {
   const reply = (text: string): NoteRun => ({ kind: "reply", text });
   const broke = (reason: string): NoteRun => ({ kind: "fail", reason });
 
+  // respond.commit: `/terragucci fmt` is chant's command whole (`chantNoteRuns`), in a pipeline of the default branch.
+  if (c.parsed.kind === "commit") {
+    if (noteEdited(note)) return reply(EDITED_NOTE);
+    const may = await mayRun(ask.allow, "commit", note.author ?? "", ask.teams);
+    if (!may.ok) return may.fail ? broke(may.reason) : reply(may.reason);
+    if (mr.sameRepo && mr.head === base) return reply(`!${iid}'s source branch is the default branch, and a comment never commits there`);
+    const { chantNoteRuns } = await import("@intentius/chant/ci-note-commands");
+    const run = await chantNoteRuns({ commits: [c.parsed.word] })(c);
+    return run.kind === "pipeline" ? { ...run, with: defaultPipelines(ask.env, ask.fetch) } : run;
+  }
+
   // terragucci's grammar, on top of chant's: the atlantis forms, the plan's flags and the action's roots.
   const parsed = parseComment(note.body, parseOptions(ask.env));
   if (!parsed) return reply("this note is not a terragucci command");
   if (parsed.kind === "refused") return reply(parsed.reason);
   // comment_allow: a Developer who is on no list for the command gets the reason. A day-2 action runs nowhere from a note, so it has no list to meet.
   if (ask.allow && parsed.kind !== "action") {
+    // An edited note does not show that its author wrote the command, so a list never passes one.
+    if ((ask.allow[parsed.kind] ?? ask.allow.default)?.length && noteEdited(note)) return reply(EDITED_NOTE);
     const may = await mayRun(ask.allow, parsed.kind, note.author ?? "", ask.teams);
     if (!may.ok) return may.fail ? broke(may.reason) : reply(may.reason);
   }
@@ -266,8 +282,10 @@ async function answer(ask: Ask, c: NoteCommand): Promise<NoteRun> {
     if (mr.head === base) return reply(`!${iid}'s source branch is the default branch, and an agent never pushes there`);
     const sha = mr.headSha;
     if (typeof sha !== "string" || !SHA.test(sha)) return broke(`!${iid}'s head is not a commit`);
-    // chant's agent job reads the merge request and the ask from these two, and the head again itself.
-    const variables: Record<string, string> = ask.agent === "chant" ? { [CHANT_AGENT_PR_VAR]: String(iid), [CHANT_AGENT_ASK_VAR]: parsed.ask } : { [AGENT_MR_VAR]: String(iid), [AGENT_NOTE_VAR]: String(note.id), [AGENT_HEAD_VAR]: sha };
+    // The jobs read the note's author from GitLab, who is the requester, so an edited note starts nothing.
+    if (noteEdited(note)) return reply(EDITED_NOTE);
+    // chant's agent job reads the merge request, the note and the ask from these three, and the head again itself.
+    const variables: Record<string, string> = ask.agent === "chant" ? { [GITLAB_AGENT_PR_VAR]: String(iid), [GITLAB_AGENT_NOTE_VAR]: String(note.id), [GITLAB_AGENT_ASK_VAR]: parsed.ask } : { [AGENT_MR_VAR]: String(iid), [AGENT_NOTE_VAR]: String(note.id), [AGENT_HEAD_VAR]: sha };
     return {
       kind: "pipeline",
       ref: base,

@@ -91,6 +91,7 @@ export const PROW_REFUSED: Record<string, string> = {
   agent: "the agent jobs are forge workflows",
   ephemeral: "the ephemeral copies and their sweep are forge workflows",
   control: "the control dispatch is a forge workflow",
+  labels: "a ProwJob is told its pull request's number and commit, not its labels",
   comments: "the comments schedule is GitLab's",
   gitlab: "Prow serves GitHub",
   own_jobs: "own_jobs are written into a forge workflow",
@@ -106,6 +107,7 @@ export const PROW_REFUSED_APPLY: Record<string, string> = {
   when: "a pull request applies after it merges, in the apply postsubmit",
   merge: "Tide merges the pull request",
   merge_token_env: "Tide merges the pull request",
+  merge_method: "Tide merges the pull request, by its own merge_method",
   branches: "the apply postsubmit runs on the default branch",
   resume: "the resume job is a scheduled forge workflow; rerun the apply job from Deck once the wave is approved",
 };

@@ -10,7 +10,7 @@ export const HCL_INSTALL = "npm i -D @cdktn/hcl2json";
 
 export async function loadHclParser(purpose = "terragucci rollout reads module pins"): Promise<Hcl2Json> {
   try {
-    return (await import("@cdktn/hcl2json")) as unknown as Hcl2Json;
+    return (await import("@cdktn/hcl2json"));
   } catch {
     throw new ConfigError(`${purpose} with the HCL parser, which is not installed: ${HCL_INSTALL}`);
   }

@@ -344,7 +344,7 @@ function row(name: string, m: PolicyMetricSet): string {
 export function renderPolicySection(p: PolicyMetrics, link: (project: string) => string): string {
   const rules = p.estate.rules.map((r) => `<tr><td><code>${esc(r.rule)}</code></td><td>${r.denials}</td><td>${r.overridden}</td></tr>`);
   const weeks = p.estate.trend.map((w) => `<tr><td>${esc(w.week)}</td><td>${w.denials}</td><td>${w.overridden}</td><td>${pct(w.override_rate)}</td><td>${w.overrides}</td><td>${w.blocked}</td><td>${w.found_after}</td></tr>`);
-  return `<p>The newest ${p.weeks} weeks, from the audit trail${p.drift ? " and each project's drift checks" : ""}${p.audit ? "" : `. <span class="warn">No audit trail was read, so no denial counts: run terragucci audit before terragucci estate.</span>`}</p>
+  return `<p>The newest ${p.weeks} weeks, from the audit trail${p.drift ? " and each project's drift checks" : ""}${p.audit ? "" : `. <span class="warn">No audit trail was read, so no denial counts: run terragucci audit record before terragucci estate.</span>`}</p>
 <dl class="defs">
 <dt>Denials</dt><dd>Roots a wave's policy denied, each wave plan once, however often the wave ran.</dd>
 <dt>Override rate</dt><dd>Denials an override let through, over all denials.</dd>

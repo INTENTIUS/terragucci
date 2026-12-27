@@ -88,7 +88,7 @@ A runner that holds credentials of its own gives them to every job it takes, wit
 | Mounted keys | a volume the runner mounts into each job, or a key file on a host that runs jobs without a container | mounting nothing the jobs do not need; Forgejo's [`container.valid_volumes`](https://forgejo.org/docs/latest/admin/actions/security/#runner-configuration) left empty |
 | Cloud config files | `~/.aws`, `~/.config/gcloud`, `~/.azure` in the runner user's home | a runner user with no cloud login |
 
-A runner that keeps files or processes between jobs can also carry one job's state into the next. The tip [`terragucci-persistent-runner`](/terragucci/reference/tips/#terragucci-persistent-runner) names apply runners that the plan jobs, or another environment's apply jobs, could also take. Give them labels of their own, and use runners that start clean for each job, such as Forgejo's [ephemeral runners](https://forgejo.org/docs/latest/admin/actions/security/#ephemeral-runners).
+A runner that keeps files or processes between jobs can also carry one job's state into the next. The tip [`terragucci-persistent-runner`](/terragucci/reference/tips/#terragucci-persistent-runner) names apply runners that the plan jobs, or another environment's apply jobs, could also take. Give them labels of their own, and use runners that start clean for each job, such as Forgejo's [ephemeral runners](https://forgejo.org/docs/latest/admin/actions/security/#ephemeral-runners). An apply on a machine of its own keeps the role off the runner host.
 
 ## Forgejo: one ref, one subject
 

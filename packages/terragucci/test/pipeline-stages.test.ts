@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { foldPipelineSource, PIPELINE_FILE } from "@intentius/chant/pipeline";
 import { waveCallArgv, WAVES_SPEC, wavesSpecText, wavesStepSpec } from "../src/chant-waves";
 import { validateConfig, type ProjectSettings } from "../src/config";
-import { environmentSetsOf, pipelineCommand, pipelineDeclaration, pipelineNoteLines, pipelineText, stageWaves, workspaceWithSets } from "../src/pipeline";
+import { environmentSetsOf, pipelineCommand, pipelineDeclaration, pipelineNoteLines, pipelineText, workspaceWithSets } from "../src/pipeline";
 import { wavesSpecAt } from "../src/waves-spec";
 import { git, tmp, write } from "./helpers";
 
@@ -21,6 +21,7 @@ const LAYERS = [["envs/dev/net", "envs/staging/net", "envs/prod/net"], ["envs/de
 
 const base: ProjectSettings = {
   promotion: ["dev", "staging", "prod"],
+  apply: { when: "merge" },
   environments: {
     dev: { roots: ["envs/dev/**"], gate: "never" },
     staging: { roots: ["envs/staging/**"] },
@@ -57,11 +58,12 @@ describe("the pipeline declaration", () => {
 
   it("marks a stage's first wave the canary when waves.canary names every root in it and the stage soaks, with no canary key of its own", () => {
     const soaking = { ...base, environments: { ...base.environments, dev: { roots: ["envs/dev/**"], soak: { duration: "1h", checks: [{ kind: "drift" }] } } }, waves: { canary: ["envs/*/net"] } };
-    const waves = stageWaves([["envs/dev/net"], ["envs/dev/app"]], "dev", soaking);
-    expect(waves.map((w) => w.canary === true)).toEqual([true, false]);
-    expect(stageWaves([["envs/dev/net", "envs/dev/app"]], "dev", soaking)[0]!.canary).toBeUndefined();
-    // chant refuses a canary with no soak check, so a stage with none has no canary.
-    expect(stageWaves([["envs/dev/net"], ["envs/dev/app"]], "dev", { ...base, waves: { canary: ["envs/*/net"] } })[0]!.canary).toBeUndefined();
+    const dev = (settings: ProjectSettings, layers = LAYERS) => pipelineDeclaration(settings, layers)!.stages[0]!.waves.map((w) => w.canary === true);
+    expect(dev(soaking)).toEqual([true, false]);
+    // Not every root of the first wave is named; the stage's only wave; a stage with no soak check: no canary.
+    expect(dev(soaking, [["envs/dev/net", "envs/dev/app"], ["envs/dev/last", "envs/staging/net", "envs/prod/net"]])).toEqual([false, false]);
+    expect(dev(soaking, [["envs/dev/net", "envs/staging/net", "envs/prod/net"]])).toEqual([false]);
+    expect(dev({ ...base, waves: { canary: ["envs/*/net"] } })).toEqual([false, false]);
   });
 
   it("passes the stage keys to chant unchanged, in the vocabulary's words", () => {
@@ -112,13 +114,24 @@ describe("the pipeline declaration", () => {
     expect(staging.replanDependents).toEqual(["envs/staging/net"]);
   });
 
+  it("asks for one approval when a top-level rule gives no count, and spells a stage's risk rules in chant's words", () => {
+    const d = pipelineDeclaration({ ...base, risk: { approve_above: 0.7 }, approval: "sealed", approval_rules: [{ roots: ["envs/prod/**"], roles: ["sre"] }], environments: { ...base.environments, staging: { roots: ["envs/staging/**"], risk: { approve_above: 0.4, approval_rules: [{ count: 1, not_author: true }] } } } }, LAYERS)!;
+    expect(d.stages[0]!.gate?.quorum).toEqual([{ targets: ["envs/prod/**"], count: 1, roles: ["sre"], notAuthor: true }]);
+    expect(d.stages[1]!.gate?.holds?.risk).toEqual({ approveAbove: 0.4, quorum: [{ count: 1, notAuthor: true }] });
+  });
+
   it("writes rule roots as chant's targets", () => {
     const d = pipelineDeclaration({ ...base, approval: "sealed", approval_rules: [{ roots: ["envs/prod/**"], count: 2, proven: true }] }, LAYERS)!;
-    expect(d.stages[0]!.gate?.quorum).toEqual([{ targets: ["envs/prod/**"], count: 2, proven: true }]);
+    expect(d.stages[0]!.gate?.quorum).toEqual([{ targets: ["envs/prod/**"], count: 2, notAuthor: true, proven: true }]);
+  });
+
+  it("writes approval_rules groups as chant's", () => {
+    const d = pipelineDeclaration({ ...base, approval: "sealed", approval_rules: [{ name: "fast-path", any: [{ roots: ["envs/prod/**"], count: 2 }, { roots: ["envs/prod/**"], roles: ["sre"] }] }] }, LAYERS)!;
+    expect(d.stages[0]!.gate?.quorum).toEqual([{ name: "fast-path", any: [{ targets: ["envs/prod/**"], count: 2, notAuthor: true }, { targets: ["envs/prod/**"], count: 1, roles: ["sre"], notAuthor: true }] }]);
   });
 
   it("refuses an environment of promotion with no roots in the waves", () => {
-    expect(() => pipelineDeclaration({ ...base, promotion: ["dev", "qa"], environments: { ...base.environments, qa: { roots: ["envs/qa/**"] } } }, LAYERS)).toThrow(/qa has no roots/);
+    expect(() => pipelineDeclaration({ ...base, promotion: ["dev", "qa"], environments: { ...base.environments, qa: { roots: ["envs/qa/**"] } } }, LAYERS)).toThrow(/environment qa has no root, so a release applies nothing there/);
   });
 
   it("folds as chant folds it", () => {
@@ -183,13 +196,14 @@ describe("the merge path's spec", () => {
   it("takes the folded first stage's risk hold and canary soak from .chant/pipeline.ts at base", async () => {
     const settings: ProjectSettings = {
       promotion: ["dev", "prod"],
+      apply: { when: "merge" },
       waves: { canary: ["envs/*/net"] },
       environments: { dev: { roots: ["envs/dev/**"], risk: { approve_above: 0.3 }, soak: { duration: "1h", checks: [{ kind: "drift" }] } }, prod: { roots: ["envs/prod/**"] } },
     };
     const dir = repo({ [WAVES_SPEC]: shape([["envs/dev/net", "envs/prod/net"], ["envs/dev/app", "envs/prod/app"]]) });
     pipelineCommand(dir, settings, { log: () => {} });
     // config check asks each name promotion lists to be an environment with roots.
-    commit(dir, { "terragucci.yml": 'promotion: [dev, prod]\nenvironments:\n  dev:\n    roots: ["envs/dev/**"]\n  prod:\n    roots: ["envs/prod/**"]\n' });
+    commit(dir, { "terragucci.yml": 'promotion: [dev, prod]\napply: { when: merge }\nenvironments:\n  dev:\n    roots: ["envs/dev/**"]\n  prod:\n    roots: ["envs/prod/**"]\n' });
     vi.spyOn(console, "error").mockImplementation(() => {});
     const spec = (await wavesSpecAt(dir, { at: "HEAD", env: {} }))!;
     expect(spec.holds?.risk).toEqual({ approveAbove: 0.3 });

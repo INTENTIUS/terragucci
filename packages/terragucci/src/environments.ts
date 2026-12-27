@@ -26,6 +26,7 @@
  * With no `environments`, every function here gives back what it was given,
  * so the pipelines init renders are the same byte for byte.
  */
+import { orderTargetWaves } from "@intentius/chant/pipeline";
 import { globMatch } from "./detect";
 import { normalizeGate, type EnvironmentSettings, type Gate, type OidcSettings, type ProjectSettings, type RolePair, type RunnerSettings } from "./config";
 
@@ -37,6 +38,25 @@ export function environmentOf(root: string, settings: WithEnvironments): string 
     if ((e.roots ?? []).some((g) => globMatch(g, root))) return name;
   }
   return undefined;
+}
+
+/**
+ * The waves in chant's order (`orderTargetWaves`): by environment, in
+ * `promotion`'s order or dev before staging before prod, and by dependency
+ * inside each, with a canary's waves first. A root that reads one of a later
+ * environment applies with it, and `notes` says so. With fewer than two
+ * environments the layers come back as they are.
+ */
+export function environmentWaves(layers: string[][], order: ReadonlyMap<string, ReadonlySet<string>>, settings: WithEnvironments & Pick<ProjectSettings, "promotion">, canary: readonly string[] = []): { layers: string[][]; notes: string[] } {
+  if (Object.keys(settings.environments ?? {}).length < 2) return { layers, notes: [] };
+  const roots = layers.flat();
+  const { waves, moved } = orderTargetWaves({
+    targets: roots.map((target) => ({ target, environment: environmentOf(target, settings) })),
+    edges: [...order].flatMap(([reader, ups]) => [...ups].map((upstream) => ({ reader, upstream }))),
+    ...(settings.promotion ? { environments: settings.promotion } : {}),
+    canary: roots.filter((r) => canary.some((g) => globMatch(g, r))),
+  });
+  return { layers: waves.map((w) => w.targets.map((t) => t.target)), notes: moved.map((m) => `${m.target} applies with ${m.to}: it reads ${m.because}`) };
 }
 
 /** What one root runs with: its environment's value of each key, else the top-level one. */

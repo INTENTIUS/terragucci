@@ -3,7 +3,7 @@
  * lexicons so GitHub, Forgejo and GitLab get the same jobs in their own syntax.
  *
  * check  every push: format check and validate, for every root.
- * plan   pull requests from the same repo: `terragucci stage tf-plan` plans
+ * plan   pull requests from the same repo: `terragucci plan` plans
  *        the roots the change reaches against the target branch, and the
  *        roots that read their state, in apply order, and writes the plan
  *        report, kept as the job's artifact (and in a bucket when one is
@@ -13,7 +13,7 @@
  *        forge token: it writes the note and the status into its report, and
  *        the comments job posts them.
  * apply  pushes to the default branch: one job per wave, canary first, each
- *        needing the one before. `terragucci stage tf-apply` plans the wave,
+ *        needing the one before. `terragucci apply` plans the wave,
  *        and a wave the gate policy holds waits for a person's approval of
  *        its set digest (`chant approve`); one whose plans changed after the
  *        approval applies nothing. A root that reads another's state applies
@@ -34,7 +34,7 @@
  *        job hands an open merge request's apply to chant's decision
  *        (./comment-gitlab.ts).
  *
- * drift  only when `drift:` names a schedule: `terragucci stage tf-drift` plans
+ * drift  only when `drift:` names a schedule: `terragucci drift` plans
  *        every root with -refresh-only, keeps the same report, and opens,
  *        updates or closes the project's one drift issue. It never applies.
  *        Read-only role. On GitLab the schedule itself is set in the
@@ -43,10 +43,10 @@
  * rollout  only when `rollouts:` names a schedule and `respond.rollout` is not
  *        off: `terragucci respond rollout --mode apply` on that schedule, which
  *        opens the next wave of every rollout in flight once the last one
- *        merged and applied. On GitHub and Forgejo it is a workflow of its own
- *        (ROLLOUT_PATHS), so the pipeline's file is the same with or without
- *        it; on GitLab it runs for the schedule whose TERRAGUCCI_SCHEDULE is
- *        rollouts.
+ *        merged and applied. It is in a file of its own from chant's
+ *        generator (./render-delivery.ts), as the request job is with
+ *        `templates:`; on GitLab this pipeline includes both files, and the
+ *        rollout runs for the schedule whose TERRAGUCCI_SCHEDULE is rollouts.
  * comments  GitLab only, when `comments:` is set: the comments schedule's
  *        pipelines (TERRAGUCCI_SCHEDULE=comments) poll merge request notes
  *        (and with `gitlab.token: protected` post each merge request's plan
@@ -62,6 +62,7 @@
 // entry points carry lint rules, codegen and the TypeScript compiler, which the
 // bundle must not (terragucci#18).
 import { applyScope } from "./apply-rows";
+import type { Declarable } from "@intentius/chant/declarable";
 import { Job, Step, Workflow } from "@intentius/chant-lexicon-github/generated/index";
 import { githubSerializer } from "@intentius/chant-lexicon-github/serializer";
 import { applyForgejoDialect } from "@intentius/chant-lexicon-forgejo/dialect";
@@ -72,13 +73,13 @@ import { emitYAMLEntry } from "@intentius/chant/yaml";
 
 /** Forgejo is the github dialect with Forgejo's runner labels and action refs. */
 const forgejoSerializer = {
-  serialize(entities: Map<string, never>): ReturnType<typeof githubSerializer.serialize> {
-    return githubSerializer.serialize(applyForgejoDialect(entities as never, {}).entities as never);
+  serialize(entities: Map<string, Declarable>): ReturnType<typeof githubSerializer.serialize> {
+    return githubSerializer.serialize(applyForgejoDialect(entities, {}).entities);
   },
 };
 
 /** Serializes a workflow's entities for GitHub or Forgejo (the control repo's pipeline, control-repo.ts, writes one too). */
-export function serializeWorkflow(forge: Exclude<ForgeName, "gitlab">, jobs: Map<string, never>): string {
+export function serializeWorkflow(forge: Exclude<ForgeName, "gitlab">, jobs: Map<string, Declarable>): string {
   // Each action is pinned by SHA (./action-pins.ts); its release goes beside it as a comment.
   return tagComments(text((forge === "forgejo" ? forgejoSerializer : githubSerializer).serialize(jobs)));
 }
@@ -108,11 +109,11 @@ export const runnerEvaluatedIf = "(env.TF_IN_AUTOMATION || 'set') != ''";
  * on `runner.default`.
  */
 export function jobStage(name: string): RunnerStage | undefined {
-  if (name === "plan" || name === "replan") return "plan";
+  if (name === "plan" || name === "replan" || name === "ephemeral-plan") return "plan";
   if (name === "drift") return "drift";
   // chant's comment job applies nothing itself: it re-runs or dispatches the waves' jobs.
   if (name === "apply-comment") return undefined;
-  if (name.startsWith("apply-") || ["confirm", "resume", "ephemeral", "ephemeral-sweep", "sweep"].includes(name)) return "apply";
+  if (name.startsWith("apply-") || ["confirm", "resume", "ephemeral", "ephemeral-down", "ephemeral-sweep", "sweep"].includes(name)) return "apply";
   return undefined;
 }
 
@@ -122,10 +123,16 @@ function needsOf(needs: unknown): string[] {
   return list.map((n) => (typeof n === "string" ? n : (n as { job: string }).job));
 }
 
+/** terragucci's own jobs that take the apply identity, beside chant's wave and promote jobs: the pull request copies and their sweep, and the day-2 action. */
+const APPLYING_JOBS = ["ephemeral", "ephemeral-down", "ephemeral-sweep", "sweep", "action"];
+
 /** The runner `runner` gives a job of `stage`, or undefined to keep the job's default. */
 export function runnerOf(runner: RunnerSettings | undefined, stage: RunnerStage | undefined): RunnerSpec | undefined {
   if (runner === undefined || !runnerByStage(runner)) return runner;
-  return (stage ? runner[stage] : undefined) ?? runner.default;
+  const own = stage ? runner[stage] : undefined;
+  if (own === undefined || typeof own === "string" || Array.isArray(own) || !("require" in own)) return own ?? runner.default;
+  // runner.apply with `require`: where it places the job, without the check, which requireRunnerStart (./check-runner.ts) adds.
+  return own.group !== undefined ? { group: own.group, ...(own.labels ? { labels: own.labels } : {}) } : (own.labels ?? runner.default);
 }
 
 /**
@@ -133,14 +140,20 @@ export function runnerOf(runner: RunnerSettings | undefined, stage: RunnerStage 
  * passes any label but GitHub's hosted ones through), its `tags` on GitLab,
  * by its stage. A job `runner` gives nothing keeps what it has, so a pipeline
  * without the key is the one it always was.
+ *
+ * With `runner.apply.require: ephemeral` the jobs here that apply
+ * (APPLYING_JOBS) first check that their runner was started for them, and the
+ * day-2 action runs on the apply stage's runner, whose provisioner says so.
  */
-export function placeJobs(jobs: Map<string, unknown>, runner: RunnerSettings | undefined, forge: ForgeName, own?: ReadonlyMap<string, RunnerSpec>): void {
-  if (runner === undefined && !own?.size) return;
+export function placeJobs(jobs: Map<string, unknown>, runner: RunnerSettings | undefined, forge: ForgeName): void {
+  if (runner === undefined) return;
+  const started = requiresStartedRunner(runner);
   for (const [name, job] of jobs) {
-    // A group's apply jobs run on its environment's runner (./cloud-identity.ts), over the pipeline's.
-    const spec = name === "workflow" ? undefined : (own?.get(name) ?? runnerOf(runner, jobStage(name)));
     const props = (job as { props?: Record<string, unknown> }).props;
-    if (spec === undefined || !props) continue;
+    if (name === "workflow" || !props) continue;
+    if (started && APPLYING_JOBS.includes(name)) Object.assign(props, requireRunnerStart(props, forge));
+    const spec = runnerOf(runner, name === "action" && started ? "apply" : jobStage(name));
+    if (spec === undefined) continue;
     if (forge === "gitlab") props.tags = typeof spec === "string" ? [spec] : Array.isArray(spec) ? [...spec] : [...(spec.labels ?? [])];
     else props["runs-on"] = typeof spec === "string" ? spec : Array.isArray(spec) ? [...spec] : { group: spec.group, ...(spec.labels ? { labels: [...spec.labels] } : {}) };
   }
@@ -189,31 +202,37 @@ export function deferDeepSkips(entities: Map<string, unknown>): void {
 }
 import { ATMOS_WRITE } from "./atmos";
 import { ATMOS_DRIFT_PR, ATMOS_DRIFT_PR_SHORT, ATMOS_ROLLOUTS } from "./refusals";
-import { AGENT_LOGIN, APPLY_REQUIRES, BRANCHES_NOT_PR_APPLY, COMMENTS_GITLAB_ONLY, SYNTH_DRIFT_PR, SYNTH_DRIFT_PR_SHORT, SYNTH_ROLLOUTS, WAVE_JOBS_NOT_PR_APPLY, PR_APPLY_NEEDS_ON_GITLAB, NEEDS_COMMENTS_ON_GITLAB, NO_GITLAB_PLAN_LOCKS, ENVIRONMENTS_PR_APPLY, ENVIRONMENTS_RESUME, ENVIRONMENTS_EPHEMERAL, responseTo, type ApplyMerge, type ApplyRequire, type ApplyWhen, type Approval, type Binary, type ForgeName, type Gate, type GitLabToken, type OidcSettings, type RespondEvent, type RolePair, AGENT_DRIFT_RESPOND, EPHEMERAL_NOT_PROTECTED, passProblems, runnerByStage, runnerProblems, type PassSettings, type RunnerSettings, type RunnerSpec, type RunnerStage, type AudienceStage } from "./config";
+import { AGENT_LOGIN, APPLY_REQUIRES, beforeMergePlanProblems, BRANCHES_NOT_PR_APPLY, COMMENTS_GITLAB_ONLY, SYNTH_DRIFT_PR, SYNTH_DRIFT_PR_SHORT, SYNTH_ROLLOUTS, WAVE_JOBS_NOT_PR_APPLY, PR_APPLY_NEEDS_ON_GITLAB, NEEDS_COMMENTS_ON_GITLAB, NO_GITLAB_PLAN_LOCKS, ENVIRONMENTS_PR_APPLY, ENVIRONMENTS_RESUME, ENVIRONMENTS_EPHEMERAL, opensDriftPr, responseTo, type ApplyMerge, type ApplyMergeMethod, type ApplyRequire, type ApplyWhen, type Approval, type Binary, type ForgeName, type Gate, type GitLabToken, type OidcSettings, type RespondEvent, type RolePair, AGENT_DRIFT_RESPOND, EPHEMERAL_APPROVED_VAR, EPHEMERAL_UNRECORDED, EPHEMERAL_NOT_PROTECTED, ephemeralIdentity, type EphemeralIdentity, passProblems, checksRunnerStart, requiresStartedRunner, runnerByStage, runnerProblems, type PassSettings, type RunnerSettings, type RunnerSpec, type RunnerStage, type AudienceStage } from "./config";
 import { DEFAULT_TOKEN_ENV } from "./forge";
+import { profileFor, RUNTIME_REFUSALS, runtimeVariables, waveRuntime, type ApplyRuntimeSettings } from "./apply-runtime";
 import type { ResolvedControl } from "./control-repo";
 import { rootRoles } from "./cloud-identity";
 import { cloudLogin, LOGIN_RESTART_MARKER, type CloudLoginSpec } from "@intentius/chant/ci-login";
 import { BEFORE_MERGE_HEAD_ENV } from "@intentius/chant/op/before-merge";
 import type { PipelineEvidence } from "@intentius/chant/ci-evidence-jobs";
-import { applyTrade, githubCommentJob, githubPlanJobs, gitlabPlanJobs, PLAN_ENV, PLAN_EVIDENCE_JOB, PLAN_NOTES_SCHEDULE, PLAN_NOTES_VAR, planOptions, planTrade, type PlanJobsInput } from "./product-plan";
-import { githubWaves, gitlabWaves, wavesBeforeMerge, wavesJobNames, wavesShape, type WavesInput } from "./render-waves";
+import type { CloudTradeSpec } from "@intentius/chant/ci-identity";
+import { applyTrade, githubCommentJob, githubPlanJobs, githubRejectJob, gitlabPlanJobs, PLAN_ENV, PLAN_EVIDENCE_JOB, PLAN_NOTES_SCHEDULE, PLAN_NOTES_VAR, planOptions, planTrade, REJECT_COMMENT, REJECT_JOB, type PlanJobsInput } from "./product-plan";
+import { azureIdTokens, githubWaves, gitlabWaves, preludeOf, wavesBeforeMerge, wavesJobNames, wavesShape, type WavesInput } from "./render-waves";
+import { RECHECK_SCHEDULE, RELEASE_PATHS, type ReleaseJobs, type ReleaseStageJob } from "./render-release";
 import { driftWatch } from "./report/overdue";
 import type { AgentCommentInput, AgentScheduleInput, AgentTriggerInput } from "./agent-comment";
-import { chantAgentFiles, CHANT_AGENT_PATHS, CHANT_AGENT_PR_VAR } from "./render-chant-agent";
+import { GITLAB_AGENT_PR_VAR } from "@intentius/chant/ci-agent";
+import { COMMIT_PATHS, COMMIT_TOKEN, commitCommentFiles } from "./render-commit";
+import { chantAgentFiles, CHANT_AGENT_PATHS } from "./render-chant-agent";
 import { chantFactsFiles, waveAgentFacts } from "./render-chant-agent-triggers";
 import { CHANT_DRIFT_EXIT, chantDriftExitLines, chantDriftFiles, CHANT_DRIFT_GITLAB_STAGE, CHANT_DRIFT_PATHS } from "./render-chant-drift";
 import { DRIFT_ISSUE_FILE, DRIFT_ISSUE_JS } from "./drift-agent";
 import { ATLANTIS_COMMENTS_ENV } from "./comment";
 import { commentLine, productPipelineJobs, type CiProductCommand, type WaveSummarySpec } from "@intentius/chant/ci-product";
-import { TERRAGUCCI_WORDS } from "./ci-words";
-import { WAVES_OP, WAVES_SPEC, waveCallArgv, wavesSpec } from "./chant-waves";
+import { COMMIT_WORD, TERRAGUCCI_WORDS } from "./ci-words";
+import { waveName, WAVES_OP, WAVES_SPEC, waveCallArgv, wavesSpec } from "./chant-waves";
 import { gitlabReviewScript, reviewWorkflow } from "./render-review";
 import { GL_REVIEW_ARTIFACT, REVIEW_JOB, REVIEW_MR_VAR } from "./gitlab-agent";
 import { REVIEW_PATHS, type ReviewInput } from "./review-agent";
 import { applyWaves, shareCount } from "./apply";
 import type { ApplyGroup } from "./cloud-identity";
 import { CHECK_DIR } from "./check";
+import { requireRunnerStart, runsWave } from "./check-runner";
 import { dropForgeTokens as chantDropForgeTokens, FORGE_TOKEN_VARS } from "@intentius/chant/ci-handover";
 import { checkoutScript, handoverOutputs, handoverTrap, takeOverScript } from "./handover";
 import { COSIGN_VERSION, INFRACOST_VERSION, type Tool } from "./install";
@@ -226,57 +245,15 @@ import {
   terragruntJobEnv,
   type TerragruntPipelineInput,
 } from "./render-terragrunt";
-import { CHECKOUT, tagComments, uploadArtifact } from "./action-pins";
-import { resolveCommitSpec } from "@intentius/chant/ci-commit";
+import { CHECKOUT, downloadArtifact, tagComments, uploadArtifact } from "./action-pins";
+import { GITLAB_COMMIT_PR_VAR, resolveCommitSpec } from "@intentius/chant/ci-commit";
 import { ciToolInstallLine } from "@intentius/chant/ci-image";
 import { githubCommitJobs } from "@intentius/chant-lexicon-github/components/commit-jobs";
 import { gitlabCommitJobs } from "@intentius/chant-lexicon-gitlab/components/commit-jobs";
 import { FMT_FINDING, fmtCommitSpec } from "./fmt";
+import { DELIVERY_START_VARS, REQUEST_PATHS, requestFile, ROLLOUT_PATHS, rolloutFile, type DeliveryRender, type RolloutRender } from "./render-delivery";
 
 export const MARKER = "# Generated by terragucci.";
-
-/** The rollout workflow, beside the pipeline on GitHub and Forgejo. GitLab's rollout job is in the pipeline's file. */
-export const ROLLOUT_PATHS: Record<Exclude<ForgeName, "gitlab">, string> = {
-  github: ".github/workflows/terragucci-rollout.yml",
-  forgejo: ".forgejo/workflows/terragucci-rollout.yml",
-};
-
-/**
- * The rollout workflow's dispatch inputs. With `module` it starts that module's rollout
- * (`terragucci rollout <module> [<version>] --mode apply`), which opens its first wave; an
- * empty `version` is the module's newest published one. Without `module`, and on the
- * schedule, it continues every rollout in flight. A client such as an Upgrade button
- * dispatches it by its file name, ROLLOUT_PATHS.
- */
-export const ROLLOUT_INPUTS = {
-  module: { description: "The module or template to roll out, such as acme/bucket/aws; empty continues every rollout in flight", required: false, type: "string" },
-  version: { description: "The version to move to; empty for the newest published one", required: false, type: "string" },
-};
-
-/**
- * The request workflow, beside the pipeline on GitHub and Forgejo, with `templates` set: a
- * `workflow_dispatch` whose inputs are REQUEST_INPUTS, which opens a pull request adding an
- * app's root from a template. A form dispatches it by this file name.
- */
-export const REQUEST_PATHS: Record<Exclude<ForgeName, "gitlab">, string> = {
-  github: ".github/workflows/terragucci-request.yml",
-  forgejo: ".forgejo/workflows/terragucci-request.yml",
-};
-
-/**
- * The request workflow's dispatch inputs: the template, its version, the app's (or add-on's)
- * name and its inputs as JSON; `app` for an add-on, naming the app it goes into; and
- * `claimed_by`, the person the dispatching client says asked, which the request shows as
- * claimed next to the run's actor.
- */
-export const REQUEST_INPUTS = {
-  template: { description: "The template's address, such as acme/bucket/aws", required: true, type: "string" },
-  version: { description: "The template version; empty for its newest one a request may name", required: false, type: "string" },
-  name: { description: "The app's name, or with app the add-on's: a lowercase letter, then lowercase letters, digits and -", required: true, type: "string" },
-  inputs: { description: "The template's inputs as one JSON object, by name", required: false, default: "{}", type: "string" },
-  app: { description: "For an add-on template: the existing app it goes into; empty for a new app", required: false, type: "string" },
-  claimed_by: { description: "Who the client says asked; shown as claimed, next to the run's actor", required: false, type: "string" },
-};
 
 export const PIPELINE_PATHS: Record<ForgeName, string> = {
   github: ".github/workflows/terragucci.yml",
@@ -324,7 +301,7 @@ export interface PipelineInput {
   /** `parallelism` from terragucci.yml: at most this many roots check at once. Unset: all of them. */
   parallelism?: number;
   /**
-   * The check job runs `terragucci ci check` last: chant's `ci.hooks.check`, read at base, with the history that
+   * The check job runs `terragucci check` last: chant's `ci.hooks.check`, read at base, with the history that
    * reads it. Set when `check.pre_commit` is on (`preCommit`, ./pre-commit.ts) or chant.workspace.json names check hooks.
    */
   checkHooks?: { preCommit: boolean };
@@ -334,6 +311,12 @@ export interface PipelineInput {
    * `actions` read.
    */
   releaseCut?: boolean;
+  /**
+   * `apply.when: release`: the environments of `promotion`, first to last. A merge then applies nothing, so the
+   * pipeline has no wave jobs, and `RenderedPipeline.release` says what each environment's promote job carries
+   * (./render-release.ts writes the workflows).
+   */
+  release?: readonly string[];
   /**
    * The environment the plan jobs, `plan-handoff` and `pr-post` name (./product-plan.ts `planEnv`): with
    * `promotion`, its first stage, since chant.config.ts declares only promotion's environments. Unset, `default`.
@@ -388,10 +371,15 @@ export interface PipelineInput {
   publishGitlabToken?: string;
   /** A cron schedule: the pipeline gets a drift job that runs on it. */
   drift?: string;
-  /** `templates:` is set: the request workflow, on GitHub and Forgejo. */
+  /** `templates:` is set: the request job, in a file of its own. */
   templates?: boolean;
+  /** `templates.token_env` and `rollouts.token_env`, where they name another secret than `token_env`. */
+  requestTokenEnv?: string;
+  rolloutTokenEnv?: string;
   /** `rollouts:`, when `respond.rollout` is not off: the cron of the job that continues every rollout in flight. */
   rollouts?: string;
+  /** `rollouts.soak` has a `drift` check: the rollout job reads the open drift issue. */
+  rolloutDriftSoak?: boolean;
   /** `control`, settled: after the last apply succeeds on the default branch, a job sends the control repo a dispatch (control-repo.ts). */
   control?: ResolvedControl;
   /** GitLab only: the comments schedule's cron. The pipeline gets a `comments` job for the pipelines that schedule starts. */
@@ -418,6 +406,8 @@ export interface PipelineInput {
   agentLogin?: string;
   /** The response to each event, from `respond:`; the jobs call `terragucci respond` for each one that is not off. */
   respond?: Partial<Record<RespondEvent, string>>;
+  /** `respond.commit: true`: `/terragucci fmt` gets chant's commit jobs, in a workflow of their own (./render-commit.ts). */
+  commitComment?: boolean;
   /** `agent.wave-refused` under `respond.wave-refused: summary`: chant's `waveSummary`, which the wave jobs carry as `CHANT_WAVE_SUMMARY_*`. */
   waveSummary?: WaveSummarySpec;
   /** `policy:` is set in this checkout. The check job clones with full history either way: check-policy reads the base's policy key, which a pull request may have deleted. */
@@ -448,8 +438,12 @@ export interface PipelineInput {
   applyMerge?: ApplyMerge;
   /** `apply.merge_token_env`: the secret whose token the `pr-merge` job merges with, in place of the job's own. Only that job gets it; on GitLab the comments job too, which starts the waves' pipeline with it. */
   applyMergeTokenEnv?: string;
+  /** `apply.merge_method`: how the `pr-merge` job merges with `merge: auto`. */
+  applyMergeMethod?: ApplyMergeMethod;
   /** `apply.requires`: what an open pull request needs before it applies. Every requirement when unset. */
   applyRequires?: ApplyRequire[];
+  /** `apply.runtime`: the op runtime a merge's waves apply on (./apply-runtime.ts). No job of the forge takes an apply identity then. */
+  applyRuntime?: ApplyRuntimeSettings;
   /** `locks: plan`: the `pr-lock` job locks a pull request's roots from its first plan (GitHub and Forgejo). */
   locksPlan?: boolean;
   /** `apply.branches`: a push to a named branch runs the apply waves for that branch's roots alone, and the default branch skips them. Plain roots, `apply.when: merge`. */
@@ -463,7 +457,7 @@ export interface PipelineInput {
    * closed (ephemeral.ts). The roots and the TTL are read from terragucci.yml
    * at base when the jobs run, so the pipeline carries only the schedule.
    */
-  ephemeral?: { sweep: number };
+  ephemeral?: { sweep: number; identity?: EphemeralIdentity };
   /** `runner`: the runner each job runs on, as `runs-on` (GitHub, Forgejo) or `tags` (GitLab); see placeJobs. Unset, every job keeps the default. */
   runner?: RunnerSettings;
   /** `pass`: secret and variable names the jobs that plan, apply and check drift get as environment variables (GitHub and Forgejo). */
@@ -498,6 +492,8 @@ export interface RenderedPipeline {
   applyJobs: PipelineApplyJob[];
   /** Further workflow files on GitHub and Forgejo: the resume workflow, the review workflow with `review.agent`, the rollout workflow with `rollouts`, and the request workflow with `templates`. */
   extra?: { path: string; content: string }[];
+  /** `apply.when: release`: what the release cut and the promote jobs carry, for `releaseFiles` (./render-release.ts), with the files' header. */
+  release?: ReleaseJobs & { header: string };
 }
 
 /** The resume workflow's file, beside the pipeline's. A workflow of its own, since Forgejo does not say which of a workflow's schedules started a run. */
@@ -576,43 +572,134 @@ export const EPHEMERAL_PATHS: Record<Exclude<ForgeName, "gitlab">, string> = {
   forgejo: ".forgejo/workflows/terragucci-ephemeral.yml",
 };
 
+/** What a job that runs a pull request's code hands on: the plan's report to the check job, an apply's or a destroy's records to the record job. */
+const EPHEMERAL_REPORT_DIR = ".terragucci-ephemeral";
+const EPHEMERAL_REPORT = `${EPHEMERAL_REPORT_DIR}/plan.json`;
+/** What the check job answered: `CHANT_PR_ENV_APPROVED=true` or `=false`. */
+const EPHEMERAL_ANSWER = "terragucci-ephemeral-approved.env";
+/** The jobs `ephemeral.identity: plan-then-apply` adds beside `ephemeral`. */
+const EPHEMERAL_PLAN_JOB = "ephemeral-plan";
+const EPHEMERAL_CHECK_JOB = "ephemeral-check";
+const EPHEMERAL_DOWN_JOB = "ephemeral-down";
+/** The jobs that push what a copy's apply, destroy or sweep handed over. They run none of a pull request's code. */
+const EPHEMERAL_RECORD_JOB = "ephemeral-record";
+const SWEEP_RECORD_JOB = "sweep-record";
+/** The id of the step that runs a pull request's code. */
+const EPHEMERAL_STEP = "copy";
+/** What the step with the token fetched for the step that runs the pull request's code, outside the directory that is handed on. */
+const EPHEMERAL_PREPARED = ".terragucci-ephemeral-prepared.json";
+/** The records an apply, a destroy or a sweep hands to its record job. */
+const EPHEMERAL_OUTCOME = `${EPHEMERAL_REPORT_DIR}/outcome.json`;
+const HANDS_OVER = `--prepared ${EPHEMERAL_PREPARED} --outcome ${EPHEMERAL_OUTCOME}`;
+
+/** A step of the ephemeral jobs: `apply` is the one job of `ephemeral.identity: apply`, which destroys on the closed event. */
+type EphemeralStep = "plan" | "up" | "down" | "apply" | "sweep";
+
 /**
- * The ephemeral job's script (GitHub and Forgejo): on the pull request's
- * closed event its copy is destroyed, on any other its head's copy applies.
- * The job runs the default branch's workflow (pull_request_target) on its
- * checkout, and `terragucci ephemeral` checks the head out apart.
+ * The step of an ephemeral job that runs a pull request's code (GitHub and
+ * Forgejo): `plan` plans the head with the plan identity, `up` plans and
+ * applies with the apply identity, and `down` and `sweep` destroy copies. The
+ * jobs run the default branch's workflow on its checkout, and `terragucci
+ * ephemeral` checks the head out apart. The step starts without a forge
+ * token, reads what {@link ephemeralPrepareScript} fetched, is the job's
+ * last, and hands its report directory on as the job's outputs
+ * (./handover.ts).
  */
-export function ephemeralScript(forge: ForgeName, oidc: OidcSettings | undefined, binary: Binary, prelude?: string): string {
+function ephemeralStep(step: EphemeralStep, forge: Exclude<ForgeName, "gitlab">, oidc: OidcSettings | undefined, binary: Binary, prelude?: EphemeralPrelude): string {
+  const stage = step === "plan" ? "plan" : "apply";
+  const login = cloudLoginLines(forge, oidc, stage, "terragucci-ephemeral").flatMap((l) => l.split("\n"));
+  // A shell has one EXIT trap: the login's, which empties its token files, runs first in the hand-over's.
+  const trapped = login.map((l) => /^trap '(.*)' EXIT$/.exec(l)?.[1]).find((t) => t !== undefined);
+  const down = `terragucci ephemeral down ${HANDS_OVER} --pr "$TG_PR" --reason closed --binary ${binary}`;
+  const up = `terragucci ephemeral up ${HANDS_OVER} --pr "$TG_PR" --head "$TG_SHA" --binary ${binary}`;
+  const run: Record<EphemeralStep, string[]> = {
+    plan: [`terragucci ephemeral up --plan-only --prepared ${EPHEMERAL_PREPARED} --report ${EPHEMERAL_REPORT} --pr "$TG_PR" --head "$TG_SHA" --binary ${binary}`],
+    up: [up],
+    down: [down],
+    apply: ['if [ "${TG_ACTION:-}" = closed ]; then', `  ${down}`, "else", `  ${up}`, "fi"],
+    sweep: [`terragucci ephemeral sweep ${HANDS_OVER} --binary ${binary}`],
+  };
   return [
-    ...cloudLoginLines(forge, oidc, "apply", "terragucci-ephemeral"),
-    ...(prelude ? [prelude] : []),
-    'if [ "${TG_ACTION:-}" = closed ]; then',
-    `  terragucci ephemeral down --pr "$TG_PR" --reason closed --binary ${binary}`,
-    "else",
-    `  terragucci ephemeral up --pr "$TG_PR" --head "$TG_SHA" --binary ${binary}`,
-    "fi",
+    dropForgeTokens("bash"),
+    ...login,
+    ...(prelude ? [prelude(stage)] : []),
+    ...(trapped ? [`forget_cloud_tokens() { ${trapped}; }`] : []),
+    ...handoverTrap(EPHEMERAL_REPORT_DIR, forge, trapped ? "forget_cloud_tokens" : undefined),
+    ...run[step],
   ].join("\n");
 }
 
+/** The check job's step: it runs none of the pull request's code and logs in nowhere. */
+const ephemeralCheckScript = (): string =>
+  ["set +e", `terragucci ephemeral check --pr "$TG_PR" --head "$TG_SHA" --report ${EPHEMERAL_REPORT} --out ${EPHEMERAL_ANSWER}`, "code=$?", `[ -f ${EPHEMERAL_ANSWER} ] && cat ${EPHEMERAL_ANSWER} >>"$GITHUB_OUTPUT"`, 'exit "$code"'].join("\n");
+
 /**
- * The ephemeral job on GitLab, in the merge request's pipeline: the head's
- * copy applies, with terragucci.yml read from the default branch, fetched
- * first. GitLab starts no pipeline when a merge request closes, so the sweep
- * destroys a closed merge request's copy.
+ * The step before the pull request's code (GitHub and Forgejo), the only one
+ * after the checkout with the job's token: it fetches chant/lifecycle and the
+ * commits, and for the sweep asks which pull requests are open. The token
+ * reaches git through the environment, never the git config.
  */
-export function gitlabEphemeralScript(oidc: OidcSettings | undefined, binary: Binary, prelude?: string): string {
-  return [
-    gitlabPushRemote,
-    'git fetch -q origin "+refs/heads/${CI_DEFAULT_BRANCH}:refs/remotes/origin/${CI_DEFAULT_BRANCH}"',
-    ...cloudLoginLines("gitlab", oidc, "apply", "terragucci-ephemeral"),
-    ...(prelude ? [prelude] : []),
-    `terragucci ephemeral up --pr "$CI_MERGE_REQUEST_IID" --head "\${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}" --base "origin/\${CI_DEFAULT_BRANCH}" --binary ${binary}`,
+const ephemeralPrepareScript = (one: boolean): string =>
+  [
+    "set -eu",
+    `chant_auth="$(printf 'x-access-token:%s' "$TG_TOKEN" | base64 | tr -d '\\n')"`,
+    'export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $chant_auth"',
+    "unset chant_auth",
+    `terragucci ephemeral prepare --out ${EPHEMERAL_PREPARED}${one ? ' --pr "$TG_PR" --head "$TG_SHA"' : ""}`,
   ].join("\n");
+
+/** A Terragrunt repo's caches and unit roles for a stage, before `terragucci ephemeral`. */
+export type EphemeralPrelude = (stage: "plan" | "apply") => string;
+
+/** The merge request a GitLab job is for, and the default branch, which its terragucci.yml is read from once {@link gitlabFetchBase} fetched it. */
+const mergeRequestArgs = `--pr "$CI_MERGE_REQUEST_IID" --head "\${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}" --base "origin/\${CI_DEFAULT_BRANCH}"`;
+const gitlabFetchBase = 'git fetch -q origin "+refs/heads/${CI_DEFAULT_BRANCH}:refs/remotes/origin/${CI_DEFAULT_BRANCH}"';
+
+/**
+ * The GitLab jobs around the ones that run the merge request's code
+ * ({@link gitlabEphemeralLines}). They run none of it and hold the
+ * project's token, as TG_TOKEN. GitLab starts no pipeline when a merge
+ * request closes, so the sweep destroys a closed merge request's copy.
+ */
+function gitlabEphemeralScript(step: "check" | "record" | "sweep-record"): string {
+  const verb = {
+    check: `check ${mergeRequestArgs} --report ${EPHEMERAL_REPORT} --out ${EPHEMERAL_ANSWER}`,
+    record: `record --outcome ${EPHEMERAL_OUTCOME} ${mergeRequestArgs}`,
+    "sweep-record": `record --outcome ${EPHEMERAL_OUTCOME}`,
+  }[step];
+  return [gitlabPushRemote, ...(step === "sweep-record" ? [] : [gitlabFetchBase]), `terragucci ephemeral ${verb}`].join("\n");
 }
 
-/** The sweep: destroy every copy whose TTL passed or whose pull request closed. */
-export function ephemeralSweepScript(forge: ForgeName, oidc: OidcSettings | undefined, binary: Binary, prelude?: string): string {
-  return [...(forge === "gitlab" ? [gitlabPushRemote] : []), ...cloudLoginLines(forge, oidc, "apply", "terragucci-ephemeral"), ...(prelude ? [prelude] : []), `terragucci ephemeral sweep --binary ${binary}`].join("\n");
+/** The line a GitLab job stops at, with success, unless the check job found the approval. */
+const gitlabOnlyApproved = (what: string): string => `if [ "\${${EPHEMERAL_APPROVED_VAR}:-}" != true ]; then echo "${what}"; exit 0; fi`;
+
+/**
+ * The script of a GitLab job that runs a merge request's code: what needs the
+ * project's token first, in a shell of its own that leaves a remote without
+ * one; then the job's shell drops every variable that holds a forge token,
+ * the job token's other names among them, and the models' keys; then the code.
+ */
+function gitlabEphemeralLines(step: "plan" | "up" | "sweep", tokenEnv: string, oidc: OidcSettings | undefined, binary: Binary, prelude: EphemeralPrelude | undefined, bash: (tag: string, body: string) => string, modelKeys: readonly string[]): string[] {
+  const identity = step === "plan" ? "plan" : "apply";
+  const sweep = step === "sweep";
+  return [
+    bash("PREPARE", [
+      "set -eu",
+      `export TG_TOKEN="$${tokenEnv}"`,
+      gitlabPushRemote,
+      ...(sweep ? [] : [gitlabFetchBase]),
+      `terragucci ephemeral prepare --out ${EPHEMERAL_PREPARED}${sweep ? "" : ` ${mergeRequestArgs}`}`,
+      'git remote set-url origin "${CI_SERVER_PROTOCOL}://${CI_SERVER_FQDN}/${CI_PROJECT_PATH}.git"',
+    ].join("\n")),
+    `unset ${[...new Set([...FORGE_TOKEN_VARS, "TG_TOKEN", "TG_MERGE_TOKEN", tokenEnv, "CI_REPOSITORY_URL", "CI_REGISTRY_PASSWORD", "CI_DEPENDENCY_PROXY_PASSWORD", ...modelKeys])].join(" ")}`,
+    bash(sweep ? "SWEEP" : "EPHEMERAL", [
+      ...cloudLoginLines("gitlab", oidc, identity, "terragucci-ephemeral"),
+      ...(prelude ? [prelude(identity)] : []),
+      step === "plan"
+        ? `terragucci ephemeral up --plan-only --prepared ${EPHEMERAL_PREPARED} --report ${EPHEMERAL_REPORT} ${mergeRequestArgs} --binary ${binary}`
+        : `terragucci ephemeral ${sweep ? "sweep" : "up"} ${HANDS_OVER}${sweep ? "" : ` ${mergeRequestArgs}`} --binary ${binary}`,
+    ].join("\n")),
+  ];
 }
 
 /** The cron for `apply.resume`'s minutes. */
@@ -648,36 +735,6 @@ function respondSetup(forge: ForgeName, tokenEnv?: string): string[] {
  */
 export function tipsScript(binary: Binary, forge: ForgeName, tokenEnv?: string, synth?: string): string {
   return ["set -u", ...(synth ? [synthScript(synth)] : []), ...respondSetup(forge, tokenEnv), `terragucci respond tips --mode apply --binary ${binary} || true`].join("\n");
-}
-
-/**
- * The rollout response: continue every rollout in flight, opening a wave's
- * pull requests once the last wave merged and applied. It runs alone on its
- * schedule, so a failure shows as the job's.
- */
-export function rolloutScript(forge: ForgeName, tokenEnv?: string): string {
-  return ["set -u", ...respondSetup(forge, tokenEnv), "terragucci respond rollout --mode apply"].join("\n");
-}
-
-/**
- * The rollout workflow's run (GitHub and Forgejo): with TG_MODULE, a person's start of that
- * rollout, where exit 3 (a wave already open, or its apply not yet reported) is no failure;
- * without it, the scheduled continue of every rollout in flight.
- */
-export function rolloutDispatchScript(forge: Exclude<ForgeName, "gitlab">, tokenEnv?: string): string {
-  return [
-    "set -u",
-    ...respondSetup(forge, tokenEnv),
-    'if [ -n "${TG_MODULE:-}" ]; then',
-    '  set -- "$TG_MODULE"',
-    '  [ -z "${TG_VERSION:-}" ] || set -- "$@" "$TG_VERSION"',
-    "  code=0",
-    '  terragucci rollout "$@" --mode apply || code=$?',
-    '  [ "$code" -eq 3 ] || exit "$code"',
-    "else",
-    "  terragucci respond rollout --mode apply",
-    "fi",
-  ].join("\n");
 }
 
 /**
@@ -808,7 +865,7 @@ export function checkScript(binary: Binary, roots: string[], synth?: string, roo
 }
 
 /**
- * tf-check's last step with `checkHooks` set: `terragucci ci check`, chant's
+ * tf-check's last step with `checkHooks` set: `terragucci check`, chant's
  * check stage (chant issue 4914), which runs `ci.hooks.check` read at base
  * over the roots, appends its section to the check report and fails the check
  * when a hook fails. A Terragrunt check stops at its first failing line, so
@@ -831,7 +888,7 @@ export function withConsumersCheck(body: string, control: boolean, terragrunt: b
 
 export function withCheckHooks(body: string, roots: readonly string[], hooks: PipelineInput["checkHooks"], terragrunt: boolean): string {
   if (!hooks) return body;
-  const line = `terragucci ci check --output ${CHECK_DIR}/hooks --summary ${CHECK_DIR}/report.md${roots.map((r) => ` ${sh(r)}`).join("")}`;
+  const line = `terragucci check --output ${CHECK_DIR}/hooks --summary ${CHECK_DIR}/report.md${roots.map((r) => ` ${sh(r)}`).join("")}`;
   if (terragrunt) return `${body}\n${line}`;
   const lines = body.split("\n");
   const last = lines.pop();
@@ -1137,7 +1194,7 @@ function reportUrl(forge: ForgeName): string {
  * shell, run with bash, that plans the roots the change reaches and writes
  * the plan note hand-off for chant's note job.
  *
- * `terragucci stage tf-plan` plans in apply order and writes the plan report
+ * `terragucci plan` plans in apply order and writes the plan report
  * (./report/store.ts), the note's data among it; `terragucci plan-handoff`
  * writes `pr-plan-note.json` from it: the note, the counts as the
  * terragucci/plan status's description, and the roots it covers as the
@@ -1177,7 +1234,7 @@ export function planVerbScript(binary: Binary, layers: string[][], forge: ForgeN
         ]
       : []),
     ...(report.terragrunt ? [options.traded ? report.terragrunt.tradedPrelude ?? report.terragrunt.prelude : report.terragrunt.prelude] : []),
-    `terragucci stage tf-plan ${args.join(" ")}`,
+    `terragucci plan ${args.join(" ")}`,
     "rc=$?",
     ...(report.description ? [`[ ! -f ${REPORT_DIR}/report.json ] || terragucci respond description --mode apply --report ${REPORT_DIR} || true`] : []),
     `terragucci plan-handoff --report ${REPORT_DIR} --env ${options.env ?? PLAN_ENV} --exit "$rc"`,
@@ -1263,11 +1320,11 @@ export const MERGE_ENVIRONMENT = "terragucci-merge";
  * itself: no plan, no apply and no cloud credentials. The plan notes are
  * chant's plan-note job's, in the plan notes pipeline.
  */
-export function commentsScript(layers: string[][], prApply?: { requires?: ApplyRequire[]; waves?: number }, start: { agent?: boolean | "chant"; review?: boolean } = {}): string {
+export function commentsScript(layers: string[][], prApply?: { requires?: ApplyRequire[]; waves?: number }, start: { agent?: boolean | "chant"; review?: boolean; commit?: boolean } = {}): string {
   const requires = prApply?.requires && !APPLY_REQUIRES.every((r) => prApply.requires!.includes(r)) ? ` --requires ${prApply.requires.length ? prApply.requires.join(",") : "none"}` : "";
   // Before merge the decision names the waves by number, so the poll is told how many there are (the canary wave counts).
   const waves = prApply?.waves !== undefined && prApply.waves !== layers.length ? ` --waves ${prApply.waves}` : "";
-  return `terragucci comment --forge gitlab --poll --layers ${sh(layers.map((l) => l.join(",")).join(";"))}${prApply ? ` --when pull-request${requires}${waves}` : ""}${start.agent === "chant" ? " --agent chant" : start.agent ? " --agent on" : ""}${start.review ? " --review" : ""}`;
+  return `terragucci comment --forge gitlab --poll --layers ${sh(layers.map((l) => l.join(",")).join(";"))}${prApply ? ` --when pull-request${requires}${waves}` : ""}${start.agent === "chant" ? " --agent chant" : start.agent ? " --agent on" : ""}${start.review ? " --review" : ""}${start.commit ? " --commit" : ""}`;
 }
 
 /**
@@ -1284,12 +1341,12 @@ export function publishScript(forge: ForgeName): string {
           'git fetch --quiet --tags origin',
         ]
       : []),
-    "terragucci publish",
+    "terragucci release publish",
   ].join("\n");
 }
 
 /**
- * The scheduled stage: `terragucci stage tf-drift` plans every root with
+ * The scheduled stage: `terragucci drift` plans every root with
  * -refresh-only, writes the plan report, and keeps the drift issue. A root
  * that cannot be refreshed fails the job; drift alone does not.
  */
@@ -1314,10 +1371,10 @@ export function driftScript(binary: Binary, layers: string[][], forge: ForgeName
     ...(report.synth ? [synthScript(report.synth)] : []),
     ...loginInline(forge, login),
     ...(report.terragrunt ? [report.terragrunt.prelude] : []),
-    `terragucci stage tf-drift ${args.join(" ")}`,
-    ...(pullRequest || notify || agent ? ["rc=$?"] : []),
-    // With agent.drift, the step's outputs say whether this run opened the drift issue, and which; the drift-agent jobs run when it did.
-    // On chant's drift Op (terragucci#1305) the run exits with chant's drift code instead, which starts chant's agent jobs.
+    // The command exits 2 when it finds drift. chant's drift Op reports that code and leaves the job green.
+    `terragucci drift ${args.join(" ")}`,
+    "rc=$?",
+    // With agent.drift the drift code starts chant's agent jobs, so only the run that opened a drift issue keeps it.
     ...(agent === "chant" ? chantDriftExitLines(DRIFT_ISSUE_JS, `${REPORT_DIR}/${DRIFT_ISSUE_FILE}`) : []),
     // chant's agent job reads this run's output into the agent's prompt; the stage says only how many resources drifted, so list what drifted, state against live (terragucci#1517).
     ...(agent === "chant" ? [`if [ "$rc" -eq ${CHANT_DRIFT_EXIT} ]; then terragucci drift-agent show --report ${REPORT_DIR} || true; fi`] : []),
@@ -1325,8 +1382,8 @@ export function driftScript(binary: Binary, layers: string[][], forge: ForgeName
     // With notify, drift goes to Slack and Teams with a Re-plan button; a webhook that fails never fails the job.
     ...(notify ? [`terragucci notify drift --report ${REPORT_DIR} || true`] : []),
     // The drift pull request: a person reviews and merges it, or closes it.
-    ...(pullRequest ? [...respondSetup(forge, pullRequest.tokenEnv), `if [ "$rc" -eq 0 ]; then terragucci respond drift --mode apply --binary ${binary} || true; fi`] : []),
-    ...(pullRequest || notify || agent ? ['exit "$rc"'] : []),
+    ...(pullRequest ? [...respondSetup(forge, pullRequest.tokenEnv), `if [ "$rc" -eq 0 ] || [ "$rc" -eq ${CHANT_DRIFT_EXIT} ]; then terragucci respond drift --mode apply --binary ${binary} || true; fi`] : []),
+    'exit "$rc"',
   ].join("\n");
 }
 
@@ -1367,7 +1424,7 @@ export function confirmScript(binary: Binary, layers: string[][], forge: ForgeNa
     ...loginInline(forge, login),
     ...(report.terragrunt ? [report.terragrunt.prelude] : []),
     'tg status terragucci/apply pending "confirming the merge applied"',
-    `terragucci stage tf-plan ${args.join(" ")}`,
+    `terragucci plan ${args.join(" ")}`,
     "rc=$?",
     `if [ "$rc" -ne 0 ] || [ ! -f ${REPORT_DIR}/report.json ]; then`,
     '  tg status terragucci/apply failure "the plan after the merge failed"',
@@ -1479,14 +1536,63 @@ function commentWords(input: PipelineInput, forge: ForgeName, prApply: boolean, 
   };
 }
 
+/**
+ * GitLab: the CI/CD variables that hold a model's key, which GitLab hands to every job: the review's, the comment
+ * agent's and the refused-wave summary's. Each job that runs a merge request's code drops them first. Empty on GitHub
+ * and Forgejo, where a secret reaches only the step that names it.
+ */
+function gitlabModelKeys(input: Pick<PipelineInput, "forge" | "review" | "agentComment" | "respond" | "waveSummary">): string[] {
+  if (input.forge !== "gitlab") return [];
+  return [...new Set([
+    ...(input.review ? [input.review.keySecret] : []),
+    ...(input.agentComment ? [input.agentComment.keySecret] : []),
+    ...(input.respond?.["wave-refused"] === "summary" ? [input.waveSummary?.keyEnv ?? "ANTHROPIC_API_KEY"] : []),
+  ])];
+}
+
 /** An environment with the unset entries left out. */
 const definedEnv = (env: Record<string, string | undefined>): Record<string, string> => Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => e[1] !== undefined));
+
+/** chant's job that marks the open pull requests' plan notes stale on a push to the default branch. */
+const STALE_NOTES = "stale-notes";
+
+/**
+ * What each environment's promote job carries, from what the merge's wave
+ * jobs would: its apply identities, the installs and the variables. A
+ * promote is one job, so the roots of an environment take one identity. With
+ * `apply.runtime` (`planTrade`) the jobs that decide take the environment's
+ * plan identities, and the jobs that start a machine what starts one.
+ */
+function releaseJobs(promotion: readonly string[], waves: WavesInput, own: { installs: string[]; variables: Record<string, string>; started: boolean; synth?: string; header: string; planTrade: (g: ApplyGroup) => CloudTradeSpec | undefined }): { jobs: ReleaseJobs & { header: string }; roots: Map<string, string[]> } {
+  const all = waves.waves.flat();
+  const roots = new Map<string, string[]>();
+  const stages: Record<string, ReleaseStageJob> = {};
+  for (const env of promotion) {
+    const groups = (waves.groups ?? []).filter((g) => g.environment === env && g.roots.length > 0);
+    if (groups.length > 1) throw new RenderError(`apply.when: release applies an environment in one promote job, and the roots of ${env} take ${groups.length} identities (${groups.map((g) => g.name).join(", ")}); give the environment one oidc pair, or set apply.when to merge`);
+    const [group] = groups;
+    // On a runtime waves.trade is the plan identities' already.
+    const cloud = group ? (waves.runtime ? own.planTrade(group) : waves.groupTrade?.(group)) : waves.trade;
+    roots.set(env, group ? [...group.roots] : all);
+    stages[env] = {
+      // The wave jobs' forge environment, which a cloud's trust policy may name. Forgejo has none.
+      ...(group?.forgeEnvironment !== undefined && waves.forge !== "forgejo" ? { environment: { name: group.forgeEnvironment } } : {}),
+      ...(group?.runner !== undefined ? { runner: group.runner } : {}),
+      ...(cloud ? { cloud } : {}),
+      ...(waves.azureLogin ? { idTokens: azureIdTokens(waves.forge, waves.azureLogin) } : {}),
+      setup: [...preludeOf(waves), ...own.installs],
+      variables: own.variables,
+      ...(waves.runtime ? { start: { ...(waves.runtime.cloud ? { cloud: waves.runtime.cloud } : {}), variables: waves.runtime.variables ?? {} } } : {}),
+    };
+  }
+  return { jobs: { image: waves.image, ...(waves.runner !== undefined ? { runner: waves.runner } : {}), ...(own.started ? { started: true } : {}), ...(own.synth ? { synth: own.synth } : {}), stages, ...(waves.agentFacts?.triggers?.includes("verify-failed") ? { relayKeyEnv: waves.agentFacts.relayKeyEnv } : {}), header: own.header }, roots };
+}
 
 export function renderPipeline(input: PipelineInput): RenderedPipeline {
   const { forge, binary, image, install, layers, env, tokenEnv, headersSecret } = input;
   const tg = input.terragrunt;
   // init validates both keys with the config; this holds for a pipeline input built another way, and for the forge init settled on.
-  const keyProblems = [...(input.runner !== undefined ? runnerProblems(input.runner, "runner", forge) : []), ...(input.pass !== undefined ? passProblems(input.pass, "pass", env) : [])];
+  const keyProblems = [...(input.runner !== undefined ? runnerProblems(input.runner, "runner", forge, input.applyRuntime !== undefined) : []), ...(input.pass !== undefined ? passProblems(input.pass, "pass", env) : [])];
   if (keyProblems.length > 0) throw new RenderError(keyProblems.join("; "));
   // pass: the named secrets and variables, in the jobs that plan, apply and check drift, under terragucci's own keys so those win.
   const passed = passEnv(input.pass, forge);
@@ -1499,9 +1605,25 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
   const applyBranches = input.applyBranches && Object.keys(input.applyBranches).length > 0 ? input.applyBranches : undefined;
   if (applyBranches && input.applyWhen === "pull-request") throw new RenderError(`apply.branches: ${BRANCHES_NOT_PR_APPLY}`);
   const branchNames = applyBranches ? Object.keys(applyBranches) : [];
+  // apply.runtime: each wave applies on a machine an applying job starts (./apply-runtime.ts). config check and init say these first.
+  const applyRuntime = input.applyRuntime;
+  if (applyRuntime) {
+    if (input.resume && forge !== "gitlab") throw new RenderError(`apply.runtime: ${RUNTIME_REFUSALS.resume}`);
+    if (input.ephemeral) throw new RenderError(`apply.runtime: ${RUNTIME_REFUSALS.ephemeral}`);
+    if (tg || input.atmos || input.terramate) throw new RenderError(`apply.runtime: ${RUNTIME_REFUSALS.shape}`);
+    // A promote's machine runs synth on the release's commit; a merge's has no such step.
+    if (input.synth && !input.release?.length) throw new RenderError(`apply.runtime: ${RUNTIME_REFUSALS.synth}`);
+    const unnamed = typeof applyRuntime.profile === "object" ? (input.applyGroups ?? []).filter((g) => g.environment === undefined).flatMap((g) => g.roots) : [];
+    if (unnamed.length > 0) throw new RenderError(`apply.runtime.profile names a profile per environment, and ${unnamed.join(", ")} ${unnamed.length === 1 ? "is" : "are"} in none; put ${unnamed.length === 1 ? "it" : "them"} in an environment`);
+    if (input.oidc?.azure) throw new RenderError(`apply.runtime: ${RUNTIME_REFUSALS.azure}`);
+  }
+  const ownRecheck = applyRuntime !== undefined && Boolean(input.release?.length);
   const ephemeral = input.ephemeral;
   // ephemeral in a Terragrunt repo: the jobs prepare units through Terragrunt, with the caches and the apply roles every apply job has.
-  const ephemeralPrelude = ephemeral && tg ? [cacheExports(), ...terragruntCredentials("apply", credentials)].join("\n") : undefined;
+  const ephemeralPrelude: EphemeralPrelude | undefined = ephemeral && tg ? (stage) => [cacheExports(), ...terragruntCredentials(stage, credentials)].join("\n") : undefined;
+  const ephemeralSplit = ephemeral !== undefined && ephemeralIdentity(ephemeral) === "plan-then-apply";
+  // runner.apply.require: ephemeral: each wave job checks its runner before it does anything else. placeJobs adds the check to terragucci's own applying jobs.
+  const waveJob = (job: Record<string, unknown>): Record<string, unknown> => (checksRunnerStart(input.runner, forge, applyRuntime !== undefined) && runsWave(job) ? requireRunnerStart(job, forge) : job);
   if (ephemeral && forge === "gitlab" && input.gitlabToken === "protected") throw new RenderError(`ephemeral: ${EPHEMERAL_NOT_PROTECTED}`);
   // approval: pr-review posts terragucci/approval from the plan job and a review job on GitHub and Forgejo; GitLab's approval rules do that there.
   const prReview = input.prReview === true && forge !== "gitlab";
@@ -1531,7 +1653,8 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
   const roots = layers.flat().sort();
   if (roots.length === 0) throw new RenderError(tg ? "there are no Terragrunt units to run" : "there are no roots to run");
   // A day-2 action (./action.ts) runs from a workflow of its own, for plain roots on Terraform, which alone invokes an action block.
-  const actionFlow = forge !== "gitlab" && binary === "terraform" && !tg;
+  // It runs with the apply identities, which no job of the forge takes under apply.runtime.
+  const actionFlow = forge !== "gitlab" && binary === "terraform" && !tg && !applyRuntime;
   const jobEnv = { TF_IN_AUTOMATION: "1", TF_INPUT: "0", ...(tg ? terragruntJobEnv(binary, tg) : {}), ...env, ...(input.atlantisComments ? { [ATLANTIS_COMMENTS_ENV]: "1" } : {}) };
   // Only the jobs that run a stage send telemetry (plan, apply, drift), so only they get the headers secret; check and publish never see it.
   const headersEnv = headersSecret ? { OTEL_EXPORTER_OTLP_HEADERS: forge === "gitlab" ? `$${headersSecret}` : `\${{ secrets.${headersSecret} }}` } : {};
@@ -1549,6 +1672,24 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
   ];
   const installStep = installs.length > 0 ? installs.map((i) => installScript(i.tool, i.version, forge)).join("\n") : undefined;
   const installName = `Install ${installs.map((i) => `${i.tool} ${i.version}`).join(", ")}`;
+  // The request and rollout jobs, each in a file of its own from chant's generators (./render-delivery.ts).
+  const deliveryRunner = runnerOf(input.runner, undefined) as DeliveryRender["runner"];
+  const deliveryBase: DeliveryRender = { forge, image, env: jobEnv, ...(tokenEnv ? { tokenEnv } : {}), ...(deliveryRunner !== undefined ? { runner: deliveryRunner } : {}) };
+  const rolloutRender: RolloutRender | undefined = rollouts
+    ? {
+        ...deliveryBase,
+        ...(input.rolloutTokenEnv ? { tokenEnv: input.rolloutTokenEnv } : {}),
+        schedule: rollouts,
+        ...(input.rolloutDriftSoak ? { driftSoak: true } : {}),
+        ...(installStep ? { install: installStep } : {}),
+        ...(input.teamToken && forge !== "gitlab" ? { teamToken: true } : {}),
+        gitlabSchedule: { variable: SCHEDULE_VAR, value: "rollouts" },
+      }
+    : undefined;
+  const delivery = [
+    ...(input.templates ? [{ path: REQUEST_PATHS[forge], content: header(image, input.imageFromConfig) + tagComments(requestFile({ ...deliveryBase, ...(input.requestTokenEnv ? { tokenEnv: input.requestTokenEnv } : {}) })) }] : []),
+    ...(rolloutRender ? [{ path: ROLLOUT_PATHS[forge], content: header(image, input.imageFromConfig) + tagComments(rolloutFile(rolloutRender)) }] : []),
+  ];
   const checkBody = withConsumersCheck(withCheckHooks(tg ? terragruntCheckScript(tg, binary) : checkScript(binary, roots, input.synth, input.rootPins === true, input.generate === true, input.atmos !== undefined, input.sources === true, input.mirror === true, input.parallelism), roots, input.checkHooks, tg !== undefined), input.control !== undefined, tg !== undefined);
   // cost: the plan jobs, and the apply jobs that price a wave's plans for the policy and cost.approve_above, get the estimator's key
   // as INFRACOST_API_KEY, and Infracost unless cost.command names another estimator.
@@ -1599,12 +1740,16 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
       continue;
     }
     const n = sharesOf(i);
-    if (n > 1) for (let s = 1; s <= n; s++) applyJobs.push({ name: `${name}-share-${s}`, wave, applies: shareRoots(cut[i]!, s, n) });
+    // On a runtime a wave's one applying job is a share's too: the wave's own job plans and decides.
+    if (n > 1 || applyRuntime) for (let s = 1; s <= n; s++) applyJobs.push({ name: `${name}-share-${s}`, wave, applies: shareRoots(cut[i]!, s, n) });
     else applyJobs.push({ name, wave, applies: [...cut[i]!] });
   }
   // Forgejo pushes a merge as the user who asked for it, and refuses a push to a branch from the job's own token.
   if (prApply && input.applyMerge === "auto" && forge === "forgejo" && !input.applyMergeTokenEnv) throw new RenderError("apply.merge: auto on Forgejo needs apply.merge_token_env: Forgejo refuses a merge made with the job's own token, so name the secret holding the token of a user who may push to the default branch");
   // GitLab: the comments job reads `/terragucci apply` and starts the waves' pipeline before merge with the merge token.
+  // config check says this first; it holds for a pipeline input built another way, whose plan jobs would name no identity.
+  const [noPlan] = prApply ? beforeMergePlanProblems(input.oidc) : [];
+  if (noPlan) throw new RenderError(`apply.when: ${noPlan}`);
   if (prApply && forge === "gitlab" && !input.comments) throw new RenderError(`apply.when: ${PR_APPLY_NEEDS_ON_GITLAB.comments}`);
   if (prApply && forge === "gitlab" && !input.applyMergeTokenEnv) throw new RenderError(`apply.when: ${PR_APPLY_NEEDS_ON_GITLAB.token}`);
   const locksPlan = input.locksPlan === true;
@@ -1612,11 +1757,17 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
   // shape: how the binary keeps applies apart (./apply-rows.ts); a repo-wide scope keeps a push's run apart from the next one's.
   const repoWide = applyScope(binary) === "repo";
   // The jobs after every wave applied wait for the last wave's status job; after a merge applied before it, for confirm.
-  const lastApply = prApply ? "confirm" : "apply-done";
+  const lastApply = input.release?.length ? "check" : prApply ? "confirm" : "apply-done";
   // The waves on chant's Op waves generators (./render-waves.ts). The shape decides the jobs and their steps; each job renders
   // the rules from the spec file and terragucci.yml at base through `terragucci waves-spec`.
   const applyAudience = stageAudience(oidc, "apply");
   const azure = Boolean(input.oidc?.azure);
+  const planTradeSpec = needsToken ? planTrade(input.oidc, credentials, input.reports?.role, env, stageAudience(oidc, "plan")) : undefined;
+  const planLogin = needsToken && !planTradeSpec ? loginSpec(oidc, "plan", "terragucci-plan") : undefined;
+  // GitLab hands every job the project's variables, those that start a machine among them: the jobs that run a change's code drop them.
+  const startSecrets = forge === "gitlab" ? (applyRuntime?.secrets ?? []) : [];
+  // The tokens the merge and the push jobs write with. Each is scoped to its job's environment, and dropped for a project that left it unscoped.
+  const pushTokens = forge === "gitlab" && prApply ? [input.applyMergeTokenEnv, input.agentComment?.tokenSecret, input.commitComment ? COMMIT_TOKEN : undefined].filter((v): v is string => v !== undefined) : [];
   const wavesInput: WavesInput = {
     forge,
     image,
@@ -1626,9 +1777,24 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
     shares: sharesOf,
     ...(groups ? { groups } : {}),
     ...(runnerOf(input.runner, "apply") !== undefined ? { runner: runnerOf(input.runner, "apply") } : {}),
-    ...(needsToken && !azure ? { trade: applyTrade(input.oidc, credentials, input.reports?.role, env, applyAudience) } : {}),
+    // On a runtime the deciding job alone takes a cloud identity, the plan's: the machine applies with its profile's.
+    ...(needsToken && !azure
+      ? { trade: applyRuntime ? planTradeSpec : applyTrade(input.oidc, credentials, input.reports?.role, env, applyAudience) }
+      : {}),
+    ...(applyRuntime
+      ? {
+          runtime: {
+            ...waveRuntime(applyRuntime),
+            // aws: the role that starts a CodeBuild build, on the apply jobs' audience.
+            ...(applyRuntime.role ? { cloud: applyTrade({ plan_role: applyRuntime.role, apply_role: applyRuntime.role }, undefined, undefined, env, applyAudience)! } : {}),
+            variables: runtimeVariables(applyRuntime, forge, tokenEnv, prApply),
+          },
+          // One profile stands on the wave; a map's stand on the environments' jobs.
+          ...(typeof applyRuntime.profile === "object" ? { groupProfile: (g: ApplyGroup) => profileFor(applyRuntime, g.environment) } : {}),
+        }
+      : {}),
     // One apply job per identity: the deciding job plans with the plan identities, and each group's job takes its own on its audience.
-    ...(groups && needsToken && !azure ? { decideTrade: planTrade(input.oidc, credentials, input.reports?.role, env, stageAudience(oidc, "plan")) } : {}),
+    ...(groups && needsToken && !azure ? { decideTrade: planTradeSpec } : {}),
     ...(groups ? { groupTrade: (g: ApplyGroup) => (g.oidc ? applyTrade(g.oidc, credentials, undefined, env, g.audience ?? applyAudience) : undefined) } : {}),
     ...(needsToken && azure ? { azureLogin: loginSpec(oidc, "apply", "terragucci-apply") } : {}),
     setup: [
@@ -1637,6 +1803,18 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
       ...(tg && forge !== "gitlab" ? [{ name: "Cache Terragrunt sources and providers", ...forgeCache(forge) }] : []),
     ],
     prelude: tg ? [cacheExports(), ...(credentials ? [credentialsScript(credentials, "apply", true)] : [])] : [],
+    // Before a merge each wave's plan job runs the change's code before anyone approved it: it plans with the plan identities.
+    ...(prApply
+      ? {
+          beforeMergePlan: {
+            ...(planTradeSpec ? { trade: planTradeSpec } : {}),
+            ...(planLogin ? { azureLogin: planLogin } : {}),
+            prelude: tg ? [cacheExports(), ...(credentials ? [credentialsScript(credentials, "plan", true)] : [])] : [],
+            ...(startSecrets.length > 0 ? { drop: startSecrets } : {}),
+          },
+        }
+      : {}),
+    ...(pushTokens.length > 0 ? { pushTokens } : {}),
     ...(input.synth ? { synth: synthScript(input.synth) } : {}),
     variables: forge === "gitlab" ? definedEnv({ ...jobEnv, ...headersEnv, ...glCostEnv }) : definedEnv({ ...passed, ...headersEnv, ...costEnv }),
     ...(forge === "gitlab" && tokenEnv && tokenEnv !== "GITLAB_TOKEN" ? { pipelineVariables: { CHANT_FORGE_TOKEN: `$${tokenEnv}` } } : {}),
@@ -1644,15 +1822,33 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
     ...(input.review ? { review: true } : {}),
     ...(forge !== "gitlab" && waveAgentFacts(input.agentApplyFailed, input.agentVerifyFailed) ? { agentFacts: waveAgentFacts(input.agentApplyFailed, input.agentVerifyFailed)! } : {}),
     branches: branchNames,
-    ...(prApply ? { beforeMerge: { merge: input.applyMerge ?? "manual", ...(input.applyMergeTokenEnv ? { tokenSecret: input.applyMergeTokenEnv } : {}) } } : {}),
+    ...(prApply ? { beforeMerge: { merge: input.applyMerge ?? "manual", ...(input.applyMergeTokenEnv ? { tokenSecret: input.applyMergeTokenEnv } : {}), ...(input.applyMergeMethod ? { method: input.applyMergeMethod } : {}) } } : {}),
     ...(input.resume ? { resume: resumeCron(input.resume) } : {}),
     ...(input.notify ? { notify: input.notify } : {}),
     ...(input.respond ? { respond: input.respond as Record<string, string> } : {}),
     ...(input.waveSummary ? { waveSummary: input.waveSummary } : {}),
     ...(input.control ? { control: input.control } : {}),
     ...(input.releaseCut ? { releaseCut: true } : {}),
-    ...(tg && forge === "gitlab" ? { cache: (forgeCache("gitlab") as { cache: unknown }).cache } : {}),
+    ...(tg && forge === "gitlab" ? { cache: forgeCache("gitlab").cache } : {}),
   };
+  // apply.when: release: a merge applies nothing. Each environment's promote job applies its roots with its own identities.
+  const release = input.release?.length ? releaseJobs(input.release, wavesInput, {
+    installs: [...installs.map((i) => installScript(i.tool, i.version, forge, true)), ...(costInstall ? [installScript("infracost", INFRACOST_VERSION, forge, true)] : [])],
+    variables: forge === "gitlab" ? { ...wavesInput.variables, ...(wavesInput.pipelineVariables ?? {}) } : definedEnv({ ...jobEnv, ...wavesInput.variables }),
+    started: checksRunnerStart(input.runner, forge, applyRuntime !== undefined),
+    ...(input.synth ? { synth: input.synth } : {}),
+    header: header(image, input.imageFromConfig),
+    planTrade: (g) => (g.oidc ? planTrade(g.oidc, credentials, undefined, env, stageAudience(oidc, "plan")) : undefined),
+  }) : undefined;
+  if (release) {
+    applyJobs.length = 0;
+    input.release!.forEach((env) => cut.map((wave) => wave.filter((r) => release.roots.get(env)!.includes(r))).reduce((k, mine, i) => {
+      if (mine.length === 0) return k;
+      // On a runtime the wave's applying job is one of the promote's chain, named after the environment's own wave k.
+      applyJobs.push({ name: applyRuntime ? `promote-${env}-wave-${k}-${waveName(k)}-share-1` : `promote-${env}`, wave: i + 1, applies: mine });
+      return k + 1;
+    }, 1));
+  }
   // The resume job is written whenever apply.resume is set, whatever the gate: a state migration waits in wave 1 under gate: never too.
   const what = tg ? "unit" : "root";
   // The fmt commit: the binary's fmt, and in a Terragrunt repo terragrunt hcl fmt too. The drift pull request, for roots and units:
@@ -1661,9 +1857,9 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
   // pull request follows.
   const fmtOn = responds(input.respond, "fmt");
   // init refuses these first, through the repo's shape (./shape.ts), in that shape's words; this holds for a pipeline input built another way.
-  if (input.synth && drift && responseTo({ respond: input.respond }, "drift") === "pull-request") throw new RenderError(`respond.drift: ${input.atmos ? ATMOS_DRIFT_PR : SYNTH_DRIFT_PR}`);
+  if (input.synth && drift && input.respond?.drift === "pull-request") throw new RenderError(`respond.drift: ${input.atmos ? ATMOS_DRIFT_PR : SYNTH_DRIFT_PR}`);
   if (input.synth && rollouts) throw new RenderError(`rollouts: ${input.atmos ? ATMOS_ROLLOUTS : SYNTH_ROLLOUTS}`);
-  const driftPr = !input.synth && responds(input.respond, "drift") ? { tokenEnv } : undefined;
+  const driftPr = !input.synth && opensDriftPr({ respond: input.respond }) ? { tokenEnv } : undefined;
   if (input.agentDrift && !drift) throw new RenderError("agent.drift runs when the drift job opens the drift issue; set drift to a cron schedule");
   if (input.agentDrift && driftPr) throw new RenderError(`respond.drift: ${AGENT_DRIFT_RESPOND}`);
   // Tips are pull requests from the default branch, for plain roots and Terragrunt repos alike.
@@ -1676,9 +1872,10 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
   // The plan jobs on chant's product plan (./product-plan.ts). The plan identities are traded before the change is
   // checked out (a re-plan's token carries the default branch's subject, which the apply identities trust); with
   // oidc.azure, whose provider and backend take only the token, the jobs log in instead.
-  const planTradeSpec = needsToken ? planTrade(input.oidc, credentials, input.reports?.role, env, stageAudience(oidc, "plan")) : undefined;
-  const planLogin = needsToken && !planTradeSpec ? loginSpec(oidc, "plan", "terragucci-plan") : undefined;
   const planEnvName = input.planEnv ?? PLAN_ENV;
+  const modelKeys = gitlabModelKeys(input);
+  // The variables the jobs that run a merge request's code drop. The waves take the model keys alone: their applying job starts the machine.
+  const codeDrops = [...new Set([...modelKeys, ...startSecrets, ...pushTokens])];
   const planInput: PlanJobsInput = {
     forge,
     image,
@@ -1698,15 +1895,16 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
       // The plan job restores the Terragrunt cache and saves none: a save is a step after the change's code.
       ...(tg && forge !== "gitlab" ? [{ name: "Restore the Terragrunt sources and providers cache", ...(forgeCacheRestore() as { uses: string; with: Record<string, unknown> }) }] : []),
     ],
-    ...(tg && forge === "gitlab" ? { cache: (forgeCache("gitlab") as { cache: unknown }).cache } : {}),
+    ...(tg && forge === "gitlab" ? { cache: forgeCache("gitlab").cache } : {}),
     ...(input.control ? { control: input.control } : {}),
     // The note job asks when the drift job last ran and says so when it stopped.
-    ...(drift ? { watches: [driftWatch(drift, forge)] } : {}),
+    ...(drift ? { watches: [driftWatch(drift, forge, ownRecheck)] } : {}),
     others: [],
     ...(input.atlantisComments ? { atlantis: true } : {}),
     ...(input.evidence ? { evidence: input.evidence } : {}),
     // comment_allow for chant's re-plan and apply comment (GitHub and Forgejo, on a chant that carries it).
     ...(input.commentAllow && forge !== "gitlab" ? { commentAllow: input.commentAllow } : {}),
+    ...(codeDrops.length > 0 ? { modelKeys: codeDrops } : {}),
   };
   // chant's product pipeline gives the generator the apply status, the stale marking of the plan notes, the before-merge
   // mode and the names its comment job re-runs or dispatches by, from the same shape and names (./render-waves.ts).
@@ -1727,14 +1925,21 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
     applyStatus: true,
     // The plan notes a push made stale, marked beside wave 1 (chant's pr-post --stale, in place of terragucci's own).
     staleNotes: true,
+    ...(modelKeys.length > 0 ? { modelKeys } : {}),
     ...(forge !== "gitlab" ? { commentJob: { jobName: "apply-comment" }, ...(wavesBm ? { wavesBeforeMerge: wavesBm } : {}) } : {}),
-  } as never) as { waves?: { pipeline: Record<string, unknown> } };
+  });
   const wavesPipeline = { ...(wavesProduct.waves?.pipeline ?? {}), ...(forge === "gitlab" && wavesBm ? { beforeMerge: { ...wavesBm, gate: "tf-apply" } } : {}) };
 
   if (input.comments && forge !== "gitlab") throw new RenderError(`comments: ${COMMENTS_GITLAB_ONLY}`);
   // agent.comment is chant's agent job (chant#4616), in a workflow of its own.
-  const chantAgent = input.agentComment && !(forge === "gitlab" && !input.comments) ? chantAgentFiles(forge, image, input.agentComment, MARKER, undefined, input.commentAllow) : undefined;
+  const chantAgent = input.agentComment && !(forge === "gitlab" && !input.comments) ? chantAgentFiles(forge, image, input.agentComment, MARKER, input.commentAllow, tokenEnv, { modelKeys: codeDrops }) : undefined;
   if (input.agentComment && !(forge === "gitlab" && !input.comments) && !chantAgent) throw new RenderError("agent.comment: chant's agent job wrote no jobs for this pipeline");
+  // respond.commit is chant's commit jobs, in a workflow of their own too.
+  if (input.commitComment && forge === "gitlab" && !input.comments) throw new RenderError(`respond.commit: ${NEEDS_COMMENTS_ON_GITLAB.commit}`);
+  const commitRunner = runnerOf(input.runner, undefined);
+  const commitFiles = input.commitComment
+    ? commitCommentFiles({ forge, image, binary, terragrunt: Boolean(tg), marker: MARKER, ...(commitRunner !== undefined ? { runner: commitRunner } : {}), ...(installStep ? { install: installStep } : {}), ...(input.commentAllow ? { allow: input.commentAllow } : {}), ...(tokenEnv ? { tokenEnv } : {}), modelKeys: codeDrops })
+    : [];
   if (forge === "gitlab") {
     if (input.agentComment && !input.comments) throw new RenderError(`agent.comment: ${NEEDS_COMMENTS_ON_GITLAB.agent}`);
     if (input.agentDrift) throw new RenderError("agent.drift runs on GitHub and Forgejo; leave agent.drift unset on GitLab");
@@ -1759,21 +1964,25 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
     // One id_token per cloud the job logs in to, as chant's login reads them: AWS's (which the Terragrunt auth provider
     // uses too), GCP's provider, Entra ID. AWS's is the job's stage's (jobStage), which with oidc.audience a map differs
     // by stage. A group's job (./cloud-identity.ts) declares its own identities' tokens, with its environment's audience.
-    const idTokens = (stage: AudienceStage, o: LoginOidc | undefined = oidc): Record<string, unknown> => needsToken
+    const idTokens = (stage: AudienceStage, o: LoginOidc | undefined = oidc): { id_tokens?: ReturnType<typeof loginIdTokens> } => needsToken
       ? { id_tokens: loginIdTokens(o, stage === "drift" ? "plan" : stage, stage) }
       : {};
     // A scheduled pipeline is the plan notes', drift's, the comments poll's, the resume's or the rollouts'; the push and merge request jobs sit it out.
     // The plan notes schedule (PLAN_NOTES_VAR) runs on every project, so every GitLab pipeline has a scheduled one.
     const scheduled = true;
     // The agent's and the review's pipelines, which the comments job starts on the default branch, run only their own jobs,
+    // as one a person or a form starts for a request or a rollout does,
     // and the plan notes pipeline, started by its schedule or by hand, runs chant's plan-note job alone.
-    const others = [PLAN_NOTES_VAR, ...(input.agentComment ? [CHANT_AGENT_PR_VAR] : []), ...(input.review ? [REVIEW_MR_VAR] : [])];
+    const others = [PLAN_NOTES_VAR, ...(input.agentComment ? [GITLAB_AGENT_PR_VAR] : []), ...(input.commitComment ? [GITLAB_COMMIT_PR_VAR] : []), ...(input.review ? [REVIEW_MR_VAR] : []), ...(input.templates ? [DELIVERY_START_VARS.request] : []), ...(rollouts ? [DELIVERY_START_VARS.rollout] : [])];
     // Before merge chant's waves run in a pipeline of the default branch started with the decided head (CHANT_BEFORE_MERGE_HEAD).
     const startedBy = [...others, ...(prApply ? [BEFORE_MERGE_HEAD_ENV] : [])];
     const notMrApply = startedBy.map((v) => ` && $${v} == null`).join("");
     const notOthers = others.map((v) => ` && $${v} == null`).join("");
     const notScheduled = scheduled ? { rules: [new Rule({ if: `$CI_PIPELINE_SOURCE != "schedule"${notMrApply}` })] } : {};
     const onDefault = `${scheduled ? '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"' : "$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH"}${notMrApply}`;
+    // The jobs after the waves need apply-done, which only a push's pipeline has. GitLab creates no pipeline whose job needs
+    // an absent one, so a pipeline a person starts on the default branch leaves them out.
+    const afterApply = lastApply === "apply-done" ? `$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"${notMrApply}` : onDefault;
     // apply.branches: a push to a named branch runs chant's wave jobs too, so no fmt job runs there.
     const notBranches = branchNames.map((b) => ` && $CI_COMMIT_BRANCH != "${b}"`).join("");
     // Only the jobs that run no merge request code see the merge token: GitLab gives a variable scoped to this environment to the jobs that name it.
@@ -1782,9 +1991,9 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
     // token: then there is no fmt job, and nothing commits formatting.
     const glFmt = fmtOn && !protectedToken;
     // The check runs the branch's code (synth, validate's providers, the policy engine). Its shell drops every forge
-    // token variable GitLab hands the job before it runs anything, so none of that code inherits one.
+    // token variable GitLab hands the job before it runs anything, and the models' keys, so none of that code inherits one.
     // With respond.fmt on, the body leaves the finding dotenv for chant's commit job; the tokens are dropped before either.
-    const glCheckBody = [`unset ${[...new Set(["TG_TOKEN", "TG_MERGE_TOKEN", ...FORGE_TOKEN_VARS, ...(tokenEnv ? [tokenEnv] : [])])].join(" ")}`, glFmt ? gitlabFindingBody(checkBody) : checkBody].join("\n");
+    const glCheckBody = [`unset ${[...new Set(["TG_TOKEN", "TG_MERGE_TOKEN", ...FORGE_TOKEN_VARS, ...(tokenEnv ? [tokenEnv] : []), ...codeDrops])].join(" ")}`, glFmt ? gitlabFindingBody(checkBody) : checkBody].join("\n");
     const check = new GitLabJob({
       stage: "check",
       image: jobImage,
@@ -1799,21 +2008,21 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
       artifacts: glFmt
         ? { name: CHECK_DIR, when: "always", paths: [`${CHECK_DIR}/`, ".chant/commit/finding.env"], reports: { dotenv: ".chant/commit/finding.env" } }
         : { name: CHECK_DIR, when: "always", paths: [`${CHECK_DIR}/`] },
-    } as never);
+    });
     // Plan runs a merge request's code, so it gets the plan identities, never runs for a merge request from a fork, and
     // drops every forge token first: chant's product plan (./product-plan.ts). Its report stays with the job, beside the
     // terraform report the merge request's widget reads. chant's plan-note job posts the note and terragucci/plan from it
     // in the plan notes pipeline of the default branch, which the plan notes schedule starts.
     const chantPlan = gitlabPlanJobs(planInput);
     // Every job names its image as the pipeline's other jobs do.
-    const plan = new GitLabJob({ ...chantPlan.plan, image: jobImage } as never);
+    const plan = new GitLabJob({ ...chantPlan.plan, image: jobImage });
     // The note job runs in the plan stage: the plan notes pipeline runs no other job, so the project's stages need no new one.
     // It posts with the project token token_env names, which chant reads as CHANT_GITLAB_TOKEN before GITLAB_TOKEN.
     const noteVars = (chantPlan.note.variables as Record<string, string> | undefined) ?? {};
     // With evidence, chant's plan-evidence job signs first, in the same stage, and the note waits for it (a failed one leaves the note to post).
-    const planEvidence = chantPlan.evidence ? new GitLabJob({ ...chantPlan.evidence, stage: "plan", image: jobImage } as never) : undefined;
-    const planNote = new GitLabJob({ ...chantPlan.note, stage: "plan", image: jobImage, ...(planEvidence ? { needs: [{ job: PLAN_EVIDENCE_JOB, artifacts: true }] } : {}), variables: { ...noteVars, ...(tokenEnv && tokenEnv !== "GITLAB_TOKEN" ? { CHANT_GITLAB_TOKEN: `$${tokenEnv}` } : {}) } } as never);
-    const jobs = new Map<string, never>([["check", check as never]]);
+    const planEvidence = chantPlan.evidence ? new GitLabJob({ ...chantPlan.evidence, stage: "plan", image: jobImage }) : undefined;
+    const planNote = new GitLabJob({ ...chantPlan.note, stage: "plan", image: jobImage, ...(planEvidence ? { needs: [{ job: PLAN_EVIDENCE_JOB, artifacts: true }] } : {}), variables: { ...noteVars, ...(tokenEnv && tokenEnv !== "GITLAB_TOKEN" ? { CHANT_GITLAB_TOKEN: `$${tokenEnv}` } : {}) } });
+    const jobs = new Map<string, Declarable>([["check", check]]);
     if (glFmt) {
       // After a check that found formatting on a branch with a merge request, chant's commit job (chant#4749) runs
       // `terragucci fmt` and commits what changed. GitLab's job token cannot push, so the push job pushes with the
@@ -1828,18 +2037,19 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
         script: installStep ? [installStep] : [],
         tokenEnv: tokenEnv ?? DEFAULT_TOKEN_ENV.gitlab,
         bin: TERRAGUCCI_WORDS.bin,
+        modelKeys: codeDrops,
         onPush: true,
         after: { job: "check", rules: [{ if: `$CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH != $CI_DEFAULT_BRANCH${notBranches} && $CI_PIPELINE_SOURCE != "schedule"${notMrApply}` }] },
       });
-      jobs.set("fmt", new GitLabJob(commit as never) as never);
+      jobs.set("fmt", new GitLabJob(commit));
       // chant scopes the push token to an environment of its own; terragucci's is the project token, and only an
       // environment's apply jobs run in a forge environment, so the push job runs in none.
       const { environment: _scoped, ...pushJob } = push;
-      jobs.set("fmt-push", new GitLabJob(pushJob as never) as never);
+      jobs.set("fmt-push", new GitLabJob(pushJob));
     }
-    jobs.set("plan", plan as never);
-    if (planEvidence) jobs.set(PLAN_EVIDENCE_JOB, planEvidence as never);
-    jobs.set("plan-note", planNote as never);
+    jobs.set("plan", plan);
+    if (planEvidence) jobs.set(PLAN_EVIDENCE_JOB, planEvidence);
+    jobs.set("plan-note", planNote);
     // The waves are chant's jobs (./render-waves.ts): every wave job, the status jobs, the stale marking, before merge the
     // split jobs and pr-merge, the control dispatch and the resume. Every other job of terragucci's waits on apply-done.
     // They sit out the schedules and pipelines terragucci's other jobs run in, but the resume schedule's.
@@ -1849,44 +2059,45 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
       ...(tokenEnv ? { tokenEnv } : {}),
       gitlabRunIf: `($CI_PIPELINE_SOURCE != "schedule" || $${SCHEDULE_VAR} == "resume")${notOthers}${prApply ? ' && $CI_PIPELINE_SOURCE != "push"' : ""}`,
     }, wavesPipeline);
-    const chantJobs = new Set(glWaves.jobs.map(([n]) => n));
-    for (const [name, job] of glWaves.jobs) jobs.set(name, new GitLabJob(job as never) as never);
+    const glWaveJobs = release ? glWaves.jobs.filter(([n]) => n === STALE_NOTES) : glWaves.jobs;
+    const chantJobs = new Set(glWaveJobs.map(([n]) => n));
+    for (const [name, job] of glWaveJobs) jobs.set(name, new GitLabJob(waveJob(job)));
     if (prApply) {
       // The push after a merge applies nothing: the merge request applied before it merged. confirm plans every root with the read-only role.
       jobs.set("confirm", new GitLabJob({
         stage: "apply",
-        image: jobImage,
+        image: jobImage as never,
         variables: gitlabEnv,
         rules: [new Rule({ if: onDefault })],
         ...idTokens("apply"),
         ...(tg ? forgeCache("gitlab") : {}),
         script: script(bash("CONFIRM", confirmScript(binary, layers, forge, oidc, report))),
         artifacts: { name: `${REPORT_DIR}-confirm`, when: "always", paths: [`${REPORT_DIR}/`] },
-      } as never) as never);
+      }));
     }
     if (tipsOn) {
       // Runs after the last apply, so a wave that waits or fails holds the tips back too.
       jobs.set("tips", new GitLabJob({
         stage: "tips",
-        image: jobImage,
+        image: jobImage as never,
         needs: [lastApply],
         variables: { ...gitlabEnv, GIT_DEPTH: "0" },
-        rules: [new Rule({ if: onDefault })],
+        rules: [new Rule({ if: afterApply })],
         resource_group: "terragucci-tips",
         script: script(bash("TIPS", tipsScript(binary, forge, tokenEnv, input.synth))),
-      } as never) as never);
+      }));
     }
     if (bumpOn) {
       // Runs after the last apply, from the default branch, with the history and tags the commits are counted from.
       jobs.set("version-bump", new GitLabJob({
         stage: "version-bump",
-        image: jobImage,
+        image: jobImage as never,
         needs: [lastApply],
         variables: { ...gitlabEnv, GIT_DEPTH: "0" },
-        rules: [new Rule({ if: onDefault })],
+        rules: [new Rule({ if: afterApply })],
         resource_group: "terragucci-version-bump",
         script: [bash("BUMP", versionBumpScript(forge, tokenEnv))],
-      } as never) as never);
+      }));
     }
     if (input.publish) {
       // GitLab hands project variables (TERRAGUCCI_REGISTRY_USER and _PASSWORD, and with
@@ -1894,21 +2105,23 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
       // protected and masked to keep them off merge requests.
       jobs.set("publish", new GitLabJob({
         stage: "publish",
-        image: jobImage,
+        image: jobImage as never,
         needs: [lastApply],
         variables: { ...jobEnv, TG_TOKEN: gitlabEnv.TG_TOKEN, TG_SHA: gitlabEnv.TG_SHA, TG_BRANCH: gitlabEnv.TG_BRANCH, GIT_DEPTH: "0" },
         ...(input.attestKeyless ? { id_tokens: { [SIGNING_ID_TOKEN_VAR]: { aud: input.attestKeyless.audience } } } : {}),
         // A scheduled pipeline has no apply job for its needs to name.
-        rules: [new Rule({ if: onDefault })],
+        rules: [new Rule({ if: afterApply })],
         resource_group: "terragucci-publish",
         script: [...(input.attest ? [installScript("cosign", COSIGN_VERSION, forge)] : []), ...script(bash("PUBLISH", publishScript(forge)))],
-      } as never) as never);
+      }));
     }
     // terragucci#1305 and chant issues 4622 and 4753: the drift job is a chant drift Op in a file of its own, which
     // .gitlab-ci.yml includes. It keeps the drift stage's id_tokens, a Terragrunt repo's cache and the rule that picks
     // drift's schedule, so no project adds a variable to its drift schedule.
     // The plan notes schedule is none of drift's, whatever its TERRAGUCCI_SCHEDULE says.
-    const driftRule = `$CI_PIPELINE_SOURCE == "schedule"${OTHER_SCHEDULES.map((v) => ` && $${SCHEDULE_VAR} != "${v}"`).join("")} && $${PLAN_NOTES_VAR} == null`;
+    // On a runtime the rechecks have a schedule of their own, which drift sits out.
+    const driftRule = `$CI_PIPELINE_SOURCE == "schedule"${[...OTHER_SCHEDULES, ...(ownRecheck ? [RECHECK_SCHEDULE] : [])].map((v) => ` && $${SCHEDULE_VAR} != "${v}"`).join("")} && $${PLAN_NOTES_VAR} == null`;
+    const driftTokens = idTokens("drift").id_tokens;
     const glDrift = drift
       ? chantDriftFiles({
           forge,
@@ -1924,24 +2137,13 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
           marker: MARKER,
           ...(runnerOf(input.runner, "drift") !== undefined ? { runner: runnerOf(input.runner, "drift") } : {}),
           gitlab: {
-            ...((idTokens("drift") as { id_tokens?: Record<string, unknown> }).id_tokens ? { idTokens: (idTokens("drift") as { id_tokens: Record<string, unknown> }).id_tokens } : {}),
-            ...(tg ? { cache: (forgeCache("gitlab") as { cache: unknown }).cache } : {}),
+            ...(driftTokens ? { idTokens: driftTokens } : {}),
+            ...(tg ? { cache: forgeCache("gitlab").cache } : {}),
             scheduleRule: driftRule,
           },
         })
       : undefined;
     if (drift && !glDrift) throw new RenderError(`drift: ${CHANT_DRIFT_NEEDS_OP}`);
-    if (rollouts) {
-      // The rollouts schedule's pipelines: continue every rollout in flight, from the default branch, with the project's token.
-      jobs.set("rollout", new GitLabJob({
-        stage: "rollout",
-        image: jobImage,
-        variables: { ...jobEnv, TG_TOKEN: gitlabEnv.TG_TOKEN, GIT_DEPTH: "0" },
-        rules: [new Rule({ if: `$CI_PIPELINE_SOURCE == "schedule" && $${SCHEDULE_VAR} == "rollouts"` })],
-        resource_group: "terragucci-rollout",
-        script: script(bash("ROLLOUT", rolloutScript(forge, tokenEnv))),
-      } as never) as never);
-    }
     if (input.comments) {
       // GitLab starts no pipeline for a merge request note, so a schedule polls for them. The job runs from the
       // default branch, reads notes and calls the API with the project's token; it takes no cloud credentials,
@@ -1949,14 +2151,14 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
       // With apply.when: pull-request it also holds the merge token, to start the waves' pipeline on the protected default branch.
       jobs.set("comments", new GitLabJob({
         stage: "comments",
-        image: jobImage,
+        image: jobImage as never,
         // Before merge the poll records chant's decision on chant/lifecycle, from a checkout of the default branch it may push from.
         variables: { TG_TOKEN: gitlabEnv.TG_TOKEN, ...(prApply ? { TG_MERGE_TOKEN: `$${input.applyMergeTokenEnv}`, GIT_DEPTH: "0", ...(reachLine ? { CHANT_LOCK_REACH: reachLine } : {}) } : {}), ...(input.atlantisComments ? { [ATLANTIS_COMMENTS_ENV]: "1" } : {}), ...(prApply ? {} : { GIT_STRATEGY: "none" }) },
         rules: [new Rule({ if: `$CI_PIPELINE_SOURCE == "schedule" && $${SCHEDULE_VAR} == "comments"` })],
         resource_group: "terragucci-comments",
         ...(prApply ? mergeEnvironment : {}),
-        script: [bash("COMMENTS", [...(prApply ? [gitlabPushRemote] : []), commentsScript(layers, prApply ? { ...(input.applyRequires ? { requires: input.applyRequires } : {}), waves: cut.length } : undefined, { agent: chantAgent ? "chant" : false, review: Boolean(input.review) })].join("\n"))],
-      } as never) as never);
+        script: [bash("COMMENTS", [...(prApply ? [gitlabPushRemote] : []), commentsScript(layers, prApply ? { ...(input.applyRequires ? { requires: input.applyRequires } : {}), waves: cut.length } : undefined, { agent: chantAgent ? "chant" : false, review: Boolean(input.review), commit: input.commitComment === true })].join("\n"))],
+      }));
     }
     if (input.review) {
       // review.agent: the comments job starts a pipeline of the default branch for each merge request head once its plan
@@ -1964,61 +2166,101 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
       const onReview = `$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $${REVIEW_MR_VAR}`;
       jobs.set(REVIEW_JOB, new GitLabJob({
         stage: "comments",
-        image: jobImage,
+        image: jobImage as never,
         variables: { TG_TOKEN: gitlabEnv.TG_TOKEN, TG_DEFAULT_BRANCH: "$CI_DEFAULT_BRANCH", GIT_DEPTH: "0" },
         rules: [new Rule({ if: onReview })],
         timeout: `${input.review.timeout} minutes`,
         script: [bash("REVIEW", gitlabReviewScript(input.review, GL_REVIEW_ARTIFACT))],
         artifacts: { name: GL_REVIEW_ARTIFACT, when: "always", paths: [`${GL_REVIEW_ARTIFACT}/`] },
-      } as never) as never);
+      }));
       jobs.set("review-note", new GitLabJob({
         stage: "comments",
-        image: jobImage,
+        image: jobImage as never,
         needs: [REVIEW_JOB],
         variables: { TG_TOKEN: gitlabEnv.TG_TOKEN, GIT_STRATEGY: "none" },
-        rules: [new Rule({ if: onReview, when: "always" } as never)],
+        rules: [new Rule({ if: onReview, when: "always" })],
         script: [bash("REVIEW_NOTE", `set -uo pipefail\nterragucci review post --forge gitlab --dir ${GL_REVIEW_ARTIFACT}`)],
-      } as never) as never);
+      }));
     }
     if (ephemeral) {
       // ephemeral: a merge request from this project applies its copy of the ephemeral roots with the apply role, as its
       // own pipeline runs it; a schedule with TERRAGUCCI_SCHEDULE=ephemeral destroys the copies whose TTL passed or
       // whose merge request closed, since GitLab starts no pipeline when one closes.
+      // ephemeral.identity: plan-then-apply puts the plan, with the plan role, and the check, with none, in jobs before it.
+      const mine = '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_PROJECT_PATH == $CI_PROJECT_PATH';
+      // A job that runs the merge request's code has no token of ours in its variables, and drops the project's before that
+      // code runs; its records go to a job that runs none of it (EPHEMERAL_RECORD_JOB).
+      const { TG_TOKEN: _, ...tokenless } = gitlabEnv;
+      const copyJob = { stage: "apply", image: jobImage as never, variables: { ...gitlabEnv, TG_PR: "$CI_MERGE_REQUEST_IID", GIT_DEPTH: "0" }, rules: [new Rule({ if: mine })] };
+      const codeJob = { ...copyJob, variables: { ...tokenless, TG_PR: "$CI_MERGE_REQUEST_IID", GIT_DEPTH: "0" } };
+      const codeLines = (step: "plan" | "up" | "sweep"): string[] => [...(installStep ? [installStep] : []), ...gitlabEphemeralLines(step, tokenEnv ?? "GITLAB_TOKEN", oidc, binary, ephemeralPrelude, bash, codeDrops)];
+      const handed = { when: "always", paths: [`${EPHEMERAL_REPORT_DIR}/`] };
+      // The one failure the pipeline goes on after: a run that failed and left a record to keep. The record job ends as the run did.
+      const goesOn = { allow_failure: { exit_codes: [EPHEMERAL_UNRECORDED] } as never };
+      if (ephemeralSplit) {
+        jobs.set(EPHEMERAL_PLAN_JOB, new GitLabJob({
+          ...codeJob,
+          resource_group: "terragucci-ephemeral-plan-$CI_MERGE_REQUEST_IID",
+          ...idTokens("plan"),
+          script: codeLines("plan"),
+          artifacts: handed as never,
+        }));
+        jobs.set(EPHEMERAL_CHECK_JOB, new GitLabJob({
+          ...copyJob,
+          needs: [EPHEMERAL_PLAN_JOB],
+          script: [bash("EPHEMERAL", gitlabEphemeralScript("check"))],
+          artifacts: { reports: { dotenv: EPHEMERAL_ANSWER } } as never,
+        }));
+      }
       jobs.set("ephemeral", new GitLabJob({
-        stage: "apply",
-        image: jobImage,
-        variables: { ...gitlabEnv, TG_PR: "$CI_MERGE_REQUEST_IID", GIT_DEPTH: "0" },
-        rules: [new Rule({ if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_PROJECT_PATH == $CI_PROJECT_PATH' })],
+        ...codeJob,
+        ...(ephemeralSplit ? { needs: [EPHEMERAL_CHECK_JOB] } : {}),
         resource_group: "terragucci-ephemeral-$CI_MERGE_REQUEST_IID",
         ...idTokens("apply"),
-        script: script(bash("EPHEMERAL", gitlabEphemeralScript(oidc, binary, ephemeralPrelude))),
-      } as never) as never);
+        ...goesOn,
+        script: [...(ephemeralSplit ? [gitlabOnlyApproved("no approved plan to apply")] : []), ...codeLines("up")],
+        artifacts: handed as never,
+      }));
+      jobs.set(EPHEMERAL_RECORD_JOB, new GitLabJob({
+        ...copyJob,
+        needs: [...(ephemeralSplit ? [EPHEMERAL_CHECK_JOB] : []), "ephemeral"],
+        script: [...(ephemeralSplit ? [gitlabOnlyApproved("nothing applied, so there is nothing to record")] : []), bash("RECORD", gitlabEphemeralScript("record"))],
+      }));
+      const swept = { stage: "apply", image: jobImage as never, rules: [new Rule({ if: `$CI_PIPELINE_SOURCE == "schedule" && $${SCHEDULE_VAR} == "ephemeral"` })] };
       jobs.set("ephemeral-sweep", new GitLabJob({
-        stage: "apply",
-        image: jobImage,
-        variables: { ...gitlabEnv, GIT_DEPTH: "0" },
-        rules: [new Rule({ if: `$CI_PIPELINE_SOURCE == "schedule" && $${SCHEDULE_VAR} == "ephemeral"` })],
+        ...swept,
+        variables: { ...tokenless, GIT_DEPTH: "0" },
         resource_group: "terragucci-ephemeral-sweep",
         ...idTokens("apply"),
-        script: script(bash("SWEEP", ephemeralSweepScript(forge, oidc, binary, ephemeralPrelude))),
-      } as never) as never);
+        ...goesOn,
+        script: codeLines("sweep"),
+        artifacts: handed as never,
+      }));
+      jobs.set(`ephemeral-${SWEEP_RECORD_JOB}`, new GitLabJob({
+        ...swept,
+        variables: { ...gitlabEnv, GIT_DEPTH: "0" },
+        needs: ["ephemeral-sweep"],
+        script: [bash("RECORD", gitlabEphemeralScript("sweep-record"))],
+      }));
     }
     // chant's jobs run where the spec's runner and job groups put them.
     placeJobs(new Map([...jobs].filter(([n]) => !chantJobs.has(n))), input.runner, forge);
     const out = text(gitlabSerializer.serialize(jobs)).replace(/^stages:\n((?: {2}- .*\n)+)/, (_, list: string) => {
       const listed = list.trimEnd().split("\n").map((l) => l.replace(/^ {2}- /, ""));
       // The drift Op's job is in the included file; its stage keeps the place terragucci's drift job had, after publish.
-      const ours = glDrift && !listed.includes(CHANT_DRIFT_GITLAB_STAGE) ? insertStage(listed, CHANT_DRIFT_GITLAB_STAGE, ["check", "plan", "apply", "tips", "publish"]) : listed;
+      const withDrift = glDrift && !listed.includes(CHANT_DRIFT_GITLAB_STAGE) ? insertStage(listed, CHANT_DRIFT_GITLAB_STAGE, ["check", "plan", "apply", "tips", "publish"]) : listed;
+      // The request and rollout jobs are in included files too, and each names a stage of its own.
+      const ours = [...withDrift, ...(rollouts ? ["rollout"] : []), ...(input.templates ? ["request"] : [])];
       return `${emitYAMLEntry("stages", [...GL_DEFAULT_STAGES.before, ...ours, ...GL_DEFAULT_STAGES.after])}\n`;
     });
     // The agent's jobs on chant's job are in a file of their own, included here; they share the comments stage.
-    const included = [...(chantAgent ? [CHANT_AGENT_PATHS.gitlab] : []), ...(glDrift ? [CHANT_DRIFT_PATHS.gitlab] : [])];
+    const included = [...(chantAgent ? [CHANT_AGENT_PATHS.gitlab] : []), ...(input.commitComment ? [COMMIT_PATHS.gitlab] : []), ...(glDrift ? [CHANT_DRIFT_PATHS.gitlab] : []), ...delivery.map((f) => f.path), ...(release ? [...(input.releaseCut ? [RELEASE_PATHS.gitlab.release] : []), RELEASE_PATHS.gitlab.promote] : [])];
     const agentInclude = included.length ? `include:\n${included.map((f) => `  - local: ${f}\n`).join("")}` : "";
     // The waves' spec, which every wave job reads at base: without it committed a merge has nothing to run and exits 1.
-    const glExtra = [...(input.wavesSpec ? [{ path: WAVES_SPEC, content: input.wavesSpec }] : []), ...(chantAgent ? chantAgent.files : []), ...(glDrift ?? [])];
+    const glExtra = [...(input.wavesSpec ? [{ path: WAVES_SPEC, content: input.wavesSpec }] : []), ...(chantAgent ? chantAgent.files : []), ...commitFiles, ...(glDrift ?? []), ...delivery];
     const glNeeds = new Map(glWaves.jobs.map(([n, j]) => [n, needsOf(j.needs)]));
     const glApplyJobs = applyJobs.map((j) => ({ name: j.name, needs: glNeeds.get(j.name) ?? [], wave: j.wave, applies: j.applies }));
-    return { path: PIPELINE_PATHS.gitlab, content: header(image, input.imageFromConfig) + agentInclude + out + ownJobsYAML(input.ownJobs, [...jobs.keys()], forge), applyJobs: glApplyJobs, ...(glExtra.length ? { extra: glExtra } : {}) };
+    return { path: PIPELINE_PATHS.gitlab, content: header(image, input.imageFromConfig) + agentInclude + out + ownJobsYAML(input.ownJobs, [...jobs.keys()], forge), applyJobs: glApplyJobs, ...(glExtra.length ? { extra: glExtra } : {}), ...(release ? { release: release.jobs } : {}) };
   }
 
   // terragucci#1305 and chant issue 4622: the drift job is a chant drift Op in a workflow of its own, keeping the drift report
@@ -2045,7 +2287,9 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
       })
     : undefined;
   // The waves are chant's jobs (./render-waves.ts), with the resume workflow's.
-  const ghWaves = githubWaves({ ...wavesInput, forge }, wavesPipeline);
+  const allWaves = githubWaves({ ...wavesInput, forge }, wavesPipeline);
+  // With apply.when: release only the job that marks the open pull requests' plan notes stale runs on a merge.
+  const ghWaves = release ? { ...allWaves, jobs: allWaves.jobs.filter(([n]) => n === STALE_NOTES), inputs: {} } : allWaves;
   const sameRepo = "github.event.pull_request.head.repo.full_name == github.repository";
   const isFork = "github.event.pull_request.head.repo.full_name != github.repository";
   // Forgejo (15 and later, with runner 12.5 or later) serves a job an OIDC token
@@ -2080,14 +2324,14 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
     ...(forge === "forgejo"
       ? { concurrency: { group: `terragucci-\${{ github.event_name == 'issue_comment' && format('comment-{0}', github.event.issue.number) || ${DISPATCH_GROUP} || ${locksPlan || ephemeral ? "github.event_name == 'pull_request_target' && format('lock-{0}', github.event.pull_request.number) || " : ""}${repoWide ? "" : "github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && format('{0}-{1}', github.ref, github.sha) || "}github.ref }}`, "cancel-in-progress": false } }
       : {}),
-  } as never);
+  });
   // A plan reads the range from the target branch, so its checkout has the history.
   const steps = (main: InstanceType<typeof Step>, cached = false, history = false, before?: string, estimator = false, fetch?: InstanceType<typeof Step> | InstanceType<typeof Step>[]): InstanceType<typeof Step>[] => [
     new Step({ uses: CHECKOUT, ...(history ? { with: { "fetch-depth": 0 } } : {}) }),
     ...(installStep ? [new Step({ name: installName, run: installStep })] : []),
     ...(estimator && costInstall ? [new Step({ name: `Install Infracost ${INFRACOST_VERSION}`, run: costInstall })] : []),
     ...(before ? [new Step({ name: `Install the AWS CLI ${AWS_CLI.version} unless the job has it`, shell: "bash", run: before })] : []),
-    ...(cached && tg ? [new Step({ name: "Cache Terragrunt sources and providers", ...forgeCache(forge) } as never)] : []),
+    ...(cached && tg ? [new Step({ name: "Cache Terragrunt sources and providers", ...forgeCache(forge) })] : []),
     ...(fetch ? (Array.isArray(fetch) ? fetch : [fetch]) : []),
     main,
   ];
@@ -2105,10 +2349,26 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
     ...(cached && tg
       ? [
           restoreOnly
-            ? new Step({ ...(cond ? { if: cond } : {}), name: "Restore the Terragrunt sources and providers cache", ...forgeCacheRestore() } as never)
-            : new Step({ ...(cond ? { if: cond } : {}), name: "Cache Terragrunt sources and providers", ...forgeCache(forge) } as never),
+            ? new Step({ ...(cond ? { if: cond } : {}), name: "Restore the Terragrunt sources and providers cache", ...forgeCacheRestore() })
+            : new Step({ ...(cond ? { if: cond } : {}), name: "Cache Terragrunt sources and providers", ...forgeCache(forge) }),
         ]
       : []),
+  ];
+  // The ephemeral jobs' steps. A job that runs a pull request's code reads with the token in the checkout's and the
+  // prepare step's environment alone, and ends with the step that runs the code. The job after it takes what it handed on.
+  const jobToken = { TG_TOKEN: "${{ github.token }}" };
+  const ephemeralCodeSteps = (step: EphemeralStep, name: string, one: boolean): InstanceType<typeof Step>[] => [
+    bareCheckout(true, undefined, undefined, "Check out the default branch"),
+    ...toolSteps(false, false),
+    new Step({ name: "Fetch the ledger and the pull request's commits, with the job's token", shell: "bash", env: jobToken, run: ephemeralPrepareScript(one) }),
+    new Step({ id: EPHEMERAL_STEP, name, shell: "bash", run: ephemeralStep(step, forge, oidc, binary, ephemeralPrelude) }),
+  ];
+  const takeOutcome = (job: string, name: string, cond?: string): InstanceType<typeof Step> =>
+    new Step({ ...(cond ? { if: cond } : {}), name, shell: "bash", run: takeOverScript(job, EPHEMERAL_REPORT_DIR, forge) });
+  const recordSteps = (jobs: string[], one: boolean): InstanceType<typeof Step>[] => [
+    new Step({ uses: CHECKOUT, with: { "fetch-depth": 0 } }),
+    ...jobs.map((j) => takeOutcome(j, `Take the records from the ${j} job`, jobs.length > 1 ? `needs.${j}.result != 'skipped'` : undefined)),
+    new Step({ name: "Record it on chant/lifecycle", shell: "bash", run: `terragucci ephemeral record --outcome ${EPHEMERAL_OUTCOME}${one ? ' --pr "$TG_PR" --head "$TG_SHA"' : ""}` }),
   ];
   // Check runs for a push, and for a fork's pull request, which has no push here. It runs the branch's code
   // (synth, validate's providers, the policy engine) and holds no forge token: the checkout keeps no credentials,
@@ -2129,7 +2389,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
       ...toolSteps(false, false),
       new Step({ id: "check", name: `Format check and validate, every ${what}`, run: `${dropForgeTokens("sh")}\n${handoverTrap(CHECK_DIR, forge).join("\n")}\n${fmtOn ? githubFindingBody(checkBody) : checkBody}` }),
     ],
-  } as never);
+  });
   // A fresh container that runs none of the change's code keeps the check report the check job handed on, beside the job summary.
   const checkReport = new Job({
     "runs-on": "ubuntu-latest",
@@ -2140,7 +2400,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
       new Step({ name: "Take the check report from the check job", shell: "bash", run: takeOverScript("check", CHECK_DIR, forge) }),
       new Step({ name: "Keep the check report", if: "always()", uses: upload, with: { name: CHECK_DIR, path: `${CHECK_DIR}/`, "if-no-files-found": "ignore" } }),
     ],
-  } as never);
+  });
   // A comment's first words, as the jobs' conditions test them; with atlantis_comments, `atlantis plan` and `atlantis apply` start the same jobs.
   const says = (p: string): string => `startsWith(github.event.comment.body, '${p}')`;
   const atlantis = input.atlantisComments === true;
@@ -2151,27 +2411,33 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
   const planSays = atlantis ? `(${says(comment.plan)} || ${says(comment.alias.plan)})` : says(comment.plan);
   // With locks: plan and apply.when: merge, `/terragucci lock` and `/terragucci unlock` are the pr-lock job's.
   const LOCK_COMMENT = `(${says(comment.lock)} || ${says(comment.unlock)})`;
+  // promotion names the environment the plan jobs plan (planEnv), and only then has the repo stages a release can wait at.
+  const rejects = input.planEnv !== undefined;
   // The plan, plan-note, replan and replan-note jobs are chant's product plan (./product-plan.ts), under terragucci's names.
   // The plan job runs a pull request's code: it gets the plan identities, never runs for a fork, and holds no forge token
   // while that code runs. A comment (or a dispatch) re-plans a pull request of this repository for someone who can write
   // to it; chant's re-plan job leaves the comments terragucci's other jobs answer alone, and replies to any other.
   const others = [
-    comment.apply,
+    // With apply.when: release no job answers the apply comment, so the re-plan job's reply lists the ones that work.
+    ...(release ? [] : [comment.apply]),
+    // With promotion the reject-comment job answers `/terragucci reject`.
+    ...(rejects ? [REJECT_COMMENT] : []),
     ...(locksPlan || prApply ? [comment.lock, comment.unlock] : []),
     ...(input.agentComment ? [`${comment.prefix} agent`] : []),
+    ...(input.commitComment ? [`${comment.prefix} ${COMMIT_WORD}`] : []),
     ...(actionFlow ? [ACTION_COMMENT.trimEnd()] : []),
   ];
-  const planJobs = githubPlanJobs({ ...planInput, others, noteSteps: planNoteLines(forge, { prReview, ...(agentLogin ? { agentLogin } : {}) }) }).map(([name, job]): [string, never] => {
+  const planJobs = githubPlanJobs({ ...planInput, others, noteSteps: planNoteLines(forge, { prReview, ...(agentLogin ? { agentLogin } : {}) }) }).map(([name, job]): [string, Declarable] => {
     // Forgejo serves a job an OIDC token only with enable-openid-connect, which its dialect does not add from id-token: write.
     const oidcJob = forge === "forgejo" && (job.permissions as Record<string, string> | undefined)?.["id-token"] === "write" ? { "enable-openid-connect": true } : {};
     // One re-plan at a time per pull request; a later comment waits for the one before.
     const queued = name === "replan" ? { concurrency: { group: "terragucci-replan-${{ github.repository }}-${{ github.event.issue.number || github.event.inputs.pr }}", "cancel-in-progress": false } } : {};
-    return [name, new Job({ ...job, ...oidcJob, ...queued } as never) as never];
+    return [name, new Job({ ...job, ...oidcJob, ...queued })];
   });
-  const entities = new Map<string, never>([
-    ["workflow", workflow as never],
-    ["check", check as never],
-    ["check-report", checkReport as never],
+  const entities = new Map<string, Declarable>([
+    ["workflow", workflow],
+    ["check", check],
+    ["check-report", checkReport],
     ...planJobs,
   ]);
   // After a check that found formatting, chant's commit job (chant#4749) runs `terragucci fmt` and commits what changed to
@@ -2181,11 +2447,11 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
     const settings = resolveCommitSpec("terragucci-fmt", fmtCommitSpec(binary, Boolean(tg), locksPlan ? planLockScript(layers, forge, prApply, Boolean(tg)).split("\n") : []), "terragucci");
     const { commit, push } = githubCommitJobs({ forge, jobName: "fmt", image, settings, setup: installStep ? [{ name: installName, run: installStep }] : [], beforeScript: [], onPush: true, after: "check", bin: TERRAGUCCI_WORDS.bin });
     // Every job of the pipeline names its container as `{ image }`; chant's jobs name the same image.
-    entities.set("fmt", new Job({ ...commit, container: { image } } as never) as never);
+    entities.set("fmt", new Job({ ...commit, container: { image } }));
     const lockPush = locksPlan
       ? { env: { ...(push.env as Record<string, string>), TG_TOKEN: "${{ github.token }}" }, permissions: { ...(push.permissions as Record<string, string>), statuses: "write" } }
       : {};
-    entities.set("fmt-push", new Job({ ...push, container: { image }, ...lockPush } as never) as never);
+    entities.set("fmt-push", new Job({ ...push, container: { image }, ...lockPush }));
   }
   // `/terragucci apply` is chant's comment job under terragucci's name: on a merged pull request it re-runs the waves' jobs of
   // its merge commit that did not succeed, and before merge it decides the open pull request's head and dispatches the waves
@@ -2198,7 +2464,14 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
     ...(wavesBm ? { wavesBeforeMerge: wavesBm } : {}),
   // Before merge it also answers `/terragucci lock` and `/terragucci unlock` by the reach line (chant issue 5061).
   }, `github.event_name == 'issue_comment' && ${prApply ? `(${applySays} || ${says(comment.lock)} || ${says(comment.unlock)})` : atlantis ? `(${applySays})` : applySays}`, reachLine);
-  entities.set("apply-comment", new Job(commentJob as never) as never);
+  if (!release) entities.set("apply-comment", new Job(commentJob));
+  // `/terragucci reject` records a rejection of the release a stage waits on, from the default branch's workflow.
+  if (rejects) {
+    entities.set(REJECT_JOB, new Job({
+      ...githubRejectJob(planInput),
+      if: `github.event_name == 'issue_comment' && ${forge === "github" ? "github.event.issue.pull_request" : "(github.event.issue.pull_request || github.event.is_pull)"} && ${says(REJECT_COMMENT)}`,
+    }));
+  }
   if (prReview) {
     // A review of the head says again whether the waves the gate will hold are approved.
     entities.set("approval", new Job({
@@ -2208,7 +2481,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
       permissions: { contents: "read", statuses: "write", "pull-requests": "read" },
       env: { TG_TOKEN: "${{ github.token }}", TG_SHA: "${{ github.event.pull_request.head.sha }}", TG_PR: "${{ github.event.pull_request.number }}" },
       steps: [new Step({ name: "Say on the head whether its waiting waves are approved", shell: "bash", run: `terragucci approval-status --forge ${forge}${agentLogin ? ` --agent-login ${agentLogin}` : ""}` })],
-    } as never) as never);
+    }));
   }
   if (locksPlan) {
     // locks: plan. The workflow is the default branch's on pull_request_target and on a comment, and the job checks out
@@ -2226,24 +2499,78 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
         new Step({ uses: CHECKOUT, with: { "fetch-depth": 0 } }),
         new Step({ name: "Lock the roots the pull request reaches, or release them", shell: "bash", run: planLockScript(layers, forge, prApply, Boolean(tg)) }),
       ],
-    } as never) as never);
+    }));
   }
   if (ephemeral) {
     // ephemeral: the default branch's workflow on pull_request_target, so a pull request cannot change the job that applies
     // its copy or drop the destroy on close. The job checks out the default branch, and terragucci ephemeral reads its
     // settings there and checks the head out apart. Forks never apply.
-    entities.set("ephemeral", new Job({
-      "runs-on": "ubuntu-latest",
-      container: { image },
-      if: `github.event_name == 'pull_request_target' && ${sameRepo}`,
-      permissions: { contents: "write", "pull-requests": "read", ...(needsToken ? { "id-token": "write" } : {}) },
-      ...openid(needsToken),
-      concurrency: { group: "terragucci-ephemeral-${{ github.repository }}-${{ github.event.pull_request.number }}", "cancel-in-progress": false },
-      env: { ...passed, TG_TOKEN: "${{ github.token }}", TG_PR: "${{ github.event.pull_request.number }}", TG_SHA: "${{ github.event.pull_request.head.sha }}", TG_ACTION: "${{ github.event.action }}", ...headersEnv },
-      steps: steps(new Step({ name: "Apply the pull request's copy of the ephemeral roots, or destroy it once it closes", shell: "bash", run: ephemeralScript(forge, oidc, binary, ephemeralPrelude) }), false, true),
-    } as never) as never);
+    // A job that runs the pull request's code keeps no token: its checkout is a script, one step fetches with the token,
+    // the step that runs the code is the last, and its records go to EPHEMERAL_RECORD_JOB, which runs none of that code.
+    const target = `github.event_name == 'pull_request_target' && ${sameRepo}`;
+    const copyEnv = { TG_PR: "${{ github.event.pull_request.number }}", TG_SHA: "${{ github.event.pull_request.head.sha }}" };
+    const group = "terragucci-ephemeral-${{ github.repository }}-${{ github.event.pull_request.number }}";
+    const onRunner = { "runs-on": "ubuntu-latest", container: { image } };
+    const reading = { ...onRunner, permissions: { contents: "read", ...(needsToken ? { "id-token": "write" } : {}) }, ...openid(needsToken) };
+    const applying = { ...reading, outputs: handoverOutputs(EPHEMERAL_STEP, forge), concurrency: { group, "cancel-in-progress": false } };
+    const code = (step: EphemeralStep, name: string) => ephemeralCodeSteps(step, name, true);
+    if (ephemeralSplit) {
+      // plan-then-apply: the head's code plans with the plan role, the check runs none of it and logs in nowhere, and no
+      // job takes the apply role until the check says a person approved this head with this plan.
+      const open = `${target} && github.event.action != 'closed'`;
+      entities.set(EPHEMERAL_PLAN_JOB, new Job({
+        ...reading,
+        if: open,
+        outputs: handoverOutputs(EPHEMERAL_STEP, forge),
+        concurrency: { group: `${group}-plan`, "cancel-in-progress": false },
+        env: { ...passed, ...copyEnv, ...headersEnv },
+        steps: code("plan", "Plan the pull request's copy of the ephemeral roots"),
+      }));
+      entities.set(EPHEMERAL_CHECK_JOB, new Job({
+        ...onRunner,
+        needs: EPHEMERAL_PLAN_JOB,
+        permissions: { contents: "read" },
+        outputs: { [EPHEMERAL_APPROVED_VAR]: `\${{ steps.check.outputs.${EPHEMERAL_APPROVED_VAR} }}` },
+        env: { ...jobToken, ...copyEnv },
+        steps: [
+          new Step({ uses: CHECKOUT, with: { "fetch-depth": 0 } }),
+          takeOutcome(EPHEMERAL_PLAN_JOB, "Take the plan's report from the plan job"),
+          new Step({ id: "check", name: "Ask whether a person approved this head commit with this plan", shell: "bash", run: ephemeralCheckScript() }),
+        ],
+      }));
+      entities.set("ephemeral", new Job({
+        ...applying,
+        needs: EPHEMERAL_CHECK_JOB,
+        if: `needs.${EPHEMERAL_CHECK_JOB}.outputs.${EPHEMERAL_APPROVED_VAR} == 'true'`,
+        env: { ...passed, ...copyEnv, ...headersEnv },
+        steps: code("up", "Apply the pull request's copy of the ephemeral roots"),
+      }));
+      entities.set(EPHEMERAL_DOWN_JOB, new Job({
+        ...applying,
+        if: `${target} && github.event.action == 'closed'`,
+        env: { ...passed, ...copyEnv, ...headersEnv },
+        steps: code("down", "Destroy the pull request's copy of the ephemeral roots"),
+      }));
+    } else {
+      entities.set("ephemeral", new Job({
+        ...applying,
+        if: target,
+        env: { ...passed, ...copyEnv, TG_ACTION: "${{ github.event.action }}", ...headersEnv },
+        steps: code("apply", "Apply the pull request's copy of the ephemeral roots, or destroy it once it closes"),
+      }));
+    }
+    // No concurrency group: a forge cancels a group's waiting run when a newer one queues, and a record must not be dropped.
+    const ran = ephemeralSplit ? ["ephemeral", EPHEMERAL_DOWN_JOB] : ["ephemeral"];
+    entities.set(EPHEMERAL_RECORD_JOB, new Job({
+      ...onRunner,
+      needs: ran,
+      if: `always() && (${ran.map((j) => `needs.${j}.result != 'skipped'`).join(" || ")})`,
+      permissions: { contents: "write" },
+      env: { ...jobToken, ...copyEnv },
+      steps: recordSteps(ran, true),
+    }));
   }
-  for (const [name, job] of ghWaves.jobs) entities.set(name, new Job(job as never) as never);
+  for (const [name, job] of ghWaves.jobs) entities.set(name, new Job(waveJob(job)));
   if (prApply) {
     // The push after a merge applies nothing: its pull request applied before it merged. The job plans every root
     // with the read-only role and says on the commit whether any still plans a change.
@@ -2259,7 +2586,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
         ...steps(new Step({ name: `Plan every ${what} to confirm the merge applied`, shell: "bash", run: confirmScript(binary, layers, forge, oidc, report) }), true),
         new Step({ name: "Keep the plan report", if: "always()", uses: uploadArtifact(forge), with: { name: `${REPORT_DIR}-confirm`, path: `${REPORT_DIR}/`, "if-no-files-found": "ignore" } }),
       ],
-    } as never) as never);
+    }));
   }
   if (tipsOn) {
     // One small pull request per tip, from the default branch once every wave has applied.
@@ -2276,7 +2603,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
         ...(installStep ? [new Step({ name: installName, run: installStep })] : []),
         new Step({ name: "Open a pull request for each tip", shell: "bash", run: tipsScript(binary, forge, tokenEnv, input.synth) }),
       ],
-    } as never) as never);
+    }));
   }
   if (bumpOn) {
     // A release pull request per module the commits do not settle, from the default branch once every wave has applied.
@@ -2292,7 +2619,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
         new Step({ uses: CHECKOUT, with: { "fetch-depth": 0 } }),
         new Step({ name: "Suggest the next version of each module that changed", shell: "bash", run: versionBumpScript(forge, tokenEnv) }),
       ],
-    } as never) as never);
+    }));
   }
   if (input.publish) {
     // The only job that sees the registry credentials. It pushes tags, so it is
@@ -2318,14 +2645,14 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
         ...(input.attest ? [new Step({ name: `Install cosign ${COSIGN_VERSION}`, run: installScript("cosign", COSIGN_VERSION, forge) })] : []),
         new Step({ name: "Publish the modules that changed", shell: "bash", run: publishScript(forge) }),
       ],
-    } as never) as never);
+    }));
   }
   if (drift && !chantDrift) throw new RenderError(`drift: ${CHANT_DRIFT_NEEDS_OP}`);
   if (forge === "forgejo") deferDeepSkips(entities);
   // Every workflow file goes through here, so its jobs run where runner places them.
   // chant's jobs run where the spec's runner and job groups put them; the comment job, which applies nothing, on runner.default.
   const chantJobs = new Set([...ghWaves.jobs.map(([n]) => n), ...(ghWaves.resume ?? []).map(([n]) => n)]);
-  const serialize = (jobs: Map<string, never>): string => {
+  const serialize = (jobs: Map<string, Declarable>): string => {
     placeJobs(new Map([...jobs].filter(([n]) => !chantJobs.has(n))), input.runner, forge);
     // Each action is pinned by SHA (./action-pins.ts); its release goes beside it as a comment.
     return tagComments(text((forge === "forgejo" ? forgejoSerializer : githubSerializer).serialize(jobs)));
@@ -2333,6 +2660,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
   const extra: { path: string; content: string }[] = [];
   if (input.wavesSpec) extra.push({ path: WAVES_SPEC, content: input.wavesSpec });
   if (chantAgent) extra.push(...chantAgent.files);
+  extra.push(...commitFiles);
   if (chantDrift) extra.push(...chantDrift);
   // agent.alert, agent.apply-failed, agent.verify-failed and agent.schedule: chant's agent jobs, each in a workflow of its own.
   for (const [kind, on] of [["alert", input.agentAlert], ["apply-failed", input.agentApplyFailed], ["verify-failed", input.agentVerifyFailed], ["schedule", input.agentSchedule]] as const) {
@@ -2343,9 +2671,9 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
   }
   if (input.resume) {
     // apply.resume: chant's resume, a schedule of its own that starts a waiting wave's job again once its approval stands.
-    const resume = new Map<string, never>([
-      ["workflow", new Workflow({ name: "terragucci resume", on: { schedule: [{ cron: resumeCron(input.resume) }], workflow_dispatch: {} }, env: jobEnv, permissions: { contents: "read" } }) as never],
-      ...(ghWaves.resume ?? []).map(([name, job]): [string, never] => [name, new Job(job as never) as never]),
+    const resume = new Map<string, Declarable>([
+      ["workflow", new Workflow({ name: "terragucci resume", on: { schedule: [{ cron: resumeCron(input.resume) }], workflow_dispatch: {} }, env: jobEnv, permissions: { contents: "read" } })],
+      ...(ghWaves.resume ?? []).map(([name, job]): [string, Declarable] => [name, new Job(job)]),
     ]);
     // A day-2 action whose approval now stands runs as the person who asked (./action.ts resumeActions), in a job of its own.
     if (actionFlow) {
@@ -2357,14 +2685,14 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
         concurrency: { group: "terragucci-action-${{ github.repository }}", "cancel-in-progress": false },
         env: { ...passed, TG_TOKEN: "${{ github.token }}", ...headersEnv },
         steps: steps(new Step({ name: "Run each day-2 action whose approval stands", shell: "bash", run: actionResumeScript(forge, oidc) }), false, true),
-      } as never) as never);
+      }));
     }
     extra.push({ path: RESUME_PATHS[forge], content: header(image, input.imageFromConfig) + serialize(resume) });
   }
   if (actionFlow) {
     // Day-2 actions: a workflow of its own, on a `/terragucci action` comment or a dispatch with root and address (behold's button).
-    const action = new Map<string, never>([
-      ["workflow", new Workflow({ name: "terragucci action", on: { issue_comment: { types: ["created"] }, workflow_dispatch: { inputs: ACTION_INPUTS } }, env: jobEnv, permissions: { contents: "read" } }) as never],
+    const action = new Map<string, Declarable>([
+      ["workflow", new Workflow({ name: "terragucci action", on: { issue_comment: { types: ["created"] }, workflow_dispatch: { inputs: ACTION_INPUTS } }, env: jobEnv, permissions: { contents: "read" } })],
       ["action", new Job({
         "runs-on": "ubuntu-latest",
         container: { image },
@@ -2378,124 +2706,40 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
           ...steps(new Step({ id: "decide", name: "Read the comment or the dispatch and decide whether an action runs", shell: "bash", run: actionDecideScript(layers, forge), ...(input.teamToken ? { env: teamEnv } : {}) }), false, true),
           new Step({ if: "steps.decide.outputs.go == '1'", name: "Ask for the action, and run it once an approval by someone else stands", shell: "bash", run: actionRunScript(forge, oidc) }),
         ],
-      } as never) as never],
+      })],
     ]);
     extra.push({ path: ACTION_PATHS[forge], content: header(image, input.imageFromConfig) + serialize(action) });
   }
   if (ephemeral) {
     // ephemeral: a schedule of its own destroys the copies whose TTL passed or whose pull request closed.
-    const sweep = new Map<string, never>([
-      ["workflow", new Workflow({ name: "terragucci ephemeral", on: { schedule: [{ cron: resumeCron(ephemeral.sweep) }], workflow_dispatch: {} }, env: jobEnv, permissions: { contents: "read" } }) as never],
+    const sweep = new Map<string, Declarable>([
+      ["workflow", new Workflow({ name: "terragucci ephemeral", on: { schedule: [{ cron: resumeCron(ephemeral.sweep) }], workflow_dispatch: {} }, env: jobEnv, permissions: { contents: "read" } })],
       ["sweep", new Job({
         "runs-on": "ubuntu-latest",
         container: { image },
-        permissions: { contents: "write", "pull-requests": "read", ...(needsToken ? { "id-token": "write" } : {}) },
+        permissions: { contents: "read", "pull-requests": "read", ...(needsToken ? { "id-token": "write" } : {}) },
         ...openid(needsToken),
+        outputs: handoverOutputs(EPHEMERAL_STEP, forge),
         concurrency: { group: "terragucci-ephemeral-sweep-${{ github.repository }}", "cancel-in-progress": false },
-        env: { ...passed, TG_TOKEN: "${{ github.token }}", ...headersEnv },
-        steps: steps(new Step({ name: "Destroy the ephemeral copies whose TTL passed or whose pull request closed", shell: "bash", run: ephemeralSweepScript(forge, oidc, binary) }), false, true),
-      } as never) as never],
+        env: { ...passed, ...headersEnv },
+        steps: ephemeralCodeSteps("sweep", "Destroy the ephemeral copies whose TTL passed or whose pull request closed", false),
+      })],
+      [SWEEP_RECORD_JOB, new Job({
+        "runs-on": "ubuntu-latest",
+        container: { image },
+        needs: "sweep",
+        if: "always() && needs.sweep.result != 'skipped'",
+        permissions: { contents: "write" },
+        env: jobToken,
+        steps: recordSteps(["sweep"], false),
+      })],
     ]);
     extra.push({ path: EPHEMERAL_PATHS[forge], content: header(image, input.imageFromConfig) + serialize(sweep) });
   }
   // review.agent: the review is a workflow of its own, which the forge runs from the default branch (render-review.ts).
   if (input.review) extra.push({ path: REVIEW_PATHS[forge], content: header(image, input.imageFromConfig) + serialize(reviewWorkflow(forge, image, input.review, { pipelineName: "terragucci", env: jobEnv })) });
-  if (input.templates) extra.push({ path: REQUEST_PATHS[forge], content: header(image, input.imageFromConfig) + serialize(requestWorkflow(image, jobEnv, tokenEnv)) });
-  if (rollouts) extra.push({ path: ROLLOUT_PATHS[forge], content: header(image, input.imageFromConfig) + serialize(rolloutWorkflow(forge, image, rollouts, jobEnv, tokenEnv, installStep ? { name: installName, run: installStep } : undefined, input.teamToken === true)) });
+  extra.push(...delivery);
   const ghNeeds = new Map(ghWaves.jobs.map(([n, j]) => [n, needsOf(j.needs)]));
   const ghApplyJobs = applyJobs.map((j) => ({ name: j.name, needs: ghNeeds.get(j.name) ?? [], wave: j.wave, applies: j.applies }));
-  return { path: PIPELINE_PATHS[forge], content: header(image, input.imageFromConfig) + serialize(entities) + ownJobsYAML(input.ownJobs, [...entities.keys()].filter((k) => k !== "workflow"), forge), applyJobs: ghApplyJobs, ...(extra.length ? { extra } : {}) };
-}
-
-/**
- * The request job's script: the dispatch's inputs, read from the environment so
- * no value is pasted into the shell, become `terragucci request --via form`,
- * with the person who dispatched the run as the requester, and `--app` and
- * `--claimed-by` when the dispatch gave them.
- */
-export function requestScript(): string {
-  return [
-    "set -eu",
-    'inputs="$(mktemp)"',
-    'printf \'%s\' "${TG_INPUTS:-}" > "$inputs"',
-    '[ -s "$inputs" ] || printf \'{}\' > "$inputs"',
-    'set -- "$TG_TEMPLATE" --name "$TG_NAME" --inputs-file "$inputs" --via form --requested-by "$TG_REQUESTED_BY"',
-    '[ -z "${TG_VERSION:-}" ] || set -- "$@" --version "$TG_VERSION"',
-    '[ -z "${TG_APP:-}" ] || set -- "$@" --app "$TG_APP"',
-    '[ -z "${TG_CLAIMED_BY:-}" ] || set -- "$@" --claimed-by "$TG_CLAIMED_BY"',
-    'terragucci request "$@"',
-  ].join("\n");
-}
-
-/**
- * The request workflow (GitHub and Forgejo): dispatched with REQUEST_INPUTS, it runs
- * `terragucci request` from the default branch, which pushes `request/<template>/<app>`
- * (`request/<template>/<app>/<addon>` for an add-on) and opens its pull request. It pushes and opens with `token_env`'s secret when the config
- * names one: GitHub starts no workflow for a pull request the job's own token opens, so
- * the app's root would get no plan. Without it, the job's own token.
- */
-function requestWorkflow(image: string, env: Record<string, string>, tokenEnv: string | undefined): Map<string, never> {
-  const token = tokenEnv ? `\${{ secrets.${tokenEnv} }}` : "${{ github.token }}";
-  const workflow = new Workflow({
-    name: "terragucci-request",
-    on: { workflow_dispatch: { inputs: REQUEST_INPUTS } },
-    env,
-    permissions: { contents: "read" },
-    // One run per app (or add-on of an app) at a time: two would race to push its branch.
-    concurrency: { group: "terragucci-request-${{ github.repository }}-${{ github.event.inputs.app }}-${{ github.event.inputs.name }}", "cancel-in-progress": false },
-  } as never);
-  const request = new Job({
-    "runs-on": "ubuntu-latest",
-    container: { image },
-    // It pushes the request's branch, records the request on chant/lifecycle and opens the pull request.
-    permissions: { contents: "write", "pull-requests": "write" },
-    env: {
-      TG_TOKEN: token,
-      TG_TEMPLATE: "${{ github.event.inputs.template }}",
-      TG_VERSION: "${{ github.event.inputs.version }}",
-      TG_NAME: "${{ github.event.inputs.name }}",
-      TG_INPUTS: "${{ github.event.inputs.inputs }}",
-      TG_APP: "${{ github.event.inputs.app }}",
-      TG_REQUESTED_BY: "${{ github.triggering_actor || github.actor }}",
-      TG_CLAIMED_BY: "${{ github.event.inputs.claimed_by }}",
-    },
-    steps: [
-      new Step({ uses: CHECKOUT, with: { "fetch-depth": 0, ...(tokenEnv ? { token } : {}) } }),
-      new Step({ name: "Open the pull request that adds the app's root or the add-on from the template", shell: "bash", run: requestScript() }),
-    ],
-  } as never);
-  return new Map<string, never>([["workflow", workflow as never], ["request", request as never]]);
-}
-
-/**
- * The rollout workflow (GitHub and Forgejo): on its schedule, or by hand,
- * `terragucci respond rollout --mode apply` from the default branch; dispatched
- * with `module` (ROLLOUT_INPUTS), it starts that rollout instead. It opens
- * pull requests and pushes their branches with `token_env`'s secret when the
- * config names one: GitHub starts no workflow for a pull request the job's own
- * token opens, so the wave would get no plan. Without it, the job's own token.
- */
-function rolloutWorkflow(forge: Exclude<ForgeName, "gitlab">, image: string, cron: string, env: Record<string, string>, tokenEnv: string | undefined, install?: { name: string; run: string }, teamToken = false): Map<string, never> {
-  const token = tokenEnv ? `\${{ secrets.${tokenEnv} }}` : "${{ github.token }}";
-  const workflow = new Workflow({
-    name: "terragucci-rollout",
-    on: { schedule: [{ cron }], workflow_dispatch: { inputs: ROLLOUT_INPUTS } },
-    env,
-    permissions: { contents: "read" },
-    // One run at a time: two would both see a wave due and race to open it.
-    concurrency: { group: "terragucci-rollout-${{ github.repository }}", "cancel-in-progress": false },
-  } as never);
-  const rollout = new Job({
-    "runs-on": "ubuntu-latest",
-    container: { image },
-    // It reads each wave's merge commit's checks and statuses, pushes the next wave's branch and opens its pull request.
-    permissions: { contents: "write", "pull-requests": "write", statuses: "read", ...(forge === "github" ? { checks: "read" } : {}) },
-    env: { TG_TOKEN: token, TG_MODULE: "${{ github.event.inputs.module }}", TG_VERSION: "${{ github.event.inputs.version }}", ...(teamToken ? { TG_TEAM_TOKEN: "${{ secrets.TG_TEAM_TOKEN }}" } : {}) },
-    steps: [
-      new Step({ uses: CHECKOUT, with: { "fetch-depth": 0, ...(tokenEnv ? { token } : {}) } }),
-      ...(install ? [new Step(install)] : []),
-      new Step({ name: "Start the dispatched rollout, or open the next wave of each rollout whose last wave merged and applied", shell: "bash", run: rolloutDispatchScript(forge, tokenEnv) }),
-    ],
-  } as never);
-  return new Map<string, never>([["workflow", workflow as never], ["rollout", rollout as never]]);
+  return { path: PIPELINE_PATHS[forge], content: header(image, input.imageFromConfig) + serialize(entities) + ownJobsYAML(input.ownJobs, [...entities.keys()].filter((k) => k !== "workflow"), forge), applyJobs: ghApplyJobs, ...(extra.length ? { extra } : {}), ...(release ? { release: release.jobs } : {}) };
 }

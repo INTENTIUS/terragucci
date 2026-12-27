@@ -1,7 +1,7 @@
 // Changes outside every root's directory that still change what a root plans:
 // var files, symlinks, terragucci.yml settings and the synth command.
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { argWords, envVarFiles, outsideWatch, planSettings, settingsChanged, symlinkTargets } from "../src/affected";
@@ -144,6 +144,47 @@ describe("tf-plan on a change to terragucci.yml", () => {
     const got = await planned({ base: 'binary: tofu\nroots: ["envs/*/*"]\n', head: 'binary: tofu\nroots: ["envs/*/*"]\npolicy:\n  path: policy\napproval: pr-review\n' });
     expect(got.roots).toEqual([]);
     expect(got.logs).toContain("this change reaches no root, so nothing is planned");
+  });
+
+  describe("labels", () => {
+    const LABELS = 'labels:\n  prod: ["envs/prod/**"]\n  db: ["envs/*/db"]\n';
+    const head = 'binary: tofu\nroots: ["envs/*/*"]\nenv:\n  TF_LOG: info\n';
+    const base = `binary: tofu\nroots: ["envs/*/*"]\n${LABELS}`;
+    const labelled = async (env: Record<string, string>, root?: string, at = base): Promise<{ roots: string[]; logs: string[]; note: string }> => {
+      const { dir, commit } = repo({ "terragucci.yml": at, ...Object.fromEntries(ROOTS.map((r) => [`${r}/plan.json`, PLAN])) });
+      commit({ "terragucci.yml": head });
+      const bin = tmp();
+      const out = join(tmp(), "r");
+      const logs: string[] = [];
+      const { report } = await runStage("tf-plan", dir, { binary: fakeTofu(bin), base: "main~1", out, env: { PATH: process.env.PATH, ...env }, installer: async () => bin, ...(root ? { root } : {}) }, (l) => logs.push(l));
+      return { roots: report.roots.filter((r) => r.status === "planned").map((r) => r.path).sort(), logs, note: readFileSync(join(out, "note.md"), "utf-8") };
+    };
+    const event = (body: unknown): Record<string, string> => ({ GITHUB_EVENT_PATH: join(write(tmp(), { "event.json": JSON.stringify(body) }), "event.json") });
+
+    it("a labelled pull request plans the roots its labels match, and the note names the rest", { timeout: 60_000 }, async () => {
+      const got = await labelled(event({ pull_request: { labels: [{ name: "db" }, { name: "bug" }] } }));
+      expect(got.roots).toEqual(["envs/prod/db"]);
+      expect(got.note).toContain("Planned under the label db, which leaves out `envs/dev/app`, `envs/prod/app`. The apply plans every root the change reaches.");
+    });
+
+    it("reads a plan comment's event and GitLab's variable the same way", { timeout: 60_000 }, async () => {
+      expect((await labelled(event({ issue: { labels: [{ name: "prod" }] }, comment: {} }))).roots).toEqual(["envs/prod/app", "envs/prod/db"]);
+      expect((await labelled({ CI_MERGE_REQUEST_LABELS: "bug,prod" })).roots).toEqual(["envs/prod/app", "envs/prod/db"]);
+    });
+
+    it("plans every root with none of the labels, with no map at base, and a root the run names", { timeout: 60_000 }, async () => {
+      expect((await labelled(event({ pull_request: { labels: [{ name: "bug" }] } }))).roots).toEqual(ROOTS);
+      expect((await labelled({ CI_MERGE_REQUEST_LABELS: "db" }, undefined, 'binary: tofu\nroots: ["envs/*/*"]\n')).roots).toEqual(ROOTS);
+      expect((await labelled({ CI_MERGE_REQUEST_LABELS: "db" }, "envs/dev/app")).roots).toEqual(["envs/dev/app"]);
+    });
+
+    it("the config takes a map of labels to root globs, and refuses it under Prow", () => {
+      expect(validateConfig({ labels: { "area/db: prod": ["envs/**"] } }, "t").labels).toEqual({ "area/db: prod": ["envs/**"] });
+      expect(() => validateConfig({ labels: {} }, "t")).toThrow(/labels must map pull request labels/);
+      expect(() => validateConfig({ labels: { prod: "envs/**" } }, "t")).toThrow(/labels\.prod must be a list of root globs/);
+      expect(() => validateConfig({ labels: { "a,b": ["envs/**"] } }, "t")).toThrow(/is not a label terragucci reads/);
+      expect(() => validateConfig({ runtime: "prow", labels: { prod: ["envs/**"] } }, "t")).toThrow(/labels does not go with runtime: prow/);
+    });
   });
 
   it("a change to the synth command plans every synthesized root", { timeout: 60_000 }, async () => {

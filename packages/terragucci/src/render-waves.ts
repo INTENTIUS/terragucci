@@ -22,7 +22,10 @@
 import { buildGithubOpWavesDoc } from "@intentius/chant-lexicon-github/components/generate-op-waves-pipeline";
 import { buildForgejoOpWavesDoc } from "@intentius/chant-lexicon-forgejo/components/generate-op-waves-pipeline";
 import { generateGitlabOpWavesPipeline } from "@intentius/chant-lexicon-gitlab/components/generate-op-waves-pipeline";
+import { dropOidcRequest, gitlabHeldIdTokens } from "@intentius/chant/ci-handover";
 import { cloudLogin, type CloudLoginSpec } from "@intentius/chant/ci-login";
+import type { OpWavesSpec, ProductPipelineJobs, ProductWavesBeforeMerge } from "@intentius/chant/product/api";
+import type { OpSetupStep } from "@intentius/chant/lexicon";
 import type { CloudTradeSpec } from "@intentius/chant/ci-identity";
 import type { PipelineEvidence } from "@intentius/chant/ci-evidence-jobs";
 import type { WaveSummarySpec } from "@intentius/chant/ci-product";
@@ -32,7 +35,7 @@ import { WAVES_OP, WAVES_SPEC } from "./chant-waves";
 import { TERRAGUCCI_WORDS } from "./ci-words";
 import type { ResolvedControl } from "./control-repo";
 import type { ApplyGroup } from "./cloud-identity";
-import type { ApplyMerge, ApplyRequire, ForgeName, RunnerSpec } from "./config";
+import type { ApplyMerge, ApplyMergeMethod, ApplyRequire, ForgeName, RunnerSpec } from "./config";
 
 /** The status context the waves' status jobs post, which branch protection names. */
 export const APPLY_STATUS = "terragucci/apply";
@@ -79,10 +82,10 @@ export function wavesSpecCommand(ownRunJobs: readonly string[] = []): string[] {
  * commit has, and none of them carries a display name, so the forge
  * reports each under the name here.
  */
-function withOwnRunJobs<T extends { jobs: unknown }>(releaseCut: boolean | undefined, build: (command: string[]) => T): T {
+function withOwnRunJobs<T extends { jobs: OpWaveJobs }>(releaseCut: boolean | undefined, build: (command: string[]) => T): T {
   const built = build(wavesSpecCommand());
   if (!releaseCut) return built;
-  const own = releaseCutOwnRunJobs(built.jobs as never, FIRST_WAVE_NEEDS);
+  const own = releaseCutOwnRunJobs(built.jobs, FIRST_WAVE_NEEDS);
   return own.length > 0 ? build(wavesSpecCommand(own)) : built;
 }
 
@@ -97,7 +100,8 @@ interface JobRef {
 
 /**
  * terragucci's names for chant's wave jobs, the same on every forge: a
- * wave's job (and a wide wave's deciding job) `apply-wave-<k>`, a share's
+ * wave's job (and the deciding job of a wide wave, or of one that applies on
+ * a runtime) `apply-wave-<k>`, a share's
  * `-share-<n>`, a group's `-<group>`, the split jobs before merge
  * `-plan`, `-gate` and `-record` beside the applying job `apply-wave-<k>`,
  * the last wave's status job `apply-done`, and `pr-merge`, `control` and
@@ -133,6 +137,12 @@ export function wavesJobNames(count: number): (j: JobRef) => string | undefined 
   };
 }
 
+type OpWave = OpWavesSpec["waves"][number];
+type OpWaveJobs = Parameters<typeof releaseCutOwnRunJobs>[0];
+
+/** What chant's product pipeline gives the waves' generator. */
+export type WavesPipeline = Partial<NonNullable<ProductPipelineJobs["waves"]>["pipeline"]>;
+
 /** What the pipeline hands the waves. */
 export interface WavesInput {
   forge: ForgeName;
@@ -152,10 +162,25 @@ export interface WavesInput {
   decideTrade?: CloudTradeSpec;
   /** A group's trade, by its name. */
   groupTrade?: (g: ApplyGroup) => CloudTradeSpec | undefined;
+  /**
+   * `apply.runtime`: the op runtime each wave's applying jobs start a machine on. `trade` is then the plan identities',
+   * which the deciding job plans with; an applying job trades `cloud` alone, and gets `variables` beside its own.
+   */
+  runtime?: { name: string; profile?: string; cloud?: CloudTradeSpec; variables?: Record<string, string> };
+  /** With `runtime` and a profile per environment: a group's profile. */
+  groupProfile?: (g: ApplyGroup) => string | undefined;
   /** oidc.azure: the login in the command's step, and the job's token. */
   azureLogin?: CloudLoginSpec;
+  /**
+   * Before a merge: the login of each wave's plan job, which runs the change's code before anyone approved it. The
+   * plan identities, traded (`trade`) or logged in to in the command's step (`azureLogin`), and the lines before its
+   * command in place of `prelude`. `drop`: on GitLab, the variables the job unsets first, which start a machine.
+   */
+  beforeMergePlan?: { trade?: CloudTradeSpec; azureLogin?: CloudLoginSpec; prelude: string[]; drop?: string[] };
+  /** GitLab, before a merge: the merge and push jobs' tokens, which the jobs that run the change's code unset first. */
+  pushTokens?: string[];
   /** The installs and the Terragrunt cache: each wave job's steps before its command. */
-  setup: Array<{ name: string; run: string } | ({ name: string } & Record<string, unknown>)>;
+  setup: OpSetupStep[];
   /** Shell lines in the command's own step, before the command (Terragrunt's cache exports and unit roles). */
   prelude: string[];
   /** `synth`: a step that writes the roots, before the command. */
@@ -172,8 +197,8 @@ export interface WavesInput {
   agentFacts?: { relayKeyEnv: string; triggers?: ("apply-failed" | "verify-failed")[] };
   /** `apply.branches`: the other branches whose pushes apply. */
   branches: string[];
-  /** `apply.when: pull-request`, with `apply.merge` and the merge token's secret. */
-  beforeMerge?: { merge: ApplyMerge; tokenSecret?: string };
+  /** `apply.when: pull-request`, with `apply.merge`, the merge token's secret and `apply.merge_method`. */
+  beforeMerge?: { merge: ApplyMerge; tokenSecret?: string; method?: ApplyMergeMethod };
   /** `apply.resume`: the schedule. */
   resume?: string;
   /** `notify`, as terragucci.yml names its secrets. */
@@ -184,7 +209,7 @@ export interface WavesInput {
   waveSummary?: WaveSummarySpec;
   control?: ResolvedControl;
   /** Terragrunt: GitLab's `cache:` of each wave job. */
-  cache?: unknown;
+  cache?: Record<string, unknown> | Record<string, unknown>[];
   /** GitLab: the condition every wave job's rule adds (the schedules and pipelines the waves sit out). */
   gitlabRunIf?: string;
   /**
@@ -209,18 +234,21 @@ function respondOf(respond: Record<string, string> | undefined): Record<string, 
  * The rules here are placeholders the rendered spec replaces in each job:
  * every wave is gated, as chant treats a wave the rendered spec lacks.
  */
-export function wavesShape(input: WavesInput): Record<string, unknown> {
+export function wavesShape(input: WavesInput): OpWavesSpec {
   const forge = input.forge;
   const groups = input.groups;
-  const waves = input.waves.map((roots, i) => {
+  const waves = input.waves.map((roots, i): OpWave => {
     const own = groups
       ? groups.filter((g) => roots.some((r) => g.roots.includes(r))).map((g) => {
           const mine = roots.filter((r) => g.roots.includes(r));
           const n = input.shares(i) > 1 ? Math.min(input.shares(i), mine.length) : 1;
-          const cloud = input.groupTrade?.(g);
+          // On a runtime the machine's profile holds the apply identity, so a group's job names none.
+          const cloud = input.runtime ? undefined : input.groupTrade?.(g);
+          const profile = input.runtime ? input.groupProfile?.(g) : undefined;
           return {
             name: g.name,
             runs: mine,
+            ...(profile !== undefined ? { profile } : {}),
             ...(n > 1 ? { shares: n } : {}),
             ...(g.runner !== undefined ? { runner: g.runner } : {}),
             // Forgejo refuses a group's forge environment (init says so first).
@@ -231,6 +259,8 @@ export function wavesShape(input: WavesInput): Record<string, unknown> {
       : undefined;
     const n = input.shares(i);
     const cloud = groups ? input.decideTrade : input.trade;
+    // Before a merge the plan job runs the change's code ahead of its approval, so it takes the plan identities.
+    const plan = input.beforeMerge ? input.beforeMergePlan : undefined;
     return {
       name: `wave-${i + 1}`,
       runs: input.terragrunt ? [] : roots.map((target) => ({ target })),
@@ -241,7 +271,10 @@ export function wavesShape(input: WavesInput): Record<string, unknown> {
       ...(Object.keys(input.variables).length ? { variables: input.variables } : {}),
       ...(input.setup.length ? { setup: input.setup } : {}),
       ...(cloud ? { cloud } : {}),
+      ...(plan?.trade ? { planCloud: plan.trade } : {}),
       ...(input.azureLogin ? { idTokens: azureIdTokens(forge, input.azureLogin) } : {}),
+      ...(plan?.azureLogin ? { planIdTokens: azureIdTokens(forge, plan.azureLogin) } : {}),
+      ...(input.runtime ? { runtime: input.runtime } : {}),
     };
   });
   const notify = input.notify
@@ -274,7 +307,7 @@ export function wavesShape(input: WavesInput): Record<string, unknown> {
             member: c.member,
             repo: c.repo,
             forge: c.forge,
-            ...(c.op ? { op: c.op } : {}),
+            op: c.op,
             ref: c.ref,
             tokenSecret: c.tokenEnv,
             readTokenSecret: c.readTokenEnv,
@@ -295,15 +328,29 @@ export function wavesShape(input: WavesInput): Record<string, unknown> {
 }
 
 /** oidc.azure's tokens, as the login names them. */
-function azureIdTokens(forge: ForgeName, login: CloudLoginSpec): Record<string, string> {
+export function azureIdTokens(forge: ForgeName, login: CloudLoginSpec): Record<string, string> {
   const l = cloudLogin(forge, login, forge === "gitlab" ? { sameStep: true } : { restart: true }) as { idTokens?: Record<string, string | { aud: string }> };
   return Object.fromEntries(Object.entries(l.idTokens ?? {}).map(([k, v]) => [k, typeof v === "string" ? v : v.aud]));
 }
 
 /** The lines each wave job runs in its command's step before the command: oidc.azure's login, then the prelude. */
-function preludeOf(input: WavesInput): string[] {
+export function preludeOf(input: Pick<WavesInput, "forge" | "azureLogin" | "prelude">): string[] {
   const login = input.azureLogin ? (cloudLogin(input.forge, input.azureLogin, input.forge === "gitlab" ? { sameStep: true } : { restart: true }) as { steps: { run: string[] }[] }).steps.flatMap((s) => s.run) : [];
   return [...login, ...input.prelude];
+}
+
+/**
+ * The synth command's lines in a wave job. It is the change's code, and with
+ * oidc.azure the job can request a token for the login after it, so the
+ * command runs without what a token is requested with: GitHub and Forgejo
+ * start the step again without the request variables, and GitLab holds the
+ * job's id token in a variable no child gets until the command ended.
+ */
+function synthLines(forge: ForgeName, synth: string, azureLogin: CloudLoginSpec | undefined): string[] {
+  if (!azureLogin) return [synth];
+  if (forge !== "gitlab") return [dropOidcRequest("sh"), synth];
+  const held = gitlabHeldIdTokens(Object.keys(azureIdTokens(forge, azureLogin)));
+  return [...held.hold, synth, ...held.give];
 }
 
 /**
@@ -312,12 +359,22 @@ function preludeOf(input: WavesInput): string[] {
  * the apply status, the stale marking of the plan notes beside wave 1, the
  * before-merge mode and the names the comment job re-runs or dispatches by.
  */
-function commonOptions(input: WavesInput, spec: { waves: unknown[] }, pipeline: Record<string, unknown>): Record<string, unknown> {
-  const prelude = preludeOf(input);
+function commonOptions(input: WavesInput, spec: OpWavesSpec, pipeline: WavesPipeline, drop: readonly string[] = []) {
+  const { forge, synth } = input;
+  // `drop` (GitLab) leads: the synth command is the change's code, and it runs before the prelude.
+  const own = (login: CloudLoginSpec | undefined, lines: string[], drop: readonly string[] = []) => {
+    const prelude = preludeOf({ forge, prelude: lines, ...(login ? { azureLogin: login } : {}) });
+    const before = [...(drop.length ? [{ name: "Drop the variables the change's code goes without", run: [`unset ${[...new Set(drop)].join(" ")}`] }] : []), ...(synth ? [{ name: "Write the roots", run: synthLines(forge, synth, login) }] : [])];
+    return {
+      ...(before.length ? { before } : {}),
+      ...(prelude.length ? { prelude } : {}),
+    };
+  };
+  const plan = input.beforeMerge ? input.beforeMergePlan : undefined;
   const job = {
     artifact: { step: "Keep the apply report", name: `${REPORT_DIR}-{job}`, path: input.agentInput ? [`${REPORT_DIR}/`, `${RESPOND_DIR}/`] : `${REPORT_DIR}/` },
-    ...(input.synth ? { before: [{ name: "Write the roots", run: [input.synth] }] } : {}),
-    ...(prelude.length ? { prelude } : {}),
+    ...own(input.azureLogin, input.prelude, drop),
+    ...(plan ? { plan: own(plan.azureLogin, plan.prelude, [...drop, ...(plan.drop ?? [])]) } : {}),
   };
   return {
     specFile: WAVES_SPEC,
@@ -333,17 +390,18 @@ function commonOptions(input: WavesInput, spec: { waves: unknown[] }, pipeline: 
     // agent.apply-failed: chant's wave jobs record a failed apply as a fact for the agent, beside the triage comment.
     // agent.verify-failed adds verify-failed: a wave job's soak check that starts failing records a fact too (chant#5339).
     ...(input.agentFacts ? { agentFacts: { relayKeyEnv: input.agentFacts.relayKeyEnv, ...(input.agentFacts.triggers?.length ? { triggers: [...input.agentFacts.triggers] } : {}) } } : {}),
-    waveJobs: Object.fromEntries((spec.waves as { name: string }[]).map((w) => [w.name, job])),
+    waveJobs: Object.fromEntries(spec.waves.map((w, i) => [w.name ?? `wave-${i + 1}`, job])),
     jobNames: wavesJobNames(input.waves.length),
   };
 }
 
 /** chant's before-merge settings for the product pipeline (`wavesBeforeMerge`), from apply.merge and its token, and apply.requires (unset: every one). */
-export function wavesBeforeMerge(forge: ForgeName, bm: { merge: ApplyMerge; tokenSecret?: string }, requires?: readonly ApplyRequire[]): Record<string, unknown> {
+export function wavesBeforeMerge(forge: ForgeName, bm: { merge: ApplyMerge; tokenSecret?: string; method?: ApplyMergeMethod }, requires?: readonly ApplyRequire[]): ProductWavesBeforeMerge {
   return {
     ...(requires ? { requires: [...requires] } : {}),
     merge: bm.merge,
     ...(bm.tokenSecret ? { mergeTokenSecret: bm.tokenSecret } : {}),
+    ...(bm.merge === "auto" && bm.method ? { mergeMethod: bm.method } : {}),
     ...(forge === "gitlab" ? { environment: MERGE_ENVIRONMENT } : { workflowFile: "terragucci.yml", dispatchInputs: { pr: WAVES_DISPATCH_INPUTS.pr, head: WAVES_DISPATCH_INPUTS.head, digest: WAVES_DISPATCH_INPUTS.digest } }),
   };
 }
@@ -357,16 +415,16 @@ export interface GithubWaves {
   /** `apply.resume`: the resume workflow's jobs. */
   resume?: Array<[string, Record<string, unknown>]>;
   /** The shape the jobs were built from. */
-  spec: Record<string, unknown>;
+  spec: OpWavesSpec;
 }
 
 /** GitHub and Forgejo: the waves' jobs in terragucci.yml, and the resume workflow's. */
-export function githubWaves(input: WavesInput & { forge: "github" | "forgejo" }, pipeline: Record<string, unknown>): GithubWaves {
+export function githubWaves(input: WavesInput & { forge: "github" | "forgejo" }, pipeline: WavesPipeline): GithubWaves {
   const spec = wavesShape(input);
   const onDefault = "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)";
   const refs = [onDefault, ...input.branches.map((b) => `github.ref == 'refs/heads/${b}'`)];
   const options = {
-    ...commonOptions(input, spec as { waves: unknown[] }, pipeline),
+    ...commonOptions(input, spec, pipeline),
     workflowFile: "terragucci.yml",
     resumeWorkflowFile: "terragucci-resume.yml",
     artifactNames: ARTIFACT_NAMES,
@@ -376,15 +434,15 @@ export function githubWaves(input: WavesInput & { forge: "github" | "forgejo" },
     firstWaveNeeds: FIRST_WAVE_NEEDS,
     // The responses post on the pull request, and review.agent's verdict is read from its run.
     // The release cut's forge-checks gate reads the merge commit's check runs, statuses and workflow runs.
-    commandToken: { permissions: { "pull-requests": "write", ...(input.review || (input.releaseCut && input.forge === "github") ? { actions: "read" } : {}), ...(input.releaseCut && input.forge === "github" ? { checks: "read", statuses: "read" } : {}) } },
+    commandToken: { permissions: { "pull-requests": "write", ...(input.review || (input.releaseCut && input.forge === "github") ? { actions: "read" } : {}), ...(input.releaseCut && input.forge === "github" ? { checks: "read", statuses: "read" } : {}) } as Record<string, "read" | "write"> },
     ...(input.control ? { controlGroup: "terragucci-control-${{ github.repository }}-{commit}" } : {}),
   };
   const built = withOwnRunJobs(input.releaseCut, (command) => {
     const o = { ...options, renderSpec: { command, runsAtHead: true } };
-    return input.forge === "github" ? buildGithubOpWavesDoc(spec as never, o as never) : buildForgejoOpWavesDoc(spec as never, o as never);
+    return input.forge === "github" ? buildGithubOpWavesDoc(spec, o) : buildForgejoOpWavesDoc(spec, o);
   });
-  const doc = built.doc as unknown as { jobsDoc: Record<string, Record<string, unknown>>; on?: { workflow_dispatch?: { inputs?: Record<string, unknown> } } };
-  const resume = built.resumeDoc as unknown as { jobsDoc: Record<string, Record<string, unknown>> } | undefined;
+  const doc = built.doc as { jobsDoc: Record<string, Record<string, unknown>>; on?: { workflow_dispatch?: { inputs?: Record<string, unknown> } } };
+  const resume = built.resumeDoc as { jobsDoc: Record<string, Record<string, unknown>> } | undefined;
   const asJobs = (jobs: Record<string, Record<string, unknown>>): Array<[string, Record<string, unknown>]> => Object.entries(jobs).map(([n, j]) => [n, withContainer(j)]);
   return {
     jobs: asJobs(doc.jobsDoc),
@@ -432,18 +490,18 @@ export interface GitlabWaves {
   jobs: Array<[string, Record<string, unknown>]>;
   /** The stages the jobs run in. */
   stages: string[];
-  spec: Record<string, unknown>;
+  spec: OpWavesSpec;
 }
 
 /** GitLab: the waves' jobs in `.gitlab/terragucci.yml`, the resume job among them. */
-export function gitlabWaves(input: WavesInput & { forge: "gitlab"; tokenEnv?: string }, pipeline: Record<string, unknown>): GitlabWaves {
+export function gitlabWaves(input: WavesInput & { forge: "gitlab"; tokenEnv?: string }, pipeline: WavesPipeline): GitlabWaves {
   const spec = wavesShape(input);
   const bm = input.beforeMerge;
-  // Before merge the split plan and applying jobs drop chant's token names; a project token by another name goes too.
-  const tokenUnset = bm && input.tokenEnv && input.tokenEnv !== "GITLAB_TOKEN" ? [`unset ${input.tokenEnv}`] : [];
-  const common = commonOptions({ ...input, prelude: [...tokenUnset, ...input.prelude] }, spec as { waves: unknown[] }, pipeline);
+  // Before merge the split plan and applying jobs drop chant's token names; a project token by another name and the merge token go too.
+  const tokenUnset = bm ? [input.tokenEnv, bm.tokenSecret, ...(input.pushTokens ?? [])].filter((v): v is string => v !== undefined && v !== "GITLAB_TOKEN") : [];
+  const common = commonOptions(input, spec, pipeline, tokenUnset);
   // The check runs in the check stage, before the apply stage's waves, so the release cut counts it as on GitHub.
-  const gen = withOwnRunJobs(input.releaseCut, (command) => generateGitlabOpWavesPipeline(spec as never, {
+  const gen = withOwnRunJobs(input.releaseCut, (command) => generateGitlabOpWavesPipeline(spec, {
     ...common,
     renderSpec: { command, runsAtHead: true },
     opsFileName: ".gitlab/terragucci.yml",
@@ -453,7 +511,7 @@ export function gitlabWaves(input: WavesInput & { forge: "gitlab"; tokenEnv?: st
     ...(input.cache !== undefined ? { cache: input.cache } : {}),
     ...(input.control ? { controlGroup: "terragucci-control" } : {}),
     ...(input.resume ? { resumeGroup: "terragucci-resume" } : {}),
-  } as never) as unknown as { files: { yaml: string }[]; jobs: unknown });
+  }));
   const doc = parseYAML(gen.files[0]!.yaml) as Record<string, unknown>;
   const stages = Array.isArray(doc.stages) ? (doc.stages as string[]) : [];
   // The project token under chant's name, in the waves' jobs alone: the plan jobs never see it.

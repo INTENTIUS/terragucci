@@ -4,7 +4,7 @@ description: One JSON document per run, rendered as the pull-request note, a sel
 prompt: |
   Read https://intentius.io/terragucci/reference/report/.
   For this branch, list the roots terragucci will plan and why, from the section Roots a change plans.
-  Run `npx terragucci stage tf-plan` in this repo, open terragucci-report/report.html and tell me which roots destroy or replace something, and which sensitive values were redacted.
+  Run `npx terragucci plan --out terragucci-report` in this repo, open terragucci-report/report.html and tell me which roots destroy or replace something, and which sensitive values were redacted.
   Read only. Never apply, approve (a pull request review or `terragucci approve`), override a policy denial (`terragucci override`), use `--mode apply`, or merge; never touch `.chant/allowed_signers` or `chant/lifecycle`.
 ---
 
@@ -33,7 +33,7 @@ With [a served bucket](#report-storage) the copy there is linked instead.
 Run it locally from the repo:
 
 ```bash
-npx terragucci stage tf-plan
+npx terragucci plan --out terragucci-report
 ```
 
 | Case | Roots planned |
@@ -58,7 +58,7 @@ It writes to `terragucci-report/`.
 | `issue.md` | `tf-drift` only: the drift issue's body ([Drift](/terragucci/reference/stages/#drift)) |
 | `issue.json` | `tf-drift` only: what the run did to the issue (`opened`, `updated`, `closed`, `left-open` or `none`) with its number and address |
 
-The stage still writes the report when a root refuses to plan, and exits 1. [CLI commands](/terragucci/reference/cli/#plan-and-stage) lists the flags.
+The stage still writes the report when a root refuses to plan, and exits 1. [CLI commands](/terragucci/reference/cli/#plan-apply-and-drift) lists the flags.
 
 ## Roots a change plans
 
@@ -332,7 +332,7 @@ Each upload rewrites the two index files, `index.html` and `index.json`.
 | Where | one index for the project, and one at the top of the prefix for all projects |
 | A row per run | its counts, its failed and changed roots, a wave's gate and how long it has waited, and up to 50 destroys |
 | Rows kept | 500, plus the newest row of every project, stage and wave beyond them |
-| Built on it | [`terragucci estate`](/terragucci/reference/cli/#estate), one page for every project, and [`terragucci audit`](/terragucci/reference/audit-trail/), which reads each `tf-apply` row's report |
+| Built on it | [`terragucci estate`](/terragucci/reference/cli/#estate), one page for every project, and [`terragucci audit record`](/terragucci/reference/audit-trail/), which reads each `tf-apply` row's report |
 | Retention | your bucket's lifecycle rule |
 
 :::caution

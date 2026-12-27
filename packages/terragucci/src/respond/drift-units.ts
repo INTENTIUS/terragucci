@@ -57,7 +57,7 @@ export async function driftedUnits(repo: string, r: UnitRunner, o: { report?: st
   let from: string;
   if (existsSync(file)) {
     const report = JSON.parse(readFileSync(file, "utf-8")) as { run?: { stage?: string }; roots?: { path: string; changes?: unknown[] }[] };
-    if (report.run?.stage !== "tf-drift") throw new ConfigError(`${relative(repo, file)} is not a tf-drift report; run terragucci stage tf-drift first, or move it aside to check every unit`);
+    if (report.run?.stage !== "tf-drift") throw new ConfigError(`${relative(repo, file)} is not a tf-drift report; run terragucci drift first, or move it aside to check every unit`);
     units = (report.roots ?? []).filter((x) => (x.changes ?? []).length > 0).map((x) => x.path);
     from = "the drift report";
   } else {

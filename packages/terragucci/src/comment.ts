@@ -38,7 +38,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { parseProductComment } from "@intentius/chant/ci-product-words";
 import { commentProductWords, productWords } from "./ci-words";
 import { ConfigError } from "./config";
-import { jobReads, poster, type Fetch } from "./forge";
+import { jobReads, jobToken, poster, type Fetch } from "./forge";
 import { commentCell, leftOut } from "./import/guide";
 import { jobTeamReads, mayRun, type AllowCommand, type CommentAllow, type TeamReads } from "./comment-allow";
 
@@ -132,8 +132,8 @@ export function parseComment(body: unknown, o: ParseOptions = {}): ParsedComment
     if (flags.targets?.length || flags.refresh || flags.targetDependents) return { kind: "refused", reason: "`/terragucci plan` re-plans whole roots: it takes no `--target`, `--refresh` or `--target-dependents`" };
     return parsed.member !== undefined ? { kind: "plan", root: parsed.member } : { kind: "plan" };
   }
-  // Later chants read a reject comment (chant#5354); terragucci's words map no command onto it, so it only narrows the type.
-  if ((parsed.kind as string) === "reject") return { kind: "refused", reason: "terragucci has no reject comment" };
+  // chant's comment job records a reject comment on GitHub and Forgejo (./product-plan.ts githubRejectJob). What reads it here records none, a GitLab note among them.
+  if ((parsed.kind as string) === "reject") return { kind: "refused", reason: 'a comment records no rejection here: run `terragucci reject <op> <gate> --plan <digest> --reason "<why>"` from a checkout' };
   return parsed as ParsedComment;
 }
 
@@ -242,8 +242,9 @@ export interface CommentOptions {
 export function apiOf(env: NodeJS.ProcessEnv): { api: string; repo: string; token: string } {
   const repo = env.GITHUB_REPOSITORY;
   const api = env.GITHUB_API_URL || (env.GITHUB_SERVER_URL ? `${env.GITHUB_SERVER_URL}/api/v1` : undefined);
-  const token = env.TG_TOKEN;
-  if (!repo || !api || !token) throw new ConfigError("comment needs GITHUB_REPOSITORY, GITHUB_API_URL or GITHUB_SERVER_URL, and TG_TOKEN in the environment");
+  // A wave job's command step holds the job token as GITHUB_TOKEN (jobTokenEnv).
+  const token = jobToken("github", env);
+  if (!repo || !api || !token) throw new ConfigError("comment needs GITHUB_REPOSITORY, GITHUB_API_URL or GITHUB_SERVER_URL, and TG_TOKEN or GITHUB_TOKEN in the environment");
   return { api, repo, token };
 }
 

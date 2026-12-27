@@ -100,6 +100,14 @@ describe("rollouts settings", () => {
     expect(rolloutsWatch("0 7 * * *")).toEqual([]);
   });
 
+  it("takes the other repositories, and the ones of them that go first", () => {
+    const text = (r: object) => problems({ schedule: "0 6 * * *", ...r }).join("\n");
+    expect(text({ repositories: ["acme/orders", "group/sub/web"], canary: ["acme/orders"] })).toBe("");
+    expect(text({ repositories: ["https://github.com/acme/orders"] })).toContain("rollouts.repositories must list repositories by their path");
+    expect(text({ repositories: ["acme/orders", "acme/orders"] })).toContain("names a repository twice");
+    expect(text({ repositories: ["acme/orders"], canary: ["acme/web"] })).toContain("rollouts.canary names acme/web, which config.rollouts.repositories does not list");
+  });
+
   it("names what is wrong with a rule", () => {
     const text = (r: unknown) => problems(r).join("\n");
     expect(text({ watch: [{ module: "a/b/c" }] })).toContain("rollouts.schedule must be a cron schedule");

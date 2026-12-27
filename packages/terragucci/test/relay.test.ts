@@ -1,5 +1,5 @@
 /**
- * `terragucci relay` (./src/relay-host.ts): terragucci's settings as chant's
+ * `terragucci notify relay` (./src/relay-host.ts): terragucci's settings as chant's
  * relay flags, and chant's relay (chant#4611) deciding a click over a repo
  * laid out as terragucci lays it out.
  */
@@ -15,7 +15,7 @@ import { relayCheckout } from "@intentius/chant/notify-relay-repo";
 import { chantRelayEnv, relayArgv } from "../src/relay-host";
 import { git, tmp, write } from "./helpers";
 
-/** chant's checkout of the default branch, as `terragucci relay` gets it. */
+/** chant's checkout of the default branch, as `terragucci notify relay` gets it. */
 async function checkedOut(url: string): Promise<string> {
   const r = await relayCheckout(url, "main", process.env);
   if ("error" in r) throw new Error(r.error);

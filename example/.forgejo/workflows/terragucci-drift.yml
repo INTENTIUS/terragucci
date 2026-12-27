@@ -23,10 +23,15 @@ jobs:
       TG_SHA: '${{ github.sha }}'
     steps:
       - uses: https://code.forgejo.org/actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: bash .chant/ops/terragucci-drift.sh
-        env:
+      - env:
           GITHUB_TOKEN: '${{ github.token }}'
           GH_TOKEN: '${{ github.token }}'
+        run: |-
+          set +e
+          bash .chant/ops/terragucci-drift.sh
+          code=$?
+          if [ "$code" -eq 2 ]; then echo "::notice::drift found and reported"; exit 0; fi
+          exit "$code"
       - if: always()
         uses: https://code.forgejo.org/actions/upload-artifact@ff15f0306b3f739f7b6fd43fb5d26cd321bd4de5 # v3.2.1
         with:

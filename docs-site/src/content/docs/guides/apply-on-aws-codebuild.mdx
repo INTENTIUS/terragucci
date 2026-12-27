@@ -1,0 +1,111 @@
+---
+title: Apply on AWS CodeBuild
+description: Start a CodeBuild build in your AWS account for each apply, under the project's service role.
+draft: true
+prompt: |
+  Read https://intentius.io/terragucci/guides/apply-on-aws-codebuild/.
+  Add `apply.runtime` with `on: aws` to terragucci.yml, write the aws profile in chant.config.ts, run `npx terragucci config check --json` and `npx terragucci init`, and open a pull request with the result.
+  Print `npx terragucci config identities` and list the project, the two roles, the image and the git token I must set; do not create roles, tokens or secrets yourself.
+  Never apply, approve (a pull request review or `terragucci approve`), override a policy denial (`terragucci override`), use `--mode apply`, or merge; never touch `.chant/allowed_signers` or `chant/lifecycle`.
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+## Result
+
+A merge plans each wave and settles its gate in the forge. Each applying job then takes a small role over OIDC and starts a CodeBuild build, which applies the wave under the project's service role. [Choose where applies run](/terragucci/guides/choose-where-applies-run/) has the parts every runtime shares.
+
+| Role | Taken by | Allows |
+|---|---|---|
+| Start role | the applying job, with the forge's OIDC token | starting and following builds of one project |
+| Service role | the build | the changes your roots make |
+
+## Prerequisites
+
+| You need | Why |
+|---|---|
+| A repository terragucci already plans and applies | this guide moves its applies |
+| Plain roots, committed as they are applied | the build applies the roots it finds in the repository |
+| An AWS account with your forge as an OIDC provider | the applying job takes the start role with it |
+| A registry the forge and CodeBuild can pull from | both run one image |
+
+## Steps
+
+<Steps>
+
+1. Create a CodeBuild project, `acme-apply`, with CloudWatch Logs on. Its service role trusts `codebuild.amazonaws.com`, by the policy `npx terragucci config identities` prints, and needs the permissions of your roots, plus:
+
+   | Action | On |
+   |---|---|
+   | `logs:CreateLogStream`, `logs:PutLogEvents` | the project's log group |
+   | `secretsmanager:GetSecretValue` | the git token's secret |
+   | read access to the image | its registry |
+
+2. Create the start role. Its trust names the applying jobs of your forge, and its policy holds these alone:
+
+   | Action | On |
+   |---|---|
+   | `codebuild:StartBuild`, `codebuild:StopBuild`, `codebuild:BatchGetBuilds`, `codebuild:ListBuildsForProject` | the project |
+   | `logs:GetLogEvents` | the project's log group |
+
+   Anyone who may start a build in the project can run commands as its service role, so guard the start role as you guard the service role.
+
+3. Keep a git token in Secrets Manager. The build clones the repository and pushes its record to [`chant/lifecycle`](/terragucci/concepts/glossary/#chantlifecycle) with it:
+
+   ```bash
+   aws secretsmanager create-secret --name acme/git-token --secret-string "$GIT_TOKEN"
+   ```
+
+4. Build the image and push it:
+
+   ```dockerfile
+   FROM ghcr.io/intentius/terragucci-tofu:<version>
+   RUN npm install --prefix /usr/local --no-save @intentius/chant-lexicon-aws@<chant version>
+   ```
+
+   Take the version of `@intentius/chant` that the terragucci image holds.
+
+5. Name the image and the runtime in `terragucci.yml`. `role` is the start role:
+
+   ```yaml
+   image: 111111111111.dkr.ecr.eu-central-1.amazonaws.com/terragucci-aws:1
+   apply:
+     runtime:
+       on: aws
+       profile: prod
+       role: arn:aws:iam::111111111111:role/start-apply
+   ```
+
+6. Run `npx terragucci init`, then write the profile in `chant.config.ts`:
+
+   ```ts
+   "aws": {
+     "profiles": {
+       "prod": {
+         "region": "eu-central-1",
+         "project": "acme-apply",
+         "image": "111111111111.dkr.ecr.eu-central-1.amazonaws.com/terragucci-aws:1",
+         "gitToken": { "secretsManager": "acme/git-token" }
+       }
+     }
+   }
+   ```
+
+7. Check the file, and print the identities the two roles must trust:
+
+   ```bash
+   npx terragucci config check
+   npx terragucci config identities
+   ```
+
+   Remove the forge's jobs from the trust of the role that applied before.
+
+8. Commit `terragucci.yml`, `chant.config.ts` and the files `init` wrote, and merge them. Then merge a small change. The deciding job, `apply-wave-1`, plans the wave. The applying job starts the build and follows its log.
+
+</Steps>
+
+## Related
+
+- [Choose where applies run](/terragucci/guides/choose-where-applies-run/)
+- [The `apply.runtime` keys](/terragucci/reference/config/#apply-on-a-runtime)
+- [Fields of a CodeBuild profile](https://intentius.io/chant/lexicons/aws/runtime/)

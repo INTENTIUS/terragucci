@@ -44,7 +44,7 @@ describe("synth: roots a command writes", () => {
     // The plan verb (chant's product plan, terragucci issue 1411): the plan identities are traded in a step before the checkout, so
     // the synth command and the stage run with no token-request variable; a failed synth fails the plan, and chant's note job says so.
     const plan = planVerbScript("tofu", layers, "github", { synth: SYNTH });
-    before(plan, "terragucci stage tf-plan");
+    before(plan, "terragucci plan --out");
     expect(plan).not.toContain(LOGIN_RESTART_MARKER);
     expect(plan).toContain(`( set -e; ${SYNTH} ) || { echo "terragucci: the synth command failed" >&2; exit 1; }`);
     const jobs = (parseYAML(renderPipeline({ forge: "github", binary: "tofu", version: "1.13.1", image: "img:1", layers, env: {}, oidc, synth: SYNTH }).content.split("\n").filter((l) => !l.startsWith("#")).join("\n")) as Record<string, any>).jobs;
@@ -59,7 +59,7 @@ describe("synth: roots a command writes", () => {
     expect(synthAt).toBeLessThan(at((s) => s.name === "Plan, gate and apply wave 1 (wave-1)"));
     expect(wave[synthAt]!.run).toContain(`( set -e; ${SYNTH} )`);
     expect(wave[synthAt]!.run!.indexOf("unset ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL")).toBeLessThan(wave[synthAt]!.run!.indexOf(SYNTH));
-    before(driftScript("tofu", layers, "github", oidc, { synth: SYNTH }), "terragucci stage tf-drift");
+    before(driftScript("tofu", layers, "github", oidc, { synth: SYNTH }), "terragucci drift --out");
     expect(step).not.toContain("tg status");
     expect(planVerbScript("tofu", layers, "gitlab")).not.toContain("synth");
   });
@@ -83,25 +83,27 @@ describe("synth: roots a command writes", () => {
   });
 
   it("refuses the drift pull request and rollouts, and the drift job with attribute says why no pull request follows", () => {
-    expect(() => validateConfig({ synth: SYNTH, drift: "0 6 * * *" }, "t")).toThrow(/config\.respond\.drift: the drift pull request writes each live value into a root's own files, and with synth the command writes those files and git does not hold them/);
-    expect(() => validateConfig({ synth: SYNTH, drift: "0 6 * * *", respond: { drift: "pull-request" } }, "t")).toThrow(/set respond\.drift to attribute, .* or to off/);
+    expect(() => validateConfig({ synth: SYNTH, drift: "0 6 * * *" }, "t")).not.toThrow();
+    expect(() => validateConfig({ synth: SYNTH, drift: "0 6 * * *", respond: { drift: "pull-request" } }, "t")).toThrow(/config\.respond\.drift: the drift pull request writes each live value into a root's own files, and with synth the command writes those files and git does not hold them/);
+    expect(() => validateConfig({ synth: SYNTH, drift: "0 6 * * *", respond: { drift: "pull-request" } }, "t")).toThrow(/set respond\.drift to attribute, .* or to issue/);
     expect(() => validateConfig({ synth: SYNTH, rollouts: "*/15 * * * *" }, "t")).toThrow(/config\.rollouts: a rollout moves a pin in each root's files or its lock file, and with synth .*; leave rollouts unset|config\.rollouts: .*, and leave rollouts unset/);
     // A drift schedule with attribute or off, no drift schedule, rollouts off: each is accepted.
     for (const ok of [{ drift: "0 6 * * *", respond: { drift: "attribute" } }, { drift: "0 6 * * *", respond: { drift: "off" } }, { respond: { drift: "pull-request" } }, { rollouts: "*/15 * * * *", respond: { rollout: "off" } }]) {
       expect(() => validateConfig({ synth: SYNTH, ...ok }, "t"), JSON.stringify(ok)).not.toThrow();
     }
-    expect(synthProblems({ synth: SYNTH, drift: "0 6 * * *" }, "config")).toHaveLength(1);
+    expect(synthProblems({ synth: SYNTH, drift: "0 6 * * *" }, "config")).toEqual([]);
+    expect(synthProblems({ synth: SYNTH, drift: "0 6 * * *", respond: { drift: "pull-request" } }, "config")).toHaveLength(1);
     expect(synthProblems({ drift: "0 6 * * *", rollouts: "x" }, "config")).toEqual([]);
 
     const base = { forge: "forgejo" as const, binary: "tofu" as const, version: "1.13.1", image: "img:1", layers, env: {}, synth: SYNTH, drift: "0 6 * * *" };
-    expect(() => renderPipeline(base)).toThrow(/respond\.drift: the drift pull request/);
+    expect(() => renderPipeline({ ...base, respond: { drift: "pull-request" } })).toThrow(/respond\.drift: the drift pull request/);
     expect(() => renderPipeline({ ...base, drift: undefined, rollouts: "*/15 * * * *" })).toThrow(/rollouts: a rollout moves a pin/);
     // The drift job is chant's Op (terragucci#1305): its script is the drift step's.
     const text = driftOp(renderPipeline({ ...base, respond: { drift: "attribute" } }), "forgejo")!.script;
-    expect(text).toContain("terragucci stage tf-drift");
+    expect(text).toContain("terragucci drift --out");
     expect(text).not.toContain("terragucci respond drift");
     expect(text).toContain(`terragucci: no drift pull request: ${SYNTH_DRIFT_PR_SHORT}`);
-    expect(driftOp(renderPipeline({ ...base, synth: undefined }), "forgejo")!.script).toContain("terragucci respond drift");
+    expect(driftOp(renderPipeline({ ...base, synth: undefined, respond: { drift: "pull-request" } }), "forgejo")!.script).toContain("terragucci respond drift");
   });
 
   it("finds no roots when the command has not run", async () => {

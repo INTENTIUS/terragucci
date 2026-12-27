@@ -31,7 +31,7 @@ import { detectShape } from "../src/shape";
 import { resolveRepo } from "../src/config";
 import { REPORT_MINOR, type Report } from "../src/report/schema";
 import { rc } from "./report-fixtures";
-import { git, tmp, write } from "./helpers";
+import { emptyOriginMain, git, tmp, write } from "./helpers";
 
 const unit = (deps: string[] = []): string =>
   [
@@ -57,6 +57,7 @@ function liveRepo(extra: Record<string, string> = {}): string {
   });
   git(repo, "init", "-q");
   git(repo, "remote", "add", "origin", "https://github.com/acme/live.git");
+  emptyOriginMain(repo);
   return repo;
 }
 
@@ -476,7 +477,7 @@ describe("init in a Terragrunt repo", () => {
     const steps = plan.steps.map((s: any) => s.name ?? "");
     expect(steps).toContain("Install terragrunt 1.2.0");
     expect(steps.some((n: string) => n.startsWith("Install") && n.includes("choudoufu"))).toBe(false);
-    expect(plan.steps.map((s: any) => s.run ?? "").join("\n")).toContain("terragucci stage tf-plan");
+    expect(plan.steps.map((s: any) => s.run ?? "").join("\n")).toContain("terragucci plan --out");
   });
 
   it("roots is a config error naming terragrunt.exclude", async () => {
@@ -749,6 +750,17 @@ const { existsSync, readFileSync } = require("node:fs");
     expect(r.report.deferred).toEqual([{ unit: "live/dev/app", after: ["live/dev/vpc"], why: "depends on a changed unit", previewed: true }]);
   });
 
+  it("a merge request's label plans the units its globs match, previews included, by the map at base", async () => {
+    const repo = liveRepo({ "terragucci.yml": 'labels:\n  prod: ["live/prod/**"]\n' });
+    git(repo, "add", ".");
+    git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
+    const exec = fakeTerragrunt({ affected: { selected: ["live/dev/vpc", "live/prod/vpc"], files: ["live/dev/vpc/terragrunt.hcl", "live/prod/vpc/terragrunt.hcl"] } });
+    const r = await runStage("tf-plan", repo, { out: join(repo, "out"), binary: "tofu", terragrunt: true, base: "HEAD", terragruntExec: exec, env: { CI_MERGE_REQUEST_LABELS: "prod" } }, () => {});
+    expect(r.report.roots.map((u) => u.path)).toEqual(["live/prod/app", "live/prod/vpc"]);
+    expect(r.report.deferred?.map((d) => d.unit)).toEqual(["live/prod/app"]);
+    expect(readFileSync(join(repo, "out/note.md"), "utf-8")).toContain("Planned under the label prod, which leaves out `live/dev/app`, `live/dev/vpc`.");
+  });
+
   it("the blast radius holds the changed unit and every unit that depends on it, and the note lists them", async () => {
     // follow, so live/dev/app is not previewed and the note says it is not planned in this run.
     const repo = liveRepo({ "terragucci.yml": "terragrunt:\n  dependents: follow\n" });
@@ -861,7 +873,7 @@ describe("the pipeline's drift job in a Terragrunt repo", () => {
     const job = forge === "github" ? op.jobs["terragucci-drift"] : op["terragucci-drift"];
     expect(forge === "github" ? doc.jobs.drift : doc.drift).toBeUndefined();
     const script = files.find((f) => f.path.endsWith("/.chant/ops/terragucci-drift.sh"))!.content;
-    expect(script).toContain("terragucci stage tf-drift");
+    expect(script).toContain("terragucci drift --out");
     expect(script).toContain("--terragrunt");
     expect(script).toContain("TG_DOWNLOAD_DIR");
     expect(forge === "github" ? job.steps.some((s: any) => s.uses === CACHE) : job.cache[0].paths).toBeTruthy();

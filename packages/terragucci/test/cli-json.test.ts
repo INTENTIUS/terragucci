@@ -1,7 +1,9 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { CHANT_EXIT, chantExitName } from "@intentius/chant/exit-codes";
 import { main } from "../src/cli";
+import { envelope } from "../src/envelope";
 import { bareFrom, git, tmp, twoRootRepo, write } from "./helpers";
 
 /** Run the CLI in `dir` and return its exit code and stdout. */
@@ -89,8 +91,71 @@ describe("--json", () => {
     expect(g).toEqual([{ path: "network", reason: "matches roots glob network" }]);
   });
 
+  it("an older spelling runs the command it names, and says the new name on stderr", async () => {
+    // No remote: the ledger is this checkout's own.
+    const dir = twoRootRepo();
+    git(dir, "init", "-q");
+    const said: string[] = [];
+    const older = async (...argv: string[]): Promise<unknown> => {
+      said.length = 0;
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      const err = vi.spyOn(console, "error").mockImplementation((...a: unknown[]) => void said.push(a.join(" ")));
+      const cwd = process.cwd();
+      process.chdir(dir);
+      try {
+        await main(argv);
+      } finally {
+        process.chdir(cwd);
+        log.mockRestore();
+        err.mockRestore();
+      }
+      return said[0];
+    };
+    expect(await older("reconcile")).toBe("terragucci: 'reconcile' is now 'control reconcile'");
+    expect(said[1]).toBe("terragucci: control reconcile needs --config <file>");
+    expect(await older("relay", "--port", "none")).toBe("terragucci: 'relay' is now 'notify relay'");
+    expect(said[1]).toBe("terragucci: terragucci notify relay --port takes a port number");
+    write(dir, { "s.yml": "gate: always\n" });
+    expect(await older("control", "records", "defaults", "--settings", "s.yml", "--dry-run")).toBe("terragucci: 'control records defaults' is now 'control put defaults'");
+    for (const verb of ["put", "import", "retire", "list"]) expect(await older("control", "records", verb)).toBe(`terragucci: 'control records ${verb}' is now 'control ${verb}'`);
+    expect(await older("publish", "--config", "none.yml")).toBe("terragucci: 'publish' is now 'release publish'");
+    expect(said).toHaveLength(2);
+    expect(await older("release", "publish", "--config", "none.yml")).not.toContain("is now");
+    expect(await older("rollout", "modules/x", "--mode", "apply", "--config", "none.yml")).toBe("terragucci: --mode apply is now --apply");
+    expect(await older("control", "list")).toBeUndefined();
+    expect(await older("stage", "tf-plan", "--parallelism", "0")).toBe("terragucci: 'stage tf-plan' is now 'plan --out <dir>'");
+    expect(said[1]).toContain("--parallelism");
+    expect(await older("stage", "tf-apply", "--wave", "1")).toBe("terragucci: 'stage tf-apply' is now 'apply'");
+    expect(said[1]).toBe("terragucci: apply needs --wave <n> and --layers <a,b;c>");
+    expect(await older("stage", "--parallelism", "0", "tf-drift")).toBe("terragucci: 'stage tf-drift' is now 'drift'");
+    expect(await older("ci", "check")).toBe("terragucci: 'ci check' is now 'check'");
+    expect(await older("unlock-state")).toBe("terragucci: 'unlock-state' is now 'state unlock'");
+    expect(said[1]).toBe("terragucci: state unlock takes one root: state unlock <root>");
+    expect(await older("guard", "--config", "none.yml")).toBe("terragucci: 'guard' is now 'guard install'");
+    expect(await older("control", "reconcile", "--mode", "apply")).toBe("terragucci: --mode apply is now --apply");
+    // --project names a control repo's project there, so it is never read as --env.
+    expect(await older("config", "identities", "--project", "x", "--config", "none.yml")).not.toContain("is now");
+    for (const now of [["plan", "--parallelism", "0"], ["apply", "--wave", "1"], ["drift", "--parallelism", "0"]]) {
+      expect(await older(...now), now[0]).not.toContain("is now");
+      expect(said).toHaveLength(1);
+    }
+  });
+
+  it("control put, list and retire print the envelope under their own names", async () => {
+    const dir = write(twoRootRepo(), { "s.yml": "gate: always\n" });
+    git(dir, "init", "-q");
+    const put = JSON.parse((await run(dir, "control", "put", "defaults", "--settings", "s.yml", "--json")).out);
+    expect(put).toMatchObject({ command: "control put", exit: 0, results: { status: "created" } });
+    const project = JSON.parse((await run(dir, "control", "put", "github.com/acme/shop", "--settings", "s.yml", "--json")).out);
+    expect(project).toMatchObject({ command: "control put", results: { status: "created" } });
+    const list = JSON.parse((await run(dir, "control", "list", "--json")).out);
+    expect(list).toMatchObject({ command: "control list", exit: 0 });
+    expect(list.results.map((e: { project?: string; entry: string }) => e.project ?? e.entry).sort()).toEqual(["defaults", "github.com/acme/shop"]);
+    expect(JSON.parse((await run(dir, "control", "retire", "--json")).out)).toMatchObject({ command: "control retire", exit: USAGE, results: null });
+  });
+
   it("reconcile without a control repo config is a usage error", async () => {
-    const { code, out } = await run(repo(), "reconcile", "--json");
+    const { code, out } = await run(repo(), "control", "reconcile", "--json");
     expect(code).toBe(USAGE);
     golden("reconcile-usage", out, true);
   });
@@ -174,5 +239,23 @@ describe("--json", () => {
     const { code, out } = await run(repo(), "profiles", "--json");
     expect(code).toBe(USAGE);
     expect(JSON.parse(out).error).toMatch(/not available on profiles/);
+  });
+});
+
+describe("exit codes", () => {
+  it("the help text lists every code in chant's table, and no other", async () => {
+    const { out } = await run(tmp(), "help");
+    const line = out.split("\n").find((l) => l.startsWith("Exit codes: "))!;
+    const listed = line.slice("Exit codes: ".length).split("; ").map((part) => Number(part.split(" ")[0]));
+    expect(listed).toEqual(Object.values(CHANT_EXIT));
+    expect(line).toContain("1 one or more projects or roots failed, or a usage or config error");
+    expect(line).toContain("2 drift found");
+  });
+
+  it("the envelope names each code as chant does, with 0 as ok", () => {
+    for (const code of Object.values(CHANT_EXIT)) expect(envelope("plan", code, {}).status).toBe(code === 0 ? "ok" : chantExitName(code));
+    expect(envelope("plan", 2, {}).status).toBe("drift");
+    // The code is `exitCode`, and `exit` as before.
+    expect(envelope("plan", 3, {})).toEqual({ schema: 1, command: "plan", ok: false, exit: 3, exitCode: 3, status: "waiting", results: {} });
   });
 });

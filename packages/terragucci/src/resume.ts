@@ -27,13 +27,13 @@
 import { spawnSync } from "node:child_process";
 import { resumeGateRun, type GateRunLocator } from "@intentius/chant/gate-resume-run";
 import { forgejoForge } from "@intentius/chant/pr-forge";
+import { FORGES, type ForgeName } from "./config";
 import type { Fetch } from "./forge";
-
-export type ForgeKind = "github" | "forgejo" | "gitlab";
+import { remoteRepository } from "./remote";
 
 /** The forge's API, read from the checkout's origin and the approver's environment. */
-interface Origin {
-  forge: ForgeKind;
+export interface Origin {
+  forge: ForgeName;
   host: string;
   /** Scheme, host and port of the forge's web address: the origin's own for http(s), https and the host for ssh. */
   web: string;
@@ -41,19 +41,15 @@ interface Origin {
   path: string;
 }
 
-/** The checkout's origin: its host and path, and the forge it is (github.com and gitlab.com by name; `forge` from the config for any other host). */
+/** The checkout's origin: its host and path, and the forge it is, from the config, else from the host's name. Undefined when neither says. */
 export function originOf(url: string, configured?: string): Origin | undefined {
-  const m = /^(?:([a-z+]+):\/\/)?(?:[^@/]+@)?([^/:]+)(:\d+)?[/:](.+?)(?:\.git)?\/?$/.exec(url.trim());
-  if (!m) return undefined;
-  const scheme = m[1];
-  const host = m[2]!;
-  const web = scheme === "http" || scheme === "https" ? `${scheme}://${host}${m[3] ?? ""}` : `https://${host}`;
-  const forge: ForgeKind | undefined = host === "github.com" ? "github" : host === "gitlab.com" ? "gitlab" : configured === "github" || configured === "gitlab" || configured === "forgejo" ? configured : undefined;
-  return forge ? { forge, host, web, path: m[4]! } : undefined;
+  const at = remoteRepository(url);
+  const forge = FORGES.find((f) => f === configured) ?? at?.forge;
+  return at && forge ? { forge, host: at.host.replace(/:\d+$/, ""), web: at.web, path: at.path } : undefined;
 }
 
 /** The approver's token for the forge, from the environment, else from `gh auth token` on GitHub. */
-function tokenFor(forge: ForgeKind, env: NodeJS.ProcessEnv): string | undefined {
+export function approverToken(forge: ForgeName, env: NodeJS.ProcessEnv): string | undefined {
   if (forge === "gitlab") return env.GITLAB_TOKEN || undefined;
   if (forge === "forgejo") return env.FORGEJO_TOKEN || undefined;
   if (env.GH_TOKEN || env.GITHUB_TOKEN) return env.GH_TOKEN || env.GITHUB_TOKEN;
@@ -61,7 +57,7 @@ function tokenFor(forge: ForgeKind, env: NodeJS.ProcessEnv): string | undefined 
   return r.status === 0 && r.stdout.trim() ? r.stdout.trim() : undefined;
 }
 
-const TOKEN_ENV: Record<ForgeKind, string> = { github: "GH_TOKEN (or gh auth login)", forgejo: "FORGEJO_TOKEN", gitlab: "GITLAB_TOKEN" };
+export const APPROVER_TOKEN_ENV: Record<ForgeName, string> = { github: "GH_TOKEN (or gh auth login)", forgejo: "FORGEJO_TOKEN", gitlab: "GITLAB_TOKEN" };
 
 /**
  * After an approval of `wave`, start its apply again with the approver's
@@ -73,13 +69,13 @@ export async function resumeAfterApproval(o: { origin: Origin; wave: { wave: num
   const doFetch: Fetch = o.fetch ?? fetch;
   const { forge, host, web, path } = o.origin;
   const later = "the pipeline's resume job applies it on its next run when apply.resume is set; otherwise run its job again, or comment /terragucci apply";
-  const token = tokenFor(forge, env);
-  if (!token) return `not resumed from here: no token in ${TOKEN_ENV[forge]}; ${later}`;
+  const token = approverToken(forge, env);
+  if (!token) return `not resumed from here: no token in ${APPROVER_TOKEN_ENV[forge]}; ${later}`;
   try {
     if (forge === "github" || forge === "gitlab") {
       // chant starts the job that waited again, from the run locator it recorded on the pending fact, and leaves alone a run still going, that succeeded or that was resumed already.
       if (!o.wave.resume) return `not resumed from here: the pending fact names no CI job; ${later}`;
-      const out = await resumeGateRun(o.wave.resume, { token, ...(o.fetch ? { fetch: o.fetch as never } : {}) });
+      const out = await resumeGateRun(o.wave.resume, { token, ...(o.fetch ? { fetch: o.fetch } : {}) });
       if (out.status !== "resumed") return `not resumed from here: ${"reason" in out ? out.reason : out.how}; ${later}`;
       return `resumed: ${out.how}, so wave ${o.wave.wave} runs again and its gate decides`;
     }

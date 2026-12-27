@@ -343,7 +343,7 @@ export const TOOLS: Tool[] = [
   },
   {
     name: "audit",
-    description: "The audit trail (terragucci.audit/v1) that `terragucci audit` keeps: approvals, overrides, applies, refusals and migrations, each with who, when, the digest and its evidence. Newest first.",
+    description: "The audit trail (terragucci.audit/v1) that `terragucci audit record` keeps: approvals, overrides, applies, refusals and migrations, each with who, when, the digest and its evidence. Newest first.",
     inputSchema: {
       type: "object",
       properties: {
@@ -356,7 +356,7 @@ export const TOOLS: Tool[] = [
     async run(a, ctx) {
       const { store, prefix } = ctx.top();
       const text = await store.get(key(prefix, AUDIT_FILES.record));
-      if (text === undefined) throw new ToolError(`there is no audit trail at ${store.location}/${key(prefix, AUDIT_FILES.record)} (run terragucci audit first)`);
+      if (text === undefined) throw new ToolError(`there is no audit trail at ${store.location}/${key(prefix, AUDIT_FILES.record)} (run terragucci audit record first)`);
       const at = (e: AuditEntry): number => new Date(e.at).getTime();
       const entries = readRecord(text).entries
         .filter((e) => (a.project === undefined || e.project === a.project) && (a.kind === undefined || e.kind === a.kind))
@@ -715,7 +715,7 @@ export function context(o: McpOptions): Context {
       if (control) throw new ToolError("propose, request_plan, plan_result and request_from_template work in a project's own repo, not in a control repo");
       const settings = resolveRepo(o.config);
       const target = forgeOf(o.cwd, settings, env);
-      return { target, fetch: o.forgeFetch ?? (globalThis.fetch as unknown as Fetch), settings, tokenEnv: settings.token_env ?? DEFAULT_TOKEN_ENV[target.kind] };
+      return { target, fetch: o.forgeFetch ?? (globalThis.fetch), settings, tokenEnv: settings.token_env ?? DEFAULT_TOKEN_ENV[target.kind] };
     },
     sleep: o.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
     now: o.now ?? Date.now,

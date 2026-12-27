@@ -171,60 +171,26 @@
       "type": "array",
       "minItems": 1,
       "items": {
-        "type": "object",
-        "properties": {
-          "roots": {
-            "type": "array",
-            "minItems": 1,
-            "items": {
-              "type": "string",
-              "pattern": "^[^\\s,;=']+$"
-            },
-            "description": "Root globs: a wave with a root one matches takes the rule."
-          },
-          "count": {
-            "type": "integer",
-            "minimum": 1,
-            "description": "How many distinct people approve the wave's set digest. Default 1."
-          },
-          "roles": {
-            "type": "array",
-            "minItems": 1,
-            "items": {
-              "type": "string",
-              "pattern": "^[a-z][a-z0-9-]*$"
-            },
-            "description": "Each approver counted holds one of these roles in .chant/trust.json at base."
-          },
-          "not_author": {
-            "type": "boolean",
-            "description": "At least one approver counted is not the change's author."
-          },
-          "proven": {
-            "type": "boolean",
-            "description": "Only approvers a seal or a review proves count toward count."
-          },
-          "name": {
-            "type": "string",
-            "pattern": "^[a-z0-9_-]+$",
-            "description": "The rule's name, shown in its progress line, the plan note and the pending fact."
-          }
-        },
-        "additionalProperties": false,
-        "required": [
-          "roots"
-        ]
+        "$ref": "#/$defs/approval_rule"
       },
-      "description": "More approvers, or approvers with a role, for the waves whose roots a glob names."
+      "description": "More approvers, or approvers with a role, for the waves whose roots a glob names, alone or in all and any groups."
     },
     "apply": {
       "type": "object",
       "properties": {
         "when": {
           "enum": [
+            "release",
             "merge",
             "pull-request"
           ]
+        },
+        "approval": {
+          "enum": [
+            "per-wave",
+            "pull-request"
+          ],
+          "description": "With when: merge, the waves one approval of a merged pull request covers. per-wave (the default): each wave's own plan. pull-request: every wave whose plan the pull request's approval covers."
         },
         "merge": {
           "enum": [
@@ -235,6 +201,13 @@
         "merge_token_env": {
           "type": "string",
           "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+        },
+        "merge_method": {
+          "enum": [
+            "merge",
+            "squash",
+            "rebase"
+          ]
         },
         "requires": {
           "type": "array",
@@ -272,6 +245,73 @@
         "point": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9-]*$"
+        },
+        "runtime": {
+          "type": "object",
+          "properties": {
+            "on": {
+              "enum": [
+                "fly",
+                "k8s",
+                "aws"
+              ]
+            },
+            "name": {
+              "enum": [
+                "fly",
+                "k8s",
+                "aws"
+              ],
+              "description": "The earlier spelling of on, still read."
+            },
+            "profile": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+                },
+                {
+                  "type": "object",
+                  "minProperties": 1,
+                  "additionalProperties": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+                  }
+                }
+              ]
+            },
+            "secrets": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+              }
+            },
+            "role": {
+              "type": "string",
+              "pattern": "^arn:aws[\\w-]*:iam::\\d{12}:role/\\S+$"
+            },
+            "issuer": {
+              "type": "string",
+              "pattern": "^https:\\/\\/[^\\s/?#]+(\\/[^\\s?#]*)?$"
+            }
+          },
+          "additionalProperties": false,
+          "anyOf": [
+            {
+              "required": [
+                "on"
+              ]
+            },
+            {
+              "required": [
+                "name"
+              ]
+            }
+          ],
+          "description": "The machine the waves apply on: a chant op runtime (fly, k8s or aws), its profile in chant.config.ts or a map from each environment to one, the secrets that start a machine, with aws the role that starts a build, and with fly and k8s the issuer of the machine's token."
         }
       },
       "additionalProperties": false,
@@ -319,6 +359,23 @@
         }
       },
       "description": "The roots a branch applies, by glob: the vocabulary's key for apply.branches, which stays accepted."
+    },
+    "labels": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[^\\s,](?:[^\\r\\n,]*[^\\s,])?$"
+      },
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "type": "string",
+          "pattern": "^[^\\s,;=']+$"
+        }
+      },
+      "description": "Root globs by pull request label. A pull request that carries one of the labels plans only the roots they match; its apply plans every root the change reaches."
     },
     "waves": {
       "type": "object",
@@ -371,15 +428,18 @@
           "properties": {
             "schedule": {
               "type": "string"
+            },
+            "audit_log": {
+              "type": "string",
+              "pattern": "^aws(:[a-z]{2}(-[a-z]+)+-\\d+)?$",
+              "description": "The cloud audit log drift attribution reads: aws, or aws:<region>."
             }
           },
           "additionalProperties": false,
-          "required": [
-            "schedule"
-          ]
+          "minProperties": 1
         }
       ],
-      "description": "A cron schedule for tf-drift, drift.schedule, or false."
+      "description": "drift.schedule, the cron of the drift check, and drift.audit_log; or that cron alone, or false."
     },
     "synth": {
       "type": "string",
@@ -567,6 +627,18 @@
             "command": {
               "type": "string",
               "pattern": "\\S"
+            },
+            "format": {
+              "enum": [
+                "infracost",
+                "chant"
+              ],
+              "description": "The JSON cost.command prints: infracost (the default), or chant, { monthlyDelta, monthlyTotal?, pastMonthlyTotal?, currency? }. chant needs a command."
+            },
+            "currency": {
+              "type": "string",
+              "pattern": "^[A-Z]{3}$",
+              "description": "The currency the amounts are in, as a three-letter code. Unset, the estimate's own, else USD."
             },
             "approve_above": {
               "type": "number",
@@ -825,6 +897,31 @@
                 }
               ],
               "description": "How long a wave applied before the next one opens, and the checks that must pass on its roots meanwhile, in the words of environments.<name>.soak."
+            },
+            "repositories": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*(?:\\/[A-Za-z0-9_][A-Za-z0-9_.-]*)+$"
+              },
+              "description": "The other repositories on this forge a rollout moves pins in, such as acme/orders."
+            },
+            "canary": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*(?:\\/[A-Za-z0-9_][A-Za-z0-9_.-]*)+$"
+              },
+              "description": "The repositories of that list whose roots move in the first wave."
+            },
+            "token_env": {
+              "type": "string",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "description": "The secret whose token opens a rollout's pull requests. Default: token_env."
             }
           },
           "additionalProperties": false,
@@ -833,7 +930,7 @@
           ]
         }
       ],
-      "description": "A cron schedule for the job that opens each rollout's next wave, or false; or a map of that schedule and the watch rules."
+      "description": "A cron schedule for the job that opens each rollout's next wave, or false; or a map of that schedule, the watch rules, the soak and the other repositories."
     },
     "control": {
       "type": "object",
@@ -897,6 +994,11 @@
             "signed",
             "any"
           ]
+        },
+        "token_env": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "description": "The secret whose token opens a request's pull request. Default: token_env."
         }
       },
       "additionalProperties": false,
@@ -1094,6 +1196,78 @@
               "drift"
             ]
           },
+          "properties": {
+            "apply": {
+              "anyOf": [
+                {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[^\\s,]+$"
+                    },
+                    {
+                      "type": "array",
+                      "minItems": 1,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[^\\s,]+$"
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "group": {
+                          "type": "string",
+                          "pattern": "\\S"
+                        },
+                        "labels": {
+                          "type": "array",
+                          "minItems": 1,
+                          "uniqueItems": true,
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[^\\s,]+$"
+                          }
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "group"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "require": {
+                      "enum": [
+                        "ephemeral"
+                      ]
+                    },
+                    "group": {
+                      "type": "string",
+                      "pattern": "\\S"
+                    },
+                    "labels": {
+                      "type": "array",
+                      "minItems": 1,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[^\\s,]+$"
+                      }
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "require"
+                  ]
+                }
+              ]
+            }
+          },
           "additionalProperties": {
             "anyOf": [
               {
@@ -1135,7 +1309,7 @@
           }
         }
       ],
-      "description": "The runner each job runs on: a label, a list of labels, a GitHub runner group, or one per stage."
+      "description": "The runner each job runs on: a label, a list of labels, a GitHub runner group, or one per stage. apply also takes require: ephemeral, so an apply job refuses a runner that was not started for it."
     },
     "pass": {
       "type": "object",
@@ -1166,6 +1340,11 @@
     "telemetry": {
       "type": "object",
       "properties": {
+        "endpoint": {
+          "type": "string",
+          "pattern": "^https?:\\/\\/[^\\s\"'`$\\\\]+$",
+          "description": "The collector's OTLP/HTTP base URL. The jobs get it as OTEL_EXPORTER_OTLP_ENDPOINT, unless env sets that."
+        },
         "headers_secret": {
           "type": "string",
           "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
@@ -1177,7 +1356,7 @@
       },
       "additionalProperties": false,
       "minProperties": 1,
-      "description": "The secret holding OTLP headers, and a trace link with {trace_id}."
+      "description": "The collector the runs are sent to, the secret holding OTLP headers, and a trace link with {trace_id}."
     },
     "tips": {
       "type": "boolean",
@@ -1648,6 +1827,8 @@
     },
     "identity": {
       "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
       "properties": {
         "plan_role": {
           "type": "string",
@@ -1748,9 +1929,7 @@
           },
           "additionalProperties": false,
           "required": [
-            "workload_identity_provider",
-            "plan_service_account",
-            "apply_service_account"
+            "workload_identity_provider"
           ]
         },
         "azure": {
@@ -1802,39 +1981,57 @@
           "additionalProperties": false,
           "required": [
             "tenant_id",
-            "subscription_id",
-            "plan_client_id",
-            "apply_client_id"
+            "subscription_id"
           ]
+        },
+        "plan": {
+          "type": "object",
+          "properties": {
+            "aws": {
+              "type": "string",
+              "minLength": 1,
+              "description": "An IAM role ARN."
+            },
+            "gcp": {
+              "type": "string",
+              "pattern": "^[^@\\s]+@[^@\\s]+$",
+              "description": "A service account's email."
+            },
+            "azure": {
+              "type": "string",
+              "minLength": 1,
+              "description": "An app registration's client id."
+            }
+          },
+          "additionalProperties": false,
+          "minProperties": 1,
+          "description": "The read-only identity plan jobs take, per cloud."
+        },
+        "apply": {
+          "type": "object",
+          "properties": {
+            "aws": {
+              "type": "string",
+              "minLength": 1,
+              "description": "An IAM role ARN."
+            },
+            "gcp": {
+              "type": "string",
+              "pattern": "^[^@\\s]+@[^@\\s]+$",
+              "description": "A service account's email."
+            },
+            "azure": {
+              "type": "string",
+              "minLength": 1,
+              "description": "An app registration's client id."
+            }
+          },
+          "additionalProperties": false,
+          "minProperties": 1,
+          "description": "The write identity apply jobs take, per cloud."
         }
       },
-      "additionalProperties": false,
-      "minProperties": 1,
-      "dependentRequired": {
-        "plan_role": [
-          "apply_role"
-        ],
-        "apply_role": [
-          "plan_role"
-        ]
-      },
-      "if": {
-        "required": [
-          "audience"
-        ],
-        "not": {
-          "required": [
-            "roles"
-          ]
-        }
-      },
-      "then": {
-        "required": [
-          "plan_role",
-          "apply_role"
-        ]
-      },
-      "description": "Cloud identities the jobs take over OIDC: the vocabulary's key for oidc, which stays accepted."
+      "description": "Cloud identities the jobs take over OIDC: identity.plan.<cloud> and identity.apply.<cloud>. oidc, and plan_role and apply_role in it, stay accepted."
     },
     "parallelism": {
       "type": "integer",
@@ -2270,6 +2467,22 @@
             "pattern": "^([A-Za-z0-9_][A-Za-z0-9_.@-]{0,99}|team:[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}(/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99})+)$"
           }
         },
+        "reject": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^([A-Za-z0-9_][A-Za-z0-9_.@-]{0,99}|team:[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}(/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99})+)$"
+          }
+        },
+        "commit": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^([A-Za-z0-9_][A-Za-z0-9_.@-]{0,99}|team:[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}(/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99})+)$"
+          }
+        },
         "action": {
           "type": "array",
           "minItems": 1,
@@ -2324,6 +2537,7 @@
         },
         "drift": {
           "enum": [
+            "issue",
             "pull-request",
             "attribute",
             "off"
@@ -2364,10 +2578,14 @@
             "off",
             "check"
           ]
+        },
+        "commit": {
+          "type": "boolean",
+          "description": "Answer /terragucci fmt on a pull request with a commit of what the formatter changes. comment_allow.commit limits who may ask. fmt is the response to a push whose check found formatting."
         }
       },
       "additionalProperties": false,
-      "description": "The response to each pipeline event."
+      "description": "The response to each pipeline event, and commit, the comment that commits formatting."
     },
     "agent": {
       "type": "object",
@@ -2792,12 +3010,12 @@
     "audit_region": {
       "type": "string",
       "pattern": "^[a-z]{2}(-[a-z]+)+-\\d+$",
-      "description": "The AWS region whose CloudTrail drift attribution reads."
+      "description": "The AWS region whose CloudTrail drift attribution reads: drift.audit_log: aws:<region> says the same."
     },
     "audit_log_group": {
       "type": "string",
       "pattern": "^[A-Za-z0-9._\\-/#]{1,512}$",
-      "description": "The CloudWatch Logs group a CloudTrail trail delivers the state buckets' S3 data events to; terragucci audit reads it to name who wrote a state version no wave or migration recorded."
+      "description": "The CloudWatch Logs group a CloudTrail trail delivers the state buckets' S3 data events to; terragucci audit record reads it to name who wrote a state version no wave or migration recorded."
     },
     "dashboards": {
       "anyOf": [
@@ -2885,6 +3103,12 @@
           "type": "integer",
           "minimum": 5,
           "maximum": 60
+        },
+        "identity": {
+          "enum": [
+            "plan-then-apply",
+            "apply"
+          ]
         }
       },
       "additionalProperties": false,
@@ -2966,6 +3190,20 @@
               "type": "string",
               "pattern": "^[^\\s,;=']+$"
             }
+          },
+          "targets": {
+            "type": "object",
+            "minProperties": 1,
+            "propertyNames": {
+              "type": "string",
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+            },
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^(?!/)(?!(?:.*/)?\\.\\.(?:/|$))"
+            },
+            "description": "The root a release applies for each named component in this environment, where two of its roots make the same component."
           },
           "gate": {
             "enum": [
@@ -3735,10 +3973,43 @@
           "type": "number",
           "minimum": 0,
           "maximum": 1
+        },
+        "questions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "text",
+              "weight"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1
+              },
+              "weight": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "approve_above": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            },
+            "additionalProperties": false
+          }
         }
       },
       "additionalProperties": false,
-      "description": "risk.approve_above: the change risk score above which a wave needs an approval of its own."
+      "description": "risk.approve_above: the change risk score above which a wave needs an approval of its own. risk.questions: questions the pull request's review answers from 0 to 1, each with its weight in the score."
     },
     "replan_dependents": {
       "type": "array",
@@ -3795,10 +4066,27 @@
         },
         "label": {
           "type": "string"
+        },
+        "first": {
+          "type": "string"
         }
       },
       "additionalProperties": false,
-      "description": "Whether a merge cuts a release once the first stage applied, and its label."
+      "description": "Whether a merge cuts a release, its label, and the version an auto cut starts from in a repo with no release."
+    },
+    "promote": {
+      "type": "object",
+      "properties": {
+        "approval": {
+          "enum": [
+            "per-wave",
+            "pull-request",
+            "promotion"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "description": "promote.approval: what one approval of a promote covers. per-wave (the default): each wave's plan. promotion: the plans of every wave of the stage. pull-request: the merged pull request's approval of the plans it named."
     },
     "recheck": {
       "type": "object",
@@ -4024,60 +4312,26 @@
           "type": "array",
           "minItems": 1,
           "items": {
-            "type": "object",
-            "properties": {
-              "roots": {
-                "type": "array",
-                "minItems": 1,
-                "items": {
-                  "type": "string",
-                  "pattern": "^[^\\s,;=']+$"
-                },
-                "description": "Root globs: a wave with a root one matches takes the rule."
-              },
-              "count": {
-                "type": "integer",
-                "minimum": 1,
-                "description": "How many distinct people approve the wave's set digest. Default 1."
-              },
-              "roles": {
-                "type": "array",
-                "minItems": 1,
-                "items": {
-                  "type": "string",
-                  "pattern": "^[a-z][a-z0-9-]*$"
-                },
-                "description": "Each approver counted holds one of these roles in .chant/trust.json at base."
-              },
-              "not_author": {
-                "type": "boolean",
-                "description": "At least one approver counted is not the change's author."
-              },
-              "proven": {
-                "type": "boolean",
-                "description": "Only approvers a seal or a review proves count toward count."
-              },
-              "name": {
-                "type": "string",
-                "pattern": "^[a-z0-9_-]+$",
-                "description": "The rule's name, shown in its progress line, the plan note and the pending fact."
-              }
-            },
-            "additionalProperties": false,
-            "required": [
-              "roots"
-            ]
+            "$ref": "#/$defs/approval_rule"
           },
-          "description": "More approvers, or approvers with a role, for the waves whose roots a glob names."
+          "description": "More approvers, or approvers with a role, for the waves whose roots a glob names, alone or in all and any groups."
         },
         "apply": {
           "type": "object",
           "properties": {
             "when": {
               "enum": [
+                "release",
                 "merge",
                 "pull-request"
               ]
+            },
+            "approval": {
+              "enum": [
+                "per-wave",
+                "pull-request"
+              ],
+              "description": "With when: merge, the waves one approval of a merged pull request covers. per-wave (the default): each wave's own plan. pull-request: every wave whose plan the pull request's approval covers."
             },
             "merge": {
               "enum": [
@@ -4088,6 +4342,13 @@
             "merge_token_env": {
               "type": "string",
               "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+            },
+            "merge_method": {
+              "enum": [
+                "merge",
+                "squash",
+                "rebase"
+              ]
             },
             "requires": {
               "type": "array",
@@ -4125,6 +4386,73 @@
             "point": {
               "type": "string",
               "pattern": "^[a-z][a-z0-9-]*$"
+            },
+            "runtime": {
+              "type": "object",
+              "properties": {
+                "on": {
+                  "enum": [
+                    "fly",
+                    "k8s",
+                    "aws"
+                  ]
+                },
+                "name": {
+                  "enum": [
+                    "fly",
+                    "k8s",
+                    "aws"
+                  ],
+                  "description": "The earlier spelling of on, still read."
+                },
+                "profile": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+                    },
+                    {
+                      "type": "object",
+                      "minProperties": 1,
+                      "additionalProperties": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+                      }
+                    }
+                  ]
+                },
+                "secrets": {
+                  "type": "array",
+                  "minItems": 1,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                  }
+                },
+                "role": {
+                  "type": "string",
+                  "pattern": "^arn:aws[\\w-]*:iam::\\d{12}:role/\\S+$"
+                },
+                "issuer": {
+                  "type": "string",
+                  "pattern": "^https:\\/\\/[^\\s/?#]+(\\/[^\\s?#]*)?$"
+                }
+              },
+              "additionalProperties": false,
+              "anyOf": [
+                {
+                  "required": [
+                    "on"
+                  ]
+                },
+                {
+                  "required": [
+                    "name"
+                  ]
+                }
+              ],
+              "description": "The machine the waves apply on: a chant op runtime (fly, k8s or aws), its profile in chant.config.ts or a map from each environment to one, the secrets that start a machine, with aws the role that starts a build, and with fly and k8s the issuer of the machine's token."
             }
           },
           "additionalProperties": false,
@@ -4172,6 +4500,23 @@
             }
           },
           "description": "The roots a branch applies, by glob: the vocabulary's key for apply.branches, which stays accepted."
+        },
+        "labels": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[^\\s,](?:[^\\r\\n,]*[^\\s,])?$"
+          },
+          "additionalProperties": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "pattern": "^[^\\s,;=']+$"
+            }
+          },
+          "description": "Root globs by pull request label. A pull request that carries one of the labels plans only the roots they match; its apply plans every root the change reaches."
         },
         "waves": {
           "type": "object",
@@ -4224,15 +4569,18 @@
               "properties": {
                 "schedule": {
                   "type": "string"
+                },
+                "audit_log": {
+                  "type": "string",
+                  "pattern": "^aws(:[a-z]{2}(-[a-z]+)+-\\d+)?$",
+                  "description": "The cloud audit log drift attribution reads: aws, or aws:<region>."
                 }
               },
               "additionalProperties": false,
-              "required": [
-                "schedule"
-              ]
+              "minProperties": 1
             }
           ],
-          "description": "A cron schedule for tf-drift, drift.schedule, or false."
+          "description": "drift.schedule, the cron of the drift check, and drift.audit_log; or that cron alone, or false."
         },
         "synth": {
           "type": "string",
@@ -4421,6 +4769,18 @@
                   "type": "string",
                   "pattern": "\\S"
                 },
+                "format": {
+                  "enum": [
+                    "infracost",
+                    "chant"
+                  ],
+                  "description": "The JSON cost.command prints: infracost (the default), or chant, { monthlyDelta, monthlyTotal?, pastMonthlyTotal?, currency? }. chant needs a command."
+                },
+                "currency": {
+                  "type": "string",
+                  "pattern": "^[A-Z]{3}$",
+                  "description": "The currency the amounts are in, as a three-letter code. Unset, the estimate's own, else USD."
+                },
                 "approve_above": {
                   "type": "number",
                   "minimum": 0
@@ -4508,6 +4868,11 @@
                 "signed",
                 "any"
               ]
+            },
+            "token_env": {
+              "type": "string",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "description": "The secret whose token opens a request's pull request. Default: token_env."
             }
           },
           "additionalProperties": false,
@@ -4705,6 +5070,78 @@
                   "drift"
                 ]
               },
+              "properties": {
+                "apply": {
+                  "anyOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^[^\\s,]+$"
+                        },
+                        {
+                          "type": "array",
+                          "minItems": 1,
+                          "uniqueItems": true,
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[^\\s,]+$"
+                          }
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "group": {
+                              "type": "string",
+                              "pattern": "\\S"
+                            },
+                            "labels": {
+                              "type": "array",
+                              "minItems": 1,
+                              "uniqueItems": true,
+                              "items": {
+                                "type": "string",
+                                "pattern": "^[^\\s,]+$"
+                              }
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "group"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "require": {
+                          "enum": [
+                            "ephemeral"
+                          ]
+                        },
+                        "group": {
+                          "type": "string",
+                          "pattern": "\\S"
+                        },
+                        "labels": {
+                          "type": "array",
+                          "minItems": 1,
+                          "uniqueItems": true,
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[^\\s,]+$"
+                          }
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "require"
+                      ]
+                    }
+                  ]
+                }
+              },
               "additionalProperties": {
                 "anyOf": [
                   {
@@ -4746,7 +5183,7 @@
               }
             }
           ],
-          "description": "The runner each job runs on: a label, a list of labels, a GitHub runner group, or one per stage."
+          "description": "The runner each job runs on: a label, a list of labels, a GitHub runner group, or one per stage. apply also takes require: ephemeral, so an apply job refuses a runner that was not started for it."
         },
         "pass": {
           "type": "object",
@@ -4777,6 +5214,11 @@
         "telemetry": {
           "type": "object",
           "properties": {
+            "endpoint": {
+              "type": "string",
+              "pattern": "^https?:\\/\\/[^\\s\"'`$\\\\]+$",
+              "description": "The collector's OTLP/HTTP base URL. The jobs get it as OTEL_EXPORTER_OTLP_ENDPOINT, unless env sets that."
+            },
             "headers_secret": {
               "type": "string",
               "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
@@ -4788,7 +5230,7 @@
           },
           "additionalProperties": false,
           "minProperties": 1,
-          "description": "The secret holding OTLP headers, and a trace link with {trace_id}."
+          "description": "The collector the runs are sent to, the secret holding OTLP headers, and a trace link with {trace_id}."
         },
         "tips": {
           "type": "boolean",
@@ -5259,6 +5701,8 @@
         },
         "identity": {
           "type": "object",
+          "minProperties": 1,
+          "additionalProperties": false,
           "properties": {
             "plan_role": {
               "type": "string",
@@ -5359,9 +5803,7 @@
               },
               "additionalProperties": false,
               "required": [
-                "workload_identity_provider",
-                "plan_service_account",
-                "apply_service_account"
+                "workload_identity_provider"
               ]
             },
             "azure": {
@@ -5413,39 +5855,57 @@
               "additionalProperties": false,
               "required": [
                 "tenant_id",
-                "subscription_id",
-                "plan_client_id",
-                "apply_client_id"
+                "subscription_id"
               ]
+            },
+            "plan": {
+              "type": "object",
+              "properties": {
+                "aws": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "An IAM role ARN."
+                },
+                "gcp": {
+                  "type": "string",
+                  "pattern": "^[^@\\s]+@[^@\\s]+$",
+                  "description": "A service account's email."
+                },
+                "azure": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "An app registration's client id."
+                }
+              },
+              "additionalProperties": false,
+              "minProperties": 1,
+              "description": "The read-only identity plan jobs take, per cloud."
+            },
+            "apply": {
+              "type": "object",
+              "properties": {
+                "aws": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "An IAM role ARN."
+                },
+                "gcp": {
+                  "type": "string",
+                  "pattern": "^[^@\\s]+@[^@\\s]+$",
+                  "description": "A service account's email."
+                },
+                "azure": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "An app registration's client id."
+                }
+              },
+              "additionalProperties": false,
+              "minProperties": 1,
+              "description": "The write identity apply jobs take, per cloud."
             }
           },
-          "additionalProperties": false,
-          "minProperties": 1,
-          "dependentRequired": {
-            "plan_role": [
-              "apply_role"
-            ],
-            "apply_role": [
-              "plan_role"
-            ]
-          },
-          "if": {
-            "required": [
-              "audience"
-            ],
-            "not": {
-              "required": [
-                "roles"
-              ]
-            }
-          },
-          "then": {
-            "required": [
-              "plan_role",
-              "apply_role"
-            ]
-          },
-          "description": "Cloud identities the jobs take over OIDC: the vocabulary's key for oidc, which stays accepted."
+          "description": "Cloud identities the jobs take over OIDC: identity.plan.<cloud> and identity.apply.<cloud>. oidc, and plan_role and apply_role in it, stay accepted."
         },
         "parallelism": {
           "type": "integer",
@@ -5881,6 +6341,22 @@
                 "pattern": "^([A-Za-z0-9_][A-Za-z0-9_.@-]{0,99}|team:[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}(/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99})+)$"
               }
             },
+            "reject": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "pattern": "^([A-Za-z0-9_][A-Za-z0-9_.@-]{0,99}|team:[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}(/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99})+)$"
+              }
+            },
+            "commit": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "pattern": "^([A-Za-z0-9_][A-Za-z0-9_.@-]{0,99}|team:[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}(/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99})+)$"
+              }
+            },
             "action": {
               "type": "array",
               "minItems": 1,
@@ -5935,6 +6411,7 @@
             },
             "drift": {
               "enum": [
+                "issue",
                 "pull-request",
                 "attribute",
                 "off"
@@ -5975,10 +6452,14 @@
                 "off",
                 "check"
               ]
+            },
+            "commit": {
+              "type": "boolean",
+              "description": "Answer /terragucci fmt on a pull request with a commit of what the formatter changes. comment_allow.commit limits who may ask. fmt is the response to a push whose check found formatting."
             }
           },
           "additionalProperties": false,
-          "description": "The response to each pipeline event."
+          "description": "The response to each pipeline event, and commit, the comment that commits formatting."
         },
         "agent": {
           "type": "object",
@@ -6403,12 +6884,12 @@
         "audit_region": {
           "type": "string",
           "pattern": "^[a-z]{2}(-[a-z]+)+-\\d+$",
-          "description": "The AWS region whose CloudTrail drift attribution reads."
+          "description": "The AWS region whose CloudTrail drift attribution reads: drift.audit_log: aws:<region> says the same."
         },
         "audit_log_group": {
           "type": "string",
           "pattern": "^[A-Za-z0-9._\\-/#]{1,512}$",
-          "description": "The CloudWatch Logs group a CloudTrail trail delivers the state buckets' S3 data events to; terragucci audit reads it to name who wrote a state version no wave or migration recorded."
+          "description": "The CloudWatch Logs group a CloudTrail trail delivers the state buckets' S3 data events to; terragucci audit record reads it to name who wrote a state version no wave or migration recorded."
         },
         "dashboards": {
           "anyOf": [
@@ -6496,6 +6977,12 @@
               "type": "integer",
               "minimum": 5,
               "maximum": 60
+            },
+            "identity": {
+              "enum": [
+                "plan-then-apply",
+                "apply"
+              ]
             }
           },
           "additionalProperties": false,
@@ -6577,6 +7064,20 @@
                   "type": "string",
                   "pattern": "^[^\\s,;=']+$"
                 }
+              },
+              "targets": {
+                "type": "object",
+                "minProperties": 1,
+                "propertyNames": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+                },
+                "additionalProperties": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^(?!/)(?!(?:.*/)?\\.\\.(?:/|$))"
+                },
+                "description": "The root a release applies for each named component in this environment, where two of its roots make the same component."
               },
               "gate": {
                 "enum": [
@@ -7343,10 +7844,43 @@
               "type": "number",
               "minimum": 0,
               "maximum": 1
+            },
+            "questions": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "text",
+                  "weight"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+                  },
+                  "text": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "weight": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "approve_above": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                },
+                "additionalProperties": false
+              }
             }
           },
           "additionalProperties": false,
-          "description": "risk.approve_above: the change risk score above which a wave needs an approval of its own."
+          "description": "risk.approve_above: the change risk score above which a wave needs an approval of its own. risk.questions: questions the pull request's review answers from 0 to 1, each with its weight in the score."
         },
         "replan_dependents": {
           "type": "array",
@@ -7403,10 +7937,27 @@
             },
             "label": {
               "type": "string"
+            },
+            "first": {
+              "type": "string"
             }
           },
           "additionalProperties": false,
-          "description": "Whether a merge cuts a release once the first stage applied, and its label."
+          "description": "Whether a merge cuts a release, its label, and the version an auto cut starts from in a repo with no release."
+        },
+        "promote": {
+          "type": "object",
+          "properties": {
+            "approval": {
+              "enum": [
+                "per-wave",
+                "pull-request",
+                "promotion"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "description": "promote.approval: what one approval of a promote covers. per-wave (the default): each wave's plan. promotion: the plans of every wave of the stage. pull-request: the merged pull request's approval of the plans it named."
         },
         "recheck": {
           "type": "object",
@@ -7711,6 +8262,99 @@
         }
       },
       "additionalProperties": false
+    },
+    "approval_rule": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "roots": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "pattern": "^[^\\s,;=']+$"
+              },
+              "description": "Root globs: a wave with a root one matches takes the rule."
+            },
+            "count": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "How many distinct people approve the wave's set digest. Default 1."
+            },
+            "roles": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]*$"
+              },
+              "description": "Each approver counted holds one of these roles in .chant/trust.json at base."
+            },
+            "not_author": {
+              "type": "boolean",
+              "description": "At least one approver counted is not the change's author. Default true; false lets the author count."
+            },
+            "proven": {
+              "type": "boolean",
+              "description": "Only approvers a seal or a review proves count toward count."
+            },
+            "name": {
+              "type": "string",
+              "pattern": "^[a-z0-9_-]+$",
+              "description": "The rule's name, shown in its progress line, the plan note and the pending fact."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "roots"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^[a-z0-9_-]+$",
+              "description": "The group's name, shown where its rules stand."
+            },
+            "all": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/approval_rule"
+              },
+              "description": "The rules and groups the wave needs, every one."
+            }
+          },
+          "required": [
+            "all"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^[a-z0-9_-]+$",
+              "description": "The group's name, shown where its rules stand."
+            },
+            "any": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/approval_rule"
+              },
+              "description": "The rules and groups the wave needs one of."
+            }
+          },
+          "required": [
+            "any"
+          ],
+          "additionalProperties": false
+        }
+      ]
     },
     "hcl_value": {
       "anyOf": [

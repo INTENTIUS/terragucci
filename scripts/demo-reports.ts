@@ -29,7 +29,7 @@
 // entries too once the repo's chant/lifecycle no longer holds their commit
 // (each cycle puts it back to its base, stack/demo.sh lifecycle_back) and
 // they are older than the project's oldest kept report; one the branch holds
-// stays, since terragucci audit builds it again. When a document cannot be
+// stays, since terragucci audit record builds it again. When a document cannot be
 // read or written, it deletes nothing.
 //
 // Everything comes from the environment the driver sets:

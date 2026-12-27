@@ -22,7 +22,8 @@ An open change that applies from its head in the same waves and gates as a merge
 |---|---|
 | Plain roots or a Terragrunt repo on GitHub, GitLab or Forgejo, set up as in [Get your first plan note](/terragucci/getting-started/) or [Use Terragrunt](/terragucci/guides/use-terragrunt/) | the pipeline `init` writes holds the jobs below |
 | On GitLab, [`comments:`](/terragucci/guides/re-plan-from-a-comment/) and its pipeline schedule | a merge request note starts no pipeline; the `comments` job reads `/terragucci apply` |
-| Branch protection on the default branch that requires a review | the review is the guard: the applying job runs the change's code with the apply role |
+| Branch protection on the default branch that requires a review | the review is the guard: once the head is approved and its wave passes the gate, the change's code runs with the apply role |
+| A plan identity beside each apply identity, such as `identity.plan.aws` | each wave is planned with it, before the gate; `config check` names the key to set |
 | The [trade](/terragucci/reference/config/#apply-before-merge) accepted | [what the pull request's code can reach](/terragucci/reference/pipeline/#pull-request-code-access) with the apply role |
 
 ## Steps
@@ -92,6 +93,44 @@ An open change that applies from its head in the same waves and gates as a merge
 
 </Steps>
 
+## Identities
+
+| Job | Runs | Identity |
+|---|---|---|
+| `apply-wave-<k>-plan` | the change's head | the plan identity |
+| `apply-wave-<k>-gate` | the default branch's code | none |
+| `apply-wave-<k>` | the change's head, once the gate passed its plan | the apply identity |
+| `apply-wave-<k>-record` | the default branch's code | none |
+
+The plan identity needs every permission a plan reads with. The apply job applies the plan the gate passed, as the plan job saved it.
+
+State migrations go with `apply.when: merge`, whose first wave holds the apply identity that writes the states. A pull request's plan names a migration file it finds here.
+
+## Apply on a machine of your own
+
+With [`apply.runtime`](/terragucci/guides/choose-where-applies-run/), a machine in your own account applies the approved head:
+
+```yaml
+apply:
+  when: pull-request
+  runtime: { on: fly, profile: prod, secrets: [FLY_API_TOKEN] }
+```
+
+| Place | Runs | Holds |
+|---|---|---|
+| `apply-wave-<k>-share-1`, after the gate | the default branch's code | the start access |
+| the machine | the change's head | the apply identity, from its profile |
+
+The machine plans the head again and applies each root whose plan is the one the gate passed. It clones a private repository with `CHANT_GIT_READ_TOKEN`, a token that reads:
+
+| Setup | The token |
+|---|---|
+| GitHub, with `fly` or `k8s` | the job's own, held to `contents: read` |
+| GitLab and Forgejo, with `fly` or `k8s` | create one that reads the repository, store it under that name and add it to `apply.runtime.secrets` |
+| `aws` | name it in the profile's `secrets` |
+
+On GitLab, protect and mask the start secret, and scope it to the applying jobs' environment.
+
 ## On GitLab
 
 GitLab builds a merge request's pipeline from its own `.gitlab-ci.yml`, so nothing applies there; the apply runs in a default-branch pipeline.
@@ -100,7 +139,7 @@ GitLab builds a merge request's pipeline from its own `.gitlab-ci.yml`, so nothi
 |---|---|---|
 | 1 | `comments`, on its schedule | reads a Developer's `/terragucci apply` note on an open merge request and hands it to chant's decision, which checks `apply.requires`, `terragucci/plan` and the pipeline files at the head, and refuses by name |
 | 2 | `comments` | takes the locks, records the decision on [`chant/lifecycle`](/terragucci/concepts/glossary/#chantlifecycle), and starts the waves' pipeline on the default branch with the merge token and `CHANT_BEFORE_MERGE_PR`, `CHANT_BEFORE_MERGE_HEAD` and `CHANT_BEFORE_MERGE_DIGEST` |
-| 3 | `apply-wave-<k>-plan`, `-gate`, `apply-wave-<k>`, `-record`, from the default branch's pipeline file | each checks the decision on `chant/lifecycle`, applies nothing if the merge request's head moved, and applies the head wave by wave with the apply role, behind the same gates |
+| 3 | `apply-wave-<k>-plan`, `-gate`, `apply-wave-<k>`, `-record`, from the default branch's pipeline file | each checks the decision on `chant/lifecycle`, applies nothing if the merge request's head moved, and takes the head wave by wave: planned with the plan identity, held by the same gates, then applied with the apply identity |
 | 4 | `apply-wave-<k>-status`, `apply-done` | post `terragucci/apply` on the head |
 | 5 | `pr-merge`, with `merge: auto` | merges after the last wave |
 
@@ -112,7 +151,7 @@ The apply of an open change takes its settings from the default branch. Edits to
 
 | Setting | Read from |
 |---|---|
-| Waves, `binary`, `gate`, `canary`, the apply role | the default branch's pipeline |
+| Waves, `binary`, `gate`, `canary`, the plan and apply roles | the default branch's pipeline |
 | `policy` and the policy directory | the default branch; if it has no `policy` key, a change adding one is checked against its own |
 | `approval`, the gate rule ([`identity.gates`](/terragucci/concepts/glossary/#identitygates) in [`chant.workspace.json`](/terragucci/concepts/glossary/#chantworkspacejson)) and the signers file | the default branch |
 | `reports`, `telemetry`, `parallelism` and every other key of `terragucci.yml` | the default branch |

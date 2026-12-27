@@ -22,7 +22,7 @@
  * `notify.relay` set and its key in the job, a waiting wave's Slack message
  * carries chant's Approve and Decline buttons, and its Teams card the reply
  * that does the same, each signed with the relay key (chant#4611). A click
- * reaches the customer's own relay, `terragucci relay`, which is chant's
+ * reaches the customer's own relay, `terragucci notify relay`, which is chant's
  * `chant notify relay` (./relay-host.ts): it checks who clicked and records
  * the approval on chant/lifecycle, or answers the decision point the gate
  * asks. A webhook that does not
@@ -36,10 +36,15 @@
  */
 import { ciRun, makeNotifyEvent, sendNotify, slackMessage, teamsMessage, type NotifyConfig, type NotifyDelivery, type NotifyEvent, type NotifyMessageOptions, type SendNotifyOptions } from "@intentius/chant/notify";
 import { driftNotifyFields, productSendOptions } from "@intentius/chant/notify-product";
+import { driftNotice as productDriftNotice } from "@intentius/chant/product/drift-policy";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { OUTCOME_SCHEMA, waveGate, type WaveOutcome } from "./apply";
+import { notifyWaveLabel } from "@intentius/chant/ci-product-words";
+import { waveName } from "./chant-waves";
 import { productWords, TERRAGUCCI_WORDS } from "./ci-words";
+import { reportDrift } from "./report/drift";
+import type { Report } from "./report/schema";
 
 /** What the wave did. */
 export const NOTIFY_EVENTS = ["waiting", "refused", "failed"] as const;
@@ -115,9 +120,10 @@ export function waveNotice(event: WaveEvent, wave: number, opts: { outcome?: str
 /** The approval a person gives: the stage's own command for a waiting wave, `terragucci approve` for a refused one (it finds the new digest). */
 function approveText(event: WaveEvent, wave: number, result?: WaveOutcome): string {
   // The pinned form: terragucci approve refuses when the plans moved past the digest the message names.
-  const pinned = result?.set_digest ? `npx terragucci approve wave-${wave} --plan ${result.set_digest}` : `npx terragucci approve wave-${wave}`;
+  // --no-install (./ci-words.ts bin): npx runs the installed terragucci, and installs nothing from the registry where there is none.
+  const pinned = `${TERRAGUCCI_WORDS.bin} approve wave-${wave}${result?.set_digest ? ` --plan ${result.set_digest}` : ""}`;
   // The stage's command is terragucci approve; an outcome from an older stage, which printed another command, gets the pinned form.
-  if (event === "waiting") return result?.approve_command?.startsWith("terragucci approve ") ? `npx ${result.approve_command}` : pinned;
+  if (event === "waiting") return result?.approve_command?.startsWith("terragucci approve ") ? `npx --no-install ${result.approve_command}` : pinned;
   if (event === "refused" && result?.refused?.reason === "override") return "nothing to approve: the plans changed after the policy override; read the job log";
   if (event === "refused") return `read the plans that moved, then ${pinned}, or revert`;
   if (result?.policy_denied?.length) return "nothing to approve: the policy denied it; an override command is in the job log";
@@ -149,8 +155,8 @@ const HEADLINE: Record<WaveEvent, string> = {
   failed: "failed",
 };
 
-/** What happened to the wave: the first line, after `terragucci: `. */
-const summary = (n: WaveNotice): string => `wave ${n.wave} of ${n.project} ${HEADLINE[n.event]}`;
+/** What happened to the wave: the first line, after `terragucci: `. The wave's label is the words' own (./ci-words.ts), as in chant's messages. */
+const summary = (n: WaveNotice): string => `${notifyWaveLabel(productWords(), { k: n.wave, name: waveName(n.wave), spec: TERRAGUCCI_WORDS.op })} in ${n.project} ${HEADLINE[n.event]}`;
 
 /** The first line of every message. */
 export function headline(n: WaveNotice): string {
@@ -268,7 +274,7 @@ export interface DriftNotice {
 
 interface DriftReportShape {
   run?: { project?: string; report_url?: string };
-  roots?: { path: string; status?: string; changes?: unknown[] }[];
+  roots?: Report["roots"];
 }
 
 /** The workflow file the job runs, from GITHUB_WORKFLOW_REF (`owner/repo/.github/workflows/<file>@<ref>`), else the pipeline's own name. */
@@ -293,9 +299,10 @@ export function driftNotice(reportDir: string, env: NodeJS.ProcessEnv = process.
   } catch {
     return undefined;
   }
-  const roots = (r.roots ?? []).filter((x) => x.status === "planned" && (x.changes?.length ?? 0) > 0).map((x) => x.path);
-  const failed = (r.roots ?? []).filter((x) => x.status === "failed").map((x) => x.path);
-  if (roots.length === 0 && failed.length === 0) return undefined;
+  // A repeat is sent too, and so is a run that only failed to read.
+  const plan = productDriftNotice(reportDrift({ roots: r.roots ?? [] }), { kept: [], repeats: "send", when: "drift-or-failed" });
+  if (!plan.send) return undefined;
+  const { changed: roots = [], failed = [] } = plan.input;
   const project = r.run?.project ?? env.GITHUB_REPOSITORY ?? env.CI_PROJECT_PATH ?? "this project";
   const run = runUrl(env);
   const replan = replanUrl(env);
@@ -342,7 +349,7 @@ export interface UnrecordedNotice {
 }
 
 /**
- * The unrecorded writes `terragucci audit` added on its run, from the files
+ * The unrecorded writes `terragucci audit record` added on its run, from the files
  * it wrote locally (`--out`, default `terragucci-audit`): `audit.json` says
  * how many lines the run appended, and they are the last lines of
  * `audit.jsonl`. Undefined when there are none, or the files are not there.

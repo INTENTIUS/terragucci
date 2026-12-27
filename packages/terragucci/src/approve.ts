@@ -63,6 +63,7 @@ import { reportRuleLine } from "./approval";
 import type { ReportApprovalRule } from "./report/schema";
 import { ConfigError, findConfig, loadConfig, resolveRepo, type Approval } from "./config";
 import type { Fetch } from "./forge";
+import { pullRequestApproval } from "./approve-pull-request";
 import { originOf, resumeAfterApproval } from "./resume";
 import { keptPath, MIGRATE_LEDGER, MIGRATE_OP } from "./migrate";
 import { gatedRequestAttachmentPath } from "@intentius/chant/lifecycle/gated-request";
@@ -219,7 +220,7 @@ export async function approve(repo: string, o: ApproveOptions = {}): Promise<{ c
     const url = spawnSync("git", ["remote", "get-url", "origin"], { cwd: repo, encoding: "utf-8" }).stdout?.trim() ?? "";
     const origin = originOf(url, typeof (config as { forge?: unknown }).forge === "string" ? (config as { forge: string }).forge : undefined);
     if (o.resume === false) log("not resumed (--no-resume): run its job again, comment /terragucci apply, or let the resume job apply it");
-    else if (!origin) log("not resumed from here: the origin is not on github.com or gitlab.com and terragucci.yml names no forge; run its job again, or comment /terragucci apply");
+    else if (!origin) log("not resumed from here: the origin's host does not say which forge it is and terragucci.yml names none; run its job again, or comment /terragucci apply");
     else log(await resumeAfterApproval({ origin, wave, ...(o.env ? { env: o.env } : {}), ...(o.fetch ? { fetch: o.fetch } : {}) }));
   }
   return { code, command, wave };
@@ -299,7 +300,7 @@ async function approveMigration(repo: string, m: WaitingMigration, o: ApproveOpt
     const url = spawnSync("git", ["remote", "get-url", "origin"], { cwd: repo, encoding: "utf-8" }).stdout?.trim() ?? "";
     const origin = originOf(url, typeof (config as { forge?: unknown }).forge === "string" ? (config as { forge: string }).forge : undefined);
     if (o.resume === false) log("not resumed (--no-resume): run wave 1 again, comment /terragucci apply, or let the resume job run it");
-    else if (!origin) log("not resumed from here: the origin is not on github.com or gitlab.com and terragucci.yml names no forge; run wave 1 again, or comment /terragucci apply");
+    else if (!origin) log("not resumed from here: the origin's host does not say which forge it is and terragucci.yml names none; run wave 1 again, or comment /terragucci apply");
     else log(await resumeAfterApproval({ origin, wave: { wave: 1, ...(m.runId ? { runId: m.runId } : {}), ...(m.commit ? { commit: m.commit } : {}), ...(m.resume ? { resume: m.resume } : {}) }, ...(o.env ? { env: o.env } : {}), ...(o.fetch ? { fetch: o.fetch } : {}) }));
   }
   return { code, command, migration: m };
@@ -414,10 +415,36 @@ async function approveCopy(repo: string, op: string, plan: string, o: GateApprov
   return { code, command };
 }
 
+/**
+ * `terragucci approve pull-request <n> --plan <digest>`, under
+ * `apply.approval: pull-request`: one approval of the pull request's plans,
+ * which every wave of its merge it covers applies under
+ * (./approve-pull-request.ts).
+ */
+export async function approvePullRequest(repo: string, o: Omit<ApproveOptions, "wave" | "resume"> & { target: string; report?: string }): Promise<{ code: number; command: string }> {
+  const log = o.log ?? ((l: string) => console.log(l));
+  const configPath = findConfig(repo);
+  const config = configPath ? await loadConfig(configPath) : {};
+  const url = spawnSync("git", ["remote", "get-url", "origin"], { cwd: repo, encoding: "utf-8" }).stdout?.trim() ?? "";
+  const origin = originOf(url, typeof (config as { forge?: unknown }).forge === "string" ? (config as { forge: string }).forge : undefined);
+  const found = await pullRequestApproval(repo, { target: o.target, ...(o.plan !== undefined ? { plan: o.plan } : {}), ...(o.report !== undefined ? { report: o.report } : {}), config, ...(origin ? { origin } : {}), ...(o.env ? { env: o.env } : {}), ...(o.fetch ? { fetch: o.fetch } : {}), log }, o.dryRun === true);
+  if (!found.args) return { code: 1, command: "" };
+  // A rule that leaves out the author counts signed approvals alone.
+  const args = [...found.args, ...(o.actor ? ["--actor", o.actor] : []), ...(o.sign === undefined ? [] : o.sign === true ? ["--sign"] : ["--sign", o.sign])];
+  const command = `chant ${args.map(quote).join(" ")}`;
+  if (o.dryRun) {
+    log(`would run: ${command}`);
+    return { code: 0, command };
+  }
+  const code = runChant(repo, args, command, o, log);
+  if (code === 0) log(`approved the plans of pull request ${found.pr}: merge it, or run a wave that already waits again`);
+  return { code, command };
+}
+
 /** The gates `terragucci approve <keyword> <target>` answers besides waves, migrations and overrides. */
 export const GATE_KEYWORDS = {
   export: { op: EXPORT_OP, ledger: EXPORT_LEDGER, what: "the state export of", next: (t: string) => `the person who asked runs terragucci state export ${t} again to download it` },
-  unlock: { op: UNLOCK_OP, ledger: UNLOCK_LEDGER, what: "releasing the state lock of", next: (t: string) => `run terragucci unlock-state ${t} again to release it` },
+  unlock: { op: UNLOCK_OP, ledger: UNLOCK_LEDGER, what: "releasing the state lock of", next: (t: string) => `run terragucci state unlock ${t} again to release it` },
   // The gate is `<root>:<address>`, found by the root and the digest (./action.ts approveActionArgs).
   action: { op: ACTION_OP, ledger: ACTION_LEDGER, what: "the action of", next: (t: string) => `the resume job runs it, or the person who asked runs terragucci action ${t} <address> again` },
   // The op and ledger are per pull request: pr-<n>, and _gates/pr-<n>.jsonl (approveCopy).
@@ -513,11 +540,34 @@ export function waitingStageGate(ledger: GateLedger, environment: string, plan?:
 }
 
 /**
+ * The wave gate of `environment` a promote waits at under `apply.when:
+ * release`: chant keeps a stage's wave gates, `tf-apply-<env>-wave-<k>`, on
+ * the ledger of the stage's own op, `tf-apply-<env>`. The newest one waiting, or with `plan` the one waiting
+ * for that digest.
+ */
+export function waitingStageWave(ledger: GateLedger, environment: string, plan?: string): { gate: string; digest: string } | undefined {
+  const own = new RegExp(`^${APPLY_OP}-${environment}-wave-\\d+$`);
+  const newest = new Map<string, GateLedger["pending"][number]>();
+  for (const p of ledger.pending) {
+    const before = newest.get(p.gate);
+    if (own.test(p.gate) && p.planDigest && (!before || at(p.timestamp) >= at(before.timestamp))) newest.set(p.gate, p);
+  }
+  const waiting = [...newest.values()]
+    .filter((p) => !ledger.resolutions.some((r) => r.gate === p.gate && samePlanDigest(r.planDigest, p.planDigest) && at(r.timestamp) >= at(p.timestamp)))
+    .filter((p) => plan === undefined || samePlanDigest(p.planDigest, plan))
+    .sort((a, b) => at(b.timestamp) - at(a.timestamp));
+  return waiting[0] ? { gate: waiting[0].gate, digest: waiting[0].planDigest! } : undefined;
+}
+
+/**
  * `terragucci approve release <env> [--plan <digest>]`: approve the gate a
  * `terragucci promote` or `rollback` stopped at (./promotion.ts). With
  * `.chant/pipeline.ts`, a promote or rollback stops at the environment's
  * stage gate, its one approval, and while that gate waits this approves it:
- * `chant approve tf-apply <env> --env <env>`. Beside a pipeline the repo
+ * `chant approve tf-apply <env> --env <env>`. Under `apply.when: release`
+ * each wave of the environment may wait at a gate of its own for its plans,
+ * and this approves the one that waits, for the digest it planned:
+ * `chant approve tf-apply-<env> tf-apply-<env>-wave-<k> --plan <digest>`. Beside a pipeline the repo
  * wrote itself, the components keep a gate of their own, and otherwise this
  * approves the components' release gate:
  * each component of the environment waits at a gate named after it, and
@@ -535,15 +585,18 @@ export async function approveRelease(repo: string, o: Omit<ApproveOptions, "wave
   const mode: Approval = checkoutApproval(repo, configPath ? await loadConfig(configPath) : {})?.mode ?? "ledger";
   const sign = o.sign ?? (mode === "sealed" ? true : undefined);
   const stage = existsSync(join(repo, PIPELINE_FILE)) ? waitingStageGate(readLedger(repo), o.environment, plan) : undefined;
-  const op = stage ? APPLY_OP : "release";
-  const args = ["approve", op, o.environment, "--env", o.environment, ...(plan ? ["--plan", plan] : []), ...(o.actor ? ["--actor", o.actor] : []), ...(sign === undefined ? [] : sign === true ? ["--sign"] : ["--sign", sign])];
+  const wave = stage || !existsSync(join(repo, PIPELINE_FILE)) ? undefined : waitingStageWave(readLedger(repo, `_gates/${APPLY_OP}-${o.environment}.jsonl`), o.environment, plan);
+  const op = stage ? APPLY_OP : wave ? `${APPLY_OP}-${o.environment}` : "release";
+  const what = wave ? [wave.gate, "--plan", wave.digest] : [o.environment, "--env", o.environment, ...(plan ? ["--plan", plan] : [])];
+  const args = ["approve", op, ...what, ...(o.actor ? ["--actor", o.actor] : []), ...(sign === undefined ? [] : sign === true ? ["--sign"] : ["--sign", sign])];
   const command = `chant ${args.map(quote).join(" ")}`;
+  if (wave) log(`${wave.gate} waits for an approval of ${wave.digest}`);
   if (stage) log(`${o.environment}'s stage gate waits for an approval of ${stage.digest}`);
   if (o.dryRun) {
     log(`would run: ${command}`);
     return { code: 0, command };
   }
   const code = runChant(repo, args, command, o, log);
-  if (code === 0) log(`approved the ${stage ? "stage" : "release"} gate of ${o.environment}; run the same terragucci promote or rollback again`);
+  if (code === 0) log(`approved the ${stage ? "stage" : wave ? "wave" : "release"} gate of ${o.environment}; run the same terragucci promote or rollback again`);
   return { code, command };
 }

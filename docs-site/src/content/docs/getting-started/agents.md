@@ -45,7 +45,7 @@ A key that `terragucci config check` refuses is not part of terragucci.
 
 - Set terragucci up or change its config from the shell with `--json`, and parse the envelope ([JSON output](/terragucci/reference/cli-json/)).
 - Read what terragucci already wrote through `terragucci mcp`, when the user has added it ([Read the estate over MCP](/terragucci/guides/agent-read-over-mcp/)).
-- To get a change planned, commit it to a branch and call `propose` on `terragucci mcp --propose`, then `plan_result`, rather than applying a pipeline root from the shell ([Have an agent propose a change over MCP](/terragucci/guides/agent-propose-over-mcp/)). With `terragucci guard` written, the binaries refuse `apply`, `destroy` and `-auto-approve` in a root.
+- To get a change planned, commit it to a branch and call `propose` on `terragucci mcp --propose`, then `plan_result`, rather than applying a pipeline root from the shell ([Have an agent propose a change over MCP](/terragucci/guides/agent-propose-over-mcp/)). With `terragucci guard install` run, the binaries refuse `apply`, `destroy` and `-auto-approve` in a root.
 - Run `npx terragucci config check --json` after writing a config; it lists every problem at once.
 - Approvals belong to people. Print the `terragucci approve` command for a waiting wave but never run it; an approval made over MCP or ACP is refused.
 - [Responses to pipeline events](/terragucci/reference/responses/) need no model.

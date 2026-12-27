@@ -5,10 +5,13 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { main } from "../src/cli";
 import { jobForgeTarget } from "@intentius/chant/forge-flags";
 import { forgeClient } from "@intentius/chant/pr-forge";
-import type { Fetch } from "../src/forge";
+import { driftNamedTargets } from "@intentius/chant/pipeline/soak-checks";
+import { supportedTarget, type Fetch } from "../src/forge";
+import { fetchForge } from "../src/rollout/forge";
 import { terraformDriftPlan as driftPlan, terraformLivePlanDrift as liveDrift } from "@intentius/chant-lexicon-terraform/drift-rows";
 import { renderDriftIssue, trackDrift } from "../src/report/drift";
 import { buildReport } from "../src/report/build";
@@ -104,6 +107,24 @@ describe("terragucci stage tf-drift", () => {
     expect(issue).toContain("`visibility_timeout_seconds`");
   });
 
+  it("exits 2 when a root drifted, 0 when none did, and 1 when one could not be read", { timeout: 60_000 }, async () => {
+    const cwd = process.cwd();
+    const quiet = [vi.spyOn(console, "log").mockImplementation(() => {}), vi.spyOn(console, "error").mockImplementation(() => {})];
+    const exits: number[] = [];
+    try {
+      const unread = repoWith({ orders: drifted, search: clean });
+      writeFileSync(join(unread, "envs/search/plan.json"), "not json");
+      for (const repo of [repoWith({ orders: drifted, search: clean }), repoWith({ orders: clean }), unread]) {
+        process.chdir(repo);
+        exits.push(await main(["drift", "--binary", fakeTofu(tmp())]));
+      }
+    } finally {
+      process.chdir(cwd);
+      for (const q of quiet) q.mockRestore();
+    }
+    expect(exits).toEqual([2, 0, 1]);
+  });
+
   it("plans refresh-only, names the root and the queue, and ignores the code change on main", { timeout: 60_000 }, async () => {
     const bin = tmp();
     const repo = repoWith({ orders: drifted, search: clean });
@@ -189,7 +210,7 @@ describe("terragucci stage tf-drift", () => {
       requests.push(`${method} ${new URL(url).pathname}`);
       const body = init?.body ? JSON.parse(init.body) : undefined;
       const json = (v: unknown) => ({ ok: true, status: 200, json: async () => v, text: async () => JSON.stringify(v) });
-      if (method === "GET") return json(stored ? [{ html_url: "http://f/i/1", number: 1, title: "terragucci: drift found", body: stored.body, created_at: "2026-10-01T00:00:00Z" }] : []);
+      if (method === "GET") return json(stored ? [{ html_url: "http://f/i/1", number: 1, title: "terragucci: drift found in envs/orders", body: stored.body, created_at: "2026-10-01T00:00:00Z" }] : []);
       if (method === "POST" && url.endsWith("/issues")) { stored = { body: body.body, number: 1 }; return json({ html_url: "http://f/i/1", number: 1, created_at: "2026-10-01T00:00:00Z" }); }
       if (method === "PATCH" && body.state === "closed") { stored = undefined; return json({}); }
       if (method === "PATCH") { stored = { body: body.body, number: 1 }; return json({}); }
@@ -203,7 +224,7 @@ describe("terragucci stage tf-drift", () => {
     expect(found.issue).toMatchObject({ action: "opened" });
     expect(stored?.body).toContain("terragucci:drift");
     // What the jobs after it read: agent.drift runs when this run opened the issue.
-    expect(JSON.parse(readFileSync(join(found.dir, "issue.json"), "utf-8"))).toEqual({ action: "opened", number: 1, url: "http://f/i/1" });
+    expect(JSON.parse(readFileSync(join(found.dir, "issue.json"), "utf-8"))).toEqual({ action: "opened", number: 1, url: "http://f/i/1", issues: [{ root: "envs/orders", action: "opened", number: 1, url: "http://f/i/1" }] });
     const again = await runStage("tf-drift", repoWith({ orders: drifted }), opts, () => {});
     expect(again.issue).toMatchObject({ action: "updated" });
     expect(JSON.parse(readFileSync(join(again.dir, "issue.json"), "utf-8")).action).toBe("updated");
@@ -229,9 +250,83 @@ describe("terragucci stage tf-drift", () => {
       roots: [{ path: "a", plan: driftPlan(clean) }, { path: "b", error: "init failed" }],
     });
     const target = jobForgeTarget({ forge: "forgejo", token: "t" }, { GITHUB_REPOSITORY: "me/infra", GITHUB_SERVER_URL: "http://f" })!;
-    expect(await trackDrift(forgeClient(target, forgeFetch), report)).toMatchObject({ action: "left-open", issue: { number: 1 } });
-    expect(calls).toEqual(["GET /api/v1/repos/me/infra/issues"]);
+    expect(await trackDrift(supportedTarget(target), forgeFetch, report)).toMatchObject({ action: "left-open", issue: { number: 1 } });
+    expect(new Set(calls)).toEqual(new Set(["GET /api/v1/repos/me/infra/issues"]));
     expect(renderDriftIssue(report)).toContain("could not be planned");
+  });
+});
+
+describe("one drift issue per root", () => {
+  /** A forge's issues in memory, answered in the forge's own shape. */
+  function forgeIssues(forge: "github" | "forgejo" | "gitlab", start: { body: string; created?: string }[] = []) {
+    type Issue = { number: number; title: string; body: string; open: boolean; comments: string[]; created: string };
+    const issues: Issue[] = start.map((s, i) => ({ number: i + 1, title: "terragucci: drift found", body: s.body, open: true, comments: [], created: s.created ?? "2026-09-30T00:00:00Z" }));
+    const gl = forge === "gitlab";
+    const shown = (i: Issue) => (gl ? { iid: i.number, title: i.title, description: i.body, web_url: `http://f/i/${i.number}`, created_at: i.created } : { number: i.number, title: i.title, body: i.body, html_url: `http://f/i/${i.number}`, created_at: i.created });
+    const writes: string[] = [];
+    const fetch: Fetch = async (url, init) => {
+      const method = init?.method ?? "GET";
+      const u = new URL(url);
+      const body = init?.body ? (JSON.parse(init.body) as Record<string, string>) : {};
+      const answer = (v: unknown) => ({ ok: true, status: 200, json: async () => v, text: async () => JSON.stringify(v) });
+      if (method === "GET") return answer(issues.filter((i) => i.open && (!gl || i.body.includes(u.searchParams.get("search") ?? ""))).map(shown));
+      writes.push(`${method} ${u.pathname}`);
+      const n = Number(/\/issues\/(\d+)/.exec(u.pathname)?.[1]);
+      const at = issues.find((i) => i.number === n);
+      if (!at) {
+        const made: Issue = { number: issues.length + 1, title: body.title!, body: (body.body ?? body.description)!, open: true, comments: [], created: "2026-10-05T00:00:00Z" };
+        issues.push(made);
+        return answer(shown(made));
+      }
+      if (/\/(comments|notes)$/.test(u.pathname)) at.comments.push(body.body!);
+      else if (body.state === "closed" || body.state_event === "close") at.open = false;
+      else Object.assign(at, { title: body.title ?? at.title, body: body.body ?? body.description ?? at.body });
+      return answer(shown(at));
+    };
+    const target = supportedTarget(
+      gl
+        ? jobForgeTarget({ forge, token: "t" }, { CI_PROJECT_ID: "7", CI_API_V4_URL: "http://f/api/v4", CI_SERVER_URL: "http://f", CI_PROJECT_PATH: "me/infra" })!
+        : jobForgeTarget({ forge, token: "t" }, { GITHUB_REPOSITORY: "me/infra", GITHUB_SERVER_URL: "http://f" })!,
+    );
+    return { issues, writes, fetch, target, open: () => issues.filter((i) => i.open) };
+  }
+  const run = (roots: Record<string, unknown>) =>
+    buildReport({ run: { ...RUN, stage: "tf-drift" }, roots: Object.entries(roots).map(([path, p]) => (p === "failed" ? { path, error: "init failed" } : { path, plan: driftPlan(p) })) });
+
+  it.each(["github", "forgejo", "gitlab"] as const)("%s: each drifted root has an issue of its own, which closes when that root matches again", async (forge) => {
+    const f = forgeIssues(forge);
+    const first = await trackDrift(f.target, f.fetch, run({ "envs/orders": drifted, "envs/pay": drifted, "envs/search": clean }));
+    expect(f.open().map((i) => i.title)).toEqual(["terragucci: drift found in envs/orders", "terragucci: drift found in envs/pay"]);
+    expect(first).toMatchObject({ action: "opened", issue: { number: 1 }, issues: [{ root: "envs/orders", action: "opened" }, { root: "envs/pay", action: "opened" }] });
+    expect(f.open()[0]!.body).toContain("`envs/orders` has drifted");
+    expect(f.open()[0]!.body).not.toContain("envs/pay");
+    const writes = f.writes.length;
+    await trackDrift(f.target, f.fetch, run({ "envs/orders": drifted, "envs/pay": drifted, "envs/search": clean }));
+    expect(f.writes.length, "the same drift writes nothing").toBe(writes);
+    const one = await trackDrift(f.target, f.fetch, run({ "envs/orders": clean, "envs/pay": "failed", "envs/search": clean }));
+    expect(one).toMatchObject({ action: "left-open", issues: [{ root: "envs/orders", action: "closed" }, { root: "envs/pay", action: "left-open" }] });
+    expect(f.open().map((i) => i.number)).toEqual([2]);
+    expect(f.issues[0]!.comments[0]).toContain("`envs/orders` matches what Terraform last applied");
+  });
+
+  it.each(["github", "forgejo", "gitlab"] as const)("%s: the repository's one issue is closed once, by the first run that reads every root", async (forge) => {
+    const f = forgeIssues(forge, [{ body: "<!-- terragucci:drift -->\n1 of 2 roots have drifted: `envs/orders`" }]);
+    const unread = await trackDrift(f.target, f.fetch, run({ "envs/orders": drifted, "envs/search": "failed" }));
+    expect(unread).toMatchObject({ action: "opened", issues: [{ root: "envs/orders" }, { action: "left-open", issue: { number: 1 } }] });
+    await trackDrift(f.target, f.fetch, run({ "envs/orders": drifted, "envs/search": clean }));
+    expect(f.open().map((i) => i.title)).toEqual(["terragucci: drift found in envs/orders"]);
+    expect(f.issues[0]!.comments).toEqual(["Drift is kept as one issue per root now: `envs/orders`. Closing."]);
+    const writes = f.writes.length;
+    await trackDrift(f.target, f.fetch, run({ "envs/orders": drifted, "envs/search": clean }));
+    expect(f.writes.length).toBe(writes);
+  });
+
+  it("a rollout's soak reads every open drift issue, not the oldest alone", async () => {
+    const f = forgeIssues("forgejo");
+    await trackDrift(f.target, f.fetch, run({ "envs/orders": drifted, "envs/pay": drifted }));
+    const issue = await fetchForge(f.fetch, f.target).openDriftIssue!();
+    expect(driftNamedTargets(issue!.body, ["envs/pay", "envs/search"])).toEqual(["envs/pay"]);
+    expect(await fetchForge(forgeIssues("forgejo").fetch, f.target).openDriftIssue!()).toBeUndefined();
   });
 });
 

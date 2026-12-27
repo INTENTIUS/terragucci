@@ -8,7 +8,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { FORGE_TOKEN_VARS } from "@intentius/chant/ci-handover";
 import { ciToolInstallLine } from "@intentius/chant/ci-image";
 import { parseYAML } from "@intentius/chant/yaml";
-import { validateConfig } from "../src/config";
+import { jobEnvOf, resolveRepo, validateConfig } from "../src/config";
 import { AGENT_COMMAND, AGENT_DIR, agentCommentInput } from "../src/agent-comment";
 import { CHANT_AGENT_PATHS } from "../src/render-chant-agent";
 import { cloudLoginSpec, LOGIN_SPEC_ENV } from "@intentius/chant/ci-login";
@@ -157,7 +157,7 @@ describe("the check job", () => {
 // terragucci#1586: a named base the checkout lacks fails every root, with policy: or without, so every job that names one fetches it.
 describe("the base each job names", () => {
   /** The commands that read the base: the policy tests, the plan of a pull request, and a wave's apply. */
-  const READS_BASE = /terragucci (check-policy|stage tf-plan|run wave)\b/;
+  const READS_BASE = /terragucci (check-policy|plan --out|run wave)\b/;
   /** Whether a job's clone has the history and every branch, so origin/<branch> and a base commit are there. */
   const fetchesBase = (forge: ForgeName, job: Record<string, any>): boolean => {
     if (forge === "gitlab") return job.variables?.GIT_DEPTH === "0";
@@ -269,7 +269,7 @@ describe("the comment trigger", () => {
     expect(job.steps.find((s: any) => s.id === "decide").env.CHANT_REPLAN_TOKEN).toBe("${{ github.token }}");
     // A re-plan of the whole change says it is planning, on the head the decision read.
     expect(job.steps.find((s: any) => s.name === "Say on the head that the plan started").env).toMatchObject({ CHANT_PENDING_SHA: "${{ steps.decide.outputs.head }}", CHANT_PENDING_CONTEXT: "terragucci/plan" });
-    const plan = job.steps.find((s: any) => typeof s.run === "string" && s.run.includes("terragucci stage tf-plan"));
+    const plan = job.steps.find((s: any) => typeof s.run === "string" && s.run.includes("terragucci plan --out"));
     expect(plan.env.CHANT_PLAN_ARGUMENT).toBe("${{ steps.decide.outputs.argument }}");
     expect(plan.run).toContain('TG_ROOT="${CHANT_PLAN_ARGUMENT:-}"');
     expect(plan.run).toContain('${TG_ROOT:+--root "$TG_ROOT"}');
@@ -326,7 +326,7 @@ describe("the comment trigger", () => {
     expect(JSON.parse(answer.env.CHANT_COMMENT_JOBS)).toMatchObject({ applyOnMerge: true, waves: { op: "tf-apply", count: 2 }, applyJobs: ["apply-wave-1", "apply-wave-2"] });
     expect(JSON.stringify(job)).not.toContain(OIDC.apply_role);
     expect(JSON.stringify(job)).not.toContain(OIDC.plan_role);
-    expect(JSON.stringify(job)).not.toContain("terragucci stage tf-apply");
+    expect(JSON.stringify(job)).not.toContain("terragucci apply --wave");
     if (forge === "github") {
       expect(job.permissions).toEqual({ actions: "write", contents: "write", "pull-requests": "write", statuses: "read" });
       expect(job.permissions["id-token"]).toBeUndefined();
@@ -424,7 +424,7 @@ describe("apply before merge (apply.when: pull-request)", () => {
     expect(confirm.needs).toBe("check");
     expect(confirm.if).toBe("github.ref == format('refs/heads/{0}', github.event.repository.default_branch)");
     if (forge === "github") expect(confirm.permissions.contents).toBe("read");
-    const plan = confirm.steps.find((s: { run?: string }) => s.run?.includes("terragucci stage tf-plan")).run as string;
+    const plan = confirm.steps.find((s: { run?: string }) => s.run?.includes("terragucci plan --out")).run as string;
     expect(plan).toContain(OIDC.plan_role);
     expect(plan).not.toContain(OIDC.apply_role);
     expect(plan).not.toContain("tf-apply");
@@ -459,7 +459,11 @@ describe("apply before merge (apply.when: pull-request)", () => {
         for (const r of rules) expect(r, name).toContain('$CI_PIPELINE_SOURCE != "push"');
         expect(rules.some((r: string) => r.includes("$CHANT_BEFORE_MERGE_HEAD =~") && r.includes("$CI_PIPELINE_SOURCE =~ /^(web|api|trigger)$/")), name).toBe(true);
       }
-      expect(JSON.stringify(doc["apply-wave-1"])).not.toContain("MERGE_TOKEN");
+      // The jobs that run the change's code name the merge token once, to drop it.
+      for (const name of ["apply-wave-1-plan", "apply-wave-1"]) {
+        expect(JSON.stringify(doc[name].variables), name).not.toContain("MERGE_TOKEN");
+        expect(doc[name].script.filter((l: string) => l.includes("MERGE_TOKEN")), name).toEqual(["unset MERGE_TOKEN"]);
+      }
       // apply.merge manual: chant's pr-merge job says the head applied and merges nothing, so it holds no merge token.
       expect(doc["pr-merge"].script).toEqual(["terragucci run wave --op tf-apply --wave 2 --merge manual --forge gitlab --gate tf-apply"]);
       expect(JSON.stringify(doc["pr-merge"])).not.toContain("MERGE_TOKEN");
@@ -476,7 +480,8 @@ describe("apply before merge (apply.when: pull-request)", () => {
       expect(merge.variables).toEqual({ GIT_DEPTH: "0", CHANT_MERGE_TOKEN: "$MERGE_TOKEN" });
       expect(merge.id_tokens).toBeUndefined();
       expect(merge.script).toEqual(["terragucci run wave --op tf-apply --wave 2 --merge auto --forge gitlab --gate tf-apply --merge-token-env CHANT_MERGE_TOKEN"]);
-      expect(JSON.stringify(doc["apply-wave-1"])).not.toContain("MERGE_TOKEN");
+      expect(JSON.stringify(doc["apply-wave-1"].variables)).not.toContain("MERGE_TOKEN");
+      expect(doc["apply-wave-1"].script.filter((l: string) => l.includes("MERGE_TOKEN"))).toEqual(["unset MERGE_TOKEN"]);
     });
   });
 
@@ -499,15 +504,24 @@ describe("apply before merge (apply.when: pull-request)", () => {
     expect(JSON.stringify(renderPr("github", "auto").jobs["pr-merge"])).not.toContain("secrets.");
   });
 
+  it("apply.merge_method reaches chant's pr-merge job on each forge, and no other job", () => {
+    for (const forge of ["github", "forgejo", "gitlab"] as const) {
+      const doc = body(renderPipeline({ forge, binary: "tofu", version: "1.13.1", image: "img:1", layers, env: {}, oidc: OIDC, applyWhen: "pull-request", applyMerge: "auto", applyMergeTokenEnv: "MERGE_TOKEN", applyMergeMethod: "squash", ...(forge === "gitlab" ? { comments: "*/5 * * * *" } : {}) }).content);
+      const jobs: Record<string, unknown> = forge === "gitlab" ? doc : doc.jobs;
+      const named = Object.entries(jobs).filter(([, job]) => JSON.stringify(job).includes("squash")).map(([name]) => name);
+      expect(named, forge).toEqual(["pr-merge"]);
+    }
+  });
+
   it.each(["github", "forgejo"] as const)("%s: a Terragrunt repo applies before merge: the waves of units run on a decided head, and the confirm job plans every unit after the plan prelude", (forge) => {
     const tgLayers = [["live/canary/one"], ["live/fleet/two"]];
     const doc = body(renderPipeline({ forge, binary: "tofu", version: "1.13.1", image: "img:1", layers: tgLayers, env: {}, gate: "always", terragrunt: { version: "0.99.0", parallelism: 4, exclude: [], installs: [] }, applyWhen: "pull-request", applyMerge: "auto", ...(forge === "forgejo" ? { applyMergeTokenEnv: "MERGE_TOKEN" } : {}) }).content);
     expect(doc.jobs["pr-merge"]).toBeDefined();
     expect(doc.jobs["apply-wave-1"].if).toContain("github.event.inputs.apply_head != ''");
-    const confirm = doc.jobs.confirm.steps.find((s: { run?: string }) => s.run?.includes("terragucci stage tf-plan")).run as string;
+    const confirm = doc.jobs.confirm.steps.find((s: { run?: string }) => s.run?.includes("terragucci plan --out")).run as string;
     expect(confirm).toContain("--terragrunt");
     expect(confirm).toContain('TG_DOWNLOAD_DIR="$PWD/.terragrunt-cache/sources"');
-    expect(confirm.indexOf("TG_DOWNLOAD_DIR")).toBeLessThan(confirm.indexOf("terragucci stage tf-plan"));
+    expect(confirm.indexOf("TG_DOWNLOAD_DIR")).toBeLessThan(confirm.indexOf("terragucci plan --out"));
     expect(confirm).toContain("every unit plans no change");
   });
 
@@ -515,7 +529,7 @@ describe("apply before merge (apply.when: pull-request)", () => {
     const fake = () => fakeBin("#!/usr/bin/env bash\nexit 0\n", {
       terragucci: [
         "#!/usr/bin/env bash",
-        'if [ "$1" = stage ] && [ "$2" = tf-plan ]; then mkdir -p terragucci-report; printf \'%s\' "$REPORT" > terragucci-report/report.json; exit 0; fi',
+        'if [ "$1" = plan ]; then mkdir -p terragucci-report; printf \'%s\' "$REPORT" > terragucci-report/report.json; exit 0; fi',
         'echo "$*" >> "$LOG"',
         "exit 0",
       ].join("\n"),
@@ -599,7 +613,7 @@ describe("publish job", () => {
     renderPipeline({ forge, binary: "tofu", version: "1.13.1", image: "img:1", layers, env: {}, publish: true }).content;
 
   it.each(FORGES)("%s: no publish job unless modules.publish is set", (forge) => {
-    expect(render(forge)).not.toContain("terragucci publish");
+    expect(render(forge)).not.toContain("terragucci release publish");
     expect(render(forge)).not.toContain("TERRAGUCCI_REGISTRY");
   });
 
@@ -611,7 +625,7 @@ describe("publish job", () => {
     expect(jobs.publish.env.TERRAGUCCI_REGISTRY_USER).toContain("secrets.TERRAGUCCI_REGISTRY_USER");
     expect(jobs.publish.env.TERRAGUCCI_REGISTRY_INSECURE).toContain("secrets.TERRAGUCCI_REGISTRY_INSECURE");
     expect(jobs.publish.steps[0].with["fetch-depth"]).toBe(0);
-    expect(jobs.publish.steps.at(-1).run).toContain("terragucci publish");
+    expect(jobs.publish.steps.at(-1).run).toContain("terragucci release publish");
     for (const name of ["check", "plan", "apply-wave-1", "apply-wave-2"]) expect(JSON.stringify(jobs[name])).not.toContain("REGISTRY");
   });
 
@@ -656,8 +670,8 @@ describe("publish job", () => {
     expect(doc.publish.needs).toEqual(["apply-done"]);
     expect(doc.publish.rules[0].if).toContain("CI_DEFAULT_BRANCH");
     expect(doc.publish.variables.GIT_DEPTH).toBe("0");
-    expect(doc.publish.script.join("\n")).toContain("terragucci publish");
-    expect(JSON.stringify(doc["apply-wave-2"])).not.toContain("terragucci publish");
+    expect(doc.publish.script.join("\n")).toContain("terragucci release publish");
+    expect(JSON.stringify(doc["apply-wave-2"])).not.toContain("terragucci release publish");
     expect(doc.publish.script.join("\n")).not.toContain("install cosign");
     const attested = body(renderPipeline({ forge: "gitlab", binary: "tofu", version: "1.13.1", image: "img:1", layers, env: {}, publish: true, attest: true }).content);
     expect(attested.publish.script[0]).toContain('dir="$(terragucci install cosign 2.6.5)"');
@@ -758,8 +772,8 @@ describe("credentials", () => {
 
   it.each(FORGES)("%s: with no oidc setting there is no id-token and no role", (forge) => {
     const text = render(forge);
-    // The wave jobs' guard names the permission in an error message; no job asks for a token.
-    expect(text).not.toMatch(/^\s*(id-token|id_tokens):|AWS_ROLE_ARN|CHANT_CLOUD_TRADE/m);
+    // The wave jobs' guard names the permission in an error message, and a step that runs the change's code unsets CHANT_CLOUD_TRADE; no job asks for a token.
+    expect(text).not.toMatch(/^\s*(id-token|id_tokens):|AWS_ROLE_ARN|CHANT_CLOUD_TRADE:/m);
   });
 
   it("the config refuses one role for both stages, and a half-set pair", () => {
@@ -938,6 +952,32 @@ describe("the plan stage", () => {
     }
   });
 
+  it("the posted note links the plan's trace with the note job's own telemetry.trace_url", async () => {
+    const { repo, env } = await planRepo();
+    const api = await stubApi(() => []);
+    const otel = await stubApi(() => ({}));
+    try {
+      // The pull request's checkout names an address of its own.
+      writeFileSync(join(repo, "terragucci.yml"), 'telemetry: { trace_url: "https://change.example/{trace_id}" }\n');
+      const r = await run(`cd ${JSON.stringify(repo)}\n${planVerbScript("tofu", [["network"], ["app", "cache"]], "github")}`, {
+        ...env, OTEL_EXPORTER_OTLP_ENDPOINT: otel.url, TG_SHA: HEAD, TG_PR: "7", GITHUB_SERVER_URL: "http://forge", GITHUB_REPOSITORY: "acme/infra", GITHUB_RUN_ID: "9", GITHUB_BASE_REF: "",
+      });
+      expect(r.status, r.out).toBe(0);
+      const { trace } = JSON.parse(readFileSync(join(repo, "terragucci-report/pr-plan-note.json"), "utf-8"));
+      expect(trace).toMatch(/^[0-9a-f]{32}$/);
+      // The note job is on the target branch's commit.
+      writeFileSync(join(repo, "terragucci.yml"), 'telemetry: { trace_url: "https://traces.example/{trace_id}" }\n');
+      const posted = await postNote(repo, api.url, env);
+      expect(posted.status, posted.out).toBe(0);
+      const note = api.hits.find((h) => h.method === "POST" && h.url === "/repos/acme/infra/issues/7/comments")!;
+      expect(note.body.body).toContain(`[Trace](https://traces.example/${trace})`);
+      expect(note.body.body).not.toContain("change.example");
+    } finally {
+      api.close();
+      otel.close();
+    }
+  });
+
   it("gitlab: the plan job holds no forge token, and chant's plan-note job posts from the plan notes pipeline", () => {
     const doc = body(render("gitlab"));
     expect(doc.plan.variables.TG_TOKEN).toBeUndefined();
@@ -986,7 +1026,7 @@ describe("the plan stage", () => {
 
   it("names the stage's roots, binary and bucket, so it plans what the pipeline names", () => {
     const s = planVerbScript("tofu", layers, "github", { reports: { bucket: "s3://r", endpoint: "http://minio:9000", prefix: "p" }, canary: ["network"] });
-    expect(s).toContain("terragucci stage tf-plan --out terragucci-report --binary tofu --layers 'network;app,cache'");
+    expect(s).toContain("terragucci plan --out terragucci-report --binary tofu --layers 'network;app,cache'");
     expect(s).toContain("--canary 'network' --bucket 's3://r' --bucket-endpoint 'http://minio:9000' --bucket-prefix 'p'");
     expect(s).not.toContain("--bucket-url");
     expect(s).toContain('terragucci plan-handoff --report terragucci-report --env default --exit "$rc"');
@@ -1325,26 +1365,27 @@ describe("the rollout job", () => {
     expect(r.extra!.length).toBe(1);
     const doc = body(rollout.content);
     expect(doc.on.schedule).toEqual([{ cron: "*/15 * * * *" }]);
-    expect(Object.keys(doc.on.workflow_dispatch.inputs)).toEqual(["module", "version"]);
+    expect(Object.keys(doc.on.workflow_dispatch.inputs)).toEqual(["package", "version", "module"]);
     expect(Object.keys(doc.jobs)).toEqual(["rollout"]);
-    expect(doc.jobs.rollout.env.TG_TOKEN).toBe("${{ github.token }}");
-    const run = doc.jobs.rollout.steps.map((s: any) => s.run).filter(Boolean).join("\n");
-    expect(run).toContain(`export ${forge === "github" ? "GITHUB_TOKEN" : "FORGEJO_TOKEN"}="$TG_TOKEN"`);
-    expect(run).toContain("terragucci respond rollout --mode apply");
-    expect(run).not.toContain("|| true");
+    // The last step alone holds the token: the checkout keeps none, and the job has none.
+    const steps = doc.jobs.rollout.steps;
+    expect(doc.jobs.rollout.env).toBeUndefined();
+    expect(steps[0].with).toEqual({ "fetch-depth": 0, "persist-credentials": false });
+    expect(steps.at(-1).env[forge === "github" ? "GITHUB_TOKEN" : "FORGEJO_TOKEN"]).toBe("${{ github.token }}");
+    expect(steps.at(-1).run).toContain("terragucci respond rollout --mode apply");
+    expect(steps.at(-1).run).not.toContain("|| true");
+    expect(doc.permissions).toEqual(forge === "github" ? { contents: "write", "pull-requests": "write", checks: "read", statuses: "read" } : undefined);
   });
 
-  it.each(["github", "forgejo"] as const)("%s: the rollout workflow's dispatch takes module and version, and starts that rollout (golden)", (forge) => {
+  it.each(["github", "forgejo"] as const)("%s: the rollout workflow's dispatch takes package and version, and module as package's earlier name (golden)", (forge) => {
     const rollout = renderPipeline({ forge, ...input, rollouts: "*/15 * * * *" }).extra!.find((f) => f.path === `.${forge}/workflows/terragucci-rollout.yml`)!;
     const doc = body(rollout.content);
     expect(doc.name).toBe("terragucci-rollout");
-    expect(doc.on.workflow_dispatch.inputs).toEqual({
-      module: { description: expect.any(String), required: false, type: "string" },
-      version: { description: expect.any(String), required: false, type: "string" },
-    });
-    expect(doc.jobs.rollout.env).toMatchObject({ TG_MODULE: "${{ github.event.inputs.module }}", TG_VERSION: "${{ github.event.inputs.version }}" });
-    const run = doc.jobs.rollout.steps.map((s: any) => s.run).filter(Boolean).join("\n");
-    expect(run).toContain('terragucci rollout "$@" --mode apply || code=$?');
+    const optional = { description: expect.any(String), required: false, type: "string" };
+    expect(doc.on.workflow_dispatch.inputs).toEqual({ package: optional, version: optional, module: optional });
+    const step = doc.jobs.rollout.steps.at(-1);
+    expect(step.env).toMatchObject({ CHANT_ROLLOUT_PACKAGE: "${{ github.event.inputs.package || github.event.inputs.module }}", CHANT_ROLLOUT_VERSION: "${{ github.event.inputs.version }}" });
+    expect(step.run).toContain('terragucci rollout --apply "$@" || code=$?');
     const path = join(__dirname, "golden", `rollout-${forge}.yml`);
     if (process.env.UPDATE_GOLDEN || !existsSync(path)) writeFileSync(path, rollout.content);
     expect(rollout.content).toBe(readFileSync(path, "utf-8"));
@@ -1352,20 +1393,57 @@ describe("the rollout job", () => {
 
   it("github: with token_env the job opens the wave and pushes its branch with that secret, so the wave's pull request is planned", () => {
     const doc = body(renderPipeline({ forge: "github", ...input, rollouts: "*/15 * * * *", tokenEnv: "ROLLOUT_TOKEN" }).extra![0]!.content);
-    expect(doc.jobs.rollout.env.TG_TOKEN).toBe("${{ secrets.ROLLOUT_TOKEN }}");
-    expect(doc.jobs.rollout.steps[0].with).toEqual({ "fetch-depth": 0, token: "${{ secrets.ROLLOUT_TOKEN }}" });
-    expect(doc.jobs.rollout.permissions).toEqual({ contents: "write", "pull-requests": "write", statuses: "read", checks: "read" });
-    expect(doc.jobs.rollout.steps.map((s: any) => s.run).join("\n")).toContain('export ROLLOUT_TOKEN="$TG_TOKEN"');
+    const steps = doc.jobs.rollout.steps;
+    expect(steps.at(-1).env).toMatchObject({ ROLLOUT_TOKEN: "${{ secrets.ROLLOUT_TOKEN }}", GITHUB_TOKEN: "${{ secrets.ROLLOUT_TOKEN }}" });
+    expect(steps[0].with).toEqual({ "fetch-depth": 0, "persist-credentials": false });
+    // The job's own token then reads the contents and nothing else.
+    expect(doc.permissions).toEqual({ contents: "read" });
+  });
+
+  it("gives the rollout and request jobs a token of their own, and token_env's to the one that names none", () => {
+    const files = (o: object) => Object.fromEntries(renderPipeline({ forge: "github", ...input, rollouts: "*/15 * * * *", templates: true, tokenEnv: "FORGE_TOKEN", ...o }).extra!.map((f) => [f.path, f.content]));
+    const own = files({ requestTokenEnv: "REQUEST_TOKEN", rolloutTokenEnv: "ROLLOUT_TOKEN" });
+    expect(own[".github/workflows/terragucci-request.yml"]).toContain("secrets.REQUEST_TOKEN");
+    expect(own[".github/workflows/terragucci-rollout.yml"]).toContain("secrets.ROLLOUT_TOKEN");
+    for (const f of [".github/workflows/terragucci-request.yml", ".github/workflows/terragucci-rollout.yml"]) expect(own[f]).not.toContain("FORGE_TOKEN");
+    const one = files({ rolloutTokenEnv: "ROLLOUT_TOKEN" });
+    expect(one[".github/workflows/terragucci-request.yml"]).toContain("secrets.FORGE_TOKEN");
+  });
+
+  it("github: a drift check in the soak adds issues: read, a team list the team token, and an install line holds no secret", () => {
+    const doc = body(renderPipeline({ forge: "github", ...input, install: { binary: "tofu", version: "1.12.0" }, rollouts: "*/15 * * * *", rolloutDriftSoak: true, teamToken: true }).extra![0]!.content);
+    expect(doc.permissions).toEqual({ contents: "write", "pull-requests": "write", checks: "read", statuses: "read", issues: "read" });
+    const [, install, run] = doc.jobs.rollout.steps;
+    expect(install.run).toContain("terragucci install tofu 1.12.0");
+    expect(install.env).toBeUndefined();
+    expect(run.env.TG_TEAM_TOKEN).toBe("${{ secrets.TG_TEAM_TOKEN }}");
+  });
+
+  it("gitlab: a pipeline started for a request or a rollout runs that job alone", () => {
+    const out = renderPipeline({ forge: "gitlab", ...input, rollouts: "*/15 * * * *", templates: true });
+    const doc = body(out.content);
+    expect(doc.include).toEqual(expect.arrayContaining([{ local: ".gitlab/terragucci-request.yml" }, { local: ".gitlab/terragucci-rollout.yml" }]));
+    expect(doc.stages).toEqual(expect.arrayContaining(["request", "rollout"]));
+    const startable = Object.entries<any>(doc).filter(([, j]) => j?.script && (j.rules ?? []).some((r: any) => !/== "(push|schedule|merge_request_event)"|CHANT_PLAN_NOTES == "1"/.test(r.if)));
+    expect(startable.length).toBeGreaterThan(0);
+    for (const [name, j] of startable) for (const r of j.rules) expect(r.if, name).toMatch(/\$CHANT_REQUEST_TEMPLATE == null && \$CHANT_ROLLOUT_PACKAGE == null/);
+    const request = body(out.extra!.find((f) => f.path === ".gitlab/terragucci-request.yml")!.content).request;
+    expect(request.environment).toEqual({ name: "terragucci-request", action: "access" });
+    expect(request.script.at(-1)).toContain('terragucci request "$@"');
   });
 
   it("gitlab: the rollouts schedule runs the rollout job, and drift leaves that schedule's pipelines alone", () => {
     const out = renderPipeline({ forge: "gitlab", ...input, rollouts: "*/15 * * * *", drift: "0 6 * * *" });
     const doc = body(out.content);
-    expect(doc.rollout.rules).toEqual([{ if: '$CI_PIPELINE_SOURCE == "schedule" && $TERRAGUCCI_SCHEDULE == "rollouts"' }]);
-    expect(doc.rollout.script.join("\n")).toContain("terragucci respond rollout --mode apply");
-    expect(doc.rollout.variables.GIT_DEPTH).toBe("0");
+    const { rollout } = body(out.extra!.find((f) => f.path === ".gitlab/terragucci-rollout.yml")!.content);
+    expect(rollout.rules).toEqual([
+      { if: '$CI_PIPELINE_SOURCE == "schedule" && $TERRAGUCCI_SCHEDULE == "rollouts" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH' },
+      { if: "$CI_PIPELINE_SOURCE =~ /^(web|api|trigger)$/ && $CHANT_ROLLOUT_PACKAGE && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH" },
+    ]);
+    expect(rollout.script.join("\n")).toContain("terragucci respond rollout --mode apply");
+    expect(rollout.variables.GIT_DEPTH).toBe("0");
     expect(driftOp(out, "gitlab")!.job.rules).toEqual([{ if: '$CI_PIPELINE_SOURCE == "schedule" && $TERRAGUCCI_SCHEDULE != "comments" && $TERRAGUCCI_SCHEDULE != "resume" && $TERRAGUCCI_SCHEDULE != "rollouts" && $TERRAGUCCI_SCHEDULE != "ephemeral" && $TERRAGUCCI_SCHEDULE != "plan-notes" && $CHANT_PLAN_NOTES == null' }]);
-    expect(doc.check.rules).toEqual([{ if: '$CI_PIPELINE_SOURCE != "schedule" && $CHANT_PLAN_NOTES == null' }]);
+    expect(doc.check.rules).toEqual([{ if: '$CI_PIPELINE_SOURCE != "schedule" && $CHANT_PLAN_NOTES == null && $CHANT_ROLLOUT_PACKAGE == null' }]);
   });
 
   it("gitlab: with apply.resume too, drift leaves both the resume and the rollouts schedules alone", () => {
@@ -1401,14 +1479,18 @@ describe("the drift stage", () => {
     expect(doc.jobs.check.if).toContain("github.event_name == 'push'");
     expect(doc.jobs.plan.if).toContain("pull_request");
     const run = op.script;
-    expect(run).toContain("terragucci stage tf-drift");
+    expect(run).toContain("terragucci drift --out");
     expect(run).toContain("--forge " + forge);
     // It reads; nothing in it applies. The drift response's apply mode opens a pull request.
     expect(run.replace("respond drift --mode apply", "respond drift")).not.toMatch(/\bapply\b/);
   });
 
   it("github: drift writes its issue and its pull request, and takes the read-only role", () => {
-    const op = driftOp(withDrift("github", OIDC), "github")!;
+    // Left out, respond.drift is issue: the run reads the repository and writes issues alone.
+    const issue = driftOp(withDrift("github", OIDC), "github")!.text;
+    for (const scope of ["contents: write", "pull-requests: write"]) expect(issue).not.toContain(scope);
+    expect(issue).toContain("issues: write");
+    const op = driftOp(renderPipeline({ forge: "github", binary: "tofu", version: "1.13.1", image: "img:1", layers, env: {}, oidc: OIDC, drift: "0 6 * * *", respond: { drift: "pull-request" } }), "github")!;
     // chant's Op workflow asks for the scopes: the drift issue and pull request, and the OIDC token.
     for (const scope of ["contents: write", "issues: write", "pull-requests: write", "id-token: write"]) expect(op.text).toContain(scope);
     const run = op.script;
@@ -1418,10 +1500,10 @@ describe("the drift stage", () => {
 
   describe("in the step's own shell", () => {
     const fake = (code: number) => fakeBin("#!/usr/bin/env bash\nexit 0\n", {
-      terragucci: `#!/usr/bin/env bash\necho "$*" >> "$LOG"\n[ "$1" = stage ] && exit ${code}\nexit 0\n`,
+      terragucci: `#!/usr/bin/env bash\necho "$*" >> "$LOG"\n[ "$1" = drift ] && exit ${code}\nexit 0\n`,
     });
 
-    it.each([0, 1])("a sweep that ends %i ends the job with it, and only a clean sweep runs the drift response", async (code) => {
+    it.each([0, 1, 2])("a sweep that ends %i ends the script with it, and only one that read every root runs the drift response", async (code) => {
       const { dir, env } = fake(code);
       const log = join(dir, "terragucci.log");
       const script = driftScript("tofu", layers, "github", undefined, {}, {});
@@ -1429,8 +1511,26 @@ describe("the drift stage", () => {
       const r = await runStep(`cd ${dir} && ${script}`, { ...env, LOG: log, TG_TOKEN: "t", GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: "acme/infra", GITHUB_RUN_ID: "1" });
       expect(r.status, r.out).toBe(code);
       const calls = readFileSync(log, "utf-8").trim().split("\n");
-      expect(calls[0]).toMatch(/^stage tf-drift /);
-      expect(calls.some((c) => c.startsWith("respond drift"))).toBe(code === 0);
+      expect(calls[0]).toMatch(/^drift --out /);
+      expect(calls.some((c) => c.startsWith("respond drift"))).toBe(code !== 1);
+    });
+
+    // exit.drift is 2: the drift job reports it and stays green on each forge, and a failed read stays red.
+    it.each(["github", "forgejo"] as const)("%s: the drift job passes with a notice on 2, and fails on 1", async (forge) => {
+      for (const [code, status] of [[2, 0], [1, 1], [0, 0]] as const) {
+        const { dir, env } = fake(code);
+        const op = driftOp(withDrift(forge), forge)!;
+        mkdirSync(join(dir, ".chant/ops"), { recursive: true });
+        writeFileSync(join(dir, ".chant/ops/terragucci-drift.sh"), op.script);
+        const step = (op.job.steps as { run?: string }[]).find((s) => s.run?.includes("bash .chant/ops/terragucci-drift.sh"))!.run!;
+        const r = await runStep(`cd ${dir}\n${step}`, { ...env, LOG: join(dir, "terragucci.log"), TG_TOKEN: "t", GITHUB_OUTPUT: join(dir, "out"), GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: "acme/infra", GITHUB_RUN_ID: "1" });
+        expect(r.status, `${code}: ${r.out}`).toBe(status);
+        expect(r.out.includes("drift found and reported"), String(code)).toBe(code === 2);
+      }
+    });
+
+    it("gitlab: the drift job may exit 2, and no other code", () => {
+      expect(driftOp(withDrift("gitlab"), "gitlab")!.job.allow_failure).toEqual({ exit_codes: [2] });
     });
   });
 
@@ -1445,7 +1545,7 @@ describe("the drift stage", () => {
     expect(op.job.rules).toEqual([{ if: '$CI_PIPELINE_SOURCE == "schedule" && $TERRAGUCCI_SCHEDULE != "comments" && $TERRAGUCCI_SCHEDULE != "resume" && $TERRAGUCCI_SCHEDULE != "rollouts" && $TERRAGUCCI_SCHEDULE != "ephemeral" && $TERRAGUCCI_SCHEDULE != "plan-notes" && $CHANT_PLAN_NOTES == null' }]);
     expect(doc.check.rules).toEqual([{ if: '$CI_PIPELINE_SOURCE != "schedule" && $CHANT_PLAN_NOTES == null' }]);
     expect(doc["apply-wave-1"].rules[0].if).toContain('$CI_PIPELINE_SOURCE != "schedule"');
-    expect(op.script).toContain("terragucci stage tf-drift");
+    expect(op.script).toContain("terragucci drift --out");
   });
 });
 
@@ -1479,7 +1579,7 @@ describe("the comments job (GitLab)", () => {
     const doc = withComments({ publish: true });
     expect(doc.drift).toBeUndefined();
     expect(doc.check.rules).toEqual([{ if: '$CI_PIPELINE_SOURCE != "schedule" && $CHANT_PLAN_NOTES == null' }]);
-    for (const job of ["tips", "publish"]) expect(doc[job].rules[0].if, job).toBe('$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule" && $CHANT_PLAN_NOTES == null');
+    for (const job of ["tips", "publish"]) expect(doc[job].rules[0].if, job).toBe('$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push" && $CHANT_PLAN_NOTES == null');
     // chant's wave jobs run on a push, and in a scheduled pipeline only for the resume schedule's retries.
     for (const job of ["apply-wave-1", "apply-wave-2"]) expect(doc[job].rules[0].if, job).toBe('(($CI_PIPELINE_SOURCE != "schedule" || $TERRAGUCCI_SCHEDULE == "resume") && $CHANT_PLAN_NOTES == null) && ($CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH)');
     expect(doc.plan.rules[0].if).toContain("merge_request_event");
@@ -1562,6 +1662,16 @@ describe("telemetry headers secret", () => {
     expect(() => validateConfig({ telemetry: {} }, "t")).toThrow(/headers_secret/);
   });
 
+  it("telemetry.endpoint is the jobs' OTEL_EXPORTER_OTLP_ENDPOINT, which env still sets", () => {
+    const endpoint = "https://otel.example.com:4318";
+    const settings = (raw: Record<string, unknown>) => jobEnvOf(resolveRepo(validateConfig(raw, "t")));
+    expect(settings({ telemetry: { endpoint } })).toEqual({ OTEL_EXPORTER_OTLP_ENDPOINT: endpoint });
+    expect(settings({ telemetry: { endpoint }, env: { OTEL_EXPORTER_OTLP_ENDPOINT: "http://own:4318" } })).toEqual({ OTEL_EXPORTER_OTLP_ENDPOINT: "http://own:4318" });
+    expect(settings({})).toEqual({});
+    expect(() => validateConfig({ telemetry: { endpoint: "collector:4318" } }, "t")).toThrow(/telemetry\.endpoint must be the collector's OTLP\/HTTP base URL/);
+    expect(() => validateConfig({ telemetry: { endpoint: "https://u:p@otel.example.com" } }, "t")).toThrow(/telemetry\.endpoint carries a credential/);
+  });
+
   it("validates trace_url and reports.url (#131)", () => {
     const trace = "https://grafana.example/explore?left={trace_id}";
     expect(validateConfig({ telemetry: { trace_url: trace } }, "t").telemetry).toEqual({ trace_url: trace });
@@ -1582,8 +1692,9 @@ describe("respond steps", () => {
   };
 
   // apply-failed and wave-refused are the waves spec's respond, which chant's wave runner calls.
-  it.each(FORGES)("%s: drift and fmt run by default", (forge) => {
-    const text = withRespond(forge);
+  it.each(FORGES)("%s: fmt runs by default, and drift with respond.drift: pull-request", (forge) => {
+    expect(withRespond(forge)).not.toContain("terragucci respond drift --mode apply");
+    const text = withRespond(forge, { drift: "pull-request" });
     expect(text).toContain("terragucci respond drift --mode apply");
     // fmt is chant's commit job (chant#4749): it runs terragucci fmt after a check that found formatting.
     expect(text).toContain("terragucci commit prepare");
@@ -1645,7 +1756,7 @@ describe("decide token on the plan jobs", () => {
     const script = driftOp(render({ drift: "attribute" }), forge)!.script;
     // chant's install line, downloading with node (chant#4952).
     expect(script).toContain(ciToolInstallLine("aws-cli", AWS_CLI.version, { download: "node", onPath: true }));
-    expect(script.indexOf("command -v aws")).toBeLessThan(script.indexOf("terragucci stage tf-drift"));
+    expect(script.indexOf("command -v aws")).toBeLessThan(script.indexOf("terragucci drift --out"));
     expect(script).not.toContain("curl");
     expect(script).not.toContain("GITHUB_PATH");
     expect(driftOp(render({ drift: "pull-request" }), forge)!.script).not.toContain("command -v aws");
@@ -1658,7 +1769,7 @@ describe("decide token on the plan jobs", () => {
       renderPipeline({ forge: "gitlab", binary: "tofu", version: "1.13.1", image: "img:1", layers, env: {}, drift: "0 6 * * *", respond });
     const script = driftOp(render({ drift: "attribute" }), "gitlab")!.script;
     expect(script.indexOf("command -v aws")).toBeGreaterThanOrEqual(0);
-    expect(script.indexOf("command -v aws")).toBeLessThan(script.indexOf("terragucci stage tf-drift"));
+    expect(script.indexOf("command -v aws")).toBeLessThan(script.indexOf("terragucci drift --out"));
     expect(script).toContain(ciToolInstallLine("aws-cli", AWS_CLI.version, { download: "node", onPath: true }));
     expect(driftOp(render({ drift: "pull-request" }), "gitlab")!.script).not.toContain("command -v aws");
   });
@@ -1759,6 +1870,34 @@ describe("GCP and Azure credentials", () => {
     const doc = body(out.content);
     for (const j of ["plan", "apply-wave-1"]) expect(doc[j].id_tokens).toEqual({ CHANT_ID_TOKEN_AZURE: { aud: "api://AzureADTokenExchangeUSGov" } });
     expect(driftOp(out, "gitlab")!.job.id_tokens).toEqual({ CHANT_ID_TOKEN_AZURE: { aud: "api://AzureADTokenExchangeUSGov" } });
+  });
+
+  it.each(FORGES)("%s: a wave before the merge logs in to Azure in the command's step, and synth before it cannot request a token", (forge) => {
+    const text = renderWith(forge, { azure: AZURE }, { applyWhen: "pull-request", applyMerge: "manual", synth: "npx cdktn synth", ...(forge === "gitlab" ? { comments: "*/5 * * * *", applyMergeTokenEnv: "MERGE_TOKEN" } : {}) });
+    const doc = body(text);
+    for (const name of ["apply-wave-1-plan", "apply-wave-1"]) {
+      if (forge === "gitlab") {
+        const lines: string[] = doc[name].script;
+        const at = (s: string, from = 0): number => lines.findIndex((l, i) => i >= from && l.includes(s));
+        const synth = at("npx cdktn synth");
+        const held = lines.lastIndexOf('CHANT_ID_TOKEN_AZURE_HELD="$CHANT_ID_TOKEN_AZURE"; unset CHANT_ID_TOKEN_AZURE', synth);
+        expect(held).toBeGreaterThan(lines.lastIndexOf('export CHANT_ID_TOKEN_AZURE="$CHANT_ID_TOKEN_AZURE_HELD"; unset CHANT_ID_TOKEN_AZURE_HELD', synth));
+        const given = at('export CHANT_ID_TOKEN_AZURE="$CHANT_ID_TOKEN_AZURE_HELD"', synth);
+        expect(given).toBeGreaterThan(synth);
+        expect(at("export CHANT_CLOUD_LOGIN=")).toBeGreaterThan(given);
+        expect(at("terragucci run wave")).toBeGreaterThan(at("export CHANT_CLOUD_LOGIN="));
+        continue;
+      }
+      const steps: { name?: string; run?: string }[] = doc.jobs[name].steps;
+      const command = steps.find((s) => s.run?.includes("terragucci run wave"))!;
+      expect(command.run!.indexOf("export CHANT_CLOUD_LOGIN=")).toBeGreaterThan(-1);
+      expect(command.run!.indexOf("export CHANT_CLOUD_LOGIN=")).toBeLessThan(command.run!.indexOf("terragucci run wave"));
+      // chant drops the request variables from every step but the wave's own, so the login finds them only here.
+      expect(command.run!.split("export CHANT_CLOUD_LOGIN=")[0]).not.toContain("ACTIONS_ID_TOKEN_REQUEST_URL");
+      expect(steps.filter((s) => s.run?.includes("export CHANT_CLOUD_LOGIN="))).toEqual([command]);
+      const synth = steps.find((s) => s.name === "Write the roots")!.run!;
+      expect(synth.split("npx cdktn synth")[0]).toContain("-u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL");
+    }
   });
 
   it.each(FORGES)("%s: drift takes the plan identities", (forge) => {
@@ -1889,7 +2028,7 @@ describe("no forge token where the change's code runs", () => {
     expect(steps[0]).toMatchObject({ name: "Say on the head that the plan started", env: { CHANT_PENDING_CONTEXT: "terragucci/plan", CHANT_PENDING_DESCRIPTION: "planning", CHANT_PENDING_SHA: "${{ github.event.pull_request.head.sha }}" } });
     expect(steps[checkout].env).toEqual({ CHANT_CHECKOUT_TOKEN: "${{ github.token }}" });
     expect(JSON.stringify(steps)).not.toContain("actions/checkout");
-    const run = steps.find((s) => s.run?.includes("terragucci stage tf-plan"))!.run!;
+    const run = steps.find((s) => s.run?.includes("terragucci plan --out"))!.run!;
     expect(run.split("\n")[0]).toContain("-u GITHUB_TOKEN");
     expect(run).not.toContain("tg note");
     expect(run).not.toContain("tg status");

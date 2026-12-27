@@ -14,7 +14,7 @@
  * and the run view (`runs/<commit>/run.json`) of its newest applied commit for the dependency graph,
  * and never a report, a plan's text or a root's plan JSON (see
  * report/estate.ts). Beside the page it reads `audit.json`, the summary
- * `terragucci audit` writes (./audit.ts), so the page can link the audit
+ * `terragucci audit record` writes (./audit.ts), so the page can link the audit
  * trail, and, when an apply changed a resource, the record `audit.jsonl`,
  * for the approver of each apply in `history.html` (report/history.ts).
  * Its `unrecorded-write` entries go beside each root's state versions.
@@ -288,7 +288,7 @@ export async function sources(config: TerragucciConfig, options: Pick<EstateOpti
   return { projects: [...new Set(rows.map((r) => r.project))].sort().map((project) => ({ project, reports: out })), out };
 }
 
-/** The audit trail `terragucci audit` wrote beside the page, from its summary; undefined when there is none or it cannot be read. */
+/** The audit trail `terragucci audit record` wrote beside the page, from its summary; undefined when there is none or it cannot be read. */
 async function auditTrail(store: ObjectStore, prefix: string): Promise<Estate["audit"]> {
   try {
     const text = await store.get(key(prefix, "audit.json"));
@@ -381,7 +381,7 @@ export async function estate(cwd: string, config: TerragucciConfig, options: Est
   const indexes: ProjectIndex[] = [];
   for (const p of projects) indexes.push(await readProject(p.project, p.reports, out, client));
   // The known-module catalog beside each module version a choudoufu root runs (chant#4560).
-  const page = buildEstate(indexes, now, moduleCatalogLib as unknown as ChantModuleCatalog);
+  const page = buildEstate(indexes, now, moduleCatalogLib);
   if (options.releases && page.versions) await addBehind(page.versions, options.releases);
   if (out?.bucket) {
     const trail = await auditTrail(client(out), out.prefix ?? "");
@@ -394,7 +394,7 @@ export async function estate(cwd: string, config: TerragucciConfig, options: Est
   const fromLedger = await ledgerEstate(cwd, projects.map((p) => p.project), now);
   if (fromLedger) mergeLedgerEstate(page, fromLedger);
   // The DORA metrics from the ledger through chant's buildDelivery, else from the audit trail and the index rows.
-  const dora = fromLedger ? (fromLedger.dora as unknown as Dora) : buildDora(indexes.map((p) => ({ project: p.project, rows: p.reports ?? [] })), audit, now);
+  const dora = fromLedger ? (fromLedger.dora) : buildDora(indexes.map((p) => ({ project: p.project, rows: p.reports ?? [] })), audit, now);
   page.dora = { file: DORA_FILE, generated: dora.generated, deployments: dora.estate.deployments };
   // The policy metrics from the audit trail, with the drift the same rows found.
   const policy = buildPolicyMetrics(indexes.map((p) => ({ project: p.project, rows: p.reports ?? [] })), audit, now);

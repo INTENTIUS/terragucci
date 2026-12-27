@@ -4,7 +4,7 @@ description: Version the modules beside your roots automatically, as OCI artifac
 claims: [modules/publish, modules/version-bump, modules/attest, modules/require, modules/recorded, modules/terragrunt-require, modules/registry]
 prompt: |
   Read https://intentius.io/terragucci/guides/publish-modules/.
-  Add the `modules:` block, run `npx terragucci publish --dry-run`, show me what
+  Add the `modules:` block, run `npx terragucci release publish --dry-run`, show me what
   would be published, run `npx terragucci init`, and open a pull request. List the
   registry credentials I must add; do not add them. If I ask for attested
   releases, add `attest: true` and tell me to run `cosign generate-key-pair`
@@ -58,7 +58,7 @@ Each level is opt-in:
 2. Preview.
 
    ```bash
-   npx terragucci publish --dry-run
+   npx terragucci release publish --dry-run
    ```
 
    The output lists each changed module and its next version under the [version bump rules](/terragucci/reference/stages/#version-bump-rules). For commits with no conventional type, see [`respond.version-bump`](/terragucci/reference/responses/#version-bump).
@@ -141,7 +141,7 @@ The job runs `init -backend=false` and then `test` in the module's directory. Th
 network 1.1.0: refused, not published to git-tags (modules/network has no tests (no *.tftest.hcl in it or its tests directory), and modules.test publishes only a release whose tests pass)
 ```
 
-`publish --dry-run` runs no tests; it says which releases it would test.
+`release publish --dry-run` runs no tests; it says which releases it would test.
 
 ## Serve a module registry
 
@@ -493,7 +493,7 @@ A version's page shows its inputs, outputs, required providers, examples and REA
 
 Across a [control repo](/terragucci/concepts/control-repo/), each project keeps a `consumers.json` at its top: `terragucci modules consumers` writes it from the project's roots, and `--check` fails when it no longer matches them. A repo with `control` runs `--check` in its check job, so a pull request that changes a pin also updates the file. A publishing repo with `control` reads the control repo's projects and each one's `consumers.json`, with `TERRAGUCCI_CONTROL_READ_TOKEN`, and the catalog lists every project's roots on each version. Without the token it lists this repo's roots only.
 
-A version keeps the page it was first written with, and a file already in the bucket with the same bytes is left alone, so a rerun that publishes nothing writes nothing. `terragucci publish --dry-run` writes no catalog. To turn the catalog off:
+A version keeps the page it was first written with, and a file already in the bucket with the same bytes is left alone, so a rerun that publishes nothing writes nothing. `terragucci release publish --dry-run` writes no catalog. To turn the catalog off:
 
 ```yaml
 modules:
@@ -721,7 +721,9 @@ To trust a publisher, commit their `cosign.pub` at the path `key` names. For eac
 | Job | Reads the setting and the keys from |
 |---|---|
 | `tf-plan` | the base branch, as it reads [the policy](/terragucci/reference/policy/#the-base-branch-decides), so a pull request cannot turn the check off or trust a key of its own |
-| `tf-check` | the base branch when its checkout has it, else the checkout |
+| `tf-check` | the base branch, the same way |
+
+A pull request that renames or deletes the config file changes nothing here: the base's file is found under any name terragucci reads. A run whose checkout lacks the base stops and names the fetch it needs.
 
 A registry source is checked where its registry says the version is: the tarball's bytes, or the git tag or OCI artifact its download points at, each checked as that kind of source is. Under `download: tarball` a release is signed and recorded in the ledger before `versions` lists it. The jobs read the registry over HTTPS, as `tofu init` does, so a private CA's certificate goes in `NODE_EXTRA_CA_CERTS`.
 

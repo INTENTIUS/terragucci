@@ -29,7 +29,7 @@ The config names variables and never holds a value. Put secrets in your forge's 
 |---|---|---|
 | the run's own token (`github.token` on GitHub and Forgejo) | the generated jobs that post or push | comments and statuses; apply also writes [`chant/lifecycle`](/terragucci/concepts/glossary/#chantlifecycle), and `fmt` pushes to the branch |
 | `GITLAB_TOKEN` | the generated jobs on GitLab | a project access token with the `api` scope, as a masked variable; with `comments:` set it also needs the Developer role; with `gitlab.token: protected` it is also a protected variable, and only default-branch jobs get it |
-| `GITHUB_TOKEN`, `GITLAB_TOKEN`, `FORGEJO_TOKEN` | `reconcile`, `rollout` and `respond --mode apply`, by the project's forge | push branches and open pull requests in the projects they touch |
+| `GITHUB_TOKEN`, `GITLAB_TOKEN`, `FORGEJO_TOKEN` | `control reconcile`, `rollout` and `respond --mode apply`, by the project's forge | push branches and open pull requests in the projects they touch |
 | `TG_TOKEN` | the comment, status, note and respond steps; the wave jobs do not get it | set by the job; set it yourself outside a pipeline |
 | `GITHUB_TOKEN` in a wave job's command step | the wave jobs on GitHub and Forgejo | the job's token, as chant's command token: `pull-requests: write`, and `actions: read` with `review.agent`; the wave jobs have no `statuses: write`, since chant's status jobs post `terragucci/apply` |
 | `CHANT_FORGE_TOKEN` | the wave jobs on GitLab, when `token_env` names a variable other than `GITLAB_TOKEN` | that variable's token |
@@ -60,6 +60,9 @@ On GitHub and Forgejo these jobs hold no forge token while the change's code run
 | `check` | the checkout; after a failed check on a branch, the `fmt` job pushes the formatting, and the `check-report` job keeps the check report |
 | `plan` | the step before the checkout, which posts `terragucci/plan` pending, and the checkout; the `plan-note` job then keeps the plan report and posts the note and the status from it |
 | `replan` | the step that reads the comment, before the head is checked out, and the two checkouts; the `replan-note` job keeps the report and posts |
+| `ephemeral-plan`, `ephemeral`, `ephemeral-down`, `sweep` | the checkout and the step that fetches `chant/lifecycle` and the pull request's commits; the `ephemeral-record` and `sweep-record` jobs push the records |
+
+On GitLab the `ephemeral` jobs do the same: one shell fetches with the project token, the job then unsets the token and leaves `origin` without one, and the merge request's code starts after that. The job token goes the same way, under each name GitLab gives it: `CI_JOB_TOKEN`, `CI_REPOSITORY_URL`, `CI_REGISTRY_PASSWORD` and `CI_DEPENDENCY_PROXY_PASSWORD`.
 
 The GitLab check job drops `TG_TOKEN`, `TG_MERGE_TOKEN`, `GITLAB_TOKEN` (or the `token_env` variable) and `CI_JOB_TOKEN` before it runs anything; the `fmt` job pushes the formatting. `GITLAB_TOKEN` stays with the plan job unless `gitlab.token: protected` makes it a protected variable. [Where the scrub ends](/terragucci/reference/threat-model/#token-scrub-limits).
 
@@ -88,7 +91,7 @@ Set these on the plan job when `reports.bucket` is set, and in the environment `
 
 ## State
 
-What reads a root's state where it is (the version an apply records, `state export`, `unlock-state`, a migration) uses the credentials the backend would: those its configuration names, else these.
+What reads a root's state where it is (the version an apply records, `state export`, `state unlock`, a migration) uses the credentials the backend would: those its configuration names, else these.
 
 | Variable | Meaning |
 |---|---|
@@ -108,7 +111,7 @@ What reads a root's state where it is (the version an apply records, `state expo
 | Config key | Default name | Holds |
 |---|---|---|
 | `agent.comment.key_secret` | `ANTHROPIC_API_KEY` | the model's API key, given to the agent's step alone |
-| `agent.token_env` | none, required | the token the agent's change is pushed with |
+| `agent.token_env` | none, required | the token the agent's change is pushed with; on GitLab it needs the `api` scope, since the push job reads the note that asked with it |
 | `apply.merge_token_env` | none, required on Forgejo with `apply.merge: auto`, and on GitLab with `apply.when: pull-request` | a token that may push to the default branch |
 | `cost.key_secret` | `INFRACOST_API_KEY` | the cost estimator's API key; the plan jobs get it as `INFRACOST_API_KEY` |
 | `decide.token_env` | none, required for `jev` | the typed-decision service's bearer token |
@@ -117,6 +120,8 @@ What reads a root's state where it is (the version an apply records, `state expo
 | `notify.webhook` | none | a webhook's address for the JSON event; the wave jobs get the secret under its own name |
 | `notify.webhook_key` | none, required with `notify.webhook` | the key that signs the event; the wave jobs get the secret under its own name |
 | `notify.relay_key` | none, required with `notify.relay` | the key the relay's buttons are signed with; the wave jobs get the secret under its own name, and the relay holds the same key as `CHANT_RELAY_KEY` |
+
+[`respond.commit: true`](/terragucci/reference/responses/#formatting-on-a-comment) reads one fixed name, `TERRAGUCCI_COMMIT_TOKEN`: the token the `terragucci-commit-push` job pushes a formatting commit and replies with.
 
 The waves spec's `notify` names these secrets as `terragucci.yml` gives them, and chant maps each one into the wave jobs under that name. `notify.relay` is a name rather than a secret; the wave jobs read it from the spec as `notify.relayName`.
 
@@ -138,7 +143,7 @@ pass:
 
 | Forge | The job's environment |
 |---|---|
-| GitHub, Forgejo | `TF_VAR_db_password: ${{ secrets.TF_VAR_db_password }}` and `TF_VAR_region: ${{ vars.TF_VAR_region }}` in plan, re-plan, every apply job, `confirm`, drift, and the ephemeral job and its sweep |
+| GitHub, Forgejo | `TF_VAR_db_password: ${{ secrets.TF_VAR_db_password }}` and `TF_VAR_region: ${{ vars.TF_VAR_region }}` in plan, re-plan, every apply job, `confirm`, drift, and the ephemeral jobs that plan, apply or destroy |
 | GitLab | unchanged: every job reads the project's CI/CD variables by name already |
 
 The pipeline holds the names alone. The check job, the note jobs, `fmt`, `tips`, `publish` and the agent jobs get none. The plan job runs a pull request's code, so a passed secret reaches that code, as the providers' credentials do; a fork's pull request gets no plan job. Forgejo keeps a secret's or variable's name in capitals and reads it in any case, so the job gets `TF_VAR_db_password` spelled as the root's variable is.
@@ -167,7 +172,7 @@ No step gets a value. The binary holds it, as it holds a value from `pass.secret
 
 ## The relay
 
-[`terragucci relay`](/terragucci/guides/approve-from-chat/) reads these from its own environment, in your cloud. No generated job gets them. It serves chant's relay, `chant notify relay`, which also reads `CHANT_RELAY_MAX_AGE` (the oldest button it accepts, a day by default).
+[`terragucci notify relay`](/terragucci/guides/approve-from-chat/) reads these from its own environment, in your cloud. No generated job gets them. It serves chant's relay, `chant notify relay`, which also reads `CHANT_RELAY_MAX_AGE` (the oldest button it accepts, a day by default).
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -273,8 +278,8 @@ identity:
 
 | Key | Jobs whose AWS token carries it |
 |---|---|
-| `plan` | `plan`, `replan` |
-| `apply` | the apply waves and their share and group jobs (an environment's `oidc.audience` replaces it for its group's jobs), `confirm`, `ephemeral` and the ephemeral sweep. A wave split into a job per identity decides in a job that carries the plan audience |
+| `plan` | `plan`, `replan`, and with `apply.when: pull-request` each `apply-wave-<k>-plan` |
+| `apply` | the apply waves and their share and group jobs (an environment's `oidc.audience` replaces it for its group's jobs), `confirm`, `ephemeral`, `ephemeral-down` and the ephemeral sweep. `ephemeral-plan` carries the plan audience, and so does the deciding job of a wave split into a job per identity. A wave split into a job per identity decides in a job that carries the plan audience |
 | `drift` | `drift` |
 
 A stage the map leaves out keeps `sts.amazonaws.com`. `config check` refuses any other key and an empty audience.
@@ -342,7 +347,7 @@ The [observability reference](/terragucci/reference/observability/#turning-it-on
 
 | Variable | Meaning |
 |---|---|
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | the collector's OTLP/HTTP base URL |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | the collector's OTLP/HTTP base URL; `telemetry.endpoint` sets it |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | one signal's full URL |
 | `OTEL_EXPORTER_OTLP_HEADERS` | headers sent with every request; `telemetry.headers_secret` maps a secret into it |
 | `OTEL_EXPORTER_OTLP_TRACES_HEADERS`, `OTEL_EXPORTER_OTLP_METRICS_HEADERS` | headers for one signal, added to the shared ones |
@@ -405,7 +410,8 @@ A local run needs none of these.
 | GitHub and Forgejo | `GITHUB_ACTIONS`, `GITHUB_REPOSITORY`, `GITHUB_SERVER_URL`, `GITHUB_API_URL`, `GITHUB_RUN_ID`, `GITHUB_JOB`, `GITHUB_WORKFLOW_REF`, `GITHUB_SHA`, `GITHUB_REF_NAME`, `GITHUB_BASE_REF`, `GITHUB_EVENT_NAME`, `GITHUB_EVENT_PATH`, `GITHUB_STEP_SUMMARY`, `GITHUB_OUTPUT`, `GITHUB_PATH`; Forgejo adds `FORGEJO_ACTIONS`, `GITEA_ACTIONS` |
 | GitHub and Forgejo, for OIDC | `ACTIONS_ID_TOKEN_REQUEST_URL`, `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, `ACTIONS_RUNTIME_TOKEN` |
 | An environment's apply job ([its check](#the-apply-jobs-own-check)) | GitHub and Forgejo: `GITHUB_REF`, `RUNNER_ENVIRONMENT`; GitLab: `CI_ENVIRONMENT_NAME`, `CI_COMMIT_REF_NAME`, `CI_COMMIT_REF_PROTECTED`, `CI_RUNNER_TAGS` |
-| GitLab | `GITLAB_CI`, `CI_PROJECT_PATH`, `CI_PROJECT_ROOT_NAMESPACE`, `CI_PROJECT_ID`, `CI_PROJECT_DIR`, `CI_PROJECT_URL`, `CI_SERVER_URL`, `CI_SERVER_HOST`, `CI_SERVER_FQDN`, `CI_SERVER_PROTOCOL`, `CI_API_V4_URL`, `CI_PIPELINE_ID`, `CI_PIPELINE_URL`, `CI_PIPELINE_SOURCE`, `CI_JOB_URL`, `CI_JOB_NAME`, `CI_COMMIT_SHA`, `CI_COMMIT_BRANCH`, `CI_DEFAULT_BRANCH`, `CI_MERGE_REQUEST_IID`, `CI_MERGE_REQUEST_TITLE`, `CI_MERGE_REQUEST_DESCRIPTION`, `CI_MERGE_REQUEST_SOURCE_BRANCH_SHA`, `CI_MERGE_REQUEST_SOURCE_PROJECT_PATH`, `CI_MERGE_REQUEST_TARGET_BRANCH_NAME` |
+| A job that applies under [`runner.apply.require: ephemeral`](/terragucci/reference/config/#a-runner-started-for-the-job) | the statement: `CHANT_RUNNER_START`, or the file `CHANT_RUNNER_START_FILE` names (default `/run/chant/runner-start.json`); GitHub and Forgejo: `GITHUB_RUN_ATTEMPT`, `RUNNER_NAME`; GitLab: `CI_JOB_ID`, `CI_COMMIT_BEFORE_SHA` |
+| GitLab | `GITLAB_CI`, `CI_PROJECT_PATH`, `CI_PROJECT_ROOT_NAMESPACE`, `CI_PROJECT_ID`, `CI_PROJECT_DIR`, `CI_PROJECT_URL`, `CI_SERVER_URL`, `CI_SERVER_HOST`, `CI_SERVER_FQDN`, `CI_SERVER_PROTOCOL`, `CI_API_V4_URL`, `CI_PIPELINE_ID`, `CI_PIPELINE_URL`, `CI_PIPELINE_SOURCE`, `CI_JOB_URL`, `CI_JOB_NAME`, `CI_COMMIT_SHA`, `CI_COMMIT_BRANCH`, `CI_DEFAULT_BRANCH`, `CI_MERGE_REQUEST_IID`, `CI_MERGE_REQUEST_LABELS`, `CI_MERGE_REQUEST_TITLE`, `CI_MERGE_REQUEST_DESCRIPTION`, `CI_MERGE_REQUEST_SOURCE_BRANCH_SHA`, `CI_MERGE_REQUEST_SOURCE_PROJECT_PATH`, `CI_MERGE_REQUEST_TARGET_BRANCH_NAME` |
 
 ## Generated job variables
 
@@ -420,12 +426,13 @@ Internal; a value set in `env:` is overwritten.
 | `TERRAGUCCI_AGENT_MR`, `TERRAGUCCI_AGENT_NOTE`, `TERRAGUCCI_AGENT_HEAD` | GitLab, `agent.comment`: the variables the `comments` job starts the agent's pipeline with, naming the merge request, the `/terragucci agent` note and the head; `agent` and `agent-push` each read the merge request and the note again from GitLab |
 | `TERRAGUCCI_REVIEW_MR`, `TERRAGUCCI_REVIEW_HEAD` | GitLab, `review.agent`: the variables the `comments` job starts the review's pipeline with, naming the merge request and the head to review |
 | `TG_FORGE`, `TG_TOKEN`, `TG_PR`, `TG_SHA`, `TG_HEAD`, `TG_BRANCH`, `TG_BASE`, `TG_ROOT`, `TG_OUTCOME`, `TG_OUTCOME_JSON` | steps naming a pull request or root; the wave jobs get none of `TG_TOKEN`, `TG_SHA` and `TG_BRANCH` |
-| `TG_TEMPLATE`, `TG_VERSION`, `TG_NAME`, `TG_INPUTS`, `TG_APP`, `TG_CLAIMED_BY`, `TG_REQUESTED_BY` | the `request` job, with `templates`: the dispatch's inputs and the actor who dispatched it, which it passes to `terragucci request` |
-| `TG_MODULE`, `TG_VERSION` | the `rollout` job on GitHub and Forgejo: the dispatch's `module` and `version` inputs; with `TG_MODULE` set it runs `terragucci rollout` for that module, else `terragucci respond rollout` |
+| `CHANT_REQUEST_TEMPLATE`, `CHANT_REQUEST_VERSION`, `CHANT_REQUEST_NAME`, `CHANT_REQUEST_INPUTS`, `CHANT_REQUEST_APP`, `CHANT_REQUEST_CLAIMED_BY`, `CHANT_REQUEST_ACTOR` | the `request` job, with `templates`: the inputs and the actor who started it, which it passes to `terragucci request`; on GitLab they are the variables the pipeline is started with, and the actor is the user who started it |
+| `CHANT_ROLLOUT_PACKAGE`, `CHANT_ROLLOUT_VERSION` | the `rollout` job: the module and version it was started with (on GitHub and Forgejo the inputs `package` and `version`, on GitLab the pipeline's variables); with `CHANT_ROLLOUT_PACKAGE` set it runs `terragucci rollout` for that module, else `terragucci respond rollout` |
 | `TG_REF` | a checkout step of terragucci's own jobs: a ref to fetch in place of the run's commit |
 | `PLAN_RESULT`, `PR_NUMBER`, `HEAD_SHA`, `BASE_SHA`, `CHANT_PLAN_ARGUMENT` | chant's `plan`, `replan`, `plan-note` and `replan-note` jobs: the plan job's result, the pull request, its head and base, and a re-plan's root, which the plan verb reads as `TG_PR`, `TG_SHA`, `TG_BASE` and `TG_ROOT` |
 | `TERRAGUCCI_EPHEMERAL_SUFFIX` | Terragrunt repos, the `ephemeral` job, while it prepares a unit: `-pr-<n>`, which a unit's `remote_state` key reads; empty in every other job |
-| `TG_ACTION` | the `ephemeral` job on GitHub and Forgejo: the pull request event's action; `closed` destroys the pull request's [ephemeral environment](/terragucci/guides/ephemeral-environments/) |
+| `TG_ACTION` | the `ephemeral` job on GitHub and Forgejo under `ephemeral.identity: apply`: the pull request event's action; `closed` destroys the pull request's [ephemeral environment](/terragucci/guides/ephemeral-environments/) |
+| `CHANT_PR_ENV_APPROVED` | the `ephemeral-check` job's answer, `true` or `false`; the `ephemeral` job applies on `true` |
 | `TG_ATLANTIS_COMMENTS` | every job, `1`, with `atlantis_comments: true`: the comment commands read `atlantis plan` and `atlantis apply` |
 | `TG_TEAM_TOKEN` | the jobs that check `comment_allow`'s teams (the `pr-lock` job, the action workflow's decide step and the rollout job on GitHub and Forgejo, from the secret of that name; the comments job on GitLab, from a CI/CD variable): a token that can read team members, used in place of `TG_TOKEN` for that read alone; see [Limit comments to a team](/terragucci/guides/re-plan-from-a-comment/#limit-comments-to-a-team) |
 | `CHANT_NO_FORGE_TOKEN` | a step that runs a pull request's code, once its shell has started again without the forge token variables |
@@ -446,6 +453,6 @@ Internal; a value set in `env:` is overwritten.
 | `TF_HTTP_ADDRESS`, `TF_PLUGIN_CACHE_DIR` | read from your job: GitLab state lowers parallelism; the roots of a stage share the cache, or one of the stage's own when it is unset |
 | `TF_CLI_CONFIG_FILE` | set in the image's Dockerfile, which `terragucci image recipe` writes: the CLI config that installs every provider from the image's mirror |
 | `TF_PLUGIN_CACHE_MAY_BREAK_DEPENDENCY_LOCK_FILE` | set to `true` for a root whose `.terraform.lock.hcl` does not pin its providers at the binary's registry, so its init takes them from the shared cache instead of downloading over a copy another plan is running ([Applies side by side](/terragucci/reference/pipeline/#applies-side-by-side)) |
-| `TF_HTTP_USERNAME`, `TF_HTTP_PASSWORD`, `TF_HTTP_LOCK_ADDRESS`, `TF_HTTP_UNLOCK_ADDRESS`, `TF_HTTP_LOCK_METHOD`, `TF_HTTP_UNLOCK_METHOD` | read from your job or shell, as the binary reads them, on [GitLab-managed state](/terragucci/reference/pipeline/#gitlab-managed-state): the serial each apply records, `state export`, `unlock-state` and ephemeral copies |
+| `TF_HTTP_USERNAME`, `TF_HTTP_PASSWORD`, `TF_HTTP_LOCK_ADDRESS`, `TF_HTTP_UNLOCK_ADDRESS`, `TF_HTTP_LOCK_METHOD`, `TF_HTTP_UNLOCK_METHOD` | read from your job or shell, as the binary reads them, on [GitLab-managed state](/terragucci/reference/pipeline/#gitlab-managed-state): the serial each apply records, `state export`, `state unlock` and ephemeral copies |
 
 

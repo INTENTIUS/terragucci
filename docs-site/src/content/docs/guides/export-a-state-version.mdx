@@ -73,7 +73,7 @@ The request checks the version with a `HEAD` and never reads it. Without `--vers
 
 ## In the audit trail
 
-`terragucci audit` turns the request into an `approval-requested` entry and the approval into an `approval` entry. The export is a `state-export` entry: `who` is the person who exported and `what` the root. Its `detail` holds the location and the version id, who approved it, and the digest of the file, never its contents.
+`terragucci audit record` turns the request into an `approval-requested` entry and the approval into an `approval` entry. The export is a `state-export` entry: `who` is the person who exported and `what` the root. Its `detail` holds the location and the version id, who approved it, and the digest of the file, never its contents.
 
 ## Next
 

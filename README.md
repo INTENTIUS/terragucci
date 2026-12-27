@@ -8,6 +8,8 @@ Built on chant; can run choudoufu as its engine.
 
 CI does this: each job runs in your forge's CI and writes to your git and your bucket.
 
+It is a starting point your team owns. The whole pipeline is CI files in your repository, set from `terragucci.yml`. terragucci adds no service.
+
 | You get | How |
 |---|---|
 | [No server to host](https://intentius.io/terragucci/concepts/how-it-works/#components) | Every job runs in your CI. State, plan reports and approvals stay in your git and your bucket. |
@@ -42,6 +44,7 @@ https://intentius.io/terragucci/getting-started/agents/ and follow it.
 Ask me whether waves should wait for an approval, and pass `--gate` to `init` to match.
 Open a pull request with the result.
 Never apply, approve (a pull request review or `terragucci approve`), override a policy denial (`terragucci override`), use `--mode apply`, or merge; never touch `.chant/allowed_signers` or `chant/lifecycle`.
+`terragucci apply`, `terragucci rollout --apply`, `terragucci control reconcile --apply` and `terragucci state unlock` are for a person to run too.
 ```
 
 `llms.txt` lists every page and `llms-full.txt` holds their text. After setup an agent reads the estate (down to a root's last apply) and the audit trail over the read-only MCP server `terragucci mcp` ([Read the estate over MCP](https://intentius.io/terragucci/guides/agent-read-over-mcp/)). Agents working on this repo itself follow [AGENTS.md](AGENTS.md).

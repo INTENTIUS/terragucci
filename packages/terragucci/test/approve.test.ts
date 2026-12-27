@@ -76,7 +76,7 @@ describe("terragucci approve", () => {
     const r = await approve(work, { chant: fake, sign: "/keys/me", log: (l) => void lines.push(l) });
     expect(r.code).toBe(0);
     // A local origin names no forge: the approval stands, and the line says how the wave resumes.
-    expect(lines.at(-1)).toMatch(/^not resumed from here: the origin is not on github.com or gitlab.com/);
+    expect(lines.at(-1)).toMatch(/^not resumed from here: the origin's host does not say which forge it is/);
     expect(readFileSync(join(work, "..", "args"), "utf-8").trim()).toBe("approve tf-apply wave-2 --plan jcs1-sha256:cc --sign /keys/me");
     const quiet: string[] = [];
     await approve(work, { chant: fake, resume: false, log: (l) => void quiet.push(l) });
@@ -192,7 +192,7 @@ describe("terragucci approve, a state migration", () => {
     expect((await approve(work, { chant: join(work, "..", "chant.sh"), log: (l) => void lines.push(l) })).code).toBe(0);
     expect(readFileSync(join(work, "..", "args"), "utf-8").trim()).toBe("approve tf-migrate split-b --plan jcs1-sha256:mm --sign");
     expect(lines).toContain("approved migration split-b");
-    expect(lines.at(-1)).toMatch(/^not resumed from here: the origin is not on github.com or gitlab.com.*run wave 1 again/);
+    expect(lines.at(-1)).toMatch(/^not resumed from here: the origin's host does not say which forge it is.*run wave 1 again/);
   });
 });
 

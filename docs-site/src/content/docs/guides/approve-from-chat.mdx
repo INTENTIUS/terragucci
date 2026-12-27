@@ -13,7 +13,7 @@ import { Tabs, TabItem, Steps } from '@astrojs/starlight/components';
 
 ## Result
 
-A waiting wave's Slack message has an Approve and a Decline button. A Teams card gives the approving reply, `@terragucci approve <reference>`, since Teams sends card buttons only to a registered bot. Each button and reply carries the wave and its digest, signed with your relay key. Clicks and replies go to `terragucci relay`, which you run in your own cloud and which serves chant's relay; terragucci hosts nothing.
+A waiting wave's Slack message has an Approve and a Decline button. A Teams card gives the approving reply, `@terragucci approve <reference>`, since Teams sends card buttons only to a registered bot. Each button and reply carries the wave and its digest, signed with your relay key. Clicks and replies go to `terragucci notify relay`, which you run in your own cloud and which serves chant's relay; terragucci hosts nothing.
 
 | A click by | Under `approval: ledger` or `pr-review` | Under `approval: sealed` |
 |---|---|---|
@@ -87,7 +87,7 @@ Decline records nothing; the relay names who declined in the thread, and the wav
        docker run -p 8080:8080 \
          -e TERRAGUCCI_RELAY_REPO=https://github.com/acme/infra.git \
          -e TERRAGUCCI_RELAY_TOKEN -e CHANT_RELAY_KEY -e SLACK_SIGNING_SECRET -e TEAMS_WEBHOOK_SECRET \
-         ghcr.io/intentius/terragucci-tofu:<the tag init names> terragucci relay
+         ghcr.io/intentius/terragucci-tofu:<the tag init names> terragucci notify relay
        ```
      </TabItem>
      <TabItem label="Function">
@@ -98,7 +98,7 @@ Decline records nothing; the relay names who declined in the thread, and the wav
        COPY --from=public.ecr.aws/awsguru/aws-lambda-adapter:1.1.0 /lambda-adapter /opt/extensions/lambda-adapter
        ENV PORT=8080
        ENV AWS_LWA_READINESS_CHECK_PATH=/healthz
-       CMD ["terragucci", "relay"]
+       CMD ["terragucci", "notify", "relay"]
        ```
 
        The adapter reads `PORT` when `AWS_LWA_PORT` is unset, and the relay serves on it. Give the function a timeout of 30 seconds or more: each cold start fetches the repo before the first request.

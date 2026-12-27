@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ConfigError } from "../src/config";
-import { describeQuery, describeTable, isSql, query, QUERY_TABLES, readTable, runQuery, type QueryOptions } from "../src/query";
+import { describeQuery, describeTable, query, QUERY_TABLES, readTable, runQuery, type QueryOptions } from "../src/query";
 import type { ObjectStore } from "@intentius/chant/object-store";
 import { changesKey, edgesKey, inventoryKey, versionsKey } from "../src/report/store";
 
@@ -160,7 +160,6 @@ describe("terragucci query", () => {
     await expect(runQuery("SELECT * FROM states", data)).rejects.toThrow(new ConfigError("the query does not run: no such table: states"));
     await expect(runQuery("SELECT commit FROM history", data)).rejects.toThrow('quote the column: "commit"');
     await expect(runQuery('SELECT "commit" FROM history', data)).resolves.toMatchObject({ columns: ["commit"] });
-    await expect(query({}, "  ", {})).rejects.toThrow(/needs a statement/);
   });
 
   it("refuses without a reports bucket", async () => {
@@ -208,13 +207,6 @@ describe("terragucci query <table> over the reports bucket", () => {
     await expect(readTable({}, "history", { ...opts(store), where: ["nope=1"] })).rejects.toThrow(/^filter-invalid: /);
     await expect(readTable({}, "edges", { ...opts(store), since: "1d" })).rejects.toThrow(/edges has no time column/);
     await expect(readTable({}, "inventory", { ...opts(store), at: "HEAD" })).rejects.toThrow(/no revisions/);
-  });
-
-  it("tells the SQL form from a table name", () => {
-    expect(isSql("SELECT * FROM inventory")).toBe(true);
-    expect(isSql("  with x as (select 1) select * from x")).toBe(true);
-    expect(isSql("gates")).toBe(false);
-    expect(isSql("inventory")).toBe(false);
   });
 });
 

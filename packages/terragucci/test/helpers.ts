@@ -71,6 +71,13 @@ export function git(dir: string, ...args: string[]): string {
   return execFileSync("git", ["-C", dir, ...args], { encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"] });
 }
 
+/** `origin/main` at a commit that holds nothing, for a run against a base whose files play no part. */
+export function emptyOriginMain(dir: string): void {
+  const tree = execFileSync("git", ["-C", dir, "mktree"], { encoding: "utf-8", input: "" }).trim();
+  const commit = git(dir, "-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", tree, "-m", "base").trim();
+  git(dir, "update-ref", "refs/remotes/origin/main", commit);
+}
+
 /** Commit everything in `dir` and push it to a new bare repo; returns the bare repo's path. */
 export function bareFrom(dir: string): string {
   const bare = tmp("terragucci-bare-");

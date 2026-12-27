@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ConfigError, type TerragucciConfig } from "../src/config";
-import { BEHOLD_PIN, beholdVersion, beholdArgv, beholdEnv, explainBehold, explainRefusal, opener, publishTarget, view, viewReports, viewSource, type ViewChild, type ViewDeps, type ViewOptions, type ViewSource, viewProject, nodeViewDeps } from "../src/view";
+import { nodeViewerDeps, type ViewerChild, type ViewerDeps } from "@intentius/chant/product/viewer";
+import { BEHOLD_PIN, beholdArgv, explainBehold, explainRefusal, publishTarget, view, viewReports, viewSource, type ViewOptions, type ViewSource, viewProject } from "../src/view";
 
 const PROJECT = "github.com/acme/infra";
 const S3: ViewSource = { source: "s3://acme-reports/tg", kind: "s3" };
@@ -88,19 +89,6 @@ describe("beholdArgv", () => {
     expect(() => beholdArgv({ ...base, source: { source: "https://reports.acme.dev", kind: "http" }, export: "/out", publish: true })).toThrow(/behold publishes to S3 only/);
     expect(() => publishTarget({ source: "/repo/reports", kind: "dir" })).toThrow(ConfigError);
   });
-
-  it("hands behold the S3-compatible endpoint as AWS_ENDPOINT_URL_S3", () => {
-    expect(beholdEnv({ ...S3, endpoint: "http://floci:4566" }, { HOME: "/h" })).toEqual({ HOME: "/h", AWS_ENDPOINT_URL_S3: "http://floci:4566" });
-    expect(beholdEnv(S3, { HOME: "/h" })).toEqual({ HOME: "/h" });
-  });
-});
-
-describe("opener", () => {
-  it("is open, xdg-open or start", () => {
-    expect(opener("darwin", "http://x")).toEqual(["open", ["http://x"]]);
-    expect(opener("linux", "http://x")).toEqual(["xdg-open", ["http://x"]]);
-    expect(opener("win32", "http://x")).toEqual(["cmd", ["/c", "start", '""', "http://x"]]);
-  });
 });
 
 describe("explainBehold", () => {
@@ -108,7 +96,7 @@ describe("explainBehold", () => {
 
   it("says the repo asks for a newer reader than the pinned behold reads", () => {
     const line = explainBehold("behold serve: chant workspace ls refused: this declaration needs chant 0.130.0 or newer to read it, and this is chant 0.121.1\n        Run `chant workspace ls` in the workspace root.\n", o);
-    expect(line).toBe(`chant.workspace.json asks for chant 0.130.0 or newer to read it, and behold ${beholdVersion()}, the version terragucci runs, reads with chant 0.121.1: the repo asks for a newer reader than the pinned behold reads`);
+    expect(line).toBe(`chant.workspace.json asks for chant 0.130.0 or newer to read it, and behold ${BEHOLD_PIN.behold.split("@").at(-1)}, the version terragucci runs, reads with chant 0.121.1: the repo asks for a newer reader than the pinned behold reads`);
     expect(explainBehold('{"code":"reader-too-old"}', o)).toMatch(/the repo asks for a newer reader than the pinned behold reads/);
   });
 
@@ -156,7 +144,7 @@ describe("explainRefusal", () => {
 // ── the run, with a fake npx ──────────────────────────────────────────────
 
 interface Fake {
-  deps: ViewDeps;
+  deps: ViewerDeps;
   spawns: { cmd: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string }[];
   printed: string[];
   warned: string[];
@@ -182,7 +170,7 @@ function fake(answers: (["down"] | [number, string])[], opts: { env?: NodeJS.Pro
     spawn(cmd, args, o) {
       f.spawns.push({ cmd, args, env: o.env, cwd: o.cwd, ...(o.group ? { group: true } : {}) });
       if (cmd !== "npx") return { output: () => {}, exit: Promise.resolve({ code: 0 }), kill: () => {} };
-      const child: ViewChild = {
+      const child: ViewerChild = {
         output: (fn) => void (listener = fn),
         exit: new Promise((r) => (resolveExit = r)),
         kill: (s) => {
@@ -323,7 +311,7 @@ describe.skipIf(process.platform === "win32")("the real spawn", () => {
   // npx starts behold as its own child, which holds the stdout pipe: a signal
   // to npx alone left terragucci view waiting on a pipe that never closed.
   it("stops a child and the grandchild holding its stdout with one SIGTERM", async () => {
-    const child = nodeViewDeps().spawn("sh", ["-c", "sleep 60 & wait"], { cwd: process.cwd(), env: process.env, group: true });
+    const child = nodeViewerDeps().spawn("sh", ["-c", "sleep 60 & wait"], { cwd: process.cwd(), env: process.env, group: true });
     await new Promise((r) => setTimeout(r, 200));
     child.kill("SIGTERM");
     const ended = await Promise.race([child.exit.then(() => "ended"), new Promise((r) => setTimeout(() => r("still running"), 5000))]);

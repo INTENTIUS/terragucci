@@ -12,6 +12,7 @@
  * The schema ships as dist/terragucci.schema.json and on the docs site.
  */
 import { DNS_SUBDOMAIN, PROW_KEYS } from "./prow-config";
+import { APPLY_RUNTIME_KEYS, APPLY_RUNTIMES, RUNTIME_ISSUER, RUNTIME_PROFILE, type ApplyRuntimeSettings } from "./apply-runtime";
 import { COMMENT_ALLOW_COMMANDS, COMMENT_ALLOW_PATTERN } from "./comment-allow";
 import {
   AGENT_COMMENT_KEYS,
@@ -23,6 +24,7 @@ import {
   EVIDENCE_KEYS,
   TEMPLATES_KEYS,
   ROLLOUTS_KEYS,
+  ROLLOUTS_REPOSITORY,
   WATCH_KEYS,
   SOAK_KEYS,
   STAGE_HOOK_KEYS,
@@ -41,15 +43,21 @@ import {
   POINT_NAME,
   APPLY_KEYS,
   APPLY_MERGE,
+  APPLY_MERGE_METHODS,
   APPLY_REQUIRES,
   APPLY_WHEN,
+  MERGE_APPROVALS,
+  COMPONENT_NAME,
+  PROMOTE_APPROVALS,
   APPROVALS,
   APPROVAL_RULE_KEYS,
   ATMOS_KEYS,
   CHECK_KEYS,
   AUDIENCE_STAGES,
   BINARIES,
+  COST_FORMATS,
   COST_KEYS,
+  CURRENCY,
   DASHBOARD_DURATION_KEYS,
   DASHBOARD_KEYS,
   DECIDE_BACKENDS,
@@ -58,6 +66,7 @@ import {
   DURATION,
   ENVIRONMENT_NAME,
   FORGE_ENVIRONMENT_NAME,
+  EPHEMERAL_IDENTITIES,
   EPHEMERAL_KEYS,
   FORGES,
   GATE_NAMES,
@@ -68,10 +77,12 @@ import {
   MODULES_KEYS,
   NOTIFY_KEYS,
   OIDC_KEYS,
+  OTLP_ENDPOINT,
   OWN_JOB_NAME,
   PASS_KEYS,
   PASS_RESERVED,
   PASS_RESERVED_PREFIXES,
+  PLAN_LABEL,
   SECRET_IDENTITY_PREFIXES,
   SECRET_SOURCE_KEYS,
   SECRET_STORES,
@@ -241,12 +252,25 @@ function generateLevel(top: boolean): JsonSchema {
 
 const apply = map(APPLY_KEYS as (keyof ApplySettings)[], {
   when: enumOf(APPLY_WHEN),
+  approval: { ...enumOf(MERGE_APPROVALS), description: "With when: merge, the waves one approval of a merged pull request covers. per-wave (the default): each wave's own plan. pull-request: every wave whose plan the pull request's approval covers." },
   merge: enumOf(APPLY_MERGE),
   merge_token_env: secret,
+  merge_method: enumOf(APPLY_MERGE_METHODS),
   requires: { type: "array", uniqueItems: true, items: enumOf(APPLY_REQUIRES) },
   resume: whole(5, 60),
   branches: { type: "object", minProperties: 1, propertyNames: pat(APPLY_BRANCH), additionalProperties: { type: "array", minItems: 1, items: glob } },
   point: pat(POINT_NAME),
+  runtime: {
+    ...map([...APPLY_RUNTIME_KEYS, "name"], {
+      on: enumOf(APPLY_RUNTIMES),
+      name: { ...enumOf(APPLY_RUNTIMES), description: "The earlier spelling of on, still read." },
+      profile: { anyOf: [pat(RUNTIME_PROFILE), { type: "object", minProperties: 1, additionalProperties: pat(RUNTIME_PROFILE) }] },
+      secrets: { type: "array", minItems: 1, uniqueItems: true, items: secret },
+      role: { type: "string", pattern: "^arn:aws[\\w-]*:iam::\\d{12}:role/\\S+$" },
+      issuer: pat(RUNTIME_ISSUER),
+    } satisfies Record<keyof ApplyRuntimeSettings | "name", JsonSchema>, { anyOf: [{ required: ["on"] }, { required: ["name"] }] }),
+    description: "The machine the waves apply on: a chant op runtime (fly, k8s or aws), its profile in chant.config.ts or a map from each environment to one, the secrets that start a machine, with aws the role that starts a build, and with fly and k8s the issuer of the machine's token.",
+  },
 } satisfies Record<keyof ApplySettings, JsonSchema>);
 
 const registry = map(REGISTRY_KEYS as (keyof RegistrySettings)[], {
@@ -384,6 +408,29 @@ const oidc = map(OIDC_KEYS, {
   then: { required: ["plan_role", "apply_role"] },
 });
 
+/** `identity` as a file writes it: `plan` and `apply` hold an identity per cloud, so the older keys beside them are optional here and config.ts checks the pair. */
+const stageClouds = map(["aws", "gcp", "azure"], {
+  aws: { type: "string", minLength: 1, description: "An IAM role ARN." },
+  gcp: { type: "string", pattern: "^[^@\\s]+@[^@\\s]+$", description: "A service account's email." },
+  azure: { type: "string", minLength: 1, description: "An app registration's client id." },
+}, { minProperties: 1 });
+const stageIdentities = {
+  plan: { ...stageClouds, description: "The read-only identity plan jobs take, per cloud." },
+  apply: { ...stageClouds, description: "The write identity apply jobs take, per cloud." },
+};
+const oidcProps = oidc.properties as Record<string, JsonSchema>;
+const identity: JsonSchema = {
+  type: "object",
+  minProperties: 1,
+  additionalProperties: false,
+  properties: {
+    ...oidcProps,
+    ...stageIdentities,
+    gcp: { ...oidcProps.gcp, required: ["workload_identity_provider"] },
+    azure: { ...oidcProps.azure, required: ["tenant_id", "subscription_id"] },
+  },
+};
+
 const decide = map(DECIDE_KEYS, {
   backend: enumOf(DECIDE_BACKENDS),
   url: { type: "string", pattern: "^https?://[^/\\s]+" },
@@ -413,10 +460,26 @@ const approvalRule = map(APPROVAL_RULE_KEYS, {
   roots: { type: "array", minItems: 1, items: glob, description: "Root globs: a wave with a root one matches takes the rule." },
   count: { ...whole(1), description: "How many distinct people approve the wave's set digest. Default 1." },
   roles: { type: "array", minItems: 1, items: pat(TRUST_ROLE), description: "Each approver counted holds one of these roles in .chant/trust.json at base." },
-  not_author: { ...bool, description: "At least one approver counted is not the change's author." },
+  not_author: { ...bool, description: "At least one approver counted is not the change's author. Default true; false lets the author count." },
   proven: { ...bool, description: "Only approvers a seal or a review proves count toward count." },
   name: { ...pat(RULE_NAME), description: "The rule's name, shown in its progress line, the plan note and the pending fact." },
 } satisfies Record<(typeof APPROVAL_RULE_KEYS)[number], JsonSchema>, { required: ["roots"] });
+
+/** An entry of `approval_rules`: a rule, or an `all`/`any` group of them. config.ts checks how deep groups nest. */
+const approvalNode: JsonSchema = {
+  anyOf: [
+    approvalRule,
+    ...["all", "any"].map((kind): JsonSchema => ({
+      type: "object",
+      properties: {
+        name: { ...pat(RULE_NAME), description: "The group's name, shown where its rules stand." },
+        [kind]: { type: "array", minItems: 1, items: { $ref: "#/$defs/approval_rule" }, description: kind === "all" ? "The rules and groups the wave needs, every one." : "The rules and groups the wave needs one of." },
+      },
+      required: [kind],
+      additionalProperties: false,
+    })),
+  ],
+};
 
 /** A stage's approval rule or `all`/`any` group, in chant's vocabulary; chant checks the nesting when it folds the pipeline. */
 const stageRule: JsonSchema = {
@@ -436,9 +499,15 @@ const stageRule: JsonSchema = {
 const stageRules: JsonSchema = { type: "array", minItems: 1, items: ref("stage_rule") };
 const share: JsonSchema = { anyOf: [whole(0), { type: "string", pattern: "^[0-9]+(\\.[0-9]+)?%$" }] };
 const isoTime: JsonSchema = { type: "string", minLength: 1 };
+const zeroToOne: JsonSchema = { type: "number", minimum: 0, maximum: 1 };
+const riskQuestions: JsonSchema = {
+  type: "array",
+  minItems: 1,
+  items: { type: "object", required: ["id", "text", "weight"], properties: { id: { type: "string", pattern: "^[a-z0-9][a-z0-9_-]{0,63}$" }, text: { type: "string", minLength: 1 }, weight: zeroToOne, approve_above: zeroToOne }, additionalProperties: false },
+};
 const risk = (stage: boolean): JsonSchema => ({
   type: "object",
-  properties: { approve_above: { type: "number", minimum: 0, maximum: 1 }, ...(stage ? { approval_rules: { type: "array", minItems: 1, items: ref("stage_rule") } } : {}) },
+  properties: { approve_above: { type: "number", minimum: 0, maximum: 1 }, ...(stage ? { approval_rules: { type: "array", minItems: 1, items: ref("stage_rule") } } : { questions: riskQuestions }) },
   additionalProperties: false,
 });
 const setSecrets: JsonSchema = { type: "object", additionalProperties: { anyOf: [str, { type: "object", additionalProperties: str }] } };
@@ -461,6 +530,7 @@ const ephemeral = map(EPHEMERAL_KEYS as (keyof EphemeralSettings)[], {
   roots: { type: "array", minItems: 1, items: glob },
   ttl: { type: "string", pattern: "^[1-9]\\d*[mhd]$" },
   sweep: whole(5, 60),
+  identity: enumOf([...EPHEMERAL_IDENTITIES]),
 } satisfies Record<keyof EphemeralSettings, JsonSchema>, { required: ["roots"] });
 
 const environmentOidc = map(["plan_role", "apply_role", "audience", "gcp", "azure"], {
@@ -475,6 +545,7 @@ const environmentOidc = map(["plan_role", "apply_role", "audience", "gcp", "azur
 function environment(top: boolean): JsonSchema {
   return map(ENVIRONMENT_KEYS, {
     roots: { type: "array", minItems: 1, items: glob },
+    targets: { type: "object", minProperties: 1, propertyNames: pat(COMPONENT_NAME), additionalProperties: repoPath, description: "The root a release applies for each named component in this environment, where two of its roots make the same component." },
     gate: enumOf(GATE_NAMES),
     oidc: environmentOidc,
     // The environment's apply jobs' runner: one runner, or { apply: <runner> }.
@@ -548,13 +619,20 @@ function settings(top: boolean): Record<keyof ProjectSettings | (typeof VOCABULA
       ],
       description: "What counts as a waiting wave's approval: the mode, or a map with the mode and require_signed.",
     },
-    approval_rules: { type: "array", minItems: 1, items: approvalRule, description: "More approvers, or approvers with a role, for the waves whose roots a glob names." },
+    approval_rules: { type: "array", minItems: 1, items: ref("approval_rule"), description: "More approvers, or approvers with a role, for the waves whose roots a glob names, alone or in all and any groups." },
     apply: { ...apply, description: "When a change applies." },
     locks: {
       anyOf: [enumOf(LOCKS), map(["when"], { when: enumOf(LOCKS) }, { required: ["when"] })],
       description: "When a pull request takes its root locks: locks.when, or the value alone.",
     },
     branches: { ...(apply.properties as Record<string, JsonSchema>).branches, description: "The roots a branch applies, by glob: the vocabulary's key for apply.branches, which stays accepted." },
+    labels: {
+      type: "object",
+      minProperties: 1,
+      propertyNames: pat(PLAN_LABEL),
+      additionalProperties: { type: "array", minItems: 1, items: glob },
+      description: "Root globs by pull request label. A pull request that carries one of the labels plans only the roots they match; its apply plans every root the change reaches.",
+    },
     waves: {
       type: "object",
       properties: {
@@ -567,8 +645,8 @@ function settings(top: boolean): Record<keyof ProjectSettings | (typeof VOCABULA
       description: "The canary wave, the jobs one wave spreads across, extra apply order, and whether a change's roots apply as one composed run.",
     },
     drift: {
-      anyOf: [cron, map(["schedule"], { schedule: str }, { required: ["schedule"] })],
-      description: "A cron schedule for tf-drift, drift.schedule, or false.",
+      anyOf: [cron, map(["schedule", "audit_log"], { schedule: str, audit_log: { type: "string", pattern: "^aws(:[a-z]{2}(-[a-z]+)+-\\d+)?$", description: "The cloud audit log drift attribution reads: aws, or aws:<region>." } }, { minProperties: 1 })],
+      description: "drift.schedule, the cron of the drift check, and drift.audit_log; or that cron alone, or false.",
     },
     synth: { ...nonBlank, description: "The command that writes the roots before any job reads them." },
     image: {
@@ -599,7 +677,13 @@ function settings(top: boolean): Record<keyof ProjectSettings | (typeof VOCABULA
       description: "The secrets holding Slack, Teams or webhook addresses, the relay's name, and the secret holding the key its buttons are signed with.",
     },
     cost: {
-      anyOf: [{ const: true }, map(COST_KEYS, { key_secret: secret, command: nonBlank, approve_above: { type: "number", minimum: 0 } })],
+      anyOf: [{ const: true }, map(COST_KEYS, {
+        key_secret: secret,
+        command: nonBlank,
+        format: { ...enumOf(COST_FORMATS), description: "The JSON cost.command prints: infracost (the default), or chant, { monthlyDelta, monthlyTotal?, pastMonthlyTotal?, currency? }. chant needs a command." },
+        currency: { type: "string", pattern: CURRENCY.source, description: "The currency the amounts are in, as a three-letter code. Unset, the estimate's own, else USD." },
+        approve_above: { type: "number", minimum: 0 },
+      })],
       description: "Cost estimates per root in the plan note.",
     },
     comments: { ...cron, description: "GitLab only: the cron of the comments schedule, or false." },
@@ -648,9 +732,12 @@ function settings(top: boolean): Record<keyof ProjectSettings | (typeof VOCABULA
                 ],
                 description: "How long a wave applied before the next one opens, and the checks that must pass on its roots meanwhile, in the words of environments.<name>.soak.",
               },
+              repositories: { type: "array", minItems: 1, uniqueItems: true, items: { type: "string", pattern: ROLLOUTS_REPOSITORY.source }, description: "The other repositories on this forge a rollout moves pins in, such as acme/orders." },
+              canary: { type: "array", minItems: 1, uniqueItems: true, items: { type: "string", pattern: ROLLOUTS_REPOSITORY.source }, description: "The repositories of that list whose roots move in the first wave." },
+              token_env: { ...secret, description: "The secret whose token opens a rollout's pull requests. Default: token_env." },
             }, { required: ["schedule"] }),
           ],
-          description: "A cron schedule for the job that opens each rollout's next wave, or false; or a map of that schedule and the watch rules.",
+          description: "A cron schedule for the job that opens each rollout's next wave, or false; or a map of that schedule, the watch rules, the soak and the other repositories.",
         }
       : { const: false, description: "A single repo's key; a control repo runs terragucci respond rollout itself." },
     control: {
@@ -671,6 +758,7 @@ function settings(top: boolean): Record<keyof ProjectSettings | (typeof VOCABULA
         registry: { type: "string", pattern: "^https?://[^\\s/]+" },
         apps: { type: "string", pattern: "^(?!/)(?!.*(^|/)\\.\\.(/|$))(?!.*//)(?!.*/$).*\\{name\\}" },
         require: enumOf(TEMPLATES_REQUIRE),
+        token_env: { ...secret, description: "The secret whose token opens a request's pull request. Default: token_env." },
       }),
       description: "Apps from templates: the registry whose catalog lists them, the path of a requested app's root, and the attestation a version needs.",
     },
@@ -713,9 +801,16 @@ function settings(top: boolean): Record<keyof ProjectSettings | (typeof VOCABULA
     runner: {
       anyOf: [
         runnerSpec,
-        { type: "object", minProperties: 1, not: { required: ["group"] }, propertyNames: enumOf(JOB_STAGE_KEYS), additionalProperties: runnerSpec },
+        {
+          type: "object",
+          minProperties: 1,
+          not: { required: ["group"] },
+          propertyNames: enumOf(JOB_STAGE_KEYS),
+          properties: { apply: { anyOf: [runnerSpec, map(["require", "group", "labels"], { require: enumOf(["ephemeral"]), group: nonBlank, labels: { type: "array", minItems: 1, uniqueItems: true, items: pat(JOB_LABEL) } }, { required: ["require"] })] } },
+          additionalProperties: runnerSpec,
+        },
       ],
-      description: "The runner each job runs on: a label, a list of labels, a GitHub runner group, or one per stage.",
+      description: "The runner each job runs on: a label, a list of labels, a GitHub runner group, or one per stage. apply also takes require: ephemeral, so an apply job refuses a runner that was not started for it.",
     },
     pass: {
       ...map(PASS_KEYS, {
@@ -726,15 +821,16 @@ function settings(top: boolean): Record<keyof ProjectSettings | (typeof VOCABULA
     },
     telemetry: {
       ...map(TELEMETRY_KEYS, {
+        endpoint: { type: "string", pattern: OTLP_ENDPOINT.source, description: "The collector's OTLP/HTTP base URL. The jobs get it as OTEL_EXPORTER_OTLP_ENDPOINT, unless env sets that." },
         headers_secret: secret,
         trace_url: { type: "string", pattern: "^https?://\\S*\\{trace_id\\}\\S*$" },
       }, { minProperties: 1 }),
-      description: "The secret holding OTLP headers, and a trace link with {trace_id}.",
+      description: "The collector the runs are sent to, the secret holding OTLP headers, and a trace link with {trace_id}.",
     },
     tips: { ...bool, description: "Tips in the plan note." },
     modules: { ...modules, description: "Module publishing, attestation and the module registry." },
     oidc: { ...oidc, description: "Cloud identities the jobs take over OIDC: a read-only one for plan, a write one for apply. identity is the vocabulary's key for it." },
-    identity: { ...oidc, description: "Cloud identities the jobs take over OIDC: the vocabulary's key for oidc, which stays accepted." },
+    identity: { ...identity, description: "Cloud identities the jobs take over OIDC: identity.plan.<cloud> and identity.apply.<cloud>. oidc, and plan_role and apply_role in it, stay accepted." },
     parallelism: { ...whole(1), description: "How many roots of one dependency layer plan at once." },
     terragrunt: { ...terragrunt, description: "Terragrunt settings." },
     atmos: { ...map(ATMOS_KEYS, { version: { type: "string", pattern: "^\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.]+)?$" } }), description: "Atmos settings." },
@@ -759,8 +855,8 @@ function settings(top: boolean): Record<keyof ProjectSettings | (typeof VOCABULA
     },
     atlantis_comments: { ...bool, description: "Read atlantis plan and atlantis apply comments as terragucci's." },
     respond: {
-      ...map(Object.keys(RESPONSES), each(Object.keys(RESPONSES), (event) => enumOf(RESPONSES[event as keyof typeof RESPONSES]))),
-      description: "The response to each pipeline event.",
+      ...map([...Object.keys(RESPONSES), "commit"], { ...each(Object.keys(RESPONSES), (event) => enumOf(RESPONSES[event as keyof typeof RESPONSES])), commit: { ...bool, description: "Answer /terragucci fmt on a pull request with a commit of what the formatter changes. comment_allow.commit limits who may ask. fmt is the response to a push whose check found formatting." } }),
+      description: "The response to each pipeline event, and commit, the comment that commits formatting.",
     },
     agent: {
       ...map(AGENT_KEYS, {
@@ -788,8 +884,8 @@ function settings(top: boolean): Record<keyof ProjectSettings | (typeof VOCABULA
       description: "A model's review of each pull request's intent against its plan.",
     },
     decide: { ...decide, description: "The typed-decision service." },
-    audit_region: { type: "string", pattern: "^[a-z]{2}(-[a-z]+)+-\\d+$", description: "The AWS region whose CloudTrail drift attribution reads." },
-    audit_log_group: { type: "string", pattern: "^[A-Za-z0-9._\\-/#]{1,512}$", description: "The CloudWatch Logs group a CloudTrail trail delivers the state buckets' S3 data events to; terragucci audit reads it to name who wrote a state version no wave or migration recorded." },
+    audit_region: { type: "string", pattern: "^[a-z]{2}(-[a-z]+)+-\\d+$", description: "The AWS region whose CloudTrail drift attribution reads: drift.audit_log: aws:<region> says the same." },
+    audit_log_group: { type: "string", pattern: "^[A-Za-z0-9._\\-/#]{1,512}$", description: "The CloudWatch Logs group a CloudTrail trail delivers the state buckets' S3 data events to; terragucci audit record reads it to name who wrote a state version no wave or migration recorded." },
     dashboards: { ...dashboards, description: "Dashboards and alert rules written next to the pipeline." },
     own_jobs: {
       anyOf: [
@@ -814,10 +910,11 @@ function settings(top: boolean): Record<keyof ProjectSettings | (typeof VOCABULA
       items: pat(ENVIRONMENT_NAME),
       description: "The order a release moves through the environments, first to last: names of environments, each once. With it, terragucci init and terragucci ci write .chant/pipeline.ts.",
     },
-    risk: { ...risk(false), description: "risk.approve_above: the change risk score above which a wave needs an approval of its own." },
+    risk: { ...risk(false), description: "risk.approve_above: the change risk score above which a wave needs an approval of its own. risk.questions: questions the pull request's review answers from 0 to 1, each with its weight in the score." },
     replan_dependents: { type: "array", minItems: 1, items: glob, description: "The roots whose dependents are planned again when an output they read changes after an apply." },
     config_sets: { type: "object", additionalProperties: environmentSet, description: "Shared sets of config and secrets that environments import." },
-    release: { type: "object", properties: { cut: bool, label: str }, additionalProperties: false, description: "Whether a merge cuts a release once the first stage applied, and its label." },
+    release: { type: "object", properties: { cut: bool, label: str, first: str }, additionalProperties: false, description: "Whether a merge cuts a release, its label, and the version an auto cut starts from in a repo with no release." },
+    promote: { type: "object", properties: { approval: enumOf(PROMOTE_APPROVALS) }, additionalProperties: false, description: "promote.approval: what one approval of a promote covers. per-wave (the default): each wave's plan. promotion: the plans of every wave of the stage. pull-request: the merged pull request's approval of the plans it named." },
     recheck: { type: "object", required: ["schedule"], properties: { schedule: str }, additionalProperties: false, description: "The cron line a promotion a soak holds is tried again on." },
   };
 }
@@ -856,6 +953,7 @@ export function configSchema(): JsonSchema {
       generate: generateLevel(true),
       generate_level: generateLevel(false),
       stage_rule: stageRule,
+      approval_rule: approvalNode,
       hcl_value: {
         anyOf: [{ type: ["string", "number", "boolean"] }, { type: "array", items: ref("hcl_value") }, { type: "object", additionalProperties: ref("hcl_value") }],
       },

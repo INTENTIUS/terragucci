@@ -44,6 +44,7 @@
  * owner/name on GitHub and puts the header above them as comment lines.
  */
 import { defaultForgeOf } from "@intentius/chant/ci-system";
+import { CHANT_EXIT } from "@intentius/chant/exit-codes";
 import { forgeJobConfig } from "@intentius/chant-lexicon-prow/forge-jobs";
 import { WAVES_SPEC } from "./chant-waves";
 import type { Binary } from "./config";
@@ -157,6 +158,10 @@ export const FORK_GUARD = [
   'if [ "${tg_fork:-0}" -eq 3 ]; then echo "terragucci: pull request $PULL_NUMBER is from a fork, so it is not planned before merge; terragucci-check covers it, and it plans and applies after it merges"; exit 0; fi',
   '[ "${tg_fork:-0}" -eq 0 ] || exit 1',
 ];
+
+/** The drift script on Prow, where a job is red on any code but 0: drift is reported and the job passes, as chant's drift Op has it on a forge. */
+const driftReported = (script: string): string =>
+  script.replace(/exit "\$rc"$/, () => `if [ "$rc" -eq ${CHANT_EXIT.drift} ]; then echo "terragucci: drift found and reported"; rc=0; fi\nexit "$rc"`);
 
 /** The drift stage keeps the drift issue with TG_TOKEN, as the forge pipelines' drift jobs set it; the periodic's token is GITHUB_TOKEN. */
 export const DRIFT_TOKEN = `export TG_TOKEN="\${TG_TOKEN:-\${${TOKEN_VAR}:-}}"`;
@@ -312,7 +317,7 @@ export function renderProwJobs(input: ProwJobsInput): RenderedProwJobs {
           annotations: { description: "terragucci: plans every root with -refresh-only and keeps the drift issue. It never applies." },
           spec: {
             serviceAccountName: prow.service_accounts.plan,
-            containers: [container(image, [...prowPrelude("periodic", repo, prow, input.defaultBranch), ...install, DRIFT_TOKEN, onProw(driftScript(binary, layers, "github", undefined, input.report))].join("\n"), input.env, token)],
+            containers: [container(image, [...prowPrelude("periodic", repo, prow, input.defaultBranch), ...install, DRIFT_TOKEN, driftReported(onProw(driftScript(binary, layers, "github", undefined, input.report)))].join("\n"), input.env, token)],
           },
         },
       ]

@@ -14,7 +14,7 @@ import { Tabs, TabItem, Steps } from '@astrojs/starlight/components';
 
 ## Result
 
-A scheduled `tf-drift` run that plans every root, and one issue that groups what drifted like a pull-request plan.
+A scheduled `tf-drift` run that plans every root, and an issue for each root that drifted, which groups its changes like a pull-request plan.
 
 ## Prerequisites
 
@@ -64,7 +64,7 @@ A scheduled `tf-drift` run that plans every root, and one issue that groups what
 
        Set the same cron under CI/CD, Schedules. `GITLAB_TOKEN` (or the `token_env` variable) needs the `api` scope.
 
-       Give the drift schedule no `TERRAGUCCI_SCHEDULE` variable. A schedule with `TERRAGUCCI_SCHEDULE` set to `comments` is the [comments schedule](/terragucci/guides/re-plan-from-a-comment/), and its pipelines run no drift job.
+       Give the drift schedule no `TERRAGUCCI_SCHEDULE` variable. A schedule with `TERRAGUCCI_SCHEDULE` set to `comments` is the [comments schedule](/terragucci/guides/re-plan-from-a-comment/), and its pipelines run no drift job. With promotes on a [machine](/terragucci/reference/config/#apply-on-a-runtime), a schedule set to `recheck` tries the waiting promotions again and runs no drift job either.
      </TabItem>
      <TabItem label="Forgejo">
        The same workflow as GitHub, under `.forgejo/workflows/`. With `oidc`, its job sets `enable-openid-connect`, so Forgejo hands it a token.
@@ -73,21 +73,30 @@ A scheduled `tf-drift` run that plans every root, and one issue that groups what
 
 4. Wait for the first run, or start one.
 
-   `terragucci stage tf-drift` plans each root with `-refresh-only`, comparing state with real objects. Only an object changed or deleted outside Terraform counts as drift, and a merged but unapplied change does not. A [choudoufu](/terragucci/concepts/glossary/#choudoufu) root under live resource markers plans in full instead ([below](#live-roots)).
+   `terragucci drift` plans each root with `-refresh-only`, comparing state with real objects. Only an object changed or deleted outside Terraform counts as drift, and a merged but unapplied change does not. A [choudoufu](/terragucci/concepts/glossary/#choudoufu) root under live resource markers plans in full instead ([below](#live-roots)).
 
-5. Read the issue.
+5. Read the issues.
 
-   Each project has at most one open issue, `terragucci: drift found`, which a run updates when what drifted changed. A root that cannot be refreshed fails the job; drift alone does not.
+   Each root has at most one open issue, `terragucci: drift found in <root>`, which a run updates when what drifted changed. A root that cannot be refreshed fails the job; drift alone leaves it green.
 
-   | Event | The issue |
+   | The run finds the root | Its issue |
    |---|---|
-   | Drift found | opened, or updated if one is open and the drift moved |
-   | Every root clean | closed |
-   | A root could not be planned | left as it is |
+   | drifted | opened, or updated if one is open and the drift moved |
+   | clean | closed |
+   | impossible to plan | left as it is |
+
+   A repository that still has the one issue terragucci kept for every root, `terragucci: drift found`, gets an issue for each root on the next run that reads them all, and that run closes the old one.
 
 6. Remediate the drift.
 
-   With `respond.drift` left at its default, the drift job also opens a pull request from `terragucci/drift`. It writes the live value where the root's own resource block sets a literal, and adds an import block for a resource the state does not hold. [Responses](/terragucci/reference/responses/#drift) lists what is only reported.
+   The issue is the default response. To get a change to merge as well, set `respond.drift: pull-request`, run `npx terragucci init` and commit:
+
+   ```yaml
+   respond:
+     drift: pull-request
+   ```
+
+   The drift job then also opens a pull request from `terragucci/drift`. It writes the live value where the root's own resource block sets a literal, and adds an import block for a resource the state does not hold. [Responses](/terragucci/reference/responses/#drift) lists what is only reported.
 
    | To | Do | Then |
    |---|---|---|
@@ -126,7 +135,7 @@ A choudoufu root under live resource markers keeps no state to refresh: every pl
 | create a resource | it no longer exists |
 | destroy a resource | it exists outside the code |
 
-A change merged to the default branch but not applied yet also shows here, since the plan cannot tell it from a change made outside choudoufu. The rest of the drift job is the same: one issue, `respond.drift` and attribution.
+A change merged to the default branch but not applied yet also shows here, since the plan cannot tell it from a change made outside choudoufu. The rest of the drift job is the same: the root's issue, `respond.drift` and attribution.
 
 ## Next
 

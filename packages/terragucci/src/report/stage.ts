@@ -1,11 +1,11 @@
 /**
- * `terragucci stage tf-plan`: plan the roots a change reaches (every root
+ * `terragucci plan --out <dir>`: plan the roots a change reaches (every root
  * when there is no base to diff against), keep each root's full plan, and
  * write the run's report. Each root is planned to a plan file, shown as
  * JSON and as text; the JSON is redacted before it is stored, after its
  * plan digest is taken.
  *
- * `terragucci stage tf-drift` does the same with `-refresh-only`, so the
+ * `terragucci drift` does the same with `-refresh-only`, so the
  * report holds only what changed in the real world, never the code waiting
  * on main. It then opens, updates or closes the project's one drift issue.
  * It applies nothing.
@@ -29,13 +29,15 @@ import { describeTerragruntAffectedReason, findTerragruntAffected } from "@inten
 import { changedRoots } from "@intentius/chant-lexicon-terraform/changed-roots";
 // A named import, so the bundle carries the version and not the whole package.json.
 import { version as VERSION } from "../../package.json";
-import { eachLimited } from "../each-limited";
+import { mapLimited } from "@intentius/chant/parallelism";
+import { remoteRepository } from "../remote";
 import { applyWaves, lockTimeoutArgs, readLedger } from "../apply";
-import { approvalRule, declaredGates, ruleReport } from "../approval";
-import { quorumRuleProgress, quorumRulesFor, trustRolesAt, type GateQuorumRule } from "@intentius/chant/gate-decision";
+import { approvalRule, declaredGates, rulesReport } from "../approval";
+import { labelFilter } from "../plan-labels";
+import { trustRolesAt, type GateQuorumNode } from "@intentius/chant/gate-decision";
 import { decideOverride, OVERRIDE_LEDGER, overrideRule, overridersFor } from "../override";
-import { agentLoginWarning, approvalModeOf, CONFIG_NAMES, ConfigError, DEFAULT_DEPENDENTS, findConfig, loadConfig, resolveProject, resolveRepo, responseTo, sourceProxiesOf, type ForgeName, type PolicySettings, type ProjectSettings } from "../config";
-import { anyRootGate, environmentOf, GATE_ORDER, topGate, waveGate as rootsGate } from "../environments";
+import { agentLoginWarning, applyWhenOf, approvalModeOf, CONFIG_NAMES, ConfigError, DEFAULT_DEPENDENTS, defaultApprovalOf, findConfig, loadConfig, resolveProject, resolveRepo, responseTo, sourceProxiesOf, type ForgeName, type PolicySettings, type ProjectSettings } from "../config";
+import { anyRootGate, environmentOf, environmentWaves, GATE_ORDER, topGate, waveGate as rootsGate } from "../environments";
 import { readLiveSetup } from "../live-setup";
 import { estateOutputReads, liveRoots, resolvedEstate } from "@intentius/chant-lexicon-terraform/live-roots";
 import { applyLayers, detectBinary, explicitOrder, findRoots, globMatch, remoteStateReads, rootDependencies, rootOrder, unaddressedStates, type WavesAfter } from "../detect";
@@ -46,7 +48,7 @@ import { pendingEstateMigrations, pendingWhy, type PendingEstateRoot } from "../
 import { coneArgs, coneLogLine, coneRoot, readPlanCone } from "../cone";
 import { plannedOutputs, plannedReadLine, unknownUpstreams, wavesOf } from "../planned-outputs";
 import { describeBinary, RootBinaries, type Installer } from "../pins";
-import { discoverUnits, refineWaves, unitWaves, walkUnits } from "../terragrunt";
+import { discoverUnits, refineWaves, unitEdges, unitWaves, walkUnits } from "../terragrunt";
 import { detectShape, fullDriftPlans, plansOnPlannedEstates, type Shape } from "../shape";
 import { generateStacks, unitStack } from "../tg-stacks";
 import { dirOf, groupUnits, planWaveGroups, UnitBinaries, type PlanWave, type UnitGroup, type UnitTools } from "../unit-pins";
@@ -54,7 +56,7 @@ import { backendStrings, DIRS_FILE, missingOutput, NO_FETCH_FROM_STATE, PHASE_EN
 import { jobForgeTarget } from "@intentius/chant/forge-flags";
 import { ForgeApiError, forgeClient } from "@intentius/chant/pr-forge";
 import { supportedTarget, type Fetch } from "../forge";
-import { buildReport, planFiles, withEnvironment, type RootInput, type WaveInput } from "./build";
+import { buildReport, planFiles, reportChangeSet, withEnvironment, type RootInput, type WaveInput } from "./build";
 import { loadHclParser } from "../rollout/parser";
 import { pinChecker } from "../publish/require";
 import { sourceChecker, type SourceChecker } from "../sources";
@@ -68,8 +70,8 @@ import { driftOf, type Drifted } from "../respond/drift";
 import { terraformDriftPlan, terraformLivePlanDrift } from "@intentius/chant-lexicon-terraform/drift-rows";
 import { checkDriftSchedule } from "./overdue";
 import { DRIFT_ISSUE_FILE } from "../drift-agent";
-import { DRIFT_MARKER, drifted, driftCount, driftNames, renderDriftIssue, trackDrift, type DriftIssueResult } from "./drift";
-import { redactPlan } from "./redact";
+import { driftCount, driftNames, openDriftIssues, renderDriftIssue, reportDrift, trackDrift, type DriftIssueResult } from "./drift";
+import { redactPlan, scrubSecrets, sensitiveStrings } from "./redact";
 import { scrubPlanText } from "./plan-text";
 import { checkPlans, configAtBase, governingPolicy, type PolicyCost, type PolicyOptions, type PolicyRunContext, type TrustedOptions } from "./policy";
 import { storeFromEnv } from "./bucket";
@@ -83,11 +85,12 @@ import { blastRadius } from "./graph";
 import { blastRootsOf, resourceBlast } from "./resource-blast";
 import { branchCheckouts } from "../branch-checkouts";
 import { changesSomething } from "./changing";
-import { bucketReportUrl, changesKey, presignedLinks, uploadReport, writeReportDir, type Uploaded } from "./store";
+import { bucketReportUrl, CHANGE_SET_FILE, changesKey, presignedLinks, uploadReport, writeReportDir, type Uploaded } from "./store";
 import { readChanges } from "./history";
 import { markPerpetual, PERPETUAL_WAVES } from "./perpetual";
 import { costExec, costReason, costRule, estimateRoots, policyCostOf, reportCostOf, reportWaveCostOf, signed, waveCostVerdict, writeCostFiles, type CostRule, type CostRunner } from "../cost";
 import type { CostEstimate } from "@intentius/chant/ci-product";
+import { traceLink } from "@intentius/chant/otlp";
 import { isArtifactPage, noteLimit, type NoteOptions } from "./views";
 import { runBinary, runBinarySync, terragruntExec } from "../binary-env";
 import { asUpstreamCommands, withTerraformCommandHook } from "@intentius/chant-lexicon-terraform/engine-runner";
@@ -169,6 +172,8 @@ export interface StageResult {
   dir: string;
   uploaded?: Uploaded;
   failed: boolean;
+  /** The roots a drift run found drifted; empty for a plan. */
+  drifted: string[];
   /** tf-drift: what happened to the drift issue. */
   issue?: DriftIssueResult & { error?: string };
 }
@@ -178,10 +183,10 @@ function git(repo: string, ...args: string[]): string | undefined {
   return r.status === 0 ? r.stdout.trim() || undefined : undefined;
 }
 
-/** `host/path` from a git remote URL, https or ssh. */
+/** `host/path` from a git remote URL, https or ssh, with no port. */
 export function projectFromRemote(url: string): string | undefined {
-  const m = /^(?:[a-z+]+:\/\/)?(?:[^@/]+@)?([^/:]+)(?::\d+)?[/:](.+?)(?:\.git)?\/?$/.exec(url.trim());
-  return m ? `${m[1]}/${m[2]}` : undefined;
+  const at = remoteRepository(url);
+  return at && `${at.host.replace(/:\d+$/, "")}/${at.path}`;
 }
 
 type RunFacts = Pick<ReportRun, "project" | "commit" | "base" | "job_url" | "commit_url" | "pull_request" | "pull_request_url">;
@@ -266,8 +271,8 @@ export interface ReportLinks {
  * URL the pipeline passed, which on GitHub and Forgejo is the run's page that
  * holds the report as an artifact; else the relative `report.html`. A
  * tf-apply wave is passed no URL; it gives `artifactReportUrl`, since its job
- * keeps the report as an artifact too. The trace is linked when
- * `telemetry.trace_url` is set.
+ * keeps the report as an artifact too. The report and the note link the trace
+ * when `telemetry.trace_url` is set (chant's `traceLink`).
  */
 export function reportLinks(
   report: Report,
@@ -278,7 +283,7 @@ export function reportLinks(
   // A run's page that holds no artifact: the note names the run and links no report.
   const noArtifact = !bucket && url !== undefined && isArtifactPage(url) && o.env !== undefined && !forgeArtifact(o.env);
   const note: NoteOptions = noArtifact ? { runUrl: url } : url ? { reportUrl: url, ...(isArtifactPage(url) ? { artifacts: true } : {}) } : {};
-  const traceUrl = o.traceId && o.traceUrl ? o.traceUrl.replaceAll("{trace_id}", o.traceId) : undefined;
+  const traceUrl = traceLink(o.traceUrl, o.traceId);
   return {
     run: { ...(bucket ? { report_url: bucket } : {}), ...(o.traceId ? { trace_id: o.traceId } : {}), ...(traceUrl ? { trace_url: traceUrl } : {}) },
     note,
@@ -439,9 +444,6 @@ export function oneAtATime(): Turn {
     return r;
   };
 }
-
-// Root plans at most `limit` at once (../each-limited.ts), re-exported for the callers that take it from here.
-export { eachLimited };
 
 /** One root's plan, or why it was held back, before it joins the report. */
 interface RootOutcome {
@@ -932,7 +934,7 @@ export async function runStage(stage: string, repo: string, options: StageOption
   // waves.after orders plain roots (and a synth's); the other shapes refuse it and keep their own order.
   const after = shape.after;
   const explicit = explicitOrder(after, all);
-  const full = options.layers ?? applyLayers(repo, all, after);
+  const full = options.layers ?? environmentWaves(applyLayers(repo, all, after), rootOrder(repo, all, after), settings).layers;
   const layers = full
     .map((l) => (options.root ? l.filter((r) => globMatch(options.root!, r)) : l))
     .filter((l) => l.length > 0);
@@ -971,6 +973,13 @@ export async function runStage(stage: string, repo: string, options: StageOption
     const outside = await outsideRoots(repo, base, configPath, options.project, settings, layers.flat(), env, log, true);
     selected = affectedRoots(repo, base, all, layers.flat(), log, after, outside.outside);
   }
+  // labels, at base: a labelled pull request plans the roots its labels' globs match. A root named in the run is planned whatever the labels say.
+  if (base && !options.root) {
+    const reached = layers.flat().filter((r) => !selected || selected.has(r));
+    const labelled = await labelFilter(repo, base, reached, env, policyTrust(repo, options), log);
+    if (labelled.leaves.size > 0) selected = new Set(reached.filter((r) => !labelled.leaves.has(r)));
+    if (labelled.notice) notices.push(labelled.notice);
+  }
   // ci.hooks: read at base, so the change under review cannot add, edit or remove one. Drift has no base: the default branch's own.
   const hooksRead = readHooks(repo, base);
   if (hooksRead.note) log(hooksRead.note);
@@ -986,7 +995,7 @@ export async function runStage(stage: string, repo: string, options: StageOption
   const planner = plannerForBinary(binary);
   // A pull request's plan under choudoufu takes -cone=<base> (../cone.ts). Not under approval: pr-review with the apply
   // after merge: the review binds this plan's digest to the merge commit's plan, which is full, and a cone's never equals it.
-  const coneBase = base && !(approvalModeOf(settings.approval) === "pr-review" && settings.apply?.when !== "pull-request") ? base : undefined;
+  const coneBase = base && !((approvalModeOf(settings.approval) ?? defaultApprovalOf(settings)) === "pr-review" && settings.apply?.when !== "pull-request") ? base : undefined;
   // Each root's binary: the job's, or the version the root pins, installed once per version.
   const binaries = new RootBinaries(repo, binary, settings.version, env, options.installer);
   const started = new Date().toISOString();
@@ -1389,7 +1398,7 @@ export async function runStage(stage: string, repo: string, options: StageOption
       const layer = inRun ? whole.filter((r) => !inRun.has(r)) : whole;
       // The upstreams this layer reads, each read once, before any root of the layer plans.
       const ups = [...new Set(layer.flatMap((r) => [...(readsOf.get(r) ?? [])]))].filter((up) => !upstreamState.has(up)).sort();
-      await eachLimited(ups, limit.value, async (up) => {
+      await mapLimited(ups, limit.value, async (up) => {
         // The upstream's own binary reads its state; the job's when its pin cannot be installed, and its own plan says why.
         const upBinary = await binaries.resolve(up).then((b) => b.path, () => binary);
         upstreamState.set(up, await stateIsEmptyAsync(upBinary, rootPath(repo, up), rootInputsEnv(repo, up, workspaceEnv(rootRoleEnv(binEnv, up), rootPath(repo, up))), initTurn));
@@ -1398,7 +1407,7 @@ export async function runStage(stage: string, repo: string, options: StageOption
       index += layer.length;
       const done: (RootOutcome | undefined)[] = new Array(layer.length);
       let next = 0;
-      await eachLimited(layer, limit.value, async (root, j) => {
+      await mapLimited(layer, limit.value, async (root, j) => {
         done[j] = await planRoot(root, first + j);
         // Flush every finished root at the front, so the log reads in root order while the rest still plan.
         for (; next < layer.length && done[next]; next++) take(done[next]!);
@@ -1600,7 +1609,7 @@ async function runTerragruntStage(
     const stacks = await shape.prepareRoots({ binary, ...tool });
     if (stacks.length) log(`generated the units of ${stacks.length} explicit stack${stacks.length === 1 ? "" : "s"}: ${stacks.join(", ")}`);
   }
-  let waves = options.layers ?? unitWaves(units!, canary);
+  let waves = options.layers ?? environmentWaves(unitWaves(units!, canary), unitEdges(units!), settings, canary).layers;
   // The pipeline's waves split by the edges terragrunt find gives now, as the apply jobs split them.
   if (options.layers && discovered) waves = refineWaves(waves, units!);
   // The waves as the apply jobs number them, whatever this run selects of them.
@@ -1634,6 +1643,18 @@ async function runTerragruntStage(
       everyUnit = `every unit: affected selection failed (${(e as Error).message.split("\n")[0]})`;
       log(everyUnit);
     }
+  }
+  // labels, at base, as for plain roots: a unit the pull request's labels leave out is neither planned nor previewed.
+  const notices: string[] = [];
+  if (base && !options.root) {
+    const labelled = await labelFilter(repo, base, [...new Set([...waves.flat(), ...preview])], env, policyTrust(repo, options), log);
+    const { leaves } = labelled;
+    if (leaves.size > 0) {
+      waves = waves.map((w) => w.filter((u) => !leaves.has(u))).filter((w) => w.length > 0);
+      preview = preview.filter((u) => !leaves.has(u));
+      deferred.splice(0, deferred.length, ...deferred.filter((d) => !leaves.has(d.unit)));
+    }
+    if (labelled.notice) notices.push(labelled.notice);
   }
   // ci.hooks: read at base, as for plain roots, so the change under review cannot add, edit or remove one.
   const hooksRead = readHooks(repo, base);
@@ -1765,6 +1786,7 @@ async function runTerragruntStage(
     const blast = changing.length > 0 ? blastRadius(new Map(edges.map((u) => [u.path, u.dependencies])), changing, { waveOf, planned: new Set(plannedPaths) }) : undefined;
     return await finish(repo, settings, options, env, log, {
       ...(blast ? { blast: blast as ReportBlast } : {}),
+      ...(notices.length ? { notices } : {}),
       binary, started, inputs, plans, redacted, all: all.length ? all : plannedPaths, roots: plannedPaths, observer, mockReads,
       dependencies: new Map(edges.map((u) => [u.path, u.dependencies])),
       ...(drift ? { stage: "tf-drift" as const, names: planned.names } : {}),
@@ -2010,7 +2032,7 @@ export async function planOverrides(repo: string, options: StageOptions, env: No
 }
 
 /** `approval_rules` in the config at base, for a plan's waves; none for a control repo's project, or when the base cannot be read. */
-async function baseApprovalRules(repo: string, options: StageOptions, env: NodeJS.ProcessEnv): Promise<GateQuorumRule[] | undefined> {
+async function baseApprovalRules(repo: string, options: StageOptions, env: NodeJS.ProcessEnv): Promise<GateQuorumNode[] | undefined> {
   if (options.project) return undefined;
   const base = options.base ?? baseRef(env);
   const configPath = options.config ?? findConfig(repo);
@@ -2119,7 +2141,7 @@ async function finish(
       }
     }
   }
-  const costWaves = estimate ? waves.map((w) => ({ ...w, cost: reportWaveCostOf(estimate!, w.roots, rule.approveAbove), ...(rule.approveAbove !== undefined ? { costMember: waveCostVerdict(estimate!, w.roots, rule.approveAbove).member } : {}) })) : waves;
+  const costWaves = estimate ? waves.map((w) => ({ ...w, cost: reportWaveCostOf(estimate!, w.roots, rule.approveAbove), ...(rule.approveAbove !== undefined ? { costMember: waveCostVerdict(estimate!, w.roots, rule.approveAbove, rule.setting).member } : {}) })) : waves;
   for (const w of costWaves) {
     if ("cost" in w && w.cost?.over) log(`cost: wave ${w.number}: ${costReason(w.cost, rule.source)}, so it waits for an approval when it applies`);
   }
@@ -2149,8 +2171,8 @@ async function finish(
   // approval_rules at base: what each wave's approval will take, as the base's config has it.
   const approvalRules = drift ? undefined : await baseApprovalRules(repo, options, env);
   const ruled = <W extends { roots: string[] }>(w: W): W & { approvalRules?: ReportApprovalRule[] } => {
-    const rules = quorumRulesFor(approvalRules ?? [], w.roots);
-    return rules.length ? { ...w, approvalRules: rules.map((r) => ruleReport(quorumRuleProgress(r, []))) } : w;
+    const rules = rulesReport(approvalRules, w.roots);
+    return rules.length ? { ...w, approvalRules: rules } : w;
   };
   const report = buildReport({
     run: { ...runFacts(repo, env, options.forge ?? settings.forge), stage, binary, runtime: settings.runtime, started, finished: new Date().toISOString(), terragucci: VERSION },
@@ -2223,12 +2245,25 @@ async function finish(
     const forge = options.forge ?? settings.forge;
     const chantReader = jobForgeTarget({ forge, token, tokenEnv: "TG_TOKEN" }, env, { tokenOptional: true });
     const reader = chantReader && supportedTarget(chantReader);
-    const late = reader ? await checkDriftSchedule(repo, settings.drift, reader, options.forgeFetch ?? (globalThis.fetch as unknown as Fetch), options.now ?? new Date(), log) : undefined;
+    const late = reader ? await checkDriftSchedule(repo, settings.drift, reader, options.forgeFetch ?? (globalThis.fetch), options.now ?? new Date(), log) : undefined;
     if (late) report.overdue = [late];
   }
   // A waiting wave's command in the note asks for --sign when the repo seals its approvals.
   const sealed = (approvalModeOf(settings.approval) ?? (declaredGates(existsSync(join(repo, "chant.workspace.json")) ? readFileSync(join(repo, "chant.workspace.json"), "utf-8") : undefined) > 0 ? "sealed" : "ledger")) === "sealed";
+  // apply.approval: pull-request: the change set one approval stands for, and the command that approves it. Only a merge's waves take one.
+  const byPullRequest = stage === "tf-plan" && !drift && settings.apply?.approval === "pull-request" && applyWhenOf(settings) !== "pull-request";
+  let changeSet = byPullRequest ? reportChangeSet(inputs) : undefined;
+  // The report cuts a sensitive value out of every place it shows up in. A change set with one cut no longer matches its digest, so none is kept.
+  if (changeSet && JSON.stringify(scrubSecrets(changeSet, inputs.flatMap((i) => (i.plan !== undefined ? sensitiveStrings(i.plan) : [])))) !== JSON.stringify(changeSet)) {
+    changeSet = undefined;
+    notices.push("Each wave of these plans waits for its own approval: a value the plan marks sensitive also stands in an attribute it does not mark, so the plans are not kept for one approval of all of them.");
+  }
+  if (changeSet && report.waves.some((w) => w.waits === true)) {
+    const pr = /^\d+$/.test((env.TG_PR ?? "").trim()) ? env.TG_PR!.trim() : "<pull request>";
+    notices.push(`One approval covers every wave of these plans: \`terragucci approve pull-request ${pr} --plan ${changeSet.digest}\`. After the merge, a wave whose plan moved waits for an approval of its own.`);
+  }
   writeReportDir(dir, report, plans, { ...noteLinks, limit, ...(notices.length ? { notices } : {}), ...(sealed ? { sealed } : {}) });
+  if (changeSet) writeFileSync(join(dir, CHANGE_SET_FILE), JSON.stringify(changeSet) + "\n");
   if (costOutputs) writeCostFiles(dir, costOutputs);
   let uploaded: Uploaded | undefined;
   if (reports?.bucket) {
@@ -2248,18 +2283,18 @@ async function finish(
       log("no forge token or no forge in the environment, so the drift issue is left alone");
       // Its age can still be read: a public repo answers an issue search without a token.
       const reader = token ? undefined : jobForgeTarget({ forge: options.forge, tokenEnv: "TG_TOKEN" }, env, { tokenOptional: true });
-      if (reader && drifted(report).roots > 0) {
+      if (reader && reportDrift(report).drifted.length > 0) {
         try {
-          const open = await forgeClient(reader,options.forgeFetch ?? (globalThis.fetch as unknown as Fetch)).findIssue(DRIFT_MARKER, { match: "anywhere" });
-          if (open?.created) observer.drift = { since: open.created };
+          const since = (await openDriftIssues(supportedTarget(reader), options.forgeFetch ?? (globalThis.fetch))).flatMap((i) => i.created ?? []).sort()[0];
+          if (since) observer.drift = { since };
         } catch (e) {
           if (!(e instanceof ForgeApiError) && !(e instanceof TypeError)) throw e;
         }
       }
     } else {
       try {
-        issue = await trackDrift(forgeClient(target,options.forgeFetch ?? (globalThis.fetch as unknown as Fetch)), report, issueOptions);
-        if (issue.action !== "none") log(`drift issue ${issue.action}: ${issue.issue.url}`);
+        issue = await trackDrift(supportedTarget(target), options.forgeFetch ?? (globalThis.fetch), report, issueOptions);
+        if (issue.action !== "none") for (const i of issue.issues) log(`drift issue ${i.action}${i.root !== undefined ? ` for ${i.root}` : ""}: ${i.issue.url}`);
       } catch (e) {
         if (!(e instanceof ForgeApiError) && !(e instanceof TypeError)) throw e;
         issue = { action: "none", error: e.message };
@@ -2270,14 +2305,17 @@ async function finish(
   observer.pins = modulePins(inputs);
   if (drift) {
     // What happened to the issue, for the jobs after this one (agent.drift runs when this run opened it).
-    const kept = issue && "issue" in issue ? { action: issue.action, number: issue.issue.number, url: issue.issue.url } : { action: "none" as const };
+    const kept = issue && "issue" in issue
+      ? { action: issue.action, number: issue.issue.number, url: issue.issue.url, issues: issue.issues.map((i) => ({ ...(i.root !== undefined ? { root: i.root } : {}), action: i.action, number: i.issue.number, url: i.issue.url })) }
+      : { action: "none" as const };
     writeFileSync(join(dir, DRIFT_ISSUE_FILE), JSON.stringify(kept) + "\n");
   }
-  if (drift && issue && "issue" in issue && issue.action !== "closed") {
-    // A newly opened issue was opened by this run, so its drift starts now.
-    observer.drift = { since: issue.action === "opened" ? report.run.finished : (issue.issue.created ?? report.run.finished) };
+  if (drift && issue && "issue" in issue && issue.issues.some((i) => i.action !== "closed")) {
+    // The open drift starts with its oldest issue. One this run opened starts now, unless it takes over from the repository's one issue, closed here.
+    const since = issue.issues.flatMap((i) => (i.action === "opened" ? report.run.finished : i.action !== "closed" || i.root === undefined ? (i.issue.created ?? report.run.finished) : [])).sort()[0]!;
+    observer.drift = { since };
   }
   await observer.finish(report, env, log, options.otlpFetch);
-  return { report, dir, ...(uploaded ? { uploaded } : {}), ...(issue ? { issue } : {}), failed: report.roots.some((r) => r.status === "failed" && !r.terragrunt?.provisional) || issue?.error !== undefined };
+  return { report, dir, ...(uploaded ? { uploaded } : {}), ...(issue ? { issue } : {}), drifted: drift ? reportDrift(report).drifted : [], failed: report.roots.some((r) => r.status === "failed" && !r.terragrunt?.provisional) || issue?.error !== undefined };
 }
 

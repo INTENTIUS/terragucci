@@ -1,7 +1,9 @@
 ---
-title: Runtimes
+title: Forge CI and Prow
 description: Every stage runs on your forge's CI, and an approval is a record in your repository.
 ---
+
+This page covers the top-level `runtime` key. For an apply on a machine of its own, see [`apply.runtime`](/terragucci/reference/config/#apply-on-a-runtime).
 
 Each stage is a job on your forge's CI, and its schedule a workflow trigger. `runtime` in [your config file](/terragucci/reference/config/) is `forge`, the default, or `prow` for a GitHub repository whose CI is Prow.
 

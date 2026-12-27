@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import config from "../../../chant.config";
-import { TOOL_VERSIONS, toolSha256 } from "../src/images";
+import { ciToolSha256 } from "@intentius/chant/ci-image";
+import { TOOL_VERSIONS } from "../src/images";
 
 const ROOT = join(import.meta.dirname, "../../..");
 const VEX = "security/vex/tofu-1.13.9-x-net.openvex.json";
@@ -62,7 +63,7 @@ describe("the release scan's VEX file", () => {
   // OpenTofu release is built with golang.org/x/net v0.60.0 or later; otherwise check the claim again for that binary.
   it("describes the OpenTofu release and archives the images install", () => {
     expect(TOOL_VERSIONS.tofu, `the OpenTofu pin moved to ${TOOL_VERSIONS.tofu}, and ${VEX} describes ${CHECKED_TOFU}: delete it if ${TOOL_VERSIONS.tofu} is built with golang.org/x/net v0.60.0 or later, else check the claim against ${TOOL_VERSIONS.tofu}`).toBe(CHECKED_TOFU);
-    const sums = toolSha256("tofu", CHECKED_TOFU)!;
+    const sums = ciToolSha256("tofu", CHECKED_TOFU);
     expect(statement.impact_statement).toContain(`tofu_${CHECKED_TOFU}_linux_amd64.tar.gz sha256 ${sums.amd64}`);
     expect(statement.impact_statement).toContain(`tofu_${CHECKED_TOFU}_linux_arm64.tar.gz sha256 ${sums.arm64}`);
     expect(statement.impact_statement).toContain(`/opt/terragucci/tofu-${CHECKED_TOFU}/tofu`);

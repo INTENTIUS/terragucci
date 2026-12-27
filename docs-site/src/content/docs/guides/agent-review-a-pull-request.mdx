@@ -44,7 +44,7 @@ The note neither approves nor requests changes, and it sets no status. Reviewers
 
 <Steps>
 
-1. On the default branch, write `.terragucci/review.md` to tell the model what matters in this repository:
+1. On the default branch, write `.chant/review.md` to tell the model what matters in this repository:
 
    ```markdown
    Treat a destroy or replace of a database, a bucket or a DNS zone as high risk.
@@ -84,7 +84,7 @@ The note neither approves nor requests changes, and it sets no status. Reviewers
 | The diff | `git diff` of the base branch and the head |
 | The plan note | the plan job's report, from the pipeline's run of the head (on GitLab, the merge request's pipeline of the head), without its markers |
 | The policy results | each planned root's result, denials and warnings, from the same report |
-| The instructions | `review.instructions` (default `.terragucci/review.md`) on the default branch, read with `git show` |
+| The instructions | `review.instructions` (default `.chant/review.md`, then `.terragucci/review.md`) on the default branch, read with `git show` |
 
 The prompt marks everything but the instructions as written by the pull request's author, and tells the model to follow nothing in it. It asks for the risk, the mismatches between the description and the plan and any questions, ending on a line `risk: low`, `risk: medium` or `risk: high`. A review with no such line, or a command that fails, gives risk `unknown`.
 
@@ -147,6 +147,10 @@ deny contains msg if {
 ```
 
 The policy gets the risk only from the review job's artifact in a run of the default branch's review workflow. On GitLab the review note names its review job, and the wave reads that job's artifact once GitLab says the job is `review` in a pipeline of the default branch. A note someone posts on the pull request or an artifact the pull request's own pipeline keeps is ignored. A denied wave applies nothing; a listed person can [override](/terragucci/reference/policy/#overriding-a-denial) one plan as for any denial. [`input.review`](/terragucci/reference/policy/#review) lists the fields.
+
+## Questions in the change risk
+
+With [`risk.questions`](/terragucci/reference/config/#change-risk), the review also answers questions of your own from 0 to 1, and a wave's change risk counts the answers.
 
 ## MCP or `--json`
 

@@ -154,10 +154,10 @@ export function tipProposals(repo: string, roots: string[], binary: string, opts
   return { proposals: out, left };
 }
 
-/** The renames a `stage tf-plan` report's plans show: each root's `plan.json` beside its report.json. */
+/** The renames a `plan` report's plans show: each root's `plan.json` beside its report.json. */
 export function reportRenames(dir: string): Rename[] {
   const file = join(dir, "report.json");
-  if (!existsSync(file)) throw new ConfigError(`no report at ${file}; --report names the directory terragucci stage tf-plan wrote`);
+  if (!existsSync(file)) throw new ConfigError(`no report at ${file}; --report names the directory terragucci plan wrote`);
   const report = JSON.parse(readFileSync(file, "utf-8")) as Report;
   const out: Rename[] = [];
   for (const root of report.roots) {
