@@ -40,6 +40,18 @@ A machine from `apply.runtime` ends with its run. The role stays off the forge's
 
 A plan that moved since the decision is refused on the machine with exit 4. With [`apply.when: release`](/terragucci/guides/promote-a-release/) a promote has the same split, under [names of its own](/terragucci/reference/config/#apply-on-a-runtime).
 
+With [`apply.when: pull-request`](/terragucci/guides/apply-before-merge/#apply-on-a-machine-of-your-own) the wave applies the open change's approved head:
+
+| Job | Work | Runs | Holds |
+|---|---|---|---|
+| `apply-wave-<n>-plan` | plans the wave and checks the policy | the change's head | the plan identities |
+| `apply-wave-<n>-gate` | settles the gate | the default branch's code | the job's own forge token |
+| `apply-wave-<n>-share-1` | starts one machine and waits for it | the default branch's code | the start access |
+| the machine | plans again, and applies each root whose plan is the one the gate decided | the change's head | the apply identity, from its profile, and for the clone a token that reads |
+| `apply-wave-<n>-record` | records the outcome | the default branch's code | the job's own forge token |
+
+The change's code is planned with the plan identity, and takes the apply identity once its commit and plan are approved.
+
 ## Identities and the start access
 
 Whoever holds the start access can start a machine that takes the apply role, so guard it as you guard the role. Give each environment a [forge environment](/terragucci/guides/separate-environments/) on GitHub and GitLab and keep the start secret in it. On Forgejo, protect the default branch. `config check` refuses a start secret that `pass.secrets` also hands to the plan jobs.
@@ -58,7 +70,7 @@ The plan runs in the forge's job and runs again on the machine. Both must reach 
 
 ## Settings that go with a machine
 
-A machine takes plain roots as they are committed. It works on a merge or from a release. A map under `profile` gives each environment a machine with an identity of its own. [Apply on a runtime](/terragucci/reference/config/#apply-on-a-runtime) lists each setting it takes and refuses, and `config check` names the ones in your file. The day-2 action workflow is written for applies on the forge's runners alone.
+A machine takes plain roots as they are committed. It works on a merge, on a pull request before its merge, or from a release. A map under `profile` gives each environment a machine with an identity of its own. [Apply on a runtime](/terragucci/reference/config/#apply-on-a-runtime) lists each setting it takes and refuses, and `config check` names the ones in your file. The day-2 action workflow is written for applies on the forge's runners alone.
 
 `env` and `pass` reach the forge's jobs. Set the variables that change a plan in the profile's `env` too, so the machine makes the plan the gate decided.
 

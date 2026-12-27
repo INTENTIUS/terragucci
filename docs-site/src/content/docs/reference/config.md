@@ -358,7 +358,7 @@ apply:
 |---|---|---|
 | `when: release` | a merge applies nothing and cuts a release; each environment of `promotion`, the first one included, applies it when a person promotes it there. The default with `promotion`, which it needs; see [Apply from a release](#apply-from-a-release) | every forge, plain roots |
 | `when: merge` | the default without `promotion`: only merged code applies, and the apply role never meets a pull request's code | every forge |
-| `when: pull-request` | a writer's `/terragucci apply [wave-<n>]` on the open pull request applies its head, and its roots stay [locked](/terragucci/guides/apply-before-merge/#locks) until merge or close; after the merge, `terragucci/apply` fails if any root still plans a change | every forge, plain roots and Terragrunt repos, not with `waves.jobs`; on GitLab it needs `comments` and `merge_token_env` ([GitLab](#apply-before-merge-on-gitlab)) |
+| `when: pull-request` | a writer's `/terragucci apply [wave-<n>]` on the open pull request applies its head, and its roots stay [locked](/terragucci/guides/apply-before-merge/#locks) until merge or close; after the merge, `terragucci/apply` fails if any root still plans a change | every forge, plain roots and Terragrunt repos, not with `waves.jobs`; each apply identity needs a plan identity beside it, which plans the waves; on GitLab it needs `comments` and `merge_token_env` ([GitLab](#apply-before-merge-on-gitlab)) |
 | `merge: manual` | a person merges | `when: pull-request` only; `config check` refuses `merge` without it |
 | `merge: auto` | `pr-merge` merges once every wave applied, never after a partial apply | `when: pull-request` only |
 | `merge_token_env` | the secret the merge is made with; only `pr-merge`, which runs no pull request code, gets it; on GitLab the `comments` job too, which starts the apply pipeline with it | required on Forgejo with `merge: auto`, and on GitLab with either `merge` |
@@ -407,7 +407,7 @@ On GitHub, `mergeable` reads `mergeable_state: blocked`, so a required status th
 
 Everything that decides an apply (gate, approval mode, signers, this file) comes from the default branch. [When a comment runs nothing](/terragucci/reference/pipeline/#ignored-comments) lists every check an apply comment must pass.
 
-Unmerged pull request code runs with the apply role. Forks never apply; require reviews in branch protection. [What the pull request's code can reach](/terragucci/reference/pipeline/#pull-request-code-access).
+Unmerged pull request code is planned with the plan role, and runs with the apply role once its wave passed the gate. Forks never apply; require reviews in branch protection. [What the pull request's code can reach](/terragucci/reference/pipeline/#pull-request-code-access).
 
 ## Apply from other branches
 
@@ -446,7 +446,7 @@ apply:
     issuer: https://oidc.fly.io/acme
 ```
 
-With `apply.runtime`, each applying job of a merge or of a [promote](#apply-from-a-release) starts a machine in your own account, and the machine applies with the identity of its profile. No job of the forge takes an apply identity. Unset, the waves apply in the forge's jobs. [Choose where applies run](/terragucci/guides/choose-where-applies-run/) compares the places and has the steps.
+With `apply.runtime`, each applying job of a merge, of a [pull request before its merge](#apply-before-merge) or of a [promote](#apply-from-a-release) starts a machine in your own account, and the machine applies with the identity of its profile. No job of the forge takes an apply identity. Unset, the waves apply in the forge's jobs. [Choose where applies run](/terragucci/guides/choose-where-applies-run/) compares the places and has the steps.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -457,6 +457,8 @@ With `apply.runtime`, each applying job of a merge or of a [promote](#apply-from
 | `issuer` | none | with `fly` and `k8s`: the issuer of the machine's token, `https://oidc.fly.io/<organization>` or the cluster's. `config identities` and `forge check` read it; without it they cannot settle the subject |
 
 Each run starts a machine of its own and ends it with the run, so `runner.apply.require: ephemeral` is accepted beside `apply.runtime` on a forge's hosted runners, with no provisioner. The applying jobs then run no `check-runner`; on runners of your own they keep it.
+
+With `apply.when: pull-request`, the job that starts the machine runs the default branch's code, and the machine runs the change's approved head. It gets at most a token that reads the repository, `CHANT_GIT_READ_TOKEN`; `config check` refuses a token that writes in `secrets`. [Apply on a machine of your own](/terragucci/guides/apply-before-merge/#apply-on-a-machine-of-your-own) says where the token comes from on each forge.
 
 With `apply.when: release`, a promote of `prod` runs these jobs on every forge:
 
@@ -473,9 +475,9 @@ All but the last run in the environment's forge environment, so the plan identit
 
 | Setting | With a machine | Refused |
 |---|---|---|
-| `apply.when` | `merge`, `release` | `pull-request`, which applies in the forge's own jobs |
+| `apply.when` | `merge`, `pull-request`, `release` | |
 | Roots | plain roots, committed as they are applied | Terragrunt, Atmos and Terramate, whose units a command lists |
-| `synth` | with `apply.when: release` | on a merge, where the machine applies the committed roots |
+| `synth` | with `apply.when: release` | with `merge` and `pull-request`, where the machine applies the committed roots |
 | Identities | one for every root, or one per environment with a map under `profile` | `identity.roles` by glob, and `identity.azure`, which signs in inside each job |
 | `apply.resume` | on GitLab | on GitHub and Forgejo, where the resume job applies in the forge |
 | Elsewhere | | `ephemeral`, `runtime: prow` and files in `migrations/`, which each apply in a job of the forge |

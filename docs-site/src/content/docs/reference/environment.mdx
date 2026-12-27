@@ -278,7 +278,7 @@ identity:
 
 | Key | Jobs whose AWS token carries it |
 |---|---|
-| `plan` | `plan`, `replan` |
+| `plan` | `plan`, `replan`, and with `apply.when: pull-request` each `apply-wave-<k>-plan` |
 | `apply` | the apply waves and their share and group jobs (an environment's `oidc.audience` replaces it for its group's jobs), `confirm`, `ephemeral`, `ephemeral-down` and the ephemeral sweep. `ephemeral-plan` carries the plan audience, and so does the deciding job of a wave split into a job per identity. A wave split into a job per identity decides in a job that carries the plan audience |
 | `drift` | `drift` |
 

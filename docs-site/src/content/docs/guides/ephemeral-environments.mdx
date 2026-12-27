@@ -155,7 +155,7 @@ A synth command that fails stops the job, and nothing applies.
 
 ## Pull request code
 
-Unmerged pull request code, its synth command included, runs with the plan role until a person approves that commit, and with the apply role after. Under `identity: apply` it runs with the apply role from the start, as it does under [apply before merge](/terragucci/guides/apply-before-merge/). Scope the apply role to the `-pr-` keys with [a role per environment](/terragucci/guides/scope-state-access/), and require reviews in branch protection.
+Unmerged pull request code, its synth command included, runs with the plan role until a person approves that commit, and with the apply role after. [Apply before merge](/terragucci/guides/apply-before-merge/#identities) follows the same order. Under `identity: apply` it runs with the apply role from the start. Scope the apply role to the `-pr-` keys with [a role per environment](/terragucci/guides/scope-state-access/), and require reviews in branch protection.
 
 The roots' module downloads run after the forge token is gone, so a private module needs a credential of its own:
 
