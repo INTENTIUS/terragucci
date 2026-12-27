@@ -10,10 +10,7 @@ import { renderPipeline, type PipelineInput } from "../src/render";
 import { tmp, write } from "./helpers";
 
 const config = (c: unknown): TerragucciConfig => validateConfig(c, "t");
-/** The notice every repository gets: which config a command run in a folder uses. */
-const LOOKUP = "terragucci: a command run in a folder with no config of its own uses the nearest one above it, up to the repository's root, and prints its path; it used none, so the same run now follows this config; pass --config to name another file";
-/** The notices but that one. */
-const notices = (c: unknown, dir = tmp()): string[] => movedDefaults(dir, config(c)).filter((n) => n !== LOOKUP);
+const notices = (c: unknown, dir = tmp()): string[] => movedDefaults(dir, config(c));
 const pipeline = (respond?: PipelineInput["respond"]): string =>
   JSON.stringify(renderPipeline({ forge: "forgejo", binary: "tofu", version: "1.10.6", image: "img:1", layers: [["app"]], env: {}, drift: "0 6 * * *", ...(respond ? { respond } : {}) }));
 
@@ -58,7 +55,7 @@ describe("approvals with approval_rules", () => {
     const kept = config({ approval: "ledger", approval_rules: [{ ...RULE, not_author: false }] });
     expect(checkoutApproval(tmp(), kept)?.mode).toBe("ledger");
     expect(quorumOf(kept.approval_rules!)).toEqual([{ targets: ["envs/prod/**"], count: 2 }]);
-    expect(movedDefaults(tmp(), kept)).toEqual([LOOKUP]);
+    expect(movedDefaults(tmp(), kept)).toEqual([]);
   });
 
   it("approval: ledger with a rule that says nothing about the author is a config that runs", () => {
@@ -108,8 +105,8 @@ describe("the waves' order", () => {
 });
 
 describe("the other notices", () => {
-  it("the config a command run in a folder uses, in every repository", () => {
-    expect(movedDefaults(tmp(), config({}))).toEqual([LOOKUP]);
+  it("none for a config no moved default reaches: the run in a folder names its config itself (./config-lookup.test.ts)", () => {
+    expect(movedDefaults(tmp(), config({}))).toEqual([]);
   });
 
   it("which audit command writes, with a reports bucket", () => {
