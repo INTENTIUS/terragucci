@@ -94,10 +94,39 @@ describe("oidc.audience as a map: GitLab", () => {
     expect(JSON.stringify(doc)).not.toContain(LOGIN_RESTART_MARKER);
   });
 
-  it("confirm and the waves before merge, chant's plan and applying jobs, declare the apply audience", () => {
+  it("before merge, confirm and the applying jobs declare the apply audience, and each wave's plan job the plan audience", () => {
     const doc = rendered("gitlab", MAP, { applyWhen: "pull-request", applyMerge: "manual", comments: "*/5 * * * *", applyMergeTokenEnv: "MERGE_TOKEN" } as never);
-    for (const j of ["confirm", "apply-wave-1-plan", "apply-wave-1", "apply-wave-2-plan", "apply-wave-2"]) expect(doc[j].id_tokens, j).toEqual({ CHANT_ID_TOKEN_AWS: { aud: AUD.apply } });
-    expect(doc.plan.id_tokens).toEqual({ CHANT_ID_TOKEN_AWS: { aud: AUD.plan } });
+    for (const j of ["confirm", "apply-wave-1", "apply-wave-2"]) expect(doc[j].id_tokens, j).toEqual({ CHANT_ID_TOKEN_AWS: { aud: AUD.apply } });
+    for (const j of ["plan", "apply-wave-1-plan", "apply-wave-2-plan"]) expect(doc[j].id_tokens, j).toEqual({ CHANT_ID_TOKEN_AWS: { aud: AUD.plan } });
+  });
+});
+
+describe.each(["github", "forgejo", "gitlab"] as const)("the plan job of an apply before merge on %s", (forge) => {
+  const before = { applyWhen: "pull-request", applyMerge: "manual", ...(forge === "gitlab" ? { comments: "*/5 * * * *", applyMergeTokenEnv: "MERGE_TOKEN" } : {}) };
+  const text = (doc: Record<string, any>, job: string): string => JSON.stringify((forge === "gitlab" ? doc : doc.jobs)[job]);
+
+  it("logs in to Azure with the plan client, and the applying job with the apply client", () => {
+    const azure = { tenant_id: "tenant", subscription_id: "sub", plan_client_id: "plan-client", apply_client_id: "apply-client" };
+    const doc = rendered(forge, { azure }, { ...before, synth: "npx cdktf synth" } as never);
+    for (const [job, takes, not] of [["apply-wave-1-plan", "plan-client", "apply-client"], ["apply-wave-1", "apply-client", "plan-client"]] as const) {
+      expect(text(doc, job), job).toContain(takes);
+      expect(text(doc, job), job).not.toContain(not);
+    }
+    // The synth command is the change's code: on GitLab the merge token is dropped ahead of it.
+    if (forge !== "gitlab") return;
+    const lines = (doc["apply-wave-1-plan"].script as string[]).flatMap((l) => l.split("\n"));
+    const synth = lines.findIndex((l) => l.includes("npx cdktf synth"));
+    expect(synth).toBeGreaterThan(0);
+    expect(lines.slice(0, synth)).toContain("unset MERGE_TOKEN");
+  });
+
+  it("takes a Terragrunt repo's plan role of each unit, and the applying job the apply role", () => {
+    const terragrunt = { version: "0.99.0", parallelism: 4, exclude: [], installs: [], credentials: { "live/**": { plan: `${PLAN}-unit`, apply: `${APPLY}-unit` } } };
+    const doc = rendered(forge, undefined, { ...before, layers: [["live/a"]], terragrunt } as never);
+    for (const [job, takes, not] of [["apply-wave-1-plan", PLAN, APPLY], ["apply-wave-1", APPLY, PLAN]] as const) {
+      expect(text(doc, job), job).toContain(`${takes}-unit`);
+      expect(text(doc, job), job).not.toContain(`${not}-unit`);
+    }
   });
 });
 

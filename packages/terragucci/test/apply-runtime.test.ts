@@ -122,6 +122,12 @@ describe("apply.runtime in the pipeline", () => {
     expect(runtimeVariables({ on: "fly", secrets: ["CHANT_GIT_TOKEN", "FLY_API_TOKEN"] }, "github", undefined)).toEqual({ CHANT_GIT_TOKEN: "${{ secrets.CHANT_GIT_TOKEN }}", FLY_API_TOKEN: "${{ secrets.FLY_API_TOKEN }}" });
   });
 
+  it("before a merge, names no token that writes and passes the one that reads", () => {
+    expect(runtimeVariables({ on: "fly", secrets: ["FLY_API_TOKEN"] }, "github", undefined, true)).toEqual({ FLY_API_TOKEN: "${{ secrets.FLY_API_TOKEN }}" });
+    expect(runtimeVariables({ on: "fly", secrets: ["CHANT_GIT_READ_TOKEN", "FLY_API_TOKEN"] }, "forgejo", undefined, true)).toEqual({ CHANT_GIT_READ_TOKEN: "${{ secrets.CHANT_GIT_READ_TOKEN }}", FLY_API_TOKEN: "${{ secrets.FLY_API_TOKEN }}" });
+    expect(runtimeVariables({ on: "fly", secrets: ["CHANT_GIT_READ_TOKEN"] }, "gitlab", "PROJECT_TOKEN", true)).toEqual({});
+  });
+
   it("commits the runtime with the waves, and keeps the profiles chant.config.ts holds", async () => {
     const { dir, result } = await rendered("github", IDENTITY + FLY, { profiles: { name: "fly", settings: FLY_PROFILE } });
     const spec = JSON.parse(readFileSync(join(dir, WAVES_SPEC), "utf-8")) as OpWavesSpec;
@@ -140,7 +146,7 @@ describe("apply.runtime's refusals", () => {
     ["a role off aws", `apply:\n  runtime:\n    on: fly\n    role: ${APPLY}\n`, "drop role"],
     ["an issuer that is not Fly's", "apply:\n  runtime:\n    on: fly\n    issuer: https://example.com\n", "must be https://oidc.fly.io/<organization>"],
     ["an issuer on aws", "apply:\n  runtime:\n    on: aws\n    issuer: https://example.com\n", "presents no token"],
-    ["an apply before the merge", "apply:\n  when: pull-request\n  runtime:\n    on: fly\n", "an open pull request applies in the forge's own jobs"],
+    ["a token that writes, on a machine that runs an open change", "forge: github\napply:\n  when: pull-request\n  runtime:\n    on: fly\n    secrets: [FLY_API_TOKEN, CHANT_GIT_TOKEN]\n", "apply.runtime.secrets: CHANT_GIT_TOKEN can write to the repository"],
     ["resume on GitHub", "forge: github\napply:\n  resume: 5\n  runtime:\n    on: fly\n", "leave apply.resume unset"],
     ["roles by root", `identity:\n  plan_role: ${PLAN}\n  apply_role: ${APPLY}\n  roles:\n    "prod/*":\n      plan_role: ${PLAN}\n      apply_role: ${APPLY}\napply:\n  runtime:\n    on: fly\n`, "give each a profile under apply.runtime.profile"],
     ["a start token every plan job reads", "pass:\n  secrets: [FLY_API_TOKEN]\napply:\n  runtime:\n    on: fly\n    secrets: [FLY_API_TOKEN]\n", "gives every plan job the token"],
@@ -223,6 +229,16 @@ describe("the machine's identity", () => {
     expect(apply!.gcp!.attribute_condition).toContain(subject);
     // The plan jobs still have none: nothing names an identity for them.
     expect([plan!.aws, plan!.gcp]).toEqual([null, null]);
+  });
+
+  it("before a merge, prints the plan role for each wave's plan job and the apply role for the machine", async () => {
+    const { dir } = await rendered("github", IDENTITY + issuer(FLY).replace("apply:\n", "apply:\n  when: pull-request\n"), { profiles: { name: "fly", settings: FLY_PROFILE } });
+    const { decide, apply } = (await ids(dir)).environments[0]!.stages;
+    expect(decide!.token.subject).toBe("repo:acme/infra:ref:refs/heads/main");
+    expect(decide!.aws).toMatchObject({ role: PLAN, trusts: ["plan", "decide", "confirm"] });
+    expect(apply!.token.subject).toMatch(/^acme:acme-apply:/);
+    expect(apply!.aws).toMatchObject({ role: APPLY, trusts: ["apply"] });
+    expect(apply!.aws!.assume_role_policy).not.toContain("repo:acme/infra");
   });
 
   it("names every machine a profile keeps, since any of them may take the job", async () => {

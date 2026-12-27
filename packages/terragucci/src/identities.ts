@@ -12,8 +12,9 @@
  *
  *   plan    the pull request's plan job: the plan identities
  *   decide  each wave's deciding job on the default branch, when the waves
- *           apply in a job per group (./cloud-identity.ts): the plan identities, on
- *           the plan audience. Null when a wave applies in one job.
+ *           apply in a job per group (./cloud-identity.ts) or on a runtime, and each
+ *           wave's plan job with `apply.when: pull-request`: the plan
+ *           identities, on the plan audience. Null when a wave applies in one job.
  *   confirm with `apply.when: pull-request`, the job the push after a merge
  *           runs on the default branch: the plan identities, on the apply
  *           audience (loginSpec in ./render.ts). Null otherwise; environments refuse
@@ -447,7 +448,8 @@ const identityStage = (stage: IdentityStage): "plan" | "apply" => (stage === "ap
  */
 function stageOf(stage: IdentityStage, forge: ForgeName, repository: Repository, settings: ProjectSettings & { drift?: string | false }, name: string | undefined, roots: string[] | null, grouped: boolean): StageIdentities | null {
   if (stage === "drift" && !settings.drift) return null;
-  if (stage === "decide" && !grouped) return null;
+  // With apply.when: pull-request each wave's plan job is one of its own, on the default branch, with the plan identities.
+  if (stage === "decide" && !grouped && settings.apply?.when !== "pull-request") return null;
   // With apply.when: pull-request, the push after a merge runs confirm, which plans every root with the plan identities.
   if (stage === "confirm" && settings.apply?.when !== "pull-request") return null;
   const e = name === undefined ? undefined : settings.environments![name]!;
@@ -631,7 +633,7 @@ export function identities(settings: ProjectSettings & { drift?: string | false 
   // repo, whose waves of units apply in one job. With the roots unread, environments are taken to hold roots.
   const grouped = !opts.terragrunt && (roots === null ? names.length > 0 : applyGroups(settings, roots) !== undefined);
   // apply.runtime: the machines of every wave, whose names the committed waves and chant.config.ts settle.
-  const runtime = settings.apply?.when === "pull-request" ? undefined : applyRuntimeOf(settings);
+  const runtime = applyRuntimeOf(settings);
   const configFile = runtime && opts.repoDir !== undefined ? join(opts.repoDir, CHANT_CONFIG) : undefined;
   const profiles = runtime && configFile !== undefined && existsSync(configFile) ? chantConfigObject(readFileSync(configFile, "utf-8"))?.[runtime.on] : undefined;
   const groupOf = (name: string | undefined): Set<string> => new Set((settings.environments && roots ? applyGroups(settings, roots) ?? [] : []).filter((g) => g.environment === name).map((g) => g.name));
@@ -745,7 +747,7 @@ async function allIdentities(path: string, file: string, flags: ConfigIdentities
 
 /** The machines the repo's runtime profiles keep, read through the runtime's lexicon; undefined with no `apply.runtime`, or where the lexicon is not installed. */
 async function keptMachines(settings: ProjectSettings, repoDir: string): Promise<OpWaveKeptMachines | undefined> {
-  const runtime = settings.apply?.when === "pull-request" ? undefined : applyRuntimeOf(settings);
+  const runtime = applyRuntimeOf(settings);
   if (!runtime || !existsSync(join(repoDir, CHANT_CONFIG))) return undefined;
   try {
     return await opWaveKeptMachines({ name: "tf-apply", waves: [{ name: "wave-1", runtime: { name: runtime.on }, runs: [{ target: "." }] }] } as unknown as OpWavesSpec, { cwd: repoDir });

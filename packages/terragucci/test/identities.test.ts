@@ -290,11 +290,15 @@ describe("identities", () => {
     expect(d!.stages.confirm!.token.subject).toBe("repo:acme/infra:ref:refs/heads/main");
     expect(d!.stages.confirm!.aws!.role).toBe("arn:aws:iam::121212121212:role/plan");
     expect(d!.stages.confirm!.aws!.audience).toBe("terragucci-apply");
-    expect(d!.stages.plan!.aws!.trusts).toEqual(["plan", "confirm"]);
+    // Each wave's plan job runs on the default branch too, with the plan identities on the plan audience.
+    expect(d!.stages.decide!.token.subject).toBe("repo:acme/infra:ref:refs/heads/main");
+    expect(d!.stages.decide!.aws!).toMatchObject({ role: "arn:aws:iam::121212121212:role/plan", audience: "terragucci-plan" });
+    expect(d!.stages.plan!.aws!.trusts).toEqual(["plan", "decide", "confirm"]);
     expect(d!.stages.apply!.aws!.trusts).toEqual(["apply"]);
     const key = "token.actions.githubusercontent.com";
     expect(JSON.parse(d!.stages.plan!.aws!.assume_role_policy).Statement.map((x: { Condition: { StringEquals: Record<string, string> } }) => x.Condition.StringEquals)).toEqual([
       { [`${key}:aud`]: "terragucci-plan", [`${key}:sub`]: "repo:acme/infra:pull_request" },
+      { [`${key}:aud`]: "terragucci-plan", [`${key}:sub`]: "repo:acme/infra:ref:refs/heads/main" },
       { [`${key}:aud`]: "terragucci-apply", [`${key}:sub`]: "repo:acme/infra:ref:refs/heads/main" },
     ]);
     // Without it, no confirm job.

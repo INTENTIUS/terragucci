@@ -202,7 +202,7 @@ export function deferDeepSkips(entities: Map<string, unknown>): void {
 }
 import { ATMOS_WRITE } from "./atmos";
 import { ATMOS_DRIFT_PR, ATMOS_DRIFT_PR_SHORT, ATMOS_ROLLOUTS } from "./refusals";
-import { AGENT_LOGIN, APPLY_REQUIRES, BRANCHES_NOT_PR_APPLY, COMMENTS_GITLAB_ONLY, SYNTH_DRIFT_PR, SYNTH_DRIFT_PR_SHORT, SYNTH_ROLLOUTS, WAVE_JOBS_NOT_PR_APPLY, PR_APPLY_NEEDS_ON_GITLAB, NEEDS_COMMENTS_ON_GITLAB, NO_GITLAB_PLAN_LOCKS, ENVIRONMENTS_PR_APPLY, ENVIRONMENTS_RESUME, ENVIRONMENTS_EPHEMERAL, opensDriftPr, responseTo, type ApplyMerge, type ApplyMergeMethod, type ApplyRequire, type ApplyWhen, type Approval, type Binary, type ForgeName, type Gate, type GitLabToken, type OidcSettings, type RespondEvent, type RolePair, AGENT_DRIFT_RESPOND, EPHEMERAL_APPROVED_VAR, EPHEMERAL_UNRECORDED, EPHEMERAL_NOT_PROTECTED, ephemeralIdentity, type EphemeralIdentity, passProblems, checksRunnerStart, requiresStartedRunner, runnerByStage, runnerProblems, type PassSettings, type RunnerSettings, type RunnerSpec, type RunnerStage, type AudienceStage } from "./config";
+import { AGENT_LOGIN, APPLY_REQUIRES, beforeMergePlanProblems, BRANCHES_NOT_PR_APPLY, COMMENTS_GITLAB_ONLY, SYNTH_DRIFT_PR, SYNTH_DRIFT_PR_SHORT, SYNTH_ROLLOUTS, WAVE_JOBS_NOT_PR_APPLY, PR_APPLY_NEEDS_ON_GITLAB, NEEDS_COMMENTS_ON_GITLAB, NO_GITLAB_PLAN_LOCKS, ENVIRONMENTS_PR_APPLY, ENVIRONMENTS_RESUME, ENVIRONMENTS_EPHEMERAL, opensDriftPr, responseTo, type ApplyMerge, type ApplyMergeMethod, type ApplyRequire, type ApplyWhen, type Approval, type Binary, type ForgeName, type Gate, type GitLabToken, type OidcSettings, type RespondEvent, type RolePair, AGENT_DRIFT_RESPOND, EPHEMERAL_APPROVED_VAR, EPHEMERAL_UNRECORDED, EPHEMERAL_NOT_PROTECTED, ephemeralIdentity, type EphemeralIdentity, passProblems, checksRunnerStart, requiresStartedRunner, runnerByStage, runnerProblems, type PassSettings, type RunnerSettings, type RunnerSpec, type RunnerStage, type AudienceStage } from "./config";
 import { DEFAULT_TOKEN_ENV } from "./forge";
 import { profileFor, RUNTIME_REFUSALS, runtimeVariables, waveRuntime, type ApplyRuntimeSettings } from "./apply-runtime";
 import type { ResolvedControl } from "./control-repo";
@@ -1608,7 +1608,6 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
   // apply.runtime: each wave applies on a machine an applying job starts (./apply-runtime.ts). config check and init say these first.
   const applyRuntime = input.applyRuntime;
   if (applyRuntime) {
-    if (input.applyWhen === "pull-request") throw new RenderError(`apply.runtime: ${RUNTIME_REFUSALS.pullRequest}`);
     if (input.resume && forge !== "gitlab") throw new RenderError(`apply.runtime: ${RUNTIME_REFUSALS.resume}`);
     if (input.ephemeral) throw new RenderError(`apply.runtime: ${RUNTIME_REFUSALS.ephemeral}`);
     if (tg || input.atmos || input.terramate) throw new RenderError(`apply.runtime: ${RUNTIME_REFUSALS.shape}`);
@@ -1748,6 +1747,9 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
   // Forgejo pushes a merge as the user who asked for it, and refuses a push to a branch from the job's own token.
   if (prApply && input.applyMerge === "auto" && forge === "forgejo" && !input.applyMergeTokenEnv) throw new RenderError("apply.merge: auto on Forgejo needs apply.merge_token_env: Forgejo refuses a merge made with the job's own token, so name the secret holding the token of a user who may push to the default branch");
   // GitLab: the comments job reads `/terragucci apply` and starts the waves' pipeline before merge with the merge token.
+  // config check says this first; it holds for a pipeline input built another way, whose plan jobs would name no identity.
+  const [noPlan] = prApply ? beforeMergePlanProblems(input.oidc) : [];
+  if (noPlan) throw new RenderError(`apply.when: ${noPlan}`);
   if (prApply && forge === "gitlab" && !input.comments) throw new RenderError(`apply.when: ${PR_APPLY_NEEDS_ON_GITLAB.comments}`);
   if (prApply && forge === "gitlab" && !input.applyMergeTokenEnv) throw new RenderError(`apply.when: ${PR_APPLY_NEEDS_ON_GITLAB.token}`);
   const locksPlan = input.locksPlan === true;
@@ -1760,6 +1762,10 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
   // the rules from the spec file and terragucci.yml at base through `terragucci waves-spec`.
   const applyAudience = stageAudience(oidc, "apply");
   const azure = Boolean(input.oidc?.azure);
+  const planTradeSpec = needsToken ? planTrade(input.oidc, credentials, input.reports?.role, env, stageAudience(oidc, "plan")) : undefined;
+  const planLogin = needsToken && !planTradeSpec ? loginSpec(oidc, "plan", "terragucci-plan") : undefined;
+  // GitLab hands every job the project's variables, those that start a machine among them: the jobs that run a change's code drop them.
+  const startSecrets = forge === "gitlab" ? (applyRuntime?.secrets ?? []) : [];
   const wavesInput: WavesInput = {
     forge,
     image,
@@ -1771,7 +1777,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
     ...(runnerOf(input.runner, "apply") !== undefined ? { runner: runnerOf(input.runner, "apply") } : {}),
     // On a runtime the deciding job alone takes a cloud identity, the plan's: the machine applies with its profile's.
     ...(needsToken && !azure
-      ? { trade: applyRuntime ? planTrade(input.oidc, credentials, input.reports?.role, env, stageAudience(oidc, "plan")) : applyTrade(input.oidc, credentials, input.reports?.role, env, applyAudience) }
+      ? { trade: applyRuntime ? planTradeSpec : applyTrade(input.oidc, credentials, input.reports?.role, env, applyAudience) }
       : {}),
     ...(applyRuntime
       ? {
@@ -1779,14 +1785,14 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
             ...waveRuntime(applyRuntime),
             // aws: the role that starts a CodeBuild build, on the apply jobs' audience.
             ...(applyRuntime.role ? { cloud: applyTrade({ plan_role: applyRuntime.role, apply_role: applyRuntime.role }, undefined, undefined, env, applyAudience)! } : {}),
-            variables: runtimeVariables(applyRuntime, forge, tokenEnv),
+            variables: runtimeVariables(applyRuntime, forge, tokenEnv, prApply),
           },
           // One profile stands on the wave; a map's stand on the environments' jobs.
           ...(typeof applyRuntime.profile === "object" ? { groupProfile: (g: ApplyGroup) => profileFor(applyRuntime, g.environment) } : {}),
         }
       : {}),
     // One apply job per identity: the deciding job plans with the plan identities, and each group's job takes its own on its audience.
-    ...(groups && needsToken && !azure ? { decideTrade: planTrade(input.oidc, credentials, input.reports?.role, env, stageAudience(oidc, "plan")) } : {}),
+    ...(groups && needsToken && !azure ? { decideTrade: planTradeSpec } : {}),
     ...(groups ? { groupTrade: (g: ApplyGroup) => (g.oidc ? applyTrade(g.oidc, credentials, undefined, env, g.audience ?? applyAudience) : undefined) } : {}),
     ...(needsToken && azure ? { azureLogin: loginSpec(oidc, "apply", "terragucci-apply") } : {}),
     setup: [
@@ -1795,6 +1801,17 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
       ...(tg && forge !== "gitlab" ? [{ name: "Cache Terragrunt sources and providers", ...forgeCache(forge) }] : []),
     ],
     prelude: tg ? [cacheExports(), ...(credentials ? [credentialsScript(credentials, "apply", true)] : [])] : [],
+    // Before a merge each wave's plan job runs the change's code before anyone approved it: it plans with the plan identities.
+    ...(prApply
+      ? {
+          beforeMergePlan: {
+            ...(planTradeSpec ? { trade: planTradeSpec } : {}),
+            ...(planLogin ? { azureLogin: planLogin } : {}),
+            prelude: tg ? [cacheExports(), ...(credentials ? [credentialsScript(credentials, "plan", true)] : [])] : [],
+            ...(startSecrets.length > 0 ? { drop: startSecrets } : {}),
+          },
+        }
+      : {}),
     ...(input.synth ? { synth: synthScript(input.synth) } : {}),
     variables: forge === "gitlab" ? definedEnv({ ...jobEnv, ...headersEnv, ...glCostEnv }) : definedEnv({ ...passed, ...headersEnv, ...costEnv }),
     ...(forge === "gitlab" && tokenEnv && tokenEnv !== "GITLAB_TOKEN" ? { pipelineVariables: { CHANT_FORGE_TOKEN: `$${tokenEnv}` } } : {}),
@@ -1852,10 +1869,11 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
   // The plan jobs on chant's product plan (./product-plan.ts). The plan identities are traded before the change is
   // checked out (a re-plan's token carries the default branch's subject, which the apply identities trust); with
   // oidc.azure, whose provider and backend take only the token, the jobs log in instead.
-  const planTradeSpec = needsToken ? planTrade(input.oidc, credentials, input.reports?.role, env, stageAudience(oidc, "plan")) : undefined;
-  const planLogin = needsToken && !planTradeSpec ? loginSpec(oidc, "plan", "terragucci-plan") : undefined;
   const planEnvName = input.planEnv ?? PLAN_ENV;
   const modelKeys = gitlabModelKeys(input);
+  // The variables the jobs that run a merge request's code drop. The waves take the model keys alone: their applying job starts the machine.
+  // The merge token is scoped to the merge environment, and dropped for a project that left it unscoped.
+  const codeDrops = [...new Set([...modelKeys, ...startSecrets, ...(forge === "gitlab" && prApply && input.applyMergeTokenEnv ? [input.applyMergeTokenEnv] : [])])];
   const planInput: PlanJobsInput = {
     forge,
     image,
@@ -1884,7 +1902,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
     ...(input.evidence ? { evidence: input.evidence } : {}),
     // comment_allow for chant's re-plan and apply comment (GitHub and Forgejo, on a chant that carries it).
     ...(input.commentAllow && forge !== "gitlab" ? { commentAllow: input.commentAllow } : {}),
-    ...(modelKeys.length > 0 ? { modelKeys } : {}),
+    ...(codeDrops.length > 0 ? { modelKeys: codeDrops } : {}),
   };
   // chant's product pipeline gives the generator the apply status, the stale marking of the plan notes, the before-merge
   // mode and the names its comment job re-runs or dispatches by, from the same shape and names (./render-waves.ts).
@@ -1912,13 +1930,13 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
 
   if (input.comments && forge !== "gitlab") throw new RenderError(`comments: ${COMMENTS_GITLAB_ONLY}`);
   // agent.comment is chant's agent job (chant#4616), in a workflow of its own.
-  const chantAgent = input.agentComment && !(forge === "gitlab" && !input.comments) ? chantAgentFiles(forge, image, input.agentComment, MARKER, input.commentAllow, tokenEnv, { modelKeys }) : undefined;
+  const chantAgent = input.agentComment && !(forge === "gitlab" && !input.comments) ? chantAgentFiles(forge, image, input.agentComment, MARKER, input.commentAllow, tokenEnv, { modelKeys: codeDrops }) : undefined;
   if (input.agentComment && !(forge === "gitlab" && !input.comments) && !chantAgent) throw new RenderError("agent.comment: chant's agent job wrote no jobs for this pipeline");
   // respond.commit is chant's commit jobs, in a workflow of their own too.
   if (input.commitComment && forge === "gitlab" && !input.comments) throw new RenderError(`respond.commit: ${NEEDS_COMMENTS_ON_GITLAB.commit}`);
   const commitRunner = runnerOf(input.runner, undefined);
   const commitFiles = input.commitComment
-    ? commitCommentFiles({ forge, image, binary, terragrunt: Boolean(tg), marker: MARKER, ...(commitRunner !== undefined ? { runner: commitRunner } : {}), ...(installStep ? { install: installStep } : {}), ...(input.commentAllow ? { allow: input.commentAllow } : {}), ...(tokenEnv ? { tokenEnv } : {}), modelKeys })
+    ? commitCommentFiles({ forge, image, binary, terragrunt: Boolean(tg), marker: MARKER, ...(commitRunner !== undefined ? { runner: commitRunner } : {}), ...(installStep ? { install: installStep } : {}), ...(input.commentAllow ? { allow: input.commentAllow } : {}), ...(tokenEnv ? { tokenEnv } : {}), modelKeys: codeDrops })
     : [];
   if (forge === "gitlab") {
     if (input.agentComment && !input.comments) throw new RenderError(`agent.comment: ${NEEDS_COMMENTS_ON_GITLAB.agent}`);
@@ -1973,7 +1991,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
     // The check runs the branch's code (synth, validate's providers, the policy engine). Its shell drops every forge
     // token variable GitLab hands the job before it runs anything, and the models' keys, so none of that code inherits one.
     // With respond.fmt on, the body leaves the finding dotenv for chant's commit job; the tokens are dropped before either.
-    const glCheckBody = [`unset ${[...new Set(["TG_TOKEN", "TG_MERGE_TOKEN", ...FORGE_TOKEN_VARS, ...(tokenEnv ? [tokenEnv] : []), ...modelKeys])].join(" ")}`, glFmt ? gitlabFindingBody(checkBody) : checkBody].join("\n");
+    const glCheckBody = [`unset ${[...new Set(["TG_TOKEN", "TG_MERGE_TOKEN", ...FORGE_TOKEN_VARS, ...(tokenEnv ? [tokenEnv] : []), ...codeDrops])].join(" ")}`, glFmt ? gitlabFindingBody(checkBody) : checkBody].join("\n");
     const check = new GitLabJob({
       stage: "check",
       image: jobImage,
@@ -2017,7 +2035,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
         script: installStep ? [installStep] : [],
         tokenEnv: tokenEnv ?? DEFAULT_TOKEN_ENV.gitlab,
         bin: TERRAGUCCI_WORDS.bin,
-        modelKeys,
+        modelKeys: codeDrops,
         onPush: true,
         after: { job: "check", rules: [{ if: `$CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH != $CI_DEFAULT_BRANCH${notBranches} && $CI_PIPELINE_SOURCE != "schedule"${notMrApply}` }] },
       });
@@ -2173,7 +2191,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
       const { TG_TOKEN: _, ...tokenless } = gitlabEnv;
       const copyJob = { stage: "apply", image: jobImage as never, variables: { ...gitlabEnv, TG_PR: "$CI_MERGE_REQUEST_IID", GIT_DEPTH: "0" }, rules: [new Rule({ if: mine })] };
       const codeJob = { ...copyJob, variables: { ...tokenless, TG_PR: "$CI_MERGE_REQUEST_IID", GIT_DEPTH: "0" } };
-      const codeLines = (step: "plan" | "up" | "sweep"): string[] => [...(installStep ? [installStep] : []), ...gitlabEphemeralLines(step, tokenEnv ?? "GITLAB_TOKEN", oidc, binary, ephemeralPrelude, bash, modelKeys)];
+      const codeLines = (step: "plan" | "up" | "sweep"): string[] => [...(installStep ? [installStep] : []), ...gitlabEphemeralLines(step, tokenEnv ?? "GITLAB_TOKEN", oidc, binary, ephemeralPrelude, bash, codeDrops)];
       const handed = { when: "always", paths: [`${EPHEMERAL_REPORT_DIR}/`] };
       // The one failure the pipeline goes on after: a run that failed and left a record to keep. The record job ends as the run did.
       const goesOn = { allow_failure: { exit_codes: [EPHEMERAL_UNRECORDED] } as never };

@@ -98,7 +98,9 @@ export async function runWave(repo: string, argv: string[], o: RunWaveOptions = 
   let spec: OpWavesSpec | undefined;
   let reach: Pick<RunWaveJob, "composition" | "migrationMembers" | "nothing"> = {};
   if (argv.includes("--render-spec")) {
-    const runsAtHead = env[SPEC_RUNS_ENV] === "head" && phase !== "gate" && phase !== "record";
+    // An applying job that starts a machine (`--on`) stays at the default branch as the gate job does; the machine's own run is at the head.
+    const on = flagValue(argv, "--on");
+    const runsAtHead = env[SPEC_RUNS_ENV] === "head" && phase !== "gate" && phase !== "record" && !(phase === "apply" && on !== undefined && on !== "local");
     const at = { specFile, ...(o.config ? { config: o.config } : {}), env, ...(o.fetch ? { fetch: o.fetch } : {}) };
     if (runsAtHead) {
       const baseSha = spawnSync("git", ["rev-parse", "--verify", "--quiet", `${base ?? "HEAD^1"}^{commit}`], { cwd: repo, encoding: "utf-8" }).stdout.trim();

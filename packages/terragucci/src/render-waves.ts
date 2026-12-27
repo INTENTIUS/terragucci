@@ -171,6 +171,12 @@ export interface WavesInput {
   groupProfile?: (g: ApplyGroup) => string | undefined;
   /** oidc.azure: the login in the command's step, and the job's token. */
   azureLogin?: CloudLoginSpec;
+  /**
+   * Before a merge: the login of each wave's plan job, which runs the change's code before anyone approved it. The
+   * plan identities, traded (`trade`) or logged in to in the command's step (`azureLogin`), and the lines before its
+   * command in place of `prelude`. `drop`: on GitLab, the variables the job unsets first, which start a machine.
+   */
+  beforeMergePlan?: { trade?: CloudTradeSpec; azureLogin?: CloudLoginSpec; prelude: string[]; drop?: string[] };
   /** The installs and the Terragrunt cache: each wave job's steps before its command. */
   setup: OpSetupStep[];
   /** Shell lines in the command's own step, before the command (Terragrunt's cache exports and unit roles). */
@@ -251,6 +257,8 @@ export function wavesShape(input: WavesInput): OpWavesSpec {
       : undefined;
     const n = input.shares(i);
     const cloud = groups ? input.decideTrade : input.trade;
+    // Before a merge the plan job runs the change's code ahead of its approval, so it takes the plan identities.
+    const plan = input.beforeMerge ? input.beforeMergePlan : undefined;
     return {
       name: `wave-${i + 1}`,
       runs: input.terragrunt ? [] : roots.map((target) => ({ target })),
@@ -261,7 +269,9 @@ export function wavesShape(input: WavesInput): OpWavesSpec {
       ...(Object.keys(input.variables).length ? { variables: input.variables } : {}),
       ...(input.setup.length ? { setup: input.setup } : {}),
       ...(cloud ? { cloud } : {}),
+      ...(plan?.trade ? { planCloud: plan.trade } : {}),
       ...(input.azureLogin ? { idTokens: azureIdTokens(forge, input.azureLogin) } : {}),
+      ...(plan?.azureLogin ? { planIdTokens: azureIdTokens(forge, plan.azureLogin) } : {}),
       ...(input.runtime ? { runtime: input.runtime } : {}),
     };
   });
@@ -347,12 +357,22 @@ function synthLines(forge: ForgeName, synth: string, azureLogin: CloudLoginSpec 
  * the apply status, the stale marking of the plan notes beside wave 1, the
  * before-merge mode and the names the comment job re-runs or dispatches by.
  */
-function commonOptions(input: WavesInput, spec: OpWavesSpec, pipeline: WavesPipeline) {
-  const prelude = preludeOf(input);
+function commonOptions(input: WavesInput, spec: OpWavesSpec, pipeline: WavesPipeline, drop: readonly string[] = []) {
+  const { forge, synth } = input;
+  // `drop` (GitLab) leads: the synth command is the change's code, and it runs before the prelude.
+  const own = (login: CloudLoginSpec | undefined, lines: string[], drop: readonly string[] = []) => {
+    const prelude = preludeOf({ forge, prelude: lines, ...(login ? { azureLogin: login } : {}) });
+    const before = [...(drop.length ? [{ name: "Drop the variables the change's code goes without", run: [`unset ${[...new Set(drop)].join(" ")}`] }] : []), ...(synth ? [{ name: "Write the roots", run: synthLines(forge, synth, login) }] : [])];
+    return {
+      ...(before.length ? { before } : {}),
+      ...(prelude.length ? { prelude } : {}),
+    };
+  };
+  const plan = input.beforeMerge ? input.beforeMergePlan : undefined;
   const job = {
     artifact: { step: "Keep the apply report", name: `${REPORT_DIR}-{job}`, path: input.agentInput ? [`${REPORT_DIR}/`, `${RESPOND_DIR}/`] : `${REPORT_DIR}/` },
-    ...(input.synth ? { before: [{ name: "Write the roots", run: synthLines(input.forge, input.synth, input.azureLogin) }] } : {}),
-    ...(prelude.length ? { prelude } : {}),
+    ...own(input.azureLogin, input.prelude, drop),
+    ...(plan ? { plan: own(plan.azureLogin, plan.prelude, [...drop, ...(plan.drop ?? [])]) } : {}),
   };
   return {
     specFile: WAVES_SPEC,
@@ -475,9 +495,9 @@ export interface GitlabWaves {
 export function gitlabWaves(input: WavesInput & { forge: "gitlab"; tokenEnv?: string }, pipeline: WavesPipeline): GitlabWaves {
   const spec = wavesShape(input);
   const bm = input.beforeMerge;
-  // Before merge the split plan and applying jobs drop chant's token names; a project token by another name goes too.
-  const tokenUnset = bm && input.tokenEnv && input.tokenEnv !== "GITLAB_TOKEN" ? [`unset ${input.tokenEnv}`] : [];
-  const common = commonOptions({ ...input, prelude: [...tokenUnset, ...input.prelude] }, spec, pipeline);
+  // Before merge the split plan and applying jobs drop chant's token names; a project token by another name and the merge token go too.
+  const tokenUnset = bm ? [input.tokenEnv, bm.tokenSecret].filter((v): v is string => v !== undefined && v !== "GITLAB_TOKEN") : [];
+  const common = commonOptions(input, spec, pipeline, tokenUnset);
   // The check runs in the check stage, before the apply stage's waves, so the release cut counts it as on GitHub.
   const gen = withOwnRunJobs(input.releaseCut, (command) => generateGitlabOpWavesPipeline(spec, {
     ...common,

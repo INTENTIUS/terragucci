@@ -289,6 +289,12 @@ describe("terragucci run wave: the line", () => {
     expect(seen).toEqual([1]);
     expect(await runWave(dir, ["--spec", WAVES_SPEC, "--wave", "2", "--base", "HEAD^1", "--render-spec"], { env: {}, chant })).toBe(0);
     expect(seen).toEqual([1, 1]);
+    // Before a merge the job that starts a machine stays at the default branch, as the gate job does; the machine's own run is at the head.
+    const applying = ["--spec", WAVES_SPEC, "--wave", "2", "--base", "HEAD^1", "--render-spec", "--share", "1", "--phase", "apply", "--on"];
+    expect(await runWave(dir, [...applying, "local"], { env, chant })).toBe(0);
+    expect(seen).toEqual([1, 1]);
+    expect(await runWave(dir, [...applying, "fly"], { env, chant })).toBe(0);
+    expect(seen).toEqual([1, 1, 1]);
   });
 });
 

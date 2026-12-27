@@ -459,7 +459,11 @@ describe("apply before merge (apply.when: pull-request)", () => {
         for (const r of rules) expect(r, name).toContain('$CI_PIPELINE_SOURCE != "push"');
         expect(rules.some((r: string) => r.includes("$CHANT_BEFORE_MERGE_HEAD =~") && r.includes("$CI_PIPELINE_SOURCE =~ /^(web|api|trigger)$/")), name).toBe(true);
       }
-      expect(JSON.stringify(doc["apply-wave-1"])).not.toContain("MERGE_TOKEN");
+      // The jobs that run the change's code name the merge token once, to drop it.
+      for (const name of ["apply-wave-1-plan", "apply-wave-1"]) {
+        expect(JSON.stringify(doc[name].variables), name).not.toContain("MERGE_TOKEN");
+        expect(doc[name].script.filter((l: string) => l.includes("MERGE_TOKEN")), name).toEqual(["unset MERGE_TOKEN"]);
+      }
       // apply.merge manual: chant's pr-merge job says the head applied and merges nothing, so it holds no merge token.
       expect(doc["pr-merge"].script).toEqual(["terragucci run wave --op tf-apply --wave 2 --merge manual --forge gitlab --gate tf-apply"]);
       expect(JSON.stringify(doc["pr-merge"])).not.toContain("MERGE_TOKEN");
@@ -476,7 +480,8 @@ describe("apply before merge (apply.when: pull-request)", () => {
       expect(merge.variables).toEqual({ GIT_DEPTH: "0", CHANT_MERGE_TOKEN: "$MERGE_TOKEN" });
       expect(merge.id_tokens).toBeUndefined();
       expect(merge.script).toEqual(["terragucci run wave --op tf-apply --wave 2 --merge auto --forge gitlab --gate tf-apply --merge-token-env CHANT_MERGE_TOKEN"]);
-      expect(JSON.stringify(doc["apply-wave-1"])).not.toContain("MERGE_TOKEN");
+      expect(JSON.stringify(doc["apply-wave-1"].variables)).not.toContain("MERGE_TOKEN");
+      expect(doc["apply-wave-1"].script.filter((l: string) => l.includes("MERGE_TOKEN"))).toEqual(["unset MERGE_TOKEN"]);
     });
   });
 

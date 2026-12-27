@@ -40,7 +40,7 @@ const WORDS = { ...TERRAGUCCI_WORDS, commands: { ...commitWords().commands, acti
 
 const SUPPORT: Readonly<Record<string, Support>> = {
   ...supported(
-    "stage.plan", "stage.apply", "stage.check", "stage.drift", "stage.apply on-merge", "stage.apply before-merge", "stage.apply release", "stage.apply on a runtime",
+    "stage.plan", "stage.apply", "stage.check", "stage.drift", "stage.apply on-merge", "stage.apply before-merge", "stage.apply release", "stage.apply on a runtime", "stage.apply before-merge on a runtime",
     "stage.approval coverage", "stage.merge approval coverage", "stage.approval source with rules", "stage.drift issue per", "stage.wave order",
   ),
   ...supported("stage.release plans", "stage.release targets"),
@@ -106,7 +106,7 @@ const SUPPORT: Readonly<Record<string, Support>> = {
   ...supported("json.command", "json.schema", "json.status", "json.results", "json.error", "json.exit code", "json.ok", "json.status of 0"),
   ...supported("job.plan", "job.plan note", "job.replan", "job.replan note"),
   ...supported("status.plan", "status.apply", "status.approval", "status.lock"),
-  ...supported("credential.plan", "credential.plan note", "credential.apply", "credential.drift", "credential.ephemeral"),
+  ...supported("credential.plan", "credential.plan before merge", "credential.plan note", "credential.apply", "credential.drift", "credential.ephemeral"),
 };
 
 /** The roles the rendered pipelines name, by the stage that takes them. */
@@ -200,7 +200,7 @@ async function render(forge: ForgeName, scenario: ProductScenario): Promise<Rend
     const block = [...jobs].find(([job]) => name.test(job))?.[1];
     return block === undefined ? undefined : identityOf(block);
   };
-  const credentials = { plan: held(/^plan$/), "plan-note": held(/^plan-note$/), apply: held(!scenario.host ? /^apply-wave-1$/ : scenario.applyMode === "release" ? /^promote-.*-share-1$/ : /^apply-wave-1-share-1$/), drift: held(/drift/), ephemeral: ephemeralHeld(held) };
+  const credentials = { plan: held(/^plan$/), "before-merge-plan": held(/^apply-wave-1-plan$/), "plan-note": held(/^plan-note$/), apply: held(!scenario.host ? /^apply-wave-1$/ : scenario.applyMode === "release" ? /^promote-.*-share-1$/ : /^apply-wave-1-share-1$/), drift: held(/drift/), ephemeral: ephemeralHeld(held) };
   return {
     jobs: [...jobs.keys()],
     statuses: POSTS.filter(([line]) => line.test(all)).map(([, stage]) => productStatusContext(words, stage)),

@@ -13,10 +13,16 @@
  * has a deciding job and its applying jobs, and one job finishes the
  * promotion (./render-release.ts).
  *
+ * With `apply.when: pull-request` a wave keeps its four jobs. The applying
+ * job runs the default branch's code once the gate approved the head and its
+ * plan, and the machine alone runs the change's code with the identity that
+ * applies. The machine gets no forge token that writes.
+ *
  * This file holds the key's shape, what it does not go with, and what the
  * applying jobs are given to start a machine. It imports types only from
  * config.ts, which uses it.
  */
+import { FORGE_TOKEN_VARS, GIT_READ_TOKEN_ENV } from "@intentius/chant/ci-handover";
 import type { ForgeName, ProjectSettings } from "./config";
 
 /** chant's runtimes that run a wave, each a machine of its own per run. */
@@ -60,6 +66,8 @@ export const RUNTIME_PROFILE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const SECRET = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** The variable the runtimes read the token the machine clones and pushes `chant/lifecycle` with. */
 export const GIT_TOKEN_VARIABLE = "CHANT_GIT_TOKEN";
+/** The variables that hold a forge token that may write, none of which starts a machine before a merge. */
+const WRITE_TOKENS: readonly string[] = [GIT_TOKEN_VARIABLE, ...FORGE_TOKEN_VARS];
 
 const isMap = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -139,7 +147,6 @@ export function runtimeIdentity(r: ApplyRuntimeSettings, profile: Record<string,
 
 /** Why `apply.runtime` is refused beside each setting that applies in a job of the forge, or gives a root an identity the machine's profile does not hold. */
 export const RUNTIME_REFUSALS = {
-  pullRequest: "an open pull request applies in the forge's own jobs; set apply.when to merge, or drop apply.runtime",
   prow: "runtime: prow applies in Prow's own pods; drop one of the two",
   resume: "on GitHub and Forgejo the resume job applies every wave in one job of the forge; leave apply.resume unset and run the waiting wave's job again once it is approved",
   ephemeral: "a pull request's copies apply in one job of the forge with the apply identities; drop ephemeral or apply.runtime",
@@ -160,7 +167,6 @@ export function applyRuntimeNeeds(s: ProjectSettings, where: string): string[] {
   const at = `${where}.apply.runtime`;
   const out: string[] = [];
   const no = (why: string): void => void out.push(`${at}: ${why}`);
-  if (s.apply.when === "pull-request") no(RUNTIME_REFUSALS.pullRequest);
   if (s.runtime === "prow") no(RUNTIME_REFUSALS.prow);
   if (s.apply.resume !== undefined && s.forge !== undefined && s.forge !== "gitlab") no(RUNTIME_REFUSALS.resume);
   if (s.ephemeral !== undefined) no(RUNTIME_REFUSALS.ephemeral);
@@ -175,6 +181,9 @@ export function applyRuntimeNeeds(s: ProjectSettings, where: string): string[] {
   const start = Array.isArray(s.apply.runtime.secrets) ? s.apply.runtime.secrets : [];
   const passed = start.filter((n) => isMap(s.pass) && Array.isArray(s.pass.secrets) && s.pass.secrets.includes(n));
   if (passed.length > 0) out.push(`${at}.secrets: ${passed.join(", ")} ${passed.length === 1 ? "is" : "are"} in ${where}.pass.secrets too, which gives every plan job the token that starts the machine; name it in one place, here`);
+  // Before a merge the machine runs the change's code, so it is handed at most a token that reads.
+  const writes = s.apply.when === "pull-request" ? start.filter((n) => WRITE_TOKENS.includes(n) || n === s.token_env || n === s.apply?.merge_token_env) : [];
+  if (writes.length > 0) out.push(`${at}.secrets: ${writes.join(", ")} can write to the repository, and with apply.when: pull-request the machine runs the change's code; name a token that only reads the repository, as ${GIT_READ_TOKEN_ENV}`);
   out.push(...profileProblems(s, at));
   return out;
 }
@@ -262,9 +271,14 @@ export function runtimeNotes(r: ApplyRuntimeSettings, o: { mine: boolean; profil
  * its record to `chant/lifecycle`. A CodeBuild build reads a token its
  * profile names, so `aws` gets none. GitLab hands every job the project's
  * variables, so there only the git token is named.
+ *
+ * Before a merge (`beforeMerge`) no git token is named here. The machine
+ * clones with `CHANT_GIT_READ_TOKEN`: on GitHub chant's applying job hands it
+ * the job's token, held to `contents: read`; on GitLab and Forgejo a private
+ * repository lists one of its own in `apply.runtime.secrets`.
  */
-export function runtimeVariables(r: ApplyRuntimeSettings, forge: ForgeName, tokenEnv: string | undefined): Record<string, string> {
+export function runtimeVariables(r: ApplyRuntimeSettings, forge: ForgeName, tokenEnv: string | undefined, beforeMerge = false): Record<string, string> {
   const secrets = r.secrets ?? [];
-  const git: Record<string, string> = r.on === "aws" || secrets.includes(GIT_TOKEN_VARIABLE) ? {} : { [GIT_TOKEN_VARIABLE]: forge === "gitlab" ? `$${tokenEnv ?? "GITLAB_TOKEN"}` : "${{ github.token }}" };
+  const git: Record<string, string> = beforeMerge || r.on === "aws" || secrets.includes(GIT_TOKEN_VARIABLE) ? {} : { [GIT_TOKEN_VARIABLE]: forge === "gitlab" ? `$${tokenEnv ?? "GITLAB_TOKEN"}` : "${{ github.token }}" };
   return { ...(forge === "gitlab" ? {} : Object.fromEntries(secrets.map((s) => [s, `\${{ secrets.${s} }}`]))), ...git };
 }
