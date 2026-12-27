@@ -53,7 +53,7 @@ HCP Terraform's Stacks, cost estimates, health assessments, no-code provisioning
 | Soft-mandatory override | [`terragucci override`](/terragucci/reference/policy/#overriding-a-denial) by a person `policy.override` lists |
 | Run tasks | [`ci.hooks`](/terragucci/guides/run-steps/) after the plan, with `onFailure` `"fail"` or `"approve"` |
 | Workspace lock | [root locks](/terragucci/reference/config/#plan-locks) and the backend's lock file |
-| Agents, remote execution | jobs on your CI's runners, your own ones by label with [`runner`](/terragucci/guides/add-to-a-repo/#self-hosted-runners) |
+| Agents, remote execution | jobs on your CI's runners, your own ones by label with [`runner`](/terragucci/guides/add-to-a-repo/#self-hosted-runners), or a machine per apply in your own account, with [`apply.runtime`](/terragucci/guides/choose-where-applies-run/) |
 | Health assessments | [`drift`](/terragucci/guides/turn-on-drift-checks/), a cron schedule |
 | Cost estimation | [`cost`](/terragucci/guides/estimate-cost/) with Infracost |
 | Notifications | [`notify`](/terragucci/guides/notify-a-chat-channel/): Slack, Teams or a signed webhook |

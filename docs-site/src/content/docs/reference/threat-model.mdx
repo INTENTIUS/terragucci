@@ -179,6 +179,8 @@ With `reports.bucket` set and no `reports.role`, the bucket keys also reach `pla
 
 A plan job runs the change's code. An apply job holds the apply role. On a runner that keeps anything between jobs, the first can leave files or processes behind for the second: a changed provider in a cache, a script on the path, a process that waits for the apply's credentials. [`runner`](/terragucci/reference/config/#runners) puts the plan and apply stages on runners of their own, so `runner.apply` is an isolation setting as well as a placement one.
 
+With `apply.runtime`, the apply identity belongs to a machine started for that apply. Whoever holds the start secret can use the identity, so keep it in the protected environment.
+
 <Tabs syncKey="forge">
 <TabItem label="GitHub">
 

@@ -20,7 +20,7 @@ The [latest release](/terragucci/reference/whats-new/) reads the gate at base, s
 
 <Runtimes />
 
-terragucci reads your roots and runs your binary. Code, state backend and provider pins stay as you have them.
+terragucci reads your roots and runs your binary. Code, state backend and provider pins stay as you have them. terragucci applies where you want it: on your CI runners, on a Fly Machine, in your Kubernetes cluster or in AWS CodeBuild.
 
 | Where it runs | What you set | Page |
 |---|---|---|
@@ -120,6 +120,7 @@ A coding agent at your desk reads the estate (down to a root's last apply), the 
 |---|---|
 | Plan and apply use separate roles | `oidc` takes one identity for plan and one for apply, and terragucci rejects the same role for both |
 | The plan job cannot apply | it runs the pull request's code with the read-only plan role and never gets the apply role; under `approval: sealed` an approval also needs a signer's key, which no job holds |
+| The apply role can live on a machine of its own | With `apply.runtime`, the forge's jobs plan and decide, and the machine takes the role |
 | A changed plan is refused | a gated wave whose plans moved after the approval applies nothing and names both digests |
 
 [The threat model](/terragucci/reference/threat-model/) lists what each job can reach on each forge.
