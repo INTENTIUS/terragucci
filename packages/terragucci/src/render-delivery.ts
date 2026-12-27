@@ -18,12 +18,12 @@
  *
  * On GitHub and Forgejo each file is a workflow. On GitLab `.gitlab/terragucci.yml`
  * includes it and lists its stage, and leaves its own jobs out of a pipeline
- * started for a request or a rollout (GITLAB_DELIVERY_VARS).
+ * started for a request or a rollout (DELIVERY_START_VARS).
  */
 import { ROLLOUT_INPUTS, type DeliveryJobSettings, type RequestJobSettings, type RolloutJobSettings } from "@intentius/chant/ci-delivery-jobs";
 import { buildGithubRequestDoc, buildGithubRolloutDoc } from "@intentius/chant-lexicon-github/components/delivery-jobs";
 import { emitOpPipelineYAML, type GithubOpPipelineDoc } from "@intentius/chant-lexicon-github/components/generate-op-pipeline";
-import { forgejoWorkflowDoc } from "@intentius/chant-lexicon-forgejo/components/ci-jobs";
+import { transformWorkflowObject } from "@intentius/chant-lexicon-forgejo/dialect";
 import { generateGitlabRequest, generateGitlabRollout } from "@intentius/chant-lexicon-gitlab/components/delivery-jobs";
 import type { ForgeName } from "./config";
 import { DEFAULT_TOKEN_ENV } from "./forge";
@@ -43,7 +43,7 @@ export const ROLLOUT_PATHS: Record<ForgeName, string> = {
 };
 
 /** GitLab: the variable that starts a pipeline of the default branch for the job, which terragucci's other jobs sit out. */
-export const GITLAB_DELIVERY_VARS: Record<DeliveryJob, string> = { request: "CHANT_REQUEST_TEMPLATE", rollout: ROLLOUT_INPUTS[0]!.variable };
+export const DELIVERY_START_VARS: Record<DeliveryJob, string> = { request: "CHANT_REQUEST_TEMPLATE", rollout: ROLLOUT_INPUTS[0]!.variable };
 
 /** The rollout input `package`'s earlier name. */
 export const ROLLOUT_MODULE_INPUT = "module";
@@ -92,7 +92,8 @@ function workflow(i: DeliveryRender, job: DeliveryJob, doc: GithubOpPipelineDoc)
   if (i.forge !== "forgejo") return emitOpPipelineYAML(out);
   const env = (out.jobsDoc[job] as { steps: { env?: Record<string, string> }[] }).steps.at(-1)!.env!;
   if (!i.tokenEnv) env[DEFAULT_TOKEN_ENV.forgejo] = env.GITHUB_TOKEN!;
-  return emitOpPipelineYAML(forgejoWorkflowDoc(out, {}));
+  // Neither job has a forge environment or trades a token, so chant's dialect is the whole difference; the runner reads no permissions.
+  return emitOpPipelineYAML({ ...(transformWorkflowObject(out).value as GithubOpPipelineDoc), permissions: {} });
 }
 
 /** The request job's file, without terragucci's header. */
