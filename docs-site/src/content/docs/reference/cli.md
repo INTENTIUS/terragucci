@@ -400,7 +400,7 @@ terragucci rollout <module> [<version>] [--from <version>] [--apply] [--config <
 terragucci rollout --provider <address> <version> [--from <version>] [--apply]
 ```
 
-`--apply` opens the pull requests that are due. Without it the command prints the step it would take and writes nothing. Neither runs `terraform apply`. The earlier spelling `--mode dry-run|apply` is still read, and prints the flag to use on standard error. See [Rolling out a module version](/terragucci/reference/stages/#rolling-out-a-module-version).
+`--apply` opens the pull requests that are due. Without it the command prints the step it would take and writes nothing. Neither runs `terraform apply`. `--mode apply` is its former name. See [Rolling out a module version](/terragucci/reference/stages/#rolling-out-a-module-version).
 
 A template is named by its address without the host, such as `acme/bucket/aws`. With `templates` set, a template's rollout names apps. Wave 1's pull request is titled like `Upgrade bucket to 1.3.0: orders (wave 1 of 2)`, and its body adds the catalog's changelog entries after the old pin. Under `templates.require: signed` a rollout to a version the catalog lists unsigned exits 1, and with no version named the rollout takes the newest signed active one. An app on a yanked version below the new one moves from that version, in the first wave after the canaries.
 
@@ -691,7 +691,7 @@ A webhook that answers a 5xx or does not answer within 10 seconds is tried twice
 terragucci notify relay [--port <n>]
 ```
 
-The earlier spelling `terragucci relay` still runs, so a container started with it needs no change.
+A container started with `terragucci relay` keeps working.
 
 Serves `POST /slack`, `POST /teams` and `GET /healthz`, with its settings from [the environment](/terragucci/reference/environment/#the-relay). On start it checks the token, and refuses one that can do more than approve. [Approve from Slack and Teams](/terragucci/guides/approve-from-chat/) sets it up.
 
@@ -1228,7 +1228,7 @@ The first line of each [environment's](/terragucci/reference/config/#environment
 terragucci check-runner
 ```
 
-The first line of every job that applies, under [`runner.apply.require: ephemeral`](/terragucci/reference/config/#a-runner-started-for-the-job). It reads the provisioner's statement from `CHANT_RUNNER_START`, or from `/run/chant/runner-start.json`, and fetches the keys that count from the forge. It prints who started the runner for this job, or `refused` with the reason, and exits 9 (`misplaced`):
+The first line of every job that applies, under [`runner.apply.require: ephemeral`](/terragucci/reference/config/#a-runner-started-for-the-job). It reads the provisioner's statement from `CHANT_RUNNER_START`, or from `/run/chant/runner-start.json`, and fetches the keys that count from the forge. A runner started for this job passes, and the line names who started it. Any other is `refused` with exit 9 (`misplaced`):
 
 | Reason | The statement |
 |---|---|
