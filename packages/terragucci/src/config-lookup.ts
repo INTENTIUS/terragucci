@@ -24,7 +24,7 @@ const STAYS: readonly string[] = ["", "help", "--help", "install", "auth-provide
 /** The flags whose value is a file or a directory, on every command that takes them. */
 const PATH_FLAGS: readonly string[] = [
   "--out", "--output", "--summary", "--report", "--decided", "--spec", "--settings", "--inputs-file", "--log", "--attributions",
-  "--outcome", "--outcome-json", "--audit", "--dir", "--change", "--prompt", "--notices", "--export", "--reports",
+  "--prepared", "--outcome", "--outcome-json", "--audit", "--dir", "--change", "--prompt", "--notices", "--export", "--reports",
 ];
 
 /** Where a line runs when that is not the shell's directory. */
