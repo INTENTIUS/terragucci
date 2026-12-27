@@ -47,7 +47,7 @@ const SUPPORT: Readonly<Record<string, Support>> = {
   ...supported(
     "command.init", "command.init --forge", "command.init --gate", "command.init --dry-run", "command.init --no-bucket-check",
     // `config identities` narrows to one environment with the shared --env. --project is terragucci's own flag beside it: it names the project of a control repository's terragucci.yml, a file plywood has no kind of.
-    "command.config check", "command.config check --config", "command.config identities", "command.config identities --config", "command.config identities narrow",
+    "command.config check", "command.config check --config", "command.config identities", "command.config identities --config", "command.config identities narrow", "command.config identities project",
     "command.forge check", "command.forge check --forge", "command.forge check --repo", "command.forge check --default-branch", "command.forge check --require-clouds",
     "command.approve", "command.approve --plan", "command.approve ephemeral",
     "command.override", "command.override --rule", "command.override --reason",
