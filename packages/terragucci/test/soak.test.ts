@@ -279,9 +279,9 @@ describe("the forge's reads for the soak", () => {
     return { ok: key in answers, status: key in answers ? 200 : 404, json: async () => answers[key], text: async () => JSON.stringify(answers[key] ?? []) };
   };
 
-  it("counts the soak from the merged pull request's last change, and takes a skip only from someone who may push", async () => {
+  it("counts the soak from the pull request's merge, which a later comment does not move, and takes a skip only from someone who may push", async () => {
     const forge = fetchForge(fetch, targetAt("github", "https://github.com", "acme/infra", ""));
-    expect((await forge.findPullRequest("terragucci/rollout/x-1.4.0/wave-1"))?.mergedAt).toBe("2026-03-01T10:05:00Z");
+    expect((await forge.findPullRequest("terragucci/rollout/x-1.4.0/wave-1"))?.mergedAt).toBe("2026-03-01T10:00:00Z");
     expect(await forge.soakSkips!("terragucci/rollout/x-1.4.0/wave-1")).toEqual([{ by: "dana", url: "g/7" }]);
   });
 });
