@@ -2846,7 +2846,7 @@ claim_forge_check() {
   local code row wrong=""
   if [ -n "$BREAK" ]; then
     break_bundle "$WORK/fc-break.mjs" \
-      identities.ts '  return { schema: r.schema, file: contract.file, forge, repository: contract.repository, rows: r.rows, counts: r.counts, ok: r.ok };' '  return { schema: r.schema, file: contract.file, forge, repository: contract.repository, rows: r.rows.map((x) => (x.status === "mismatch" ? { ...x, status: "match" as const } : x)), counts: r.counts, ok: true };' \
+      identities.ts 'rows: [...r.rows, ...unknown], counts: { ...r.counts, unknown: r.counts.unknown + unknown.length }, ok: r.ok };' 'rows: [...r.rows.map((x) => (x.status === "mismatch" ? { ...x, status: "match" as const } : x)), ...unknown], counts: r.counts, ok: true };' \
       || { unrun forge/check "the BREAK bundle did not build"; return 0; }
   fi
   jq -n '{deployment_branch_policy: {protected_branches: false, custom_branch_policies: true}}' \

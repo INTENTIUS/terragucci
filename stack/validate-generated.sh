@@ -15,7 +15,7 @@
 #              one, with the file named in the job log.
 #   apply/tofu      with the bucket deleted from floci first, a push to main goes
 #              green and the bucket then exists when asked from the host.
-#   reconcile/tofu  terragucci reconcile --mode apply on a control repo of two
+#   reconcile/tofu  terragucci control reconcile --apply on a control repo of two
 #              projects: the one with no pipeline gets one pull (merge)
 #              request, the one already in line is left alone, the request's
 #              check goes green, and merged, its pipeline applies both roots
@@ -1126,8 +1126,8 @@ projects:
     url: $(forge_config_url two-roots)
 YML
     mode=apply
-    [ -n "$BREAK" ] && mode=dry-run
-    out="$(env "$FORGE_TOKEN_ENV=$TOKEN" "$TERRAGUCCI" reconcile --config "$WORK/terragucci.yml" --mode "$mode" 2>&1)" || { echo "$out"; fail "reconcile exited non-zero"; }
+    [ -n "$BREAK" ] && mode=""
+    out="$(env "$FORGE_TOKEN_ENV=$TOKEN" "$TERRAGUCCI" control reconcile --config "$WORK/terragucci.yml" ${mode:+--apply} 2>&1)" || { echo "$out"; fail "reconcile exited non-zero"; }
     echo "$out"
     grep -q "$(forge_project_key in-line): unchanged" <<<"$out" || fail "in-line was not left alone"
     pr="$(forge_open_pr two-roots terragucci/pipeline)"

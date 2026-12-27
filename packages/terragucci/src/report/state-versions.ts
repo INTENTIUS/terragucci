@@ -21,7 +21,7 @@ export const STATE_VERSIONS_KEPT = 20;
 export interface StateVersionRow {
   version_id: string;
   commit: string;
-  /** When the wave that recorded it started; `terragucci audit` counts a version its store says was written between this and `finished` as the wave's. */
+  /** When the wave that recorded it started; `terragucci audit record` counts a version its store says was written between this and `finished` as the wave's. */
   started?: string;
   /** When the wave that recorded it finished. */
   finished: string;

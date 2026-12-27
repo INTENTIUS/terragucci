@@ -658,7 +658,7 @@ plan_example() { # step, work dir, scenario, lines to add to terragucci.yml, [do
     -e TF_IN_AUTOMATION=1 -e TF_INPUT=0 \
     -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
     -e TG_BASE="$base" "$@" \
-    "$CI_IMAGE" terragucci stage tf-plan >/dev/null 2>&1 || log "$step: $scenario's plan exited non-zero"
+    "$CI_IMAGE" terragucci plan --out terragucci-report >/dev/null 2>&1 || log "$step: $scenario's plan exited non-zero"
   clean_mounted "$work" "$CI_IMAGE"
 }
 

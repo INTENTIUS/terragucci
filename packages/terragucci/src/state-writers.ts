@@ -1,6 +1,6 @@
 /**
  * Who wrote a state version that no wave or migration recorded, for
- * `terragucci audit` (./audit.ts, ./report/unrecorded.ts). The answer comes
+ * `terragucci audit record` (./audit.ts, ./report/unrecorded.ts). The answer comes
  * from a log of the state bucket's object writes, never from the state.
  *
  * On S3 that log is CloudTrail's data events for the bucket, delivered to a

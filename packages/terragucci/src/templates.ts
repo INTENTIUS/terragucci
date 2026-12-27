@@ -180,7 +180,7 @@ export async function request(o: RequestOptions): Promise<RequestResult> {
           : undefined,
       rootFiles: (root) => generatedFiles(settings, root),
       ...(o.footer ? { footer: o.footer } : {}),
-      // The branch's root, where terragucci keeps its records and `terragucci audit` reads the requests, in a workspace member too.
+      // The branch's root, where terragucci keeps its records and `terragucci audit record` reads the requests, in a workspace member too.
       ledgerPrefix: "",
       words: productWords(),
       env,

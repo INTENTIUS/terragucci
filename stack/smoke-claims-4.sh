@@ -30,7 +30,7 @@ cdf_queue_estate() { # queue name
 
 # A stage run in $1/wave, in the choudoufu CI image, with the bundle given
 # and every AWS call through the claim's proxy. Sets AUDIT_CODE.
-cdf_migrate_stage() { # work bundle log stage-args...
+cdf_migrate_stage() { # work bundle log command flags...
   local work="$1" bundle="$2" logf="$3"
   shift 3
   AUDIT_CODE=0
@@ -38,14 +38,14 @@ cdf_migrate_stage() { # work bundle log stage-args...
     -v "$bundle:/usr/local/bin/terragucci:ro" -v "$JOB_CACHE_VOLUME:/cache" -e TF_PLUGIN_CACHE_DIR=/cache \
     -e "AWS_ENDPOINT_URL=http://$CDF_ALIAS:4566" -e AWS_ACCESS_KEY_ID=test -e AWS_SECRET_ACCESS_KEY=test -e AWS_REGION=us-east-1 \
     -e TF_IN_AUTOMATION=1 -e TF_INPUT=0 -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
-    "$(image_tag choudoufu)" terragucci stage "$@" >"$work/$logf.log" 2>&1 || AUDIT_CODE=$?
+    "$(image_tag choudoufu)" terragucci "$@" >"$work/$logf.log" 2>&1 || AUDIT_CODE=$?
   cat "$work/$logf.log" >&2
   clean_mounted "$work/wave" "$(image_tag choudoufu)"
 }
 
 # The changes a tf-plan of the layers given found, from its report: a count, or "failed".
 cdf_migrate_planned() { # work bundle layers
-  cdf_migrate_stage "$1" "$2" plan-after tf-plan --layers "$3" --binary choudoufu
+  cdf_migrate_stage "$1" "$2" plan-after plan --out terragucci-report --layers "$3" --binary choudoufu
   [ "$AUDIT_CODE" = 0 ] || { echo failed; return 0; }
   jq '[.roots[].changes[]?] | length' "$1/wave/terragucci-report/report.json" 2>/dev/null || echo failed
 }
@@ -148,7 +148,7 @@ cdf_migrations() { # dir bundle carve|adopt...
   fi
   printf '.terraform/\n.terraform.lock.hcl\n.tofu-records/\nterragucci-report/\n' >"$d/wave/.gitignore"
   audit_origin "$d"
-  cdf_migrate_stage "$d" "$bundle" first tf-apply --wave 1 --layers "$first" --binary choudoufu --gate never
+  cdf_migrate_stage "$d" "$bundle" first apply --wave 1 --layers "$first" --binary choudoufu --gate never
   [ "$AUDIT_CODE" = 0 ] || { log "the first apply of $first exited $AUDIT_CODE, not 0"; return 1; }
   if [ -n "$carve" ]; then
     got="$(cdf_queue_estate "$mprefix-jobs")"
@@ -173,7 +173,7 @@ cdf_migrations() { # dir bundle carve|adopt...
   git -C "$d/wave" add -A && git -C "$d/wave" -c user.name=smoke -c user.email=smoke@localhost -c commit.gpgsign=false commit -qm "the migrations: $*"
   # Wave 1 until it applies, approving each migration it waits for.
   for n in 1 2 3; do
-    cdf_migrate_stage "$d" "$bundle" "run-$n" tf-apply --wave 1 --layers "$all" --binary choudoufu --gate never
+    cdf_migrate_stage "$d" "$bundle" "run-$n" apply --wave 1 --layers "$all" --binary choudoufu --gate never
     cp "$d/wave/terragucci-report/migrations/"*.json "$d/records/" 2>/dev/null || true
     [ "$AUDIT_CODE" = 0 ] && break
     [ "$AUDIT_CODE" = 3 ] || { log "wave 1 run $n exited $AUDIT_CODE, not 0 or 3"; return 1; }
@@ -529,15 +529,15 @@ audit_in() { # work, command... -> runs it in the CI image in /repo ($1/wave), w
 
 audit_wave() { # work, gate -> AUDIT_CODE, the exit code of wave 1
   AUDIT_CODE=0
-  audit_in "$1" terragucci stage tf-apply --wave 1 --layers app --binary "$SMOKE_BINARY" --gate "$2" > "$1/run.log" 2>&1 || AUDIT_CODE=$?
+  audit_in "$1" terragucci apply --wave 1 --layers app --binary "$SMOKE_BINARY" --gate "$2" > "$1/run.log" 2>&1 || AUDIT_CODE=$?
   cat "$1/run.log" >&2
   clean_mounted "$1/wave" "$(image_tag "$SMOKE_BINARY")"
 }
 
-audit_run() { # work, flags... -> AUDIT_OUT and AUDIT_CODE of terragucci audit, run in the repo
+audit_run() { # work, flags... -> AUDIT_OUT and AUDIT_CODE of terragucci audit record, run in the repo
   local work="$1"; shift
   AUDIT_CODE=0
-  AUDIT_OUT="$(audit_in "$work" terragucci audit --link-hours 1 "$@" 2>&1)" || AUDIT_CODE=$?
+  AUDIT_OUT="$(audit_in "$work" terragucci audit record --link-hours 1 "$@" 2>&1)" || AUDIT_CODE=$?
   printf '%s\n' "$AUDIT_OUT" >&2
   clean_mounted "$work/wave" "$(image_tag "$SMOKE_BINARY")"
 }
@@ -624,7 +624,7 @@ claim_report/outcome() {
       -v "$bundle:/usr/local/bin/terragucci:ro" -v "$JOB_CACHE_VOLUME:/cache" -e TF_PLUGIN_CACHE_DIR=/cache "${AWS_DOCKER_ENV[@]}" \
       -e TF_IN_AUTOMATION=1 -e TF_INPUT=0 -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
       "${asked[@]}" \
-      "$image" terragucci stage tf-apply --wave 1 --layers app --binary tofu --gate always > "$work/run.log" 2>&1 || code=$?
+      "$image" terragucci apply --wave 1 --layers app --binary tofu --gate always > "$work/run.log" 2>&1 || code=$?
     grep -E 'wave 1|FAILED' "$work/run.log" >&2 || true
     clean_mounted "$work/wave" "$image"
     log "exit $code; outcome: $(cat "$out" 2>/dev/null)"
@@ -662,12 +662,12 @@ claim_audit/tofu() {
   # On the audit setup: a repo whose reports go to the bucket, wave 1
   # waiting, and smoke-approver's approval of its digest on chant/lifecycle.
   # The next run applies it.
-  # terragucci audit, run in the repo, writes audit.jsonl, audit.html and
+  # terragucci audit record, run in the repo, writes audit.jsonl, audit.html and
   # audit.json to the prefix with a presigned link. Every approval line on the
   # ledger has an entry with its approver, digest and time, the request has
   # one, and the apply names the approval it applied under. The approval is
   # relayed: smoke-relay wrote it for smoke-approver, and its entry says so in
-  # detail.relayed_by. terragucci audit
+  # detail.relayed_by. terragucci audit record
   # --check passes, and terragucci estate links audit.html from its page.
   # BREAK: an approval of wave-2 lands on the ledger after the record was
   # written, so the record lacks it, and --check names it and exits 1.
@@ -688,8 +688,8 @@ claim_audit/tofu() {
   fi
   if [ $rc = 0 ]; then
     audit_run "$work"
-    [ "$AUDIT_CODE" = 0 ] || { log "terragucci audit exited $AUDIT_CODE"; rc=1; }
-    grep -Eq "X-Amz-Signature=[0-9a-f]{64}" <<<"$AUDIT_OUT" || { log "terragucci audit printed no presigned link"; rc=1; }
+    [ "$AUDIT_CODE" = 0 ] || { log "terragucci audit record exited $AUDIT_CODE"; rc=1; }
+    grep -Eq "X-Amz-Signature=[0-9a-f]{64}" <<<"$AUDIT_OUT" || { log "terragucci audit record printed no presigned link"; rc=1; }
   fi
   if [ $rc = 0 ] && [ -n "${BREAK:-}" ]; then
     audit_approve "$work/origin.git" "$work/ledger" late-approver wave-2 "sha256:$(printf '%064d' 2)" || { log "could not write the late approval"; rc=1; }
@@ -707,7 +707,7 @@ claim_audit/tofu() {
       || { log "the apply of wave 1 does not name the approval it applied under: $(jq -c 'select(.kind == "apply") | {who, result, detail}' "$work/audit.jsonl")"; rc=1; }
     curl -fsS -o /dev/null "$FLOCI/$REPORT_BUCKET/$prefix/audit.html" || { log "no audit.html at $REPORT_BUCKET/$prefix"; rc=1; }
     audit_run "$work" --check
-    [ "$AUDIT_CODE" = 0 ] || { log "terragucci audit --check exited $AUDIT_CODE: the record lacks an entry the sources hold"; rc=1; }
+    [ "$AUDIT_CODE" = 0 ] || { log "terragucci audit record --check exited $AUDIT_CODE: the record lacks an entry the sources hold"; rc=1; }
   fi
   if [ $rc = 0 ]; then
     audit_in "$work" terragucci estate --link-hours 1 >&2 || log "terragucci estate exited non-zero"
@@ -721,9 +721,9 @@ claim_audit/tofu() {
 
 claim_audit/override() {
   # The policy-wave repo with policy.override and reports in the bucket. Its
-  # wave is denied and terragucci audit runs; smoke-approver overrides the
+  # wave is denied and terragucci audit record runs; smoke-approver overrides the
   # denial, the next run applies app (its report replaces the denied one) and
-  # terragucci audit runs again. The record keeps the refusal
+  # terragucci audit record runs again. The record keeps the refusal
   # (denied-by-policy, app denied) and appends the override (who, the reason,
   # the rules and the plan digest of the denial it answers) and the apply
   # that names it. Every override line on the ledger has an entry, and
@@ -748,14 +748,14 @@ claim_audit/override() {
   # A scheduled audit records the refusal while its report stands; the run after the override replaces that report.
   if [ $rc = 0 ]; then
     audit_run "$work"
-    [ "$AUDIT_CODE" = 0 ] || { log "terragucci audit exited $AUDIT_CODE after the denial"; rc=1; }
+    [ "$AUDIT_CODE" = 0 ] || { log "terragucci audit record exited $AUDIT_CODE after the denial"; rc=1; }
   fi
   if [ $rc = 0 ]; then policy_override_write "$work" smoke-approver || rc=1; fi
   if [ $rc = 0 ] && [ -z "${BREAK:-}" ]; then
     audit_wave "$work" never
     [ "$AUDIT_CODE" = 0 ] || { log "the run after the override exited $AUDIT_CODE, not 0"; rc=1; }
     audit_run "$work"
-    [ "$AUDIT_CODE" = 0 ] || { log "terragucci audit exited $AUDIT_CODE after the apply"; rc=1; }
+    [ "$AUDIT_CODE" = 0 ] || { log "terragucci audit record exited $AUDIT_CODE after the apply"; rc=1; }
   fi
   if [ $rc = 0 ]; then audit_record "$prefix" "$work/audit.jsonl" || { log "no audit.jsonl at $REPORT_BUCKET/$prefix"; rc=1; }; fi
   if [ $rc = 0 ]; then
@@ -768,7 +768,7 @@ claim_audit/override() {
     jq -se '[.[] | select(.kind == "apply" and .result == "applied" and .detail.overrides[0].root == "app" and .detail.overrides[0].by == "smoke-approver")] | length == 1' "$work/audit.jsonl" >/dev/null \
       || { log "the apply of app does not name its override: $(jq -c 'select(.kind == "apply")' "$work/audit.jsonl")"; rc=1; }
     audit_run "$work" --check
-    [ "$AUDIT_CODE" = 0 ] || { log "terragucci audit --check exited $AUDIT_CODE: the record lacks an entry the sources hold"; rc=1; }
+    [ "$AUDIT_CODE" = 0 ] || { log "terragucci audit record --check exited $AUDIT_CODE: the record lacks an entry the sources hold"; rc=1; }
   fi
   drop_work "$work" "$image"
   [ $rc = 0 ] && log "the record holds the denial of app, the override by smoke-approver with its reason and rules, and the apply under it"
@@ -779,7 +779,7 @@ claim_audit/refused() {
   # On the audit setup, where wave 1 waits and smoke-approver approves its
   # digest (relayed by smoke-relay); then app changes in
   # a new commit and wave 1 runs again. Its plans moved, so it applies nothing
-  # and exits 4, and its report says why in waves[].refused. terragucci audit
+  # and exits 4, and its report says why in waves[].refused. terragucci audit record
   # records the refusal: changed-after-approval, by smoke-approver, with the
   # digest approved and app as the root that moved.
   # BREAK: app does not change, so the second run applies and nothing is refused.
@@ -807,7 +807,7 @@ claim_audit/refused() {
   fi
   if [ $rc = 0 ]; then
     audit_run "$work"
-    [ "$AUDIT_CODE" = 0 ] || { log "terragucci audit exited $AUDIT_CODE"; rc=1; }
+    [ "$AUDIT_CODE" = 0 ] || { log "terragucci audit record exited $AUDIT_CODE"; rc=1; }
   fi
   if [ $rc = 0 ]; then audit_record "$prefix" "$work/audit.jsonl" || { log "no audit.jsonl at $REPORT_BUCKET/$prefix"; rc=1; }; fi
   if [ $rc = 0 ]; then
@@ -824,7 +824,7 @@ claim_audit/control() {
   # of its own (a.git and b.git, named by url:) copying its reports to the
   # bucket. Wave 1 of each waits; smoke-approver approves a, and its next run
   # applies (its report replaces the waiting run of the same commit).
-  # terragucci audit, run in the control repo, fetches each project
+  # terragucci audit record, run in the control repo, fetches each project
   # chant/lifecycle from its url and reads each project reports: one record
   # holds the request, approval and apply of a and the request and waiting
   # run of b, and --check passes.
@@ -853,14 +853,14 @@ claim_audit/control() {
     git -C "$work/$p" push -q "$work/$p.git" main
     git -C "$work/$p" remote add origin "/work/$p.git"
     code=0
-    control_in "$p" terragucci stage tf-apply --wave 1 --layers app --binary tofu --gate always >&2 || code=$?
+    control_in "$p" terragucci apply --wave 1 --layers app --binary tofu --gate always >&2 || code=$?
     clean_mounted "$work/$p" "$image"
     [ "$code" = 3 ] || { log "wave 1 of $p exited $code, not 3"; rc=1; }
   done
   if [ $rc = 0 ]; then audit_approve "$work/a.git" "$work/a-ledger" smoke-approver wave-1 || { log "could not approve wave 1 of a"; rc=1; }; fi
   if [ $rc = 0 ]; then
     code=0
-    control_in a terragucci stage tf-apply --wave 1 --layers app --binary tofu --gate always >&2 || code=$?
+    control_in a terragucci apply --wave 1 --layers app --binary tofu --gate always >&2 || code=$?
     clean_mounted "$work/a" "$image"
     [ "$code" = 0 ] || { log "wave 1 of a exited $code after its approval, not 0"; rc=1; }
   fi
@@ -879,10 +879,10 @@ projects:
 YAML
   if [ $rc = 0 ]; then
     code=0
-    out="$(control_in control terragucci audit --link-hours 1 2>&1)" || code=$?
+    out="$(control_in control terragucci audit record --link-hours 1 2>&1)" || code=$?
     printf '%s\n' "$out" >&2
     clean_mounted "$work/control" "$image"
-    [ "$code" = 0 ] || { log "terragucci audit exited $code"; rc=1; }
+    [ "$code" = 0 ] || { log "terragucci audit record exited $code"; rc=1; }
     audit_record "$prefix" "$work/audit.jsonl" || { log "no audit.jsonl at $REPORT_BUCKET/$prefix"; rc=1; }
   fi
   if [ $rc = 0 ]; then
@@ -891,9 +891,9 @@ YAML
     [ "$(jq -rs '[.[] | select(.project == "smoke.local/audit/b") | "\(.kind):\(.result)"] | sort | join(",")' "$work/audit.jsonl")" = "apply:waiting,approval-requested:waiting" ] \
       || { log "the entries of b are $(jq -rsc '[.[] | select(.project == "smoke.local/audit/b") | "\(.kind):\(.result)"] | sort' "$work/audit.jsonl")"; rc=1; }
     code=0
-    control_in control terragucci audit --check >&2 || code=$?
+    control_in control terragucci audit record --check >&2 || code=$?
     clean_mounted "$work/control" "$image"
-    [ "$code" = 0 ] || { log "terragucci audit --check exited $code"; rc=1; }
+    [ "$code" = 0 ] || { log "terragucci audit record --check exited $code"; rc=1; }
   fi
   drop_work "$work" "$image"
   [ $rc = 0 ] && log "one record holds both projects: the request, approval and apply of a and the request and waiting run of b"
@@ -947,7 +947,7 @@ claim_estate/inventory() {
   for wave in 1 2; do
     [ $rc = 0 ] || break
     AUDIT_CODE=0
-    audit_in "$work" terragucci stage tf-apply --wave "$wave" --layers 'envs/dev/platform;envs/dev/orders' --binary "$SMOKE_BINARY" --gate never > "$work/run.log" 2>&1 || AUDIT_CODE=$?
+    audit_in "$work" terragucci apply --wave "$wave" --layers 'envs/dev/platform;envs/dev/orders' --binary "$SMOKE_BINARY" --gate never > "$work/run.log" 2>&1 || AUDIT_CODE=$?
     cat "$work/run.log" >&2
     clean_mounted "$work/wave" "$image"
     [ "$AUDIT_CODE" = 0 ] || { log "wave $wave exited $AUDIT_CODE, not 0"; rc=1; }
@@ -1058,7 +1058,7 @@ claim_estate/graph() {
   key="$prefix/repo/runs/$sha"
   if [ $rc = 0 ]; then
     AUDIT_CODE=0
-    audit_in "$work" terragucci stage tf-apply --wave 1 --layers "$layers" --binary "$SMOKE_BINARY" --gate never > "$work/run.log" 2>&1 || AUDIT_CODE=$?
+    audit_in "$work" terragucci apply --wave 1 --layers "$layers" --binary "$SMOKE_BINARY" --gate never > "$work/run.log" 2>&1 || AUDIT_CODE=$?
     cat "$work/run.log" >&2
     clean_mounted "$work/wave" "$image"
     [ "$AUDIT_CODE" = 0 ] || { log "wave 1 exited $AUDIT_CODE, not 0"; rc=1; }
@@ -1075,12 +1075,12 @@ claim_estate/graph() {
   fi
   if [ $rc = 0 ]; then
     AUDIT_CODE=0
-    audit_in "$work" terragucci stage tf-apply --wave 2 --layers "$layers" --binary "$SMOKE_BINARY" --gate always > "$work/run.log" 2>&1 || AUDIT_CODE=$?
+    audit_in "$work" terragucci apply --wave 2 --layers "$layers" --binary "$SMOKE_BINARY" --gate always > "$work/run.log" 2>&1 || AUDIT_CODE=$?
     cat "$work/run.log" >&2
     clean_mounted "$work/wave" "$image"
     [ "$AUDIT_CODE" = 3 ] || { log "wave 2 exited $AUDIT_CODE, not 3 (waiting)"; rc=1; }
     AUDIT_CODE=0
-    audit_in "$work/billing" env GITHUB_REPOSITORY=smoke/billing terragucci stage tf-apply --wave 1 --layers invoices --binary "$SMOKE_BINARY" --gate never > "$work/run.log" 2>&1 || AUDIT_CODE=$?
+    audit_in "$work/billing" env GITHUB_REPOSITORY=smoke/billing terragucci apply --wave 1 --layers invoices --binary "$SMOKE_BINARY" --gate never > "$work/run.log" 2>&1 || AUDIT_CODE=$?
     cat "$work/run.log" >&2
     clean_mounted "$work/billing/wave" "$image"
     [ "$AUDIT_CODE" = 0 ] || { log "billing's wave 1 exited $AUDIT_CODE, not 0"; rc=1; }
@@ -1175,7 +1175,7 @@ claim_state/versions() {
       git -C "$work/wave" -c user.name=smoke -c user.email=smoke@localhost -c commit.gpgsign=false commit -qam "app input 2"
     fi
     AUDIT_CODE=0
-    audit_in "$work" terragucci stage tf-apply --wave 1 --layers app --binary tofu --gate never > "$work/run.log" 2>&1 || AUDIT_CODE=$?
+    audit_in "$work" terragucci apply --wave 1 --layers app --binary tofu --gate never > "$work/run.log" 2>&1 || AUDIT_CODE=$?
     cat "$work/run.log" >&2
     clean_mounted "$work/wave" "$image"
     [ "$AUDIT_CODE" = 0 ] || { log "apply $n exited $AUDIT_CODE, not 0"; rc=1; }
@@ -1267,7 +1267,7 @@ claim_state/terragrunt_versions() {
       git -C "$work/wave" -c user.name=smoke -c user.email=smoke@localhost -c commit.gpgsign=false commit -qam "live/app input 2"
     fi
     AUDIT_CODE=0
-    AUDIT_IMAGE=terragrunt audit_in "$work" env TG_TF_PATH=tofu TG_NON_INTERACTIVE=true terragucci stage tf-apply --wave 1 --layers live/app --binary tofu --gate never --terragrunt > "$work/run.log" 2>&1 || AUDIT_CODE=$?
+    AUDIT_IMAGE=terragrunt audit_in "$work" env TG_TF_PATH=tofu TG_NON_INTERACTIVE=true terragucci apply --wave 1 --layers live/app --binary tofu --gate never --terragrunt > "$work/run.log" 2>&1 || AUDIT_CODE=$?
     cat "$work/run.log" >&2
     clean_mounted "$work/wave" "$image"
     [ "$AUDIT_CODE" = 0 ] || { log "apply $n exited $AUDIT_CODE, not 0"; rc=1; }
@@ -1345,7 +1345,7 @@ claim_estate/terragrunt_graph() {
   sha="$(git -C "$work/wave" rev-parse HEAD)"
   key="$prefix/repo/runs/$sha"
   AUDIT_CODE=0
-  AUDIT_IMAGE=terragrunt audit_in "$work" env TG_TF_PATH=tofu TG_NON_INTERACTIVE=true terragucci stage tf-plan --terragrunt --binary tofu --root live/vpc --out terragucci-report > "$work/plan.log" 2>&1 || AUDIT_CODE=$?
+  AUDIT_IMAGE=terragrunt audit_in "$work" env TG_TF_PATH=tofu TG_NON_INTERACTIVE=true terragucci plan --terragrunt --binary tofu --root live/vpc --out terragucci-report > "$work/plan.log" 2>&1 || AUDIT_CODE=$?
   cat "$work/plan.log" >&2
   clean_mounted "$work/wave" "$image"
   [ "$AUDIT_CODE" = 0 ] || { log "tf-plan exited $AUDIT_CODE, not 0"; rc=1; }
@@ -1361,7 +1361,7 @@ claim_estate/terragrunt_graph() {
   fi
   if [ $rc = 0 ]; then
     AUDIT_CODE=0
-    AUDIT_IMAGE=terragrunt audit_in "$work" env TG_TF_PATH=tofu TG_NON_INTERACTIVE=true terragucci stage tf-apply --wave 1 --layers "$layers" --binary tofu --gate never --terragrunt > "$work/run.log" 2>&1 || AUDIT_CODE=$?
+    AUDIT_IMAGE=terragrunt audit_in "$work" env TG_TF_PATH=tofu TG_NON_INTERACTIVE=true terragucci apply --wave 1 --layers "$layers" --binary tofu --gate never --terragrunt > "$work/run.log" 2>&1 || AUDIT_CODE=$?
     cat "$work/run.log" >&2
     clean_mounted "$work/wave" "$image"
     [ "$AUDIT_CODE" = 0 ] || { log "wave 1 exited $AUDIT_CODE, not 0"; rc=1; }
@@ -1440,7 +1440,7 @@ claim_estate/terragrunt_remote_state() {
     key="$prefix/repo/runs/$sha"
     AUDIT_CODE=0
     # Under BREAK the broken bundle cuts this wave's run view; billing and the estate run the plain one.
-    AUDIT_BUNDLE="$bundle" AUDIT_IMAGE=terragrunt audit_in "$work" env TG_TF_PATH=tofu TG_NON_INTERACTIVE=true terragucci stage tf-apply --wave 1 --layers "$layers" --binary tofu --gate never --terragrunt > "$work/run.log" 2>&1 || AUDIT_CODE=$?
+    AUDIT_BUNDLE="$bundle" AUDIT_IMAGE=terragrunt audit_in "$work" env TG_TF_PATH=tofu TG_NON_INTERACTIVE=true terragucci apply --wave 1 --layers "$layers" --binary tofu --gate never --terragrunt > "$work/run.log" 2>&1 || AUDIT_CODE=$?
     cat "$work/run.log" >&2
     clean_mounted "$work/wave" "$image"
     [ "$AUDIT_CODE" = 0 ] || { log "the Terragrunt project's wave 1 exited $AUDIT_CODE, not 0"; rc=1; }
@@ -1453,7 +1453,7 @@ claim_estate/terragrunt_remote_state() {
     jq -e --arg b "$bucket" '.roots[] | select(.root == "live/vpc") | .state == {bucket: $b, key: "live/vpc/terraform.tfstate"}' <<<"$view" >/dev/null \
       || { log "the run view does not hold live/vpc with the state its remote_state names"; rc=1; }
     AUDIT_CODE=0
-    AUDIT_IMAGE=tofu audit_in "$work/billing" env GITHUB_REPOSITORY=smoke/billing terragucci stage tf-apply --wave 1 --layers invoices --binary tofu --gate never > "$work/run.log" 2>&1 || AUDIT_CODE=$?
+    AUDIT_IMAGE=tofu audit_in "$work/billing" env GITHUB_REPOSITORY=smoke/billing terragucci apply --wave 1 --layers invoices --binary tofu --gate never > "$work/run.log" 2>&1 || AUDIT_CODE=$?
     cat "$work/run.log" >&2
     clean_mounted "$work/billing/wave" "$tofu"
     [ "$AUDIT_CODE" = 0 ] || { log "billing's wave 1 exited $AUDIT_CODE, not 0"; rc=1; }
@@ -1522,7 +1522,7 @@ tg_queue_apply() { # tree
 # the drift response runs after it as the pipeline's drift job runs it.
 tg_queue_drift() { # tree, repo, respond|"", docker run args...
   local tree="$1" repo="$2" then="$3"; shift 3
-  local cmd="terragucci stage tf-drift --terragrunt --binary tofu --forge forgejo --report-url http://forgejo:3000/$repo/actions"
+  local cmd="terragucci drift --terragrunt --binary tofu --forge forgejo --report-url http://forgejo:3000/$repo/actions"
   [ "$then" = respond ] && cmd="$cmd; rc=\$?; if [ \"\$rc\" -eq 2 ]; then rc=0; fi; if [ \"\$rc\" -eq 0 ]; then terragucci respond drift --mode apply --binary tofu || true; fi; exit \"\$rc\""
   tg_in_image "$tree" -e TG_TF_PATH=tofu -e "GITHUB_REPOSITORY=$repo" -e GITHUB_SERVER_URL=http://forgejo:3000 -e GITHUB_API_URL=http://forgejo:3000/api/v1 -e "TG_TOKEN=$TOKEN" "$@" -- sh -c "$cmd" >&2
 }
@@ -1647,7 +1647,7 @@ tg_migrate_unit() { # work, unit, names...
 
 tg_migrate_wave() { # work, log name, layers -> AUDIT_CODE of wave 1
   AUDIT_CODE=0
-  AUDIT_IMAGE=terragrunt audit_in "$1" env TG_TF_PATH=tofu TG_NON_INTERACTIVE=true terragucci stage tf-apply --wave 1 --layers "$3" --binary tofu --gate never --terragrunt > "$1/$2.log" 2>&1 || AUDIT_CODE=$?
+  AUDIT_IMAGE=terragrunt audit_in "$1" env TG_TF_PATH=tofu TG_NON_INTERACTIVE=true terragucci apply --wave 1 --layers "$3" --binary tofu --gate never --terragrunt > "$1/$2.log" 2>&1 || AUDIT_CODE=$?
   cat "$1/$2.log" >&2
   clean_mounted "$1/wave" "$(image_tag terragrunt)"
 }
@@ -1774,7 +1774,7 @@ claim_init/terragrunt_root_pins() {
   printf 'binary: tofu\n' > "$work/repo/terragucci.yml"
   git -C "$work/repo" init -q -b main
   git -C "$work/repo" add -A && git -C "$work/repo" -c user.name=smoke -c user.email=smoke@localhost -c commit.gpgsign=false commit -qm "three units, three pairs of releases"
-  tg_in_image "$work/repo" -e TG_TF_PATH=tofu -e TOFU_INSTALL_DIR=/cache/bin -- terragucci stage tf-plan --terragrunt --binary tofu --layers 'live/new,live/old,live/older' >"$work/plan.log" 2>&1 || log "the plan run exited non-zero"
+  tg_in_image "$work/repo" -e TG_TF_PATH=tofu -e TOFU_INSTALL_DIR=/cache/bin -- terragucci plan --out terragucci-report --terragrunt --binary tofu --layers 'live/new,live/old,live/older' >"$work/plan.log" 2>&1 || log "the plan run exited non-zero"
   cat "$work/plan.log" >&2
   clean_mounted "$work/repo" "$image"
   dir="$work/repo/terragucci-report"
@@ -1835,12 +1835,12 @@ claim_binary/terragrunt_choudoufu() {
   if [ $rc = 0 ]; then
     if [ -n "${BREAK:-}" ]; then
       bin=tofu
-      tg_in_image "$work/repo" -e TG_TF_PATH=tofu -- terragucci stage tf-plan --terragrunt --binary tofu --layers 'live/a,live/b' >"$work/plan.log" 2>&1 || log "the plan run exited non-zero"
+      tg_in_image "$work/repo" -e TG_TF_PATH=tofu -- terragucci plan --out terragucci-report --terragrunt --binary tofu --layers 'live/a,live/b' >"$work/plan.log" 2>&1 || log "the plan run exited non-zero"
     else
       # The job's install step, then its plan step with the path the step added.
       # shellcheck disable=SC2016 # expanded by the container's shell
       TG_IN_IMAGE="$cimage" tg_in_image "$work/repo" -e TG_TF_PATH=choudoufu -e TOFU_INSTALL_DIR=/cache/bin -- \
-        sh -c "$install"' && export PATH="$dir:$PATH" && terragucci stage tf-plan --terragrunt --binary choudoufu --layers "live/a,live/b"' >"$work/plan.log" 2>&1 || log "the plan run exited non-zero"
+        sh -c "$install"' && export PATH="$dir:$PATH" && terragucci plan --out terragucci-report --terragrunt --binary choudoufu --layers "live/a,live/b"' >"$work/plan.log" 2>&1 || log "the plan run exited non-zero"
     fi
     cat "$work/plan.log" >&2
     clean_mounted "$work/repo" "$cimage"
@@ -1910,7 +1910,7 @@ claim_waves/terragrunt_stack() {
     for w in 1 2; do
       code=0
       tg_in_image "$work/fresh" -v "$work/bin:/smoke:ro" -e TG_TF_PATH=tofu -e "TERRAGUCCI_TERRAGRUNT=$tg" -- \
-        terragucci stage tf-apply --wave "$w" --layers "$layers" --binary tofu --gate never --terragrunt >"$work/wave-$w.log" 2>&1 || code=$?
+        terragucci apply --wave "$w" --layers "$layers" --binary tofu --gate never --terragrunt >"$work/wave-$w.log" 2>&1 || code=$?
       cat "$work/wave-$w.log" >&2
       clean_mounted "$work/fresh" "$image"
       [ "$code" = 0 ] || { log "wave $w exited $code, not 0"; rc=1; break; }
@@ -1994,7 +1994,7 @@ claim_affected/terragrunt_stack() {
   tg_stack_rev "$work/repo" base 2
   git -C "$work/repo" -c user.name=smoke -c user.email=smoke@localhost -c commit.gpgsign=false commit -qam "base takes rev 2"
   [ -n "${BREAK:-}" ] && base=""
-  tg_in_image "$work/repo" -e TG_TF_PATH=tofu -e "TG_BASE=$base" -- terragucci stage tf-plan --terragrunt --binary tofu >"$work/plan.log" 2>&1 || true
+  tg_in_image "$work/repo" -e TG_TF_PATH=tofu -e "TG_BASE=$base" -- terragucci plan --out terragucci-report --terragrunt --binary tofu >"$work/plan.log" 2>&1 || true
   cat "$work/plan.log" >&2
   clean_mounted "$work/repo" "$image"
   r="$work/repo/terragucci-report/report.json"
@@ -2046,7 +2046,7 @@ claim_drift/terragrunt_stack() {
     chmod +x "$work/bin/terragrunt-nogen"
     [ -n "${BREAK:-}" ] && tg=/smoke/terragrunt-nogen
     git clone -q "$work/repo" "$work/fresh"
-    tg_in_image "$work/fresh" -v "$work/bin:/smoke:ro" -e TG_TF_PATH=tofu -e "TERRAGUCCI_TERRAGRUNT=$tg" -- terragucci stage tf-drift --terragrunt --binary tofu >"$work/drift.log" 2>&1 || true
+    tg_in_image "$work/fresh" -v "$work/bin:/smoke:ro" -e TG_TF_PATH=tofu -e "TERRAGUCCI_TERRAGRUNT=$tg" -- terragucci drift --terragrunt --binary tofu >"$work/drift.log" 2>&1 || true
     cat "$work/drift.log" >&2
     clean_mounted "$work/fresh" "$image"
     r="$work/fresh/terragucci-report/report.json"
@@ -2140,7 +2140,7 @@ YML
     AUDIT_CODE=0
     # The s3 backend asks STS for the role at AWS_ENDPOINT_URL_STS, which AWS_ENDPOINT_URL does not set for it.
     STATE_IN_EXTRA=(-e "TERRAGUCCI_ROOT_ROLES=$roles" -e AWS_WEB_IDENTITY_TOKEN_FILE=/repo/.oidc-token -e AWS_ROLE_SESSION_NAME=smoke -e AWS_ENDPOINT_URL_STS=http://floci:4566)
-    state_in "$work" terragucci stage tf-apply --wave 1 --layers 'envs/dev/app,envs/prod/app' --binary tofu --gate never --base HEAD > "$work/run.log" 2>&1 || AUDIT_CODE=$?
+    state_in "$work" terragucci apply --wave 1 --layers 'envs/dev/app,envs/prod/app' --binary tofu --gate never --base HEAD > "$work/run.log" 2>&1 || AUDIT_CODE=$?
     STATE_IN_EXTRA=()
     cat "$work/run.log" >&2
     clean_mounted "$work/wave" "$image"
@@ -2172,7 +2172,7 @@ claim_state/export() {
   # chant/lifecycle and exits 3 with the terragucci approve command. bob runs that
   # command in a clone. The same export then writes the version to /out,
   # mode 0600, byte for byte the version floci holds, and done.jsonl names
-  # alice, app, the version and bob. terragucci audit lists a state-export
+  # alice, app, the version and bob. terragucci audit record lists a state-export
   # entry with who alice and what app. The export adds no object under the
   # reports prefix but the audit trail's, none of which holds an input value,
   # and no object there holds the state's lineage.
@@ -2201,7 +2201,7 @@ claim_state/export() {
       git -C "$work/wave" -c user.name=smoke -c user.email=smoke@localhost -c commit.gpgsign=false commit -qam "app input 2"
     fi
     AUDIT_CODE=0
-    audit_in "$work" terragucci stage tf-apply --wave 1 --layers app --binary tofu --gate never > "$work/run.log" 2>&1 || AUDIT_CODE=$?
+    audit_in "$work" terragucci apply --wave 1 --layers app --binary tofu --gate never > "$work/run.log" 2>&1 || AUDIT_CODE=$?
     clean_mounted "$work/wave" "$image"
     [ "$AUDIT_CODE" = 0 ] || { cat "$work/run.log" >&2; log "apply $n exited $AUDIT_CODE, not 0"; rc=1; }
     [ $n = 1 ] && v1="$(curl -fsS -o /dev/null -D - "$FLOCI/$bucket/app.tfstate" | tr -d '\r' | awk -F': ' 'tolower($1) == "x-amz-version-id" { print $2 }')"
@@ -2245,7 +2245,7 @@ claim_state/export() {
       || { log "done.jsonl does not record alice exporting app version $v1, approved by bob"; rc=1; }
   fi
   if [ $rc = 0 ]; then
-    audit_in "$work" terragucci audit --link-hours 1 >&2 || { log "terragucci audit failed"; rc=1; }
+    audit_in "$work" terragucci audit record --link-hours 1 >&2 || { log "terragucci audit record failed"; rc=1; }
     clean_mounted "$work/wave" "$image"
     audit="$(curl -fsS "$FLOCI/$REPORT_BUCKET/$prefix/audit.jsonl")" || { log "no audit.jsonl at $REPORT_BUCKET/$prefix"; rc=1; }
     jq -c 'select(.kind == "state-export")' <<<"$audit" >&2
@@ -2308,7 +2308,7 @@ claim_state/terragrunt_export() {
       git -C "$work/wave" -c user.name=smoke -c user.email=smoke@localhost -c commit.gpgsign=false commit -qam "live/app input 2"
     fi
     AUDIT_CODE=0
-    AUDIT_IMAGE=terragrunt audit_in "$work" env TG_TF_PATH=tofu TG_NON_INTERACTIVE=true terragucci stage tf-apply --wave 1 --layers live/app --binary tofu --gate never --terragrunt > "$work/run.log" 2>&1 || AUDIT_CODE=$?
+    AUDIT_IMAGE=terragrunt audit_in "$work" env TG_TF_PATH=tofu TG_NON_INTERACTIVE=true terragucci apply --wave 1 --layers live/app --binary tofu --gate never --terragrunt > "$work/run.log" 2>&1 || AUDIT_CODE=$?
     clean_mounted "$work/wave" "$image"
     [ "$AUDIT_CODE" = 0 ] || { cat "$work/run.log" >&2; log "apply $n exited $AUDIT_CODE, not 0"; rc=1; }
     [ $n = 1 ] && v1="$(curl -fsS -o /dev/null -D - "$FLOCI/$bucket/$key" | tr -d '\r' | awk -F': ' 'tolower($1) == "x-amz-version-id" { print $2 }')"
@@ -2389,7 +2389,7 @@ claim_estate/state_edges() {
   audit_origin "$work"
   edges_wave() { # wave number -> AUDIT_CODE
     AUDIT_CODE=0
-    audit_in "$work" terragucci stage tf-apply --wave "$1" --layers 'network;app' --binary tofu --gate never > "$work/run.log" 2>&1 || AUDIT_CODE=$?
+    audit_in "$work" terragucci apply --wave "$1" --layers 'network;app' --binary tofu --gate never > "$work/run.log" 2>&1 || AUDIT_CODE=$?
     cat "$work/run.log" >&2
     clean_mounted "$work/wave" "$image"
     [ "$AUDIT_CODE" = 0 ] || { log "wave $1 exited $AUDIT_CODE, not 0"; rc=1; }
@@ -2418,7 +2418,7 @@ claim_estate/state_edges() {
   if [ $rc = 0 ]; then
     # A plan of both roots: app's last plan is now newer than network's last apply.
     AUDIT_CODE=0
-    audit_in "$work" terragucci stage tf-plan --layers 'network;app' --binary tofu > "$work/plan.log" 2>&1 || AUDIT_CODE=$?
+    audit_in "$work" terragucci plan --out terragucci-report --layers 'network;app' --binary tofu > "$work/plan.log" 2>&1 || AUDIT_CODE=$?
     cat "$work/plan.log" >&2
     clean_mounted "$work/wave" "$image"
     [ "$AUDIT_CODE" = 0 ] || { log "tf-plan exited $AUDIT_CODE, not 0"; rc=1; }
@@ -2664,7 +2664,7 @@ migrate_approve() { # origin.git, clone dir, actor, gate, digest -> an approval 
 
 migrate_wave() { # work, log name, [layers] -> AUDIT_CODE of wave 1 over mono and split, or the layers given
   AUDIT_CODE=0
-  audit_in "$1" terragucci stage tf-apply --wave 1 --layers "${3:-mono,split}" --binary tofu --gate never > "$1/$2.log" 2>&1 || AUDIT_CODE=$?
+  audit_in "$1" terragucci apply --wave 1 --layers "${3:-mono,split}" --binary tofu --gate never > "$1/$2.log" 2>&1 || AUDIT_CODE=$?
   cat "$1/$2.log" >&2
   clean_mounted "$1/wave" "$(image_tag tofu)"
 }
@@ -3153,7 +3153,7 @@ claim_migrate/split() {
     mkdir -p "$work/wave/migrations"
     printf 'moves:\n  - from: mono\n    to: split\n    addresses: [terraform_data.moved]\n' > "$work/wave/migrations/split-moved.yml"
     git -C "$work/wave" add -A && git -C "$work/wave" -c user.name=smoke -c user.email=smoke@localhost -c commit.gpgsign=false commit -qm "split moved out of mono"
-    audit_in "$work" terragucci stage tf-plan --layers 'mono,split' --binary tofu > "$work/plan.log" 2>&1 || { log "stage tf-plan failed"; rc=1; }
+    audit_in "$work" terragucci plan --out terragucci-report --layers 'mono,split' --binary tofu > "$work/plan.log" 2>&1 || { log "stage tf-plan failed"; rc=1; }
     cat "$work/plan.log" >&2
     clean_mounted "$work/wave" "$image"
     planned="$(sed -n 's/^migration split-moved: every root plans with no change against its new state; digest //p' "$work/plan.log")"
@@ -3258,7 +3258,7 @@ claim_estate/history() {
   # The audit repo (one root, app, holding terraform_data.app) with --gate
   # always and reports in the bucket. Three commits each set a new input; each
   # time wave 1 waits, approver-one, approver-two and approver-three approve it
-  # in turn, and the next run applies. terragucci audit writes the record and
+  # in turn, and the next run applies. terragucci audit record writes the record and
   # terragucci estate the history: terraform_data.app has three applies in
   # order, a create and two updates of input, approved by approver-one,
   # approver-two and approver-three, and the estate page links it. No input
@@ -3293,7 +3293,7 @@ claim_estate/history() {
   done
   if [ $rc = 0 ]; then
     audit_run "$work"
-    [ "$AUDIT_CODE" = 0 ] || { log "terragucci audit exited $AUDIT_CODE"; rc=1; }
+    [ "$AUDIT_CODE" = 0 ] || { log "terragucci audit record exited $AUDIT_CODE"; rc=1; }
   fi
   if [ $rc = 0 ]; then
     audit_in "$work" terragucci estate --link-hours 1 >&2 || { log "terragucci estate failed"; rc=1; }
@@ -3327,7 +3327,7 @@ claim_estate/query() {
   # A repo with one root, app, holding an SQS queue in floci and a
   # terraform_data, reports in the bucket, gate always. Change 1 creates both
   # and approver-one approves wave 1; change 2 moves the queue's timeout and
-  # the data's input, and approver-two approves. After terragucci audit,
+  # the data's input, and approver-two approves. After terragucci audit record,
   # terragucci query, run on this machine against the bucket, answers
   # "the aws_sqs_queue resources changed in the last 7 days, with their
   # approvers": the queue's create by approver-one and its update by
@@ -3372,7 +3372,7 @@ claim_estate/query() {
   done
   if [ $rc = 0 ]; then
     audit_run "$work"
-    [ "$AUDIT_CODE" = 0 ] || { log "terragucci audit exited $AUDIT_CODE"; rc=1; }
+    [ "$AUDIT_CODE" = 0 ] || { log "terragucci audit record exited $AUDIT_CODE"; rc=1; }
   fi
   if [ $rc = 0 ]; then
     audit_record "$prefix" "$work/audit.jsonl" || { log "no audit.jsonl at $REPORT_BUCKET/$prefix"; rc=1; }
@@ -3428,9 +3428,9 @@ claim_estate/dora() {
     printf 'terraform {\n  required_providers {\n    aws = {\n      source  = "hashicorp/aws"\n      version = "6.67.0"\n    }\n  }\n\n  backend "local" {}\n}\n\nprovider "aws" {\n  region = "us-east-1"\n}\n\nresource "aws_sqs_queue" "jobs" {\n  name                       = "%s"\n  visibility_timeout_seconds = 30\n  tags                       = { owner = "smoke" }\n%s}\n' "$queue" "$1" > "$work/wave/app/main.tf"
   }
   dora_commit() { git -C "$work/wave" add -A && git -C "$work/wave" -c user.name=smoke -c user.email=smoke@localhost -c commit.gpgsign=false commit -qm "$1"; }
-  dora_stage() { # stage args... -> AUDIT_CODE
+  dora_stage() { # command, flags... -> AUDIT_CODE
     AUDIT_CODE=0
-    audit_in "$work" terragucci stage "$@" --layers app > "$work/run.log" 2>&1 || AUDIT_CODE=$?
+    audit_in "$work" terragucci "$@" --layers app > "$work/run.log" 2>&1 || AUDIT_CODE=$?
     grep -E 'wave 1|FAILED|drift' "$work/run.log" >&2 || true
     clean_mounted "$work/wave" "$image"
   }
@@ -3440,7 +3440,7 @@ claim_estate/dora() {
   printf 'binary: tofu\nreports:\n  bucket: s3://%s\n  endpoint: http://floci:4566\n  prefix: %s\n' "$REPORT_BUCKET" "$prefix" > "$work/wave/terragucci.yml"
   audit_origin "$work"
   # Change 1: planned, waits at the gate, approved, applied.
-  dora_stage tf-plan
+  dora_stage plan --out terragucci-report
   [ "$AUDIT_CODE" = 0 ] || { log "the plan of change 1 exited $AUDIT_CODE"; rc=1; }
   if [ $rc = 0 ]; then
     audit_wave "$work" always
@@ -3456,7 +3456,7 @@ claim_estate/dora() {
     dora_root '  delay_seconds              = 1
 '
     dora_commit "change 2: a delay"
-    dora_stage tf-plan
+    dora_stage plan --out terragucci-report
     [ "$AUDIT_CODE" = 0 ] || { log "the plan of change 2 exited $AUDIT_CODE"; rc=1; }
     audit_wave "$work" never
     [ "$AUDIT_CODE" = 0 ] || { log "change 2: wave 1 exited $AUDIT_CODE, not 0"; rc=1; }
@@ -3481,17 +3481,17 @@ claim_estate/dora() {
   fi
   if [ $rc = 0 ]; then
     sqs SetQueueAttributes "{\"QueueUrl\":\"$url\",\"Attributes\":{\"VisibilityTimeout\":\"45\"}}" >/dev/null || { log "could not change the timeout"; rc=1; }
-    dora_stage tf-drift
+    dora_stage drift
     jq -e '[.roots[] | select(.path == "app" and (.changes | length > 0))] | length == 1' "$work/wave/terragucci-report/report.json" >/dev/null 2>&1 || { log "the drift check did not find app drifted"; rc=1; }
   fi
   if [ $rc = 0 ]; then
     sqs SetQueueAttributes "{\"QueueUrl\":\"$url\",\"Attributes\":{\"VisibilityTimeout\":\"30\"}}" >/dev/null || { log "could not set the timeout back"; rc=1; }
-    dora_stage tf-drift
+    dora_stage drift
     jq -e '[.roots[].changes[]] | length == 0' "$work/wave/terragucci-report/report.json" >/dev/null 2>&1 || { log "the second drift check still found drift"; rc=1; }
   fi
   if [ $rc = 0 ]; then
     audit_run "$work"
-    [ "$AUDIT_CODE" = 0 ] || { log "terragucci audit exited $AUDIT_CODE"; rc=1; }
+    [ "$AUDIT_CODE" = 0 ] || { log "terragucci audit record exited $AUDIT_CODE"; rc=1; }
   fi
   if [ $rc = 0 ] && [ -n "${BREAK:-}" ]; then
     curl -fsS "$FLOCI/$REPORT_BUCKET/$prefix/audit.jsonl" | jq -c 'select(.result != "failed")' \
@@ -3709,11 +3709,11 @@ DOCKERFILE
     entry=(--entrypoint /rie/aws-lambda-rie -v "$work/lambda/aws-lambda-rie:/rie/aws-lambda-rie:ro")
     RELAY="$(run_copied -d --name "$name" --network "${TG_NETWORK:-terragucci}" -p 127.0.0.1::9000 ${entry[@]+"${entry[@]}"} \
       -e "TERRAGUCCI_RELAY_REPO=http://forgejo:3000/$repo.git" -e TERRAGUCCI_RELAY_FORGE=forgejo -e "TERRAGUCCI_RELAY_TOKEN=$RELAY_TOKEN" \
-      ${envs[@]+"${envs[@]}"} "$image" --runtime-interface-emulator-address 0.0.0.0:9000 terragucci relay)" || return 1
+      ${envs[@]+"${envs[@]}"} "$image" --runtime-interface-emulator-address 0.0.0.0:9000 terragucci notify relay)" || return 1
   else
     RELAY="$(run_copied -d --name "$name" --network "${TG_NETWORK:-terragucci}" -p 127.0.0.1::8080 -v "$bundle:/usr/local/bin/terragucci:ro" \
       -e PORT=8080 -e "TERRAGUCCI_RELAY_REPO=http://forgejo:3000/$repo.git" -e TERRAGUCCI_RELAY_FORGE=forgejo -e "TERRAGUCCI_RELAY_TOKEN=$RELAY_TOKEN" \
-      ${envs[@]+"${envs[@]}"} "$image" terragucci relay)" || return 1
+      ${envs[@]+"${envs[@]}"} "$image" terragucci notify relay)" || return 1
   fi
   hostport="$(docker port "$RELAY" "$port/tcp" | head -1 | sed 's/.*://')"
   RELAY_URL="http://127.0.0.1:$hostport"
@@ -3932,7 +3932,7 @@ claim_chat/replan() {
   # The drift job's script, as init wrote it, with the job's environment.
   in_image "$work/tree" env "GITHUB_REPOSITORY=$repo" GITHUB_SERVER_URL=http://forgejo:3000 GITHUB_API_URL=http://forgejo:3000/api/v1 GITHUB_RUN_ID=1 GITEA_ACTIONS=true \
     "TG_TOKEN=$TOKEN" "TERRAGUCCI_SLACK_WEBHOOK=http://$name:8790/slack" \
-    sh -c 'terragucci stage tf-drift --forge forgejo --report-url "http://forgejo:3000/$GITHUB_REPOSITORY/actions"; rc=$?; terragucci notify drift --report terragucci-report || true; [ "$rc" -ne 2 ] || rc=0; exit $rc' >&2 || { log "the drift run failed"; rc=1; }
+    sh -c 'terragucci drift --forge forgejo --report-url "http://forgejo:3000/$GITHUB_REPOSITORY/actions"; rc=$?; terragucci notify drift --report terragucci-report || true; [ "$rc" -ne 2 ] || rc=0; exit $rc' >&2 || { log "the drift run failed"; rc=1; }
   clean_mounted "$work/tree"
   if [ $rc = 0 ]; then
     reqs="$(curl -fsS "$STANDIN_CTL/_requests" || echo '[]')"
@@ -4166,7 +4166,7 @@ claim_cost/policy() {
     -v "$bundle:/usr/local/bin/terragucci:ro" -v "$JOB_CACHE_VOLUME:/cache" -e TF_PLUGIN_CACHE_DIR=/cache \
     -e TF_IN_AUTOMATION=1 -e TF_INPUT=0 \
     -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
-    "$image" terragucci stage tf-apply --wave 1 --layers app --binary tofu --gate never >&2 || code=$?
+    "$image" terragucci apply --wave 1 --layers app --binary tofu --gate never >&2 || code=$?
   clean_mounted "$work" "$image"
   r="$work/terragucci-report/report.json"
   [ "$code" = 1 ] || { log "the wave exited $code, not 1: the cost policy did not deny it"; rc=1; }
@@ -4757,7 +4757,7 @@ unlock_live() {
   # second, second depending on first and whose provisioner leaves a mark and
   # then sleeps. A tf-apply wave in the choudoufu CI image is killed once the
   # mark is there, as a runner kills a job mid-apply. The record store must
-  # then hold first's record and no lock object, and terragucci unlock-state
+  # then hold first's record and no lock object, and terragucci state unlock
   # estate must exit 0 saying there is no state file and no state lock, with
   # nothing to release and no approval asked for. tf-plan then plans second
   # as a create, with nothing released.
@@ -4820,7 +4820,7 @@ HCL
   out="$(run_copied --rm --network "${TG_NETWORK:-terragucci}" -v "$work/a:/repo" -w /repo -v "$HERE/../packages/terragucci/dist/terragucci.mjs:/usr/local/bin/terragucci:ro" \
     -e "AWS_ENDPOINT_URL=http://$CDF_ALIAS:4566" -e AWS_ACCESS_KEY_ID=test -e AWS_SECRET_ACCESS_KEY=test -e AWS_REGION=us-east-1 \
     -e TF_IN_AUTOMATION=1 -e TF_INPUT=0 -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
-    "$(image_tag choudoufu)" terragucci unlock-state estate --binary choudoufu --actor smoke-operator 2>&1)" || code=$?
+    "$(image_tag choudoufu)" terragucci state unlock estate --binary choudoufu --actor smoke-operator 2>&1)" || code=$?
   clean_mounted "$work/a"
   printf '%s\n' "$out" | sed 's/^/  /' >&2
   [ "$code" = 0 ] || { log "unlock-state exited $code, not 0"; rc=1; }
@@ -4902,7 +4902,7 @@ claim_state/unlock() {
   log "run $run is applying and holds lock $id"
   git clone -q "$host" "$work/clone" && git -C "$work/clone" remote set-url origin "$inner" || { kill_apply; drop_work "$work"; return 1; }
   # 1. While the run is going: refused, the lock left. Under BREAK it waits for an approval instead.
-  code=0; out="$(unlock_in "$work/clone" "$bundle" terragucci unlock-state slow --actor smoke-operator 2>&1)" || code=$?
+  code=0; out="$(unlock_in "$work/clone" "$bundle" terragucci state unlock slow --actor smoke-operator 2>&1)" || code=$?
   printf '%s\n' "$out" >&2
   clean_mounted "$work/clone"
   if [ -n "${BREAK:-}" ]; then
@@ -4910,7 +4910,7 @@ claim_state/unlock() {
     if [ "$code" != 3 ] || [ -z "$digest" ]; then log "unlock-state exited $code without an approval to wait for, so BREAK proves nothing"; kill_apply; drop_work "$work"; return 0; fi
     git clone -q "$host" "$work/approver-clone" && git -C "$work/approver-clone" config user.name smoke-approver && git -C "$work/approver-clone" config user.email smoke-approver@terragucci.local
     (cd "$work/approver-clone" && "$CHANT" approve tf-unlock slow --plan "$digest" --approver smoke-approver) >&2 || { log "chant approve failed, so BREAK proves nothing"; kill_apply; drop_work "$work"; return 0; }
-    code=0; out="$(unlock_in "$work/clone" "$bundle" terragucci unlock-state slow --actor smoke-operator 2>&1)" || code=$?
+    code=0; out="$(unlock_in "$work/clone" "$bundle" terragucci state unlock slow --actor smoke-operator 2>&1)" || code=$?
     printf '%s\n' "$out" >&2
     clean_mounted "$work/clone"
     status="$(run_status)"
@@ -4931,7 +4931,7 @@ claim_state/unlock() {
   [ $rc = 0 ] && { [ "$(curl -s -o /dev/null -w '%{http_code}' "$lock")" = 200 ] || { log "the killed apply left no lock to release"; rc=1; }; }
   # 3. No run alive: it waits for an approval, and the lock stays until then.
   if [ $rc = 0 ]; then
-    code=0; out="$(unlock_in "$work/clone" "$bundle" terragucci unlock-state slow --actor smoke-operator 2>&1)" || code=$?
+    code=0; out="$(unlock_in "$work/clone" "$bundle" terragucci state unlock slow --actor smoke-operator 2>&1)" || code=$?
     printf '%s\n' "$out" >&2
     clean_mounted "$work/clone"
     digest="$(sed -n 's/.*terragucci approve unlock slow --plan \([^ ]*\).*/\1/p' <<<"$out" | head -1)"
@@ -4944,7 +4944,7 @@ claim_state/unlock() {
     (cd "$work/approver-clone" && "$CHANT" approve tf-unlock slow --plan "$digest" --approver smoke-approver) >&2 || { log "chant approve tf-unlock failed"; rc=1; }
   fi
   if [ $rc = 0 ]; then
-    code=0; out="$(unlock_in "$work/clone" "$bundle" terragucci unlock-state slow --actor smoke-operator 2>&1)" || code=$?
+    code=0; out="$(unlock_in "$work/clone" "$bundle" terragucci state unlock slow --actor smoke-operator 2>&1)" || code=$?
     printf '%s\n' "$out" >&2
     clean_mounted "$work/clone"
     [ "$code" = 0 ] || { log "unlock-state exited $code after the approval"; rc=1; }
@@ -5004,7 +5004,7 @@ claim_tips/moved() {
   in_image "$tree" sh -c "cd app && $SMOKE_BINARY init -input=false -no-color >/dev/null && $SMOKE_BINARY apply -auto-approve -input=false -no-color >/dev/null" >&2 || { log "the first apply failed"; drop_work "$work"; return 1; }
   perl -pi -e 's/"terraform_data" "old"/"terraform_data" "new"/' "$tree/app/main.tf"
   push_tree "$tree" "$repo" rename "rename terraform_data.old to new" >/dev/null || { drop_work "$work"; return 1; }
-  out="$(in_image "$tree" sh -c "terragucci stage tf-plan --binary $SMOKE_BINARY --out terragucci-report >/dev/null 2>&1; terragucci respond tips --mode apply --report terragucci-report --branch rename" 2>&1)" || true
+  out="$(in_image "$tree" sh -c "terragucci plan --binary $SMOKE_BINARY --out terragucci-report >/dev/null 2>&1; terragucci respond tips --mode apply --report terragucci-report --branch rename" 2>&1)" || true
   printf '%s\n' "$out" >&2
   clean_mounted "$tree"
   jq -e '[.tips[]? | select(.rule == "terragucci-moved" and .root == "app")] | length == 1' "$tree/terragucci-report/report.json" >/dev/null \
@@ -5023,7 +5023,7 @@ claim_tips/moved() {
     log "no pull request from terragucci/tip/moved-app"
   fi
   git -C "$tree" fetch -q "$host" rename && git -C "$tree" checkout -q -B rename FETCH_HEAD || { drop_work "$work"; return 1; }
-  in_image "$tree" terragucci stage tf-plan --binary "$SMOKE_BINARY" --out terragucci-report-merged >/dev/null 2>&1 || true
+  in_image "$tree" terragucci plan --binary "$SMOKE_BINARY" --out terragucci-report-merged >/dev/null 2>&1 || true
   clean_mounted "$tree"
   plan="$tree/terragucci-report-merged/roots/app/plan.json"
   [ -f "$plan" ] || { log "the plan of rename wrote no plan"; drop_work "$work"; return 1; }
@@ -5145,7 +5145,7 @@ claim_drift/github() {
       -e TF_IN_AUTOMATION=1 -e TF_INPUT=0 \
       -e "GITHUB_REPOSITORY=$gh_repo" -e GITHUB_SERVER_URL=https://github.com -e "GITHUB_API_URL=http://$mock:8188/api/v3" -e "TG_TOKEN=$gh_token" \
       -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
-      "$image" terragucci stage tf-drift --forge github >"$work/drift-$run.log" 2>&1 || true
+      "$image" terragucci drift --forge github >"$work/drift-$run.log" 2>&1 || true
     clean_mounted "$tree" "$image"
     grep -i 'drift issue\|issue' "$work/drift-$run.log" | tail -3 | sed "s/^/[smoke github-drift-issue] run $run: /" >&2 || true
     log "after run $run: $(issues | jq -r 'map("#\(.number)") | join(", ") | if . == "" then "no drift issue" else "drift issue " + . end')"

@@ -1,7 +1,7 @@
 /**
  * A wave gate that asks a decision point (`apply.point`, which chant's op
  * waves ask: ./src/point-gate.ts), answered from chat through chant's relay
- * (`terragucci relay`, ./src/relay-host.ts), against the chant bin terragucci installs: the question
+ * (`terragucci notify relay`, ./src/relay-host.ts), against the chant bin terragucci installs: the question
  * is held on chant/lifecycle, a chat approval answers it, the answer shows in
  * `chant workspace records`, and the wave passes on it. An agent's approval
  * does not meet a human quorum, and an answer over MCP or ACP is refused.
@@ -22,7 +22,7 @@ import { createWorkspaceTools } from "@intentius/chant/cli/mcp/workspace-tools";
 import { resetGateOrigin, setGateOrigin } from "@intentius/chant/lifecycle/gate-origin";
 import { git, tmp, write } from "./helpers";
 
-/** chant's checkout of the default branch, as `terragucci relay` gets it. */
+/** chant's checkout of the default branch, as `terragucci notify relay` gets it. */
 async function checkedOut(url: string): Promise<string> {
   const r = await relayCheckout(url, "main", process.env);
   if ("error" in r) throw new Error(r.error);
@@ -163,7 +163,7 @@ describe("a wave gate that asks a decision point, answered from chat", () => {
       }
     }
 
-    // chant's relay, in its own checkout of the default branch, as `terragucci relay` runs it: an agent's click does not answer the question.
+    // chant's relay, in its own checkout of the default branch, as `terragucci notify relay` runs it: an agent's click does not answer the question.
     const relay = await checkedOut(origin);
     const deps = checkoutRelayDeps(relay, "terragucci-relay");
     const here = process.cwd();

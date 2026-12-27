@@ -1142,7 +1142,7 @@ gitlab_claim_rollout/tofu() {
   build_cli || return 1
   local work project tree remote source mode=apply out rc=0 wave mr sha n files i st
   local expect=("" "dev/app/main.tf" "prod/net/main.tf" "prod/app/main.tf")
-  [ -n "${BREAK:-}" ] && mode=dry-run
+  [ -n "${BREAK:-}" ] && mode=""
   work="$(mktemp -d "${TMPDIR:-/tmp}/terragucci-smoke.XXXXXX")"; track_work "$work"
   project="$(gl_project rollout)" || { drop_work "$work"; return 1; }
   log "project $GL_URL/$GL_USER/$project"
@@ -1184,7 +1184,7 @@ gitlab_claim_rollout/tofu() {
   mr_for() { glapi "$(gl_p "$project")/merge_requests?state=all&source_branch=$(gl_uri "terragucci/rollout/modules-network-0.2.0/wave-$1")" | jq -r '.[0].iid // empty'; }
   for wave in 1 2 3; do
     [ $rc = 0 ] || break
-    out="$(ro --mode "$mode")"
+    out="$(ro ${mode:+--apply})"
     echo "$out" | sed 's/^/  /' >&2
     mr="$(mr_for "$wave")"
     [ -n "$mr" ] || { log "wave $wave: no merge request opened"; rc=1; break; }
@@ -1196,7 +1196,7 @@ gitlab_claim_rollout/tofu() {
     done
     [ "$files" = "${expect[$wave]}" ] || { log "wave $wave's merge request !$mr changes '$files', not ${expect[$wave]}"; rc=1; break; }
     # Open: the next run waits and opens nothing.
-    out="$(ro --mode "$mode")"; n=$?
+    out="$(ro ${mode:+--apply})"; n=$?
     [ $n = 3 ] && [ -z "$(mr_for $((wave + 1)))" ] || { echo "$out" >&2; log "wave $wave open: exit $n, or the next wave opened"; rc=1; break; }
     for i in $(seq 1 30); do
       st="$(glapi -X PUT "$(gl_p "$project")/merge_requests/$mr/merge" 2>/dev/null | jq -r '.state // empty' || true)"
@@ -1206,7 +1206,7 @@ gitlab_claim_rollout/tofu() {
     [ "$st" = merged ] || { log "could not merge !$mr"; rc=1; break; }
     sha="$(glapi "$(gl_p "$project")/merge_requests/$mr" | jq -r '.merge_commit_sha // .sha')"
     # Merged, apply not yet passed: still nothing opens.
-    out="$(ro --mode "$mode")"
+    out="$(ro ${mode:+--apply})"
     if [ -n "$(mr_for $((wave + 1)))" ]; then
       n="$(glapi "$(gl_p "$project")/repository/commits/$sha/statuses?name=terragucci/apply&all=true" | jq -r 'max_by(.id) | .status // "none"')"
       [ "$n" = success ] || { echo "$out" >&2; log "wave $((wave + 1)) opened while wave $wave's apply was '$n'"; rc=1; break; }
@@ -1216,7 +1216,7 @@ gitlab_claim_rollout/tofu() {
     log "wave $wave: !$mr changed ${expect[$wave]}, merged, applied"
   done
   if [ $rc = 0 ]; then
-    out="$(ro --mode "$mode")"; n=$?
+    out="$(ro ${mode:+--apply})"; n=$?
     echo "$out" | sed 's/^/  /' >&2
     [ $n = 0 ] && grep -q ": complete" <<<"$out" || { log "after three waves the rollout is not complete (exit $n)"; rc=1; }
   fi
@@ -1228,7 +1228,7 @@ gitlab_claim_rollout/tofu() {
 gitlab_claim_reconcile/mixed() {
   # A control repo whose projects are on two forges: a GitLab project on the
   # lab with one root and no pipeline, and a Forgejo project whose forge does
-  # not answer. terragucci reconcile --mode apply opens the GitLab project's
+  # not answer. terragucci control reconcile --apply opens the GitLab project's
   # merge request with the pipeline init writes for GitLab, fails the Forgejo
   # project and names it, and exits 1.
   # BREAK: the GitLab project is listed as forge: forgejo, so reconcile
@@ -1255,7 +1255,7 @@ projects:
     forge: forgejo
     url: http://127.0.0.1:9/smoke/$project
 YML
-  out="$(cd "$work/control" && GITLAB_TOKEN="$GL_TOKEN" FORGEJO_TOKEN=smoke-no-forge "$TERRAGUCCI" reconcile --config terragucci.yml --mode apply 2>&1)"; n=$?
+  out="$(cd "$work/control" && GITLAB_TOKEN="$GL_TOKEN" FORGEJO_TOKEN=smoke-no-forge "$TERRAGUCCI" control reconcile --config terragucci.yml --apply 2>&1)"; n=$?
   echo "$out" | sed 's/^/  /' >&2
   [ "$n" = 1 ] || { log "reconcile exited $n, not 1"; rc=1; }
   grep -q "^forgejo.invalid/smoke/$project: FAILED " <<<"$out" || { log "reconcile did not name the Forgejo project as failed"; rc=1; }
@@ -2085,7 +2085,7 @@ gl_state_in() { # work, command... -> runs it in the CI image on the lab's netwo
 
 gl_state_apply() { # work, n -> wave 1 applies app; its log in $1/apply-<n>.log
   local code=0
-  gl_state_in "$1" terragucci stage tf-apply --wave 1 --layers app --binary tofu --gate never > "$1/apply-$2.log" 2>&1 || code=$?
+  gl_state_in "$1" terragucci apply --wave 1 --layers app --binary tofu --gate never > "$1/apply-$2.log" 2>&1 || code=$?
   clean_mounted "$1/wave"
   [ "$code" = 0 ] || { cat "$1/apply-$2.log" >&2; log "apply $2 exited $code, not 0"; return 1; }
 }
@@ -2214,7 +2214,7 @@ gitlab_claim_state/unlock() {
   # app on GitLab-managed state applies, then a killed apply's lock is left
   # on its state: taken on GitLab's lock endpoint with an ID of its own. As a
   # person at a shell would, with the project's pipelines as the forge's
-  # runs (it has none): terragucci unlock-state app names that lock's ID and
+  # runs (it has none): terragucci state unlock app names that lock's ID and
   # waits for an approval of it (exit 3), and GitLab still holds it. bob
   # approves it in a clone; unlock-state then releases it (exit 0), GitLab
   # holds no lock on app, done.jsonl names the ID and bob, and the next wave
@@ -2241,7 +2241,7 @@ gitlab_claim_state/unlock() {
   fi
   if [ $rc = 0 ]; then
     code=0
-    gl_state_in "$WORK" terragucci unlock-state app --actor dana > "$WORK/ask.log" 2>&1 || code=$?
+    gl_state_in "$WORK" terragucci state unlock app --actor dana > "$WORK/ask.log" 2>&1 || code=$?
     clean_mounted "$WORK/wave"
     cat "$WORK/ask.log" >&2
     [ "$code" = 3 ] || { log "the first unlock-state exited $code, not 3"; rc=1; }
@@ -2258,7 +2258,7 @@ gitlab_claim_state/unlock() {
   fi
   if [ $rc = 0 ]; then
     code=0
-    gl_state_in "$WORK" terragucci unlock-state app --actor dana > "$WORK/release.log" 2>&1 || code=$?
+    gl_state_in "$WORK" terragucci state unlock app --actor dana > "$WORK/release.log" 2>&1 || code=$?
     clean_mounted "$WORK/wave"
     cat "$WORK/release.log" >&2
     [ "$code" = 0 ] || { log "unlock-state after bob's approval exited $code, not 0"; rc=1; }
@@ -3232,7 +3232,7 @@ gitlab_claim_forge/check() {
   if [ -n "${BREAK:-}" ]; then
     TERRAGUCCI="$work/break.mjs"
     break_bundle "$TERRAGUCCI" \
-      identities.ts '  return { schema: r.schema, file: contract.file, forge, repository: contract.repository, rows: r.rows, counts: r.counts, ok: r.ok };' '  return { schema: r.schema, file: contract.file, forge, repository: contract.repository, rows: r.rows.map((x) => (x.status === "mismatch" ? { ...x, status: "match" as const } : x)), counts: r.counts, ok: true };' \
+      identities.ts 'rows: [...r.rows, ...unknown], counts: { ...r.counts, unknown: r.counts.unknown + unknown.length }, ok: r.ok };' 'rows: [...r.rows.map((x) => (x.status === "mismatch" ? { ...x, status: "match" as const } : x)), ...unknown], counts: r.counts, ok: true };' \
       || { log "the BREAK bundle did not build"; drop_work "$work"; return 1; }
   fi
   project="$(gl_project forge-check)" || { drop_work "$work"; return 1; }

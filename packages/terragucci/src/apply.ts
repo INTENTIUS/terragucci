@@ -3740,7 +3740,7 @@ async function gateCall(repo: string, options: ApplyWaveOptions, ctx: WavesConte
   // Under apply.point the decision point's question is what waits.
   const question = d?.point?.question?.id ?? d?.pendingFact?.answer?.id;
   if (question) {
-    console.log(`${label} waits for decision point ${d?.point?.name ?? ctx.rule?.point ?? ""} to answer question ${question} for digest ${digest}. Read its plans above, then answer it (a chat message's Approve button, through terragucci relay, answers it too):`);
+    console.log(`${label} waits for decision point ${d?.point?.name ?? ctx.rule?.point ?? ""} to answer question ${question} for digest ${digest}. Read its plans above, then answer it (a chat message's Approve button, through terragucci notify relay, answers it too):`);
     console.log(`  ${answerLine(question)}`);
     console.log("The point's quorum decides; an answer sent over MCP or ACP counts nobody toward it. Then run this job again.");
     w.command = answerLine(question);

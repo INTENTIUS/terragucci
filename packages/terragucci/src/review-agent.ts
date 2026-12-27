@@ -52,7 +52,7 @@ import { ConfigError, riskQuestionsOf, type ProjectSettings } from "./config";
 import { detectForge } from "@intentius/chant/pr-forge";
 import { poster, type Fetch } from "./forge";
 
-/** The plan note in the plan job's report, as `terragucci stage tf-plan` writes it (./report/store.ts). */
+/** The plan note in the plan job's report, as `terragucci plan --out` writes it (./report/store.ts). */
 export const PLAN_NOTE_FILE = "note.md";
 import { olderProductDefault, productDefault } from "@intentius/chant/product/defaults";
 import type { ReviewForge, ReviewedPull } from "./review";

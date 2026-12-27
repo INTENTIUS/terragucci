@@ -23,7 +23,7 @@
  * choudoufu's live resource markers, which take no lock, and words the
  * command and the messages. A comment never runs it (comment.ts refuses
  * `unlock-state`): a person runs it at a shell. The `done.jsonl` lines older
- * releases wrote stay readable by `terragucci audit`; nothing writes them now.
+ * releases wrote stay readable by `terragucci audit record`; nothing writes them now.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
@@ -46,7 +46,7 @@ export type { LockInfo };
 
 export const UNLOCK_OP = "tf-unlock";
 export const UNLOCK_LEDGER = `_gates/${UNLOCK_OP}.jsonl`;
-/** Beside the ledger: the line older releases wrote for each lock released, which `terragucci audit` still reads. */
+/** Beside the ledger: the line older releases wrote for each lock released, which `terragucci audit record` still reads. */
 export const UNLOCK_DONE = `_gates/${UNLOCK_OP}/done.jsonl`;
 
 /** The command that approves releasing a lock. */

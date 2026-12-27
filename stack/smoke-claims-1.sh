@@ -600,7 +600,7 @@ branches_drift_root() { # work, root, bucket, key, [queue, owner tag]
 branches_drift_apply() { # work, log name, tf-apply arguments... -> AUDIT_CODE
   local work="$1" name="$2"; shift 2
   AUDIT_CODE=0
-  audit_in "$work" terragucci stage tf-apply --wave 1 --layers 'app,canary' --binary tofu --gate never "$@" > "$work/$name.log" 2>&1 || AUDIT_CODE=$?
+  audit_in "$work" terragucci apply --wave 1 --layers 'app,canary' --binary tofu --gate never "$@" > "$work/$name.log" 2>&1 || AUDIT_CODE=$?
   cat "$work/$name.log" >&2
   clean_mounted "$work/wave" "$(image_tag tofu)"
 }
@@ -652,7 +652,7 @@ claim_drift/branches() {
   fi
   if [ $rc = 0 ]; then
     [ -n "${BREAK:-}" ] && printf 'binary: tofu\nroots: ["app", "canary"]\n' > "$work/wave/terragucci.yml"
-    audit_in "$work" terragucci stage tf-drift --binary tofu --layers 'app,canary' > "$work/drift.log" 2>&1 || true
+    audit_in "$work" terragucci drift --binary tofu --layers 'app,canary' > "$work/drift.log" 2>&1 || true
     cat "$work/drift.log" >&2
     clean_mounted "$work/wave" "$image"
     git -C "$work/wave" checkout -q -- terragucci.yml
@@ -1162,7 +1162,7 @@ JS
   run_copied --rm --network "${TG_NETWORK:-terragucci}" -v "$work/tree:/repo" -w /repo -v "$bundle:/usr/local/bin/terragucci:ro" \
     -v "$JOB_CACHE_VOLUME:/cache" -e TF_PLUGIN_CACHE_DIR=/cache "${AWS_DOCKER_ENV[@]}" -e TF_IN_AUTOMATION=1 -e TF_INPUT=0 \
     -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
-    "$image" terragucci stage tf-plan --layers "$net;$app" ${args[@]+"${args[@]}"} >&2 || code=$?
+    "$image" terragucci plan --out terragucci-report --layers "$net;$app" ${args[@]+"${args[@]}"} >&2 || code=$?
   clean_mounted "$work/tree" "$image"
   r="$work/tree/terragucci-report/report.json"
   [ -f "$r" ] || { log "tf-plan exited $code and wrote no report"; drop_work "$work" "$image"; return 1; }
@@ -1424,7 +1424,7 @@ claim_linked/plan() {
   run_copied --rm --network "${TG_NETWORK:-terragucci}" -v "$work/tree:/repo" -w /repo -v "$bundle:/usr/local/bin/terragucci:ro" \
     -v "$JOB_CACHE_VOLUME:/cache" -e TF_PLUGIN_CACHE_DIR=/cache "${AWS_DOCKER_ENV[@]}" -e TF_IN_AUTOMATION=1 -e TF_INPUT=0 \
     -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
-    "$image" terragucci stage tf-plan --layers 'net;app' ${args[@]+"${args[@]}"} >&2 || code=$?
+    "$image" terragucci plan --out terragucci-report --layers 'net;app' ${args[@]+"${args[@]}"} >&2 || code=$?
   clean_mounted "$work/tree" "$image"
   r="$work/tree/terragucci-report/report.json"
   [ -f "$r" ] || { log "tf-plan exited $code and wrote no report"; drop_work "$work" "$image"; return 1; }
@@ -1478,7 +1478,7 @@ claim_linked/local() {
   run_copied --rm --network "${TG_NETWORK:-terragucci}" -v "$work/tree:/repo" -w /repo -v "$bundle:/usr/local/bin/terragucci:ro" \
     -v "$JOB_CACHE_VOLUME:/cache" -e TF_PLUGIN_CACHE_DIR=/cache -e TF_IN_AUTOMATION=1 -e TF_INPUT=0 \
     -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
-    "$image" terragucci stage tf-plan >&2 || code=$?
+    "$image" terragucci plan --out terragucci-report >&2 || code=$?
   clean_mounted "$work/tree" "$image"
   r="$work/tree/terragucci-report/report.json"
   [ -f "$r" ] || { log "tf-plan exited $code and wrote no report"; drop_work "$work" "$image"; return 1; }
@@ -1535,7 +1535,7 @@ claim_linked/backend_config() {
   run_copied --rm --network "${TG_NETWORK:-terragucci}" -v "$work/tree:/repo" -w /repo -v "$bundle:/usr/local/bin/terragucci:ro" \
     -v "$JOB_CACHE_VOLUME:/cache" -e TF_PLUGIN_CACHE_DIR=/cache -e TF_IN_AUTOMATION=1 -e TF_INPUT=0 -e "TF_CLI_ARGS_init=$args" \
     -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
-    "$image" terragucci stage tf-plan >&2 || code=$?
+    "$image" terragucci plan --out terragucci-report >&2 || code=$?
   clean_mounted "$work/tree" "$image"
   r="$work/tree/terragucci-report/report.json"
   [ -f "$r" ] || { log "tf-plan exited $code and wrote no report"; drop_work "$work" "$image"; return 1; }
@@ -1596,7 +1596,7 @@ claim_note/blast() {
   run_copied --rm --network "${TG_NETWORK:-terragucci}" -v "$work/tree:/repo" -w /repo -v "$bundle:/usr/local/bin/terragucci:ro" "${AWS_DOCKER_ENV[@]}" \
     -v "$JOB_CACHE_VOLUME:/cache" -e TF_PLUGIN_CACHE_DIR=/cache -e TF_IN_AUTOMATION=1 -e TF_INPUT=0 -e "TG_BASE=$base" \
     -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
-    "$image" terragucci stage tf-plan >&2 || code=$?
+    "$image" terragucci plan --out terragucci-report >&2 || code=$?
   clean_mounted "$work/tree" "$image"
   r="$work/tree/terragucci-report/report.json"
   [ -f "$r" ] || { log "tf-plan exited $code and wrote no report"; drop_work "$work" "$image"; return 1; }
@@ -1727,7 +1727,7 @@ claim_reconcile/tofu() {
   fail() { log "FAIL: $*"; return 1; }
   # shellcheck source=lib.sh
   . "$HERE/lib.sh"
-  local work repo="$USER/two-roots" mode=apply out pr sha
+  local work repo="$USER/two-roots" mode=(--apply) out pr sha
   work="$(mktemp -d "${TMPDIR:-/tmp}/terragucci-smoke.XXXXXX")"; track_work "$work"
   local name
   # Forgejo settles a deleted or new repo a moment after answering; wait for it,
@@ -1795,8 +1795,8 @@ projects:
   localhost/$repo:
     url: $URL/$repo
 YML
-  [ -n "${BREAK:-}" ] && mode=dry-run   # BREAK: a dry run opens nothing
-  out="$(TERRAGUCCI_FORGEJO_TOKEN="$TOKEN" "$TERRAGUCCI" reconcile --config "$work/terragucci.yml" --mode "$mode" 2>&1)" || { echo "$out" >&2; drop_work "$work"; return 1; }
+  [ -n "${BREAK:-}" ] && mode=()   # BREAK: a dry run opens nothing
+  out="$(TERRAGUCCI_FORGEJO_TOKEN="$TOKEN" "$TERRAGUCCI" control reconcile --config "$work/terragucci.yml" ${mode[@]+"${mode[@]}"} 2>&1)" || { echo "$out" >&2; drop_work "$work"; return 1; }
   echo "$out" >&2
   drop_work "$work"
   grep -q "localhost/$USER/in-line: unchanged" <<<"$out" || { log "in-line was not left alone"; return 1; }
@@ -1819,7 +1819,7 @@ claim_reconcile/mixed() {
   # A control repo whose projects are on three forges: a Forgejo project on
   # the stack and a GitHub project on stack/mock-github, each with one root
   # and no pipeline, and a Forgejo project whose forge does not answer.
-  # terragucci reconcile --mode apply opens a real pull request on Forgejo
+  # terragucci control reconcile --apply opens a real pull request on Forgejo
   # with the pipeline init writes for Forgejo, and one on the mock with
   # GitHub's, fails the third project by name, and exits 1.
   # BREAK: the Forgejo project is listed as forge: github, so reconcile
@@ -1860,7 +1860,7 @@ projects:
     url: http://127.0.0.1:9/smoke/reconcile-mixed
 YML
   if [ $rc = 0 ]; then
-    out="$(cd "$work/control" && FORGEJO_TOKEN="$TOKEN" GITHUB_TOKEN="$gh_token" "$TERRAGUCCI" reconcile --config terragucci.yml --mode apply 2>&1)"; n=$?
+    out="$(cd "$work/control" && FORGEJO_TOKEN="$TOKEN" GITHUB_TOKEN="$gh_token" "$TERRAGUCCI" control reconcile --config terragucci.yml --apply 2>&1)"; n=$?
     echo "$out" | sed 's/^/  /' >&2
     [ "$n" = 1 ] || { log "reconcile exited $n, not 1"; rc=1; }
     grep -q "^forgejo.invalid/smoke/reconcile-mixed: FAILED " <<<"$out" || { log "reconcile did not name the unreachable project as failed"; rc=1; }
@@ -1890,7 +1890,7 @@ YML
 }
 
 # ── the plan report ───────────────────────────────────────────────────────
-# `terragucci stage tf-plan` runs in the tofu CI image on the stack's network,
+# `terragucci plan` runs in the tofu CI image on the stack's network,
 # against the example's state in floci, with the bundle built from this tree.
 # Its report goes to a floci bucket, which stands in for any S3-compatible
 # store. Needs the example booted (`just example up`, or the boot claim).
@@ -2190,7 +2190,7 @@ outside_case() { # case, bundle, image
     -v "$JOB_CACHE_VOLUME:/cache" -e TF_PLUGIN_CACHE_DIR=/cache -e TF_IN_AUTOMATION=1 -e TF_INPUT=0 -e "TG_BASE=$base" \
     -e "TF_CLI_ARGS_plan=-var-file=../shared.tfvars" \
     -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
-    "$image" terragucci stage tf-plan >&2 || code=$?
+    "$image" terragucci plan --out terragucci-report >&2 || code=$?
   clean_mounted "$tree" "$image"
   r="$tree/terragucci-report/report.json"
   [ -f "$r" ] || { log "$name: tf-plan exited $code and wrote no report"; return 1; }
@@ -2296,7 +2296,7 @@ claim_note/grouped() {
   # The pipeline this tree renders, so the pull request runs it whatever main carries.
   cp "$EXAMPLE/.forgejo/workflows/terragucci.yml" "$work/tree/.forgejo/workflows/terragucci.yml"
   git -C "$work/tree" apply "$EXAMPLE/changes/module-bump.patch" || { drop_work "$work"; return 1; }
-  [ -n "${BREAK:-}" ] && sed -i.bak "s#terragucci stage tf-plan --out#terragucci stage tf-plan --root 'envs/dev/*' --out#" "$work/tree/.forgejo/workflows/terragucci.yml" && rm -f "$work/tree/.forgejo/workflows/terragucci.yml.bak"
+  [ -n "${BREAK:-}" ] && sed -i.bak "s#terragucci plan --out#terragucci plan --root 'envs/dev/*' --out#" "$work/tree/.forgejo/workflows/terragucci.yml" && rm -f "$work/tree/.forgejo/workflows/terragucci.yml.bak"
   sha="$(push_tree "$work/tree" "$repo" "$branch" "smoke grouped: module-bump $(date +%s)")"
   pr="$(open_pr "$repo" "$branch")"
   [ -n "$pr" ] || pr="$(api -H 'content-type: application/json' -X POST \
@@ -2679,7 +2679,7 @@ claim_modules/publish() {
   printf 'terraform {\n  backend "s3" {\n    bucket         = "shop-terraform-state"\n    key            = "%s/dev.tfstate"\n    region         = "us-east-1"\n    use_lockfile   = true\n    use_path_style = true\n  }\n}\n\nresource "terraform_data" "dev" {}\n' "$name" > "$tree/envs/dev/main.tf"
   printf 'binary: tofu\nforge: forgejo\nenv:\n  NODE_EXTRA_CA_CERTS: registry.crt\nmodules:\n  path: modules/*\n  publish:\n    - oci://registry:5000/%s\n    - git-tags\n' "$repo" > "$tree/terragucci.yml"
   (cd "$tree" && "$TERRAGUCCI" init --forge forgejo --binary tofu >/dev/null) || { drop_work "$work"; return 1; }
-  grep -q "terragucci publish" "$tree/.forgejo/workflows/terragucci.yml" || { log "init wrote no publish job"; drop_work "$work"; return 1; }
+  grep -q "terragucci release publish" "$tree/.forgejo/workflows/terragucci.yml" || { log "init wrote no publish job"; drop_work "$work"; return 1; }
   tags() { curl -fsS --cacert "$certs/registry.crt" "https://localhost:$port/v2/$repo/$1/tags/list" | jq -r '.tags // [] | sort | join(",")'; }
   gittags() { git ls-remote --tags "$remote" 'refs/tags/modules/*' | sed -E 's#.*refs/tags/##; /\^\{\}$/d' | sort | paste -sd, -; }
   run() { # message: push the tree and wait for the run on it
@@ -2693,7 +2693,7 @@ claim_modules/publish() {
   # A clone without the release tags is told the version is published, and exits 0.
   git clone -q --no-tags "$remote" "$work/clone" || { drop_work "$work"; return 1; }
   printf 'modules:\n  path: modules/*\n  publish: git-tags\n' > "$work/git-only.yml"
-  out="$(cd "$work/clone" && "$TERRAGUCCI" publish --config "$work/git-only.yml" 2>&1)" || { echo "$out" >&2; log "a clone without tags did not exit 0"; drop_work "$work"; return 1; }
+  out="$(cd "$work/clone" && "$TERRAGUCCI" release publish --config "$work/git-only.yml" 2>&1)" || { echo "$out" >&2; log "a clone without tags did not exit 0"; drop_work "$work"; return 1; }
   echo "$out" >&2
   grep -q ": published" <<<"$out" && { log "a clone without tags published again"; drop_work "$work"; return 1; }
   if [ -n "${BREAK:-}" ]; then
@@ -2828,7 +2828,7 @@ require_claim() { # claim name, tampered|unrecorded
   # The root that pins the release, planned in the CI image from a fresh clone, as a pull request's plan job would.
   out="$(in_image "$work" sh -c "git clone -q http://$USER:$TOKEN@forgejo:3000/$repo.git c && cd c \
     && printf 'module \"service\" {\n  source = \"git::http://forgejo:3000/$repo.git//modules/service?ref=modules/service/v$version\"\n}\n' > envs/dev/pin.tf \
-    && terragucci stage tf-plan --root envs/dev --out /tmp/report" 2>&1)" || rc=$?
+    && terragucci plan --root envs/dev --out /tmp/report" 2>&1)" || rc=$?
   echo "${out//$TOKEN/***}" >&2
   [ "$rc" = 0 ] || { log "tf-plan refused envs/dev pinning modules/service $version (exit $rc)"; drop_work "$work"; return 1; }
   grep -q "^envs/dev: attested module.service git::http://forgejo:3000/$repo.git//modules/service modules/service/v$version" <<<"$out" \
@@ -2883,7 +2883,7 @@ JS
   git -C "$tree" init -q -b main
   commitall() { git -C "$tree" add -A && git -C "$tree" -c user.name=smoke -c user.email=smoke@localhost -c commit.gpgsign=false commit -q -m "$1"; }
   commitall "feat: network"
-  publish_run() { in_image "$work" sh -c 'cd tree && terragucci publish' 2>&1; }
+  publish_run() { in_image "$work" sh -c 'cd tree && terragucci release publish' 2>&1; }
   out="$(publish_run)" || { echo "$out" >&2; log "the first publish failed"; drop_work "$work"; return 1; }
   echo "$out" >&2
   grep -q "network 1.0.0: published to registry https://127.0.0.1:8443" <<<"$out" || { log "1.0.0 was not published"; drop_work "$work"; return 1; }
@@ -2976,10 +2976,10 @@ claim_modules/terragrunt_require() {
     || { echo "$logs" >&2; log "tf-check failed but did not name live/dev's pin of 0.1.1"; drop_work "$work"; return 1; }
   # tf-plan on the branch, in the Terragrunt CI image, as a pull request's plan job runs it; then the same unit pinned to 0.1.0.
   out="$(IN_IMAGE="$tgimage" in_image "$work" sh -c "git clone -q -b smoke/pin http://$USER:$TOKEN@forgejo:3000/$repo.git c && cd c \
-    && { terragucci stage tf-plan --terragrunt --root live/dev --out /tmp/refused; echo \"refused-exit=\$?\"; } \
+    && { terragucci plan --terragrunt --root live/dev --out /tmp/refused; echo \"refused-exit=\$?\"; } \
     && sed -i 's#v0.1.1#v0.1.0#' live/dev/terragrunt.hcl \
     && { terragucci check-pins; echo \"check-exit=\$?\"; } \
-    && { terragucci stage tf-plan --terragrunt --root live/dev --out /tmp/attested; echo \"plan-exit=\$?\"; }" 2>&1)" || rc=$?
+    && { terragucci plan --terragrunt --root live/dev --out /tmp/attested; echo \"plan-exit=\$?\"; }" 2>&1)" || rc=$?
   echo "${out//$TOKEN/***}" >&2
   api -o /dev/null -X DELETE "$URL/api/v1/repos/$repo/branches/smoke%2Fpin" || true
   [ "$rc" = 0 ] || { log "the tf-plan run in the Terragrunt image did not finish (exit $rc)"; drop_work "$work"; return 1; }
@@ -3056,7 +3056,7 @@ claim_rollout/tofu() {
   ( cd "$tree" && git add -A && git -c user.name=terragucci -c user.email=t@t -c commit.gpgsign=false commit -q -m "feat(network): a version output" \
     && git push -q origin main ) 2>/dev/null || { stop; return; }
   wait_run "$repo" "$(git -C "$tree" rev-parse HEAD)"
-  (cd "$tree" && TERRAGUCCI_FORGEJO_TOKEN="$TOKEN" "$TERRAGUCCI" publish) >&2 || { stop; return; }
+  (cd "$tree" && TERRAGUCCI_FORGEJO_TOKEN="$TOKEN" "$TERRAGUCCI" release publish) >&2 || { stop; return; }
 
   ro() { (cd "$tree" && TERRAGUCCI_FORGEJO_TOKEN="$TOKEN" "$TERRAGUCCI" rollout modules/network "$@" 2>&1); }
   out="$(ro)" || { echo "$out" >&2; stop; return; }
@@ -3088,11 +3088,11 @@ claim_rollout/tofu() {
     case $wave in
       1)
         if [ -n "${BREAK:-}" ]; then
-          out="$(ro --mode dry-run)"; echo "$out" >&2
+          out="$(ro)"; echo "$out" >&2
           if [ -z "$(pr_for 1)" ]; then caught="dry-run"; log "caught: the dry run opened no pull request for wave 1"
           else log "missed: the dry run opened wave 1's pull request"; drop_work "$work"; return 0; fi
         fi
-        out="$(ro --mode apply)"; echo "$out" >&2 ;;
+        out="$(ro --apply)"; echo "$out" >&2 ;;
       2)
         rollout_job
         if [ -n "${BREAK:-}" ]; then
@@ -3102,21 +3102,21 @@ claim_rollout/tofu() {
           return 1
         fi ;;
       3)
-        out="$(ro --mode apply)"; echo "$out" >&2 ;;
+        out="$(ro --apply)"; echo "$out" >&2 ;;
     esac
     pr="$(pr_for "$wave")"
     [ -n "$pr" ] || { log "wave $wave: no pull request opened"; stop; return; }
     files="$(pr_files "$repo" "$pr")"
     [ "$files" = "${expect[$wave]}" ] || { log "wave $wave's pull request changes '$files', not ${expect[$wave]}"; stop; return; }
     # Open: the next run waits and opens nothing.
-    out="$(ro --mode apply)"; rc=$?
+    out="$(ro --apply)"; rc=$?
     [ $rc = 3 ] && [ -z "$(pr_for $((wave + 1)))" ] || { echo "$out" >&2; log "wave $wave open: exit $rc, or the next wave opened"; stop; return; }
     api -o /dev/null -H 'content-type: application/json' -X POST -d '{"Do":"merge"}' "$URL/api/v1/repos/$repo/pulls/$pr/merge"
     sha="$(api "$URL/api/v1/repos/$repo/pulls/$pr" | jq -r .merge_commit_sha)"
     # Merged, apply not yet reported: still nothing opens. Not after wave 1,
     # whose next wave only the rollout job may open.
     if [ $wave != 1 ]; then
-      out="$(ro --mode apply)"
+      out="$(ro --apply)"
       if [ -n "$(pr_for $((wave + 1)))" ]; then
         n="$(api "$URL/api/v1/repos/$repo/commits/$sha/statuses" | jq -r '[.[] | select(.context | test("/ apply"))] | max_by(.id) | .status // "none"')"
         [ "$n" = success ] || { echo "$out" >&2; log "wave $((wave + 1)) opened while wave $wave's apply was '$n'"; stop; return; }
@@ -3127,7 +3127,7 @@ claim_rollout/tofu() {
     # Wave 2 is the rollout job's to open, so it is not open before the job runs.
     if [ $wave = 1 ] && [ -n "$(pr_for 2)" ]; then log "wave 2 opened before the rollout job ran"; stop; return; fi
   done
-  out="$(ro --mode apply)"; rc=$?
+  out="$(ro --apply)"; rc=$?
   echo "$out" >&2
   drop_work "$work"
   [ $rc = 0 ] && grep -q ": complete" <<<"$out" || { log "after three waves the rollout is not complete (exit $rc)"; return 1; }
@@ -3687,8 +3687,8 @@ claim_linked/terragrunt_mock_trap() {
   if [ -n "${BREAK:-}" ]; then
     curl -fsS -o /dev/null -X PUT "$FLOCI/mock-ledger-bucket" || { drop_work "$work"; return 1; }
     sed -i.bak \
-      -e 's|TG_OUTCOME="$outcome" terragucci stage tf-apply --wave 1 |for u in billing ledger; do terragrunt run --no-color --working-dir "live/dev/$u" -- apply -auto-approve -input=false; done; exit 0 #|' \
-      -e 's|TG_OUTCOME="$outcome" terragucci stage tf-apply --wave 2 |exit 0 #|' \
+      -e 's|terragucci run wave --spec [^ ]* --wave 1 |for u in billing ledger; do terragrunt run --no-color --working-dir "live/dev/$u" -- apply -auto-approve -input=false; done; exit 0 #|' \
+      -e 's|terragucci run wave --spec [^ ]* --wave 2 |exit 0 #|' \
       "$work/tree/.forgejo/workflows/terragucci.yml" && rm -f "$work/tree/.forgejo/workflows/terragucci.yml.bak"
   fi
   sha="$(push_tree "$work/tree" "$repo" main "smoke tg-mock-trap: add billing and its ledger $(date +%s)")"
@@ -3871,7 +3871,7 @@ claim_policy/wave() {
     -v "$bundle:/usr/local/bin/terragucci:ro" -v "$JOB_CACHE_VOLUME:/cache" -e TF_PLUGIN_CACHE_DIR=/cache \
     -e TF_IN_AUTOMATION=1 -e TF_INPUT=0 \
     -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
-    "$image" terragucci stage tf-apply --wave 1 --layers app --binary "$SMOKE_BINARY" --gate never >&2 || code=$?
+    "$image" terragucci apply --wave 1 --layers app --binary "$SMOKE_BINARY" --gate never >&2 || code=$?
   clean_mounted "$work" "$image"
   r="$work/terragucci-report/report.json"
   [ "$code" = 1 ] || { log "the wave exited $code, not 1: the policy did not refuse it"; rc=1; }
@@ -3936,7 +3936,7 @@ HCL
       -v "$bundle:/usr/local/bin/terragucci:ro" -v "$JOB_CACHE_VOLUME:/cache" -e TF_PLUGIN_CACHE_DIR=/cache \
       -e TF_IN_AUTOMATION=1 -e TF_INPUT=0 \
       -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
-      "$image" terragucci stage tf-apply --wave 1 --layers gate --binary tofu --gate "$gate" >&2
+      "$image" terragucci apply --wave 1 --layers gate --binary tofu --gate "$gate" >&2
   }
   r="$work/wave/terragucci-report/report.json"
   wave_run || code=$?
@@ -4728,7 +4728,7 @@ claim_forge/check() {
   if [ -n "${BREAK:-}" ]; then
     TERRAGUCCI="$work/break.mjs"
     break_bundle "$TERRAGUCCI" \
-      identities.ts '  return { schema: r.schema, file: contract.file, forge, repository: contract.repository, rows: r.rows, counts: r.counts, ok: r.ok };' '  return { schema: r.schema, file: contract.file, forge, repository: contract.repository, rows: r.rows.map((x) => (x.status === "mismatch" ? { ...x, status: "match" as const } : x)), counts: r.counts, ok: true };' \
+      identities.ts 'rows: [...r.rows, ...unknown], counts: { ...r.counts, unknown: r.counts.unknown + unknown.length }, ok: r.ok };' 'rows: [...r.rows.map((x) => (x.status === "mismatch" ? { ...x, status: "match" as const } : x)), ...unknown], counts: r.counts, ok: true };' \
       || { log "the BREAK bundle did not build"; drop_work "$work"; return 1; }
   fi
   fimg="$(tg_forge_image floci)"

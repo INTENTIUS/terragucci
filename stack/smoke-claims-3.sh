@@ -424,7 +424,7 @@ claim_choudoufu/rows_wait() {
       -e "AWS_ENDPOINT_URL=http://$CDF_ALIAS:4566" -e AWS_ACCESS_KEY_ID=test -e AWS_SECRET_ACCESS_KEY=test -e AWS_REGION=us-east-1 \
       -e TF_IN_AUTOMATION=1 -e TF_INPUT=0 -e TG_LOCK_POLL=2 \
       -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
-      "$(image_tag choudoufu)" terragucci stage tf-apply --wave 1 --layers estate --binary choudoufu --gate never >"$2" 2>&1
+      "$(image_tag choudoufu)" terragucci apply --wave 1 --layers estate --binary choudoufu --gate never >"$2" 2>&1
   }
   rows_commit() { git -C "$1" add -A && git -C "$1" -c user.name=smoke -c user.email=smoke@localhost -c commit.gpgsign=false commit -qm "$2"; }
   cdf_bucket || { log "could not set up the record store bucket $CDF_RECORDS"; drop_work "$work"; return 1; }
@@ -528,7 +528,7 @@ claim_drift/choudoufu() {
   }
   cdf_drift_run() { # log -> exit code in code
     code=0
-    cdf_in "$1" terragucci stage tf-drift --binary choudoufu --forge forgejo --layers estate --report-url "http://forgejo:3000/$repo/actions" || code=$?
+    cdf_in "$1" terragucci drift --binary choudoufu --forge forgejo --layers estate --report-url "http://forgejo:3000/$repo/actions" || code=$?
     clean_mounted "$work/tree"
   }
   cdf_bucket || { log "could not set up the record store bucket $CDF_RECORDS"; drop_work "$work"; return 1; }
@@ -956,7 +956,7 @@ policy_override_wave() { # work image -> the exit code of one tf-apply wave 1
     -v "$bundle:/usr/local/bin/terragucci:ro" -v "$JOB_CACHE_VOLUME:/cache" -e TF_PLUGIN_CACHE_DIR=/cache \
     -e TF_IN_AUTOMATION=1 -e TF_INPUT=0 \
     -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
-    "$image" terragucci stage tf-apply --wave 1 --layers app --binary tofu --gate never >"$work/run.log" 2>&1 || code=$?
+    "$image" terragucci apply --wave 1 --layers app --binary tofu --gate never >"$work/run.log" 2>&1 || code=$?
   cat "$work/run.log" >&2
   clean_mounted "$work/wave" "$image"
   echo "$code"
@@ -1156,7 +1156,7 @@ JS
   blob_project "$work" "$name" "$(printf 'reports:\n  bucket: az://devstoreaccount1/%s\n  endpoint: https://azurite:10000/devstoreaccount1\n  prefix: reports' "$container")"
   local -a BLOB_ENV=(-e "ARM_TENANT_ID=$tenant" -e "ARM_CLIENT_ID=$client" -e ARM_OIDC_TOKEN_FILE_PATH=/stub/forge-token -e ARM_USE_OIDC=true
     -e AZURE_AUTHORITY_HOST=http://127.0.0.1:8180 -e NODE_EXTRA_CA_CERTS=/stub/ca.crt)
-  blob_run "$work" "$name" "$image" entra.mjs terragucci stage tf-plan --layers app >&2 || { log "the plan run failed"; rc=1; }
+  blob_run "$work" "$name" "$image" entra.mjs terragucci plan --out terragucci-report --layers app >&2 || { log "the plan run failed"; rc=1; }
   clean_mounted "$work/$name" "$image"
   if [ $rc = 0 ]; then
     path="$(azr "https://localhost:$port/devstoreaccount1/$container/reports/$name/index.json" | jq -r '.reports[0].path // empty')"
@@ -1256,7 +1256,7 @@ createServer((req, res) => {
 JS
   blob_project "$work" "$name" "$(printf 'reports:\n  bucket: gs://%s\n  endpoint: http://gcs:4443\n  prefix: reports' "$bucket")"
   local -a BLOB_ENV=(-e GOOGLE_APPLICATION_CREDENTIALS=/stub/creds.json -e "SMOKE_SA=$sa")
-  blob_run "$work" "$name" "$image" google.mjs terragucci stage tf-plan --layers app >&2 || { log "the plan run failed"; rc=1; }
+  blob_run "$work" "$name" "$image" google.mjs terragucci plan --out terragucci-report --layers app >&2 || { log "the plan run failed"; rc=1; }
   clean_mounted "$work/$name" "$image"
   obj() { gcs "http://localhost:$port/storage/v1/b/$bucket/o/$(jq -rn --arg k "$1" '$k | @uri')?alt=media"; }
   if [ $rc = 0 ]; then
@@ -1464,7 +1464,7 @@ blob_state_applies() { # work, location the log names, image
       perl -pi -e "s/input = \"[^\"]*\"/input = \"bs-$STAMP-2\"/" "$work/wave/app/main.tf"
       git -C "$work/wave" -c user.name=smoke -c user.email=smoke@localhost -c commit.gpgsign=false commit -qam "app input 2"
     fi
-    blob_state_in "$work" terragucci stage tf-apply --wave 1 --layers app --binary tofu --gate never > "$work/run-$n.log" 2>&1 || { cat "$work/run-$n.log" >&2; echo "apply $n failed" >&2; return 1; }
+    blob_state_in "$work" terragucci apply --wave 1 --layers app --binary tofu --gate never > "$work/run-$n.log" 2>&1 || { cat "$work/run-$n.log" >&2; echo "apply $n failed" >&2; return 1; }
     clean_mounted "$work/wave" "$3"
     grep "^app: state" "$work/run-$n.log" >&2
     v="$(sed -n "s#^app: state $location version \\(.*\\)\$#\\1#p" "$work/run-$n.log")"
@@ -1621,7 +1621,7 @@ blob_unlock() { # gcs|azurerm
   [ -n "$(held)" ] || { log "the killed apply left no lock on $location"; rc=1; }
   if [ $rc = 0 ]; then
     BLOB_STATE_ENV=(-e "FORGEJO_TOKEN=$TOKEN")
-    blob_state_in "$work" terragucci unlock-state app --actor smoke-operator > "$work/ask.log" 2>&1 || code=$?
+    blob_state_in "$work" terragucci state unlock app --actor smoke-operator > "$work/ask.log" 2>&1 || code=$?
     cat "$work/ask.log" >&2
     clean_mounted "$work/wave" "$image"
     digest="$(sed -n 's/.*terragucci approve unlock app --plan \([^ ]*\).*/\1/p' "$work/ask.log" | head -1)"
@@ -1639,7 +1639,7 @@ blob_unlock() { # gcs|azurerm
   fi
   if [ $rc = 0 ]; then
     code=0
-    blob_state_in "$work" terragucci unlock-state app --actor smoke-operator > "$work/release.log" 2>&1 || code=$?
+    blob_state_in "$work" terragucci state unlock app --actor smoke-operator > "$work/release.log" 2>&1 || code=$?
     cat "$work/release.log" >&2
     clean_mounted "$work/wave" "$image"
     [ "$code" = 0 ] || { log "unlock-state exited $code after the approval"; rc=1; }
@@ -1654,7 +1654,7 @@ blob_unlock() { # gcs|azurerm
   if [ $rc = 0 ]; then
     BLOB_STATE_ENV=(-e TF_VAR_hold=0)
     code=0
-    blob_state_in "$work" terragucci stage tf-apply --wave 1 --layers app --binary tofu --gate never > "$work/after.log" 2>&1 || code=$?
+    blob_state_in "$work" terragucci apply --wave 1 --layers app --binary tofu --gate never > "$work/after.log" 2>&1 || code=$?
     clean_mounted "$work/wave" "$image"
     [ "$code" = 0 ] || { cat "$work/after.log" >&2; log "the apply after the release exited $code"; rc=1; }
   fi
@@ -1667,7 +1667,7 @@ blob_unlock() { # gcs|azurerm
 
 claim_state/gcs_unlock() {
   # app's apply on a gcs backend on fake-gcs-server is killed while its
-  # provisioner sleeps, so app/default.tflock stays. terragucci unlock-state
+  # provisioner sleeps, so app/default.tflock stays. terragucci state unlock
   # app reads the lock, names as its ID the lock object's generation (the ID
   # the binary's force-unlock takes), finds no live run on the repo's
   # Forgejo, records a request and exits 3, the lock still there.
@@ -1684,7 +1684,7 @@ claim_state/gcs_unlock() {
 claim_state/azurerm_unlock() {
   # app's apply on an azurerm backend on Azurite is killed while its
   # provisioner sleeps, so the lease on app.tfstate stays, with the lock info
-  # in the blob's metadata. terragucci unlock-state app reads the lock from
+  # in the blob's metadata. terragucci state unlock app reads the lock from
   # the lease and the metadata, finds no live run on the repo's Forgejo,
   # records a request and exits 3, the blob still leased. smoke-approver
   # approves the digest it printed, and unlock-state releases the lock: the
@@ -1734,7 +1734,7 @@ claim_migrate/blob() {
   audit_origin "$work"
   blob_wave() { # log name -> AUDIT_CODE
     AUDIT_CODE=0
-    blob_state_in "$work" terragucci stage tf-apply --wave 1 --layers one,two --binary tofu --gate never > "$work/$1.log" 2>&1 || AUDIT_CODE=$?
+    blob_state_in "$work" terragucci apply --wave 1 --layers one,two --binary tofu --gate never > "$work/$1.log" 2>&1 || AUDIT_CODE=$?
     cat "$work/$1.log" >&2
     clean_mounted "$work/wave" "$image"
   }
@@ -1867,7 +1867,7 @@ YML
       : > "$work/stub/gcp-accounts.log"; : > "$work/stub/azure-clients.log"
       code=0
       # shellcheck disable=SC2016 # expanded by the container's shell
-      blob_state_in "$work" sh -c '. /stub/exports.sh; terragucci stage tf-apply --wave 1 --layers "envs/$0/gcs,envs/$0/az" --binary tofu --gate never' "$env" > "$work/$env.log" 2>&1 || code=$?
+      blob_state_in "$work" sh -c '. /stub/exports.sh; terragucci apply --wave 1 --layers "envs/$0/gcs,envs/$0/az" --binary tofu --gate never' "$env" > "$work/$env.log" 2>&1 || code=$?
       clean_mounted "$work/wave" "$image"
       [ "$code" = 0 ] || { cat "$work/$env.log" >&2; log "the $env wave exited $code"; rc=1; break; }
       grep "^envs/$env/.*: state" "$work/$env.log" >&2
@@ -1967,7 +1967,7 @@ note_stage() { # dir, stage args...
   run_copied --rm --network "${TG_NETWORK:-terragucci}" -v "$dir:/repo" -w /repo -v "$HERE/../packages/terragucci/dist/terragucci.mjs:/usr/local/bin/terragucci:ro" \
     -v "$JOB_CACHE_VOLUME:/cache" -e TF_PLUGIN_CACHE_DIR=/cache "${AWS_DOCKER_ENV[@]}" -e TF_IN_AUTOMATION=1 -e TF_INPUT=0 \
     -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
-    "$image" terragucci stage tf-plan "$@" >&2 || rc=$?
+    "$image" terragucci plan --out terragucci-report "$@" >&2 || rc=$?
   clean_mounted "$dir" "$image"
   return $rc
 }
@@ -2139,7 +2139,7 @@ description_repo() { # dir, decide block (YAML lines under decide:)
   printf 'terraform {\n  backend "local" {}\n}\n\nresource "terraform_data" "keep" {\n  input = "keep"\n}\n' > "$dir/app/main.tf"
   git -C "$dir" init -q -b main
   git -C "$dir" add -A && git -C "$dir" -c user.name=smoke -c user.email=smoke@localhost -c commit.gpgsign=false commit -qm "smoke description: drop gone"
-  in_image "$dir" terragucci stage tf-plan --layers app >&2
+  in_image "$dir" terragucci plan --out terragucci-report --layers app >&2
   clean_mounted "$dir"
   jq -e '[.roots[].changes[]? | select(.action == "delete")] | length == 1' "$dir/terragucci-report/report.json" >/dev/null 2>&1 \
     || { echo "the plan of app does not destroy terraform_data.gone" >&2; return 1; }
@@ -2245,7 +2245,7 @@ claim_telemetry/headers() {
     run_copied --rm --network "${TG_NETWORK:-terragucci}" -v "$work/repo:/repo" -w /repo -v "$HERE/../packages/terragucci/dist/terragucci.mjs:/usr/local/bin/terragucci:ro" \
       -v "$JOB_CACHE_VOLUME:/cache" -e TF_PLUGIN_CACHE_DIR=/cache "${AWS_DOCKER_ENV[@]}" -e TF_IN_AUTOMATION=1 -e TF_INPUT=0 \
       -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
-      -e "OTEL_EXPORTER_OTLP_ENDPOINT=$endpoint" "$@" "$(image_tag tofu)" terragucci stage tf-plan --layers small >&2 || code=$?
+      -e "OTEL_EXPORTER_OTLP_ENDPOINT=$endpoint" "$@" "$(image_tag tofu)" terragucci plan --out terragucci-report --layers small >&2 || code=$?
     clean_mounted "$work/repo"
     return $code
   }
@@ -2389,7 +2389,7 @@ YML
   fi
   if [ $rc = 0 ]; then
     AUDIT_CODE=0
-    AUDIT_IMAGE=terragrunt audit_in "$work" env TG_TF_PATH=tofu TG_NON_INTERACTIVE=true sh -c 'terragucci stage tf-apply --wave 1 --layers "live/dev/app,live/prod/app" --binary tofu --gate never --terragrunt && cat live/prod/app/.terragrunt-cache/*/*/providers.tf' > "$work/apply.log" 2>&1 || AUDIT_CODE=$?
+    AUDIT_IMAGE=terragrunt audit_in "$work" env TG_TF_PATH=tofu TG_NON_INTERACTIVE=true sh -c 'terragucci apply --wave 1 --layers "live/dev/app,live/prod/app" --binary tofu --gate never --terragrunt && cat live/prod/app/.terragrunt-cache/*/*/providers.tf' > "$work/apply.log" 2>&1 || AUDIT_CODE=$?
     cat "$work/apply.log" >&2
     clean_mounted "$work/wave" "$image"
     [ "$AUDIT_CODE" = 0 ] || { log "the wave exited $AUDIT_CODE, not 0"; rc=1; }
@@ -2454,7 +2454,7 @@ YML
   clean_mounted "$work/wave" "$image"
   [ "$code" = 0 ] || { log "the check step exited $code"; rc=1; }
   AUDIT_CODE=0
-  AUDIT_IMAGE=terragrunt audit_in "$work" env TG_TF_PATH=tofu TG_NON_INTERACTIVE=true terragucci stage tf-apply --wave 1 --layers "live/app" --binary tofu --gate never --terragrunt > "$work/apply.log" 2>&1 || AUDIT_CODE=$?
+  AUDIT_IMAGE=terragrunt audit_in "$work" env TG_TF_PATH=tofu TG_NON_INTERACTIVE=true terragucci apply --wave 1 --layers "live/app" --binary tofu --gate never --terragrunt > "$work/apply.log" 2>&1 || AUDIT_CODE=$?
   cat "$work/apply.log" >&2
   clean_mounted "$work/wave" "$image"
   [ "$AUDIT_CODE" = 0 ] || { log "the wave exited $AUDIT_CODE, not 0"; rc=1; }
@@ -2492,7 +2492,7 @@ claim_init/root_pins() {
   run_copied --rm --network "${TG_NETWORK:-terragucci}" -v "$work/repo:/repo" -w /repo -v "$HERE/../packages/terragucci/dist/terragucci.mjs:/usr/local/bin/terragucci:ro" \
     -v "$JOB_CACHE_VOLUME:/cache" -e TF_PLUGIN_CACHE_DIR=/cache -e TOFU_INSTALL_DIR=/cache/bin -e TF_IN_AUTOMATION=1 -e TF_INPUT=0 \
     -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
-    "$image" terragucci stage tf-plan --layers 'new,old' --forge github >"$work/plan.log" 2>&1 || { log "the plan run failed"; rc=1; }
+    "$image" terragucci plan --out terragucci-report --layers 'new,old' --forge github >"$work/plan.log" 2>&1 || { log "the plan run failed"; rc=1; }
   cat "$work/plan.log" >&2
   clean_mounted "$work/repo" "$image"
   dir="$work/repo/terragucci-report"
@@ -2644,7 +2644,7 @@ claim_drift/close() {
   drift_issues() { api "$URL/api/v1/repos/$repo/issues?state=$1&type=issues&limit=50" | jq -c '[.[] | select((.body // "") | contains("<!-- terragucci:drift "))]'; }
   drift_stage() {
     in_image "$work/tree" env "GITHUB_REPOSITORY=$repo" GITHUB_SERVER_URL=http://forgejo:3000 GITHUB_API_URL=http://forgejo:3000/api/v1 "TG_TOKEN=$TOKEN" \
-      terragucci stage tf-drift --forge forgejo --report-url "http://forgejo:3000/$repo/actions" >&2
+      terragucci drift --forge forgejo --report-url "http://forgejo:3000/$repo/actions" >&2
     local code=$?
     clean_mounted "$work/tree"
     # 2 is drift found.
@@ -2706,7 +2706,7 @@ claim_estate/control() {
   for p in a b; do
     curl -fsS -o /dev/null -X PUT "$FLOCI/terragucci-estate-$p" || true
     estate_project "$work/estate-$p" "$(printf '  bucket: s3://terragucci-estate-%s\n  endpoint: http://floci:4566\n  prefix: %s' "$p" "$prefix")"
-    in_image "$work/estate-$p" env "GITHUB_REPOSITORY=smoke/estate-$p" GITHUB_SERVER_URL=http://forgejo:3000 terragucci stage tf-plan --layers app >&2 \
+    in_image "$work/estate-$p" env "GITHUB_REPOSITORY=smoke/estate-$p" GITHUB_SERVER_URL=http://forgejo:3000 terragucci plan --out terragucci-report --layers app >&2 \
       || { log "the plan of estate-$p failed"; rc=1; }
     clean_mounted "$work/estate-$p"
     curl -fsS -o /dev/null "$FLOCI/terragucci-estate-$p/$prefix/forgejo:3000/smoke/estate-$p/index.json" \
@@ -2781,7 +2781,7 @@ claim_estate/override() {
     run_copied --rm --network "${TG_NETWORK:-terragucci}" -v "$work/wave:/repo" -v "$work/origin.git:/origin.git" -w /repo \
       -v "$bundle:/usr/local/bin/terragucci:ro" -v "$JOB_CACHE_VOLUME:/cache" -e TF_PLUGIN_CACHE_DIR=/cache "${AWS_DOCKER_ENV[@]}" \
       -e TF_IN_AUTOMATION=1 -e TF_INPUT=0 -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
-      "$image" terragucci stage tf-apply --wave 1 --layers app --binary tofu --gate never >"$work/run.log" 2>&1 || code=$?
+      "$image" terragucci apply --wave 1 --layers app --binary tofu --gate never >"$work/run.log" 2>&1 || code=$?
     cat "$work/run.log" >&2
     clean_mounted "$work/wave" "$image"
   }
@@ -2837,10 +2837,10 @@ claim_report/contracts() {
       -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' "$image" "$@"
   }
   local named=(env GITHUB_SERVER_URL=http://smoke.local GITHUB_REPOSITORY=contracts/app GITHUB_RUN_ID=7)
-  in_dir contracts "${named[@]}" terragucci stage tf-plan --layers app >&2 || { log "the plan run failed"; rc=1; }
+  in_dir contracts "${named[@]}" terragucci plan --out terragucci-report --layers app >&2 || { log "the plan run failed"; rc=1; }
   clean_mounted "$work/contracts" "$image"
   if [ $rc = 0 ]; then
-    in_dir contracts "${named[@]}" terragucci stage tf-apply --wave 1 --layers app --binary tofu --gate never >&2 || { log "the wave failed"; rc=1; }
+    in_dir contracts "${named[@]}" terragucci apply --wave 1 --layers app --binary tofu --gate never >&2 || { log "the wave failed"; rc=1; }
     clean_mounted "$work/contracts" "$image"
   fi
   if [ $rc = 0 ]; then
@@ -2872,7 +2872,7 @@ claim_report/contracts() {
     check "$schemas/report.schema.json" "$work/got"/report-*.json || { log "a report.json does not hold to report.schema.json"; rc=1; }
   fi
   if [ $rc = 0 ]; then
-    out="$(in_dir views terragucci stage tf-plan --layers app 2>&1)" || code=$?
+    out="$(in_dir views terragucci plan --out terragucci-report --layers app 2>&1)" || code=$?
     clean_mounted "$work/views" "$image"
     printf '%s\n' "$out" | tail -n 5 >&2
     [ "$code" != 0 ] || { log "the plan of a project named views passed its upload"; rc=1; }
@@ -3281,7 +3281,7 @@ TF
     run_copied --rm --network "${TG_NETWORK:-terragucci}" -v "$work/repo:/repo" -w /repo -v "$HERE/../packages/terragucci/dist/terragucci.mjs:/usr/local/bin/terragucci:ro" \
       -v "$JOB_CACHE_VOLUME:/cache" -e TF_PLUGIN_CACHE_DIR=/cache "${AWS_DOCKER_ENV[@]}" -e TF_IN_AUTOMATION=1 -e TF_INPUT=0 \
       -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' "${envs[@]}" \
-      "$(image_tag tofu)" terragucci stage tf-plan --layers app >&2 || true
+      "$(image_tag tofu)" terragucci plan --out terragucci-report --layers app >&2 || true
   fi
   clean_mounted "$work/repo"
   seen="$work/repo/app/seen.env"
@@ -3765,7 +3765,7 @@ HCL
   bin_tree "$work/repo" "$estates" || { log "the change was not written for $SMOKE_BINARY"; drop_work "$work"; return 1; }
   git -C "$work/repo" init -q -b main
   git -C "$work/repo" add -A && git -C "$work/repo" -c user.name=smoke -c user.email=smoke@localhost -c commit.gpgsign=false commit -qm "smoke highlight-sensitive"
-  in_image "$work/repo" terragucci stage tf-plan --layers sens --binary "$SMOKE_BINARY" >&2 || log "the plan run exited non-zero"
+  in_image "$work/repo" terragucci plan --out terragucci-report --layers sens --binary "$SMOKE_BINARY" >&2 || log "the plan run exited non-zero"
   clean_mounted "$work/repo"
   r="$work/repo/terragucci-report/report.json"
   if [ ! -f "$r" ]; then
@@ -3930,7 +3930,7 @@ HCL
   run_copied --rm --network "${TG_NETWORK:-terragucci}" -v "$work/repo:/repo" -w /repo -v "$bundle:/usr/local/bin/terragucci:ro" \
     "${AWS_DOCKER_ENV[@]}" -e TF_IN_AUTOMATION=1 -e TF_INPUT=0 -e "TF_VAR_db_password=$new" \
     -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
-    "$image" terragucci stage tf-plan --layers app >"$work/job.log" 2>&1 || { log "the plan run exited non-zero"; rc=1; }
+    "$image" terragucci plan --out terragucci-report --layers app >"$work/job.log" 2>&1 || { log "the plan run exited non-zero"; rc=1; }
   sed 's/^/[job] /' "$work/job.log" >&2
   clean_mounted "$work/repo"
   dir="$work/repo/terragucci-report"
@@ -4000,7 +4000,7 @@ claim_apply/provider_cache() {
   run_copied --rm --network "${TG_NETWORK:-terragucci}" -v "$work/repo:/repo" -w /repo -v "$bundle:/usr/local/bin/terragucci:ro" \
     -v "$vol:/cache" -e TF_PLUGIN_CACHE_DIR=/cache -e TF_IN_AUTOMATION=1 -e TF_INPUT=0 \
     -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
-    "$image" terragucci stage tf-plan --layers "$layer" >"$work/job.log" 2>&1 || { log "the plan run exited non-zero"; rc=1; }
+    "$image" terragucci plan --out terragucci-report --layers "$layer" >"$work/job.log" 2>&1 || { log "the plan run exited non-zero"; rc=1; }
   sed 's/^/[job] /' "$work/job.log" >&2
   clean_mounted "$work/repo"
   if [ $rc = 0 ]; then
@@ -4055,7 +4055,7 @@ claim_apply/provider_cache_no_lock() {
   run_copied --rm --network "${TG_NETWORK:-terragucci}" -v "$work/repo:/repo" -w /repo -v "$bundle:/usr/local/bin/terragucci:ro" \
     -v "$vol:/cache" -e TF_PLUGIN_CACHE_DIR=/cache -e TF_IN_AUTOMATION=1 -e TF_INPUT=0 \
     -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
-    "$image" terragucci stage tf-plan --layers "$layer" >"$work/job.log" 2>&1 || { log "the plan run exited non-zero"; rc=1; }
+    "$image" terragucci plan --out terragucci-report --layers "$layer" >"$work/job.log" 2>&1 || { log "the plan run exited non-zero"; rc=1; }
   sed 's/^/[job] /' "$work/job.log" >&2
   clean_mounted "$work/repo"
   got="$(grep -c ': downloaded hashicorp/null v3.2.4' "$work/job.log" || true)"
@@ -4135,7 +4135,7 @@ branch_pr() { # repo, branch -> the number, or nothing
 claim_rollout/control() {
   # A control repo with two projects, ro-a and ro-b, each with dev/app (a
   # canary) and prod/app on modules/network 0.1.0 from a module repo by git
-  # tag. rollout modules/network 0.2.0 --mode apply from the control repo:
+  # tag. rollout modules/network 0.2.0 --apply from the control repo:
   # wave 1 opens one pull request on each project, moving dev/app alone, and
   # nothing else; the next run waits. Both merged and applied, wave 2 opens on
   # ro-a alone (prod/app); merged and applied, wave 3 opens on ro-b.
@@ -4145,7 +4145,7 @@ claim_rollout/control() {
   . "$HERE/lib.sh"
   local work mode=apply mod="$USER/ro-mod" source p r out rc=0 pr sha files wave key
   local branch="terragucci/rollout/modules-network-0.2.0"
-  [ -n "${BREAK:-}" ] && mode=dry-run
+  [ -n "${BREAK:-}" ] && mode=""
   work="$(mktemp -d "${TMPDIR:-/tmp}/terragucci-smoke.XXXXXX")"; track_work "$work"
   for p in ro-mod ro-a ro-b; do rollout_repo "$p" || return 1; done
   curl -fsS -o /dev/null -X PUT "$FLOCI/shop-terraform-state" || true
@@ -4189,7 +4189,7 @@ projects:
     url: $URL/$USER/ro-b
 YML
   ( cd "$work/control" && git init -q -b main && git add -A && git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm "the control repo" ) || return 1
-  ro() { (cd "$work/control" && TERRAGUCCI_FORGEJO_TOKEN="$TOKEN" "$TERRAGUCCI" rollout modules/network 0.2.0 --mode "$mode" 2>&1); }
+  ro() { (cd "$work/control" && TERRAGUCCI_FORGEJO_TOKEN="$TOKEN" "$TERRAGUCCI" rollout modules/network 0.2.0 ${mode:+--apply} 2>&1); }
   wave_files() { # project, wave -> the files its pull request changes, or nothing
     local n
     n="$(branch_pr "$USER/$1" "$branch/wave-$2")"
@@ -4233,7 +4233,7 @@ claim_rollout/pins() {
   # required_providers) and hashicorp/aws at 6.67.0; dev/oci calls
   # modules/network from an OCI registry pinned ?tag=1.3.0; dev/reg calls
   # acme/network/aws from a registry with version = "1.3.0". Three rollouts,
-  # each --mode apply in the tofu CI image, open one pull request each, and
+  # each --apply in the tofu CI image, open one pull request each, and
   # each changes its own root alone:
   #   rollout --provider hashicorp/external 2.3.5 changes
   #     app/.terraform.lock.hcl and app/main.tf: the external entry and its
@@ -4245,7 +4245,7 @@ claim_rollout/pins() {
   # shellcheck source=lib.sh
   . "$HERE/lib.sh"
   local work repo="$USER/rollout-pins" tree mode=apply out want pr args branch files line sha lock aws_before aws_after i rc=0
-  [ -n "${BREAK:-}" ] && mode=dry-run
+  [ -n "${BREAK:-}" ] && mode=""
   work="$(mktemp -d "${TMPDIR:-/tmp}/terragucci-smoke.XXXXXX")"; track_work "$work"
   rollout_repo rollout-pins || return 1
   respond_tree "$work" "$repo" 'terraform {
@@ -4280,7 +4280,7 @@ claim_rollout/pins() {
               "acme/network/aws 1.4.0|terragucci/rollout/acme-network-aws-1.4.0/wave-1|dev/reg/main.tf|version = \"1.4.0\""; do
     IFS='|' read -r args branch files line <<<"$want"
     # shellcheck disable=SC2086
-    out="$(in_image "$tree" terragucci rollout $args --mode "$mode" 2>&1)" || true
+    out="$(in_image "$tree" terragucci rollout $args ${mode:+--apply} 2>&1)" || true
     echo "$out" >&2
     pr="$(branch_pr "$repo" "$branch")"
     [ -n "$pr" ] || { log "$args: no pull request from $branch"; rc=1; continue; }
@@ -4337,7 +4337,7 @@ claim_policy/hcl() {
     -v "$bundle:/usr/local/bin/terragucci:ro" -v "$JOB_CACHE_VOLUME:/cache" -e TF_PLUGIN_CACHE_DIR=/cache \
     -e TF_IN_AUTOMATION=1 -e TF_INPUT=0 \
     -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
-    "$image" terragucci stage tf-apply --wave 1 --layers app --binary tofu --gate never >&2 || code=$?
+    "$image" terragucci apply --wave 1 --layers app --binary tofu --gate never >&2 || code=$?
   clean_mounted "$work" "$image"
   r="$work/terragucci-report/report.json"
   [ "$code" = 1 ] || { log "the wave exited $code, not 1: the mandatory policy did not deny it"; rc=1; }
@@ -4951,7 +4951,7 @@ claim_report/gcs_key() {
   printf 'import { writeFileSync } from "node:fs";\nwriteFileSync("/stub/ready", "1");\n' > "$work/stub/none.mjs"
   blob_project "$work" "$name" "$(printf 'reports:\n  bucket: gs://%s\n  endpoint: http://gcs:4443\n  prefix: reports' "$bucket")"
   local -a BLOB_ENV=(-e GOOGLE_APPLICATION_CREDENTIALS=/stub/key.json)
-  blob_run "$work" "$name" "$image" none.mjs terragucci stage tf-plan --layers app >&2 || { log "the plan run failed"; rc=1; }
+  blob_run "$work" "$name" "$image" none.mjs terragucci plan --out terragucci-report --layers app >&2 || { log "the plan run failed"; rc=1; }
   clean_mounted "$work/$name" "$image"
   obj() { gcs "http://localhost:$port/storage/v1/b/$bucket/o/$(jq -rn --arg k "$1" '$k | @uri')?alt=media"; }
   if [ $rc = 0 ]; then
@@ -5033,7 +5033,7 @@ claim_report/azure_key() {
   printf 'import { writeFileSync } from "node:fs";\nwriteFileSync("/stub/ready", "1");\n' > "$work/stub/none.mjs"
   blob_project "$work" "$name" "$(printf 'reports:\n  bucket: az://devstoreaccount1/%s\n  endpoint: https://azurite:10000/devstoreaccount1\n  prefix: reports' "$container")"
   local -a BLOB_ENV=(-e "AZURE_STORAGE_KEY=$key" -e NODE_EXTRA_CA_CERTS=/stub/ca.crt)
-  blob_run "$work" "$name" "$image" none.mjs terragucci stage tf-plan --layers app >&2 || { log "the plan run failed"; rc=1; }
+  blob_run "$work" "$name" "$image" none.mjs terragucci plan --out terragucci-report --layers app >&2 || { log "the plan run failed"; rc=1; }
   clean_mounted "$work/$name" "$image"
   if [ $rc = 0 ]; then
     path="$(azr "https://localhost:$port/devstoreaccount1/$container/reports/$name/index.json" | jq -r '.reports[0].path // empty')"
@@ -5081,7 +5081,7 @@ claim_report/index_writes() {
     run_copied --rm --network "${TG_NETWORK:-terragucci}" -v "$work/$1:/repo" -w /repo -v "$HERE/../packages/terragucci/dist/terragucci.mjs:/usr/local/bin/terragucci:ro" \
       -v "$JOB_CACHE_VOLUME:/cache" -e TF_PLUGIN_CACHE_DIR=/cache "${AWS_DOCKER_ENV[@]}" -e TF_IN_AUTOMATION=1 -e TF_INPUT=0 \
       -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' -e GITHUB_SERVER_URL=http://smoke.local -e "GITHUB_REPOSITORY=index/$1" \
-      "$(image_tag tofu)" terragucci stage tf-plan --layers app > "$work/$1.log" 2>&1
+      "$(image_tag tofu)" terragucci plan --out terragucci-report --layers app > "$work/$1.log" 2>&1
   }
   for p in race-a race-b fallback; do
     estate_project "$work/$p" "$(printf '  bucket: s3://%s\n  endpoint: http://%s:4566\n  prefix: %s' "$REPORT_BUCKET" "$name" "$prefix")"

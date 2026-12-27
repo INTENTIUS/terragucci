@@ -7,10 +7,10 @@
 #   2. pins the 12 service roots to that tag and gives the module a new output,
 #      as one commit on main, which the pipeline applies,
 #   3. publishes the changed module as 1.1.0 (tf-publish),
-#   4. runs tf-rollout in apply mode, which opens the pull request for wave 1.
+#   4. runs terragucci rollout --apply, which opens the pull request for wave 1.
 # It needs the example booted and untouched: 'just example reset' first.
 # The first wave is the canary, envs/dev; merge its pull request and run
-# 'terragucci rollout modules/service --mode apply' from a clone for the next.
+# 'terragucci rollout modules/service --apply' from a clone for the next.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -58,7 +58,7 @@ export TERRAGUCCI_FORGEJO_TOKEN="$TOKEN"
 echo "1.0.0" > modules/service/version
 git add -A
 git commit -q -m "chore(service): release 1.0.0"
-"$TERRAGUCCI" publish --config "$WORK/release.yml" >&2 || fail "publishing 1.0.0 failed"
+"$TERRAGUCCI" release publish --config "$WORK/release.yml" >&2 || fail "publishing 1.0.0 failed"
 
 # 2. Pin every service root to 1.0.0, and give the module a new output and the
 #    version 1.1.0.
@@ -87,10 +87,10 @@ if [ "$RUN_STATUS" != success ]; then
 fi
 
 # 3. Publish the changed module: 1.1.0.
-"$TERRAGUCCI" publish --config "$WORK/release.yml" >&2 || fail "publishing 1.1.0 failed"
+"$TERRAGUCCI" release publish --config "$WORK/release.yml" >&2 || fail "publishing 1.1.0 failed"
 
 # 4. Open the first wave.
-out="$("$TERRAGUCCI" rollout modules/service --config "$WORK/release.yml" --mode apply 2>&1)" \
+out="$("$TERRAGUCCI" rollout modules/service --config "$WORK/release.yml" --apply 2>&1)" \
   || { echo "$out" >&2; fail "the rollout did not open a wave"; }
 echo "$out"
 pr="$(grep -o "http[^ ]*/pulls/[0-9]*" <<<"$out" | head -1 || true)"

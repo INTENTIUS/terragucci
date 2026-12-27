@@ -22,7 +22,7 @@
 #                                     wave the last run printed an approval for.
 #   stack/example.sh rollout          after 'change pin': open the pull request for the
 #                                     next wave of the modules/service rollout, as
-#                                     'terragucci rollout modules/service --mode apply'
+#                                     'terragucci rollout modules/service --apply'
 #                                     would from a clone. Merge each wave's pull
 #                                     request and let its apply finish first.
 #   stack/example.sh logs             the last failed run's failing lines
@@ -330,7 +330,7 @@ OUT
       printf 'forge: forgejo\nurl: %s/%s\ntoken_env: TERRAGUCCI_FORGEJO_TOKEN\nmodules:\n  path: modules/*\n  publish: git-tags\n' "$URL" "$REPO"
     } > "$WORK/release.yml"
     export TERRAGUCCI_FORGEJO_TOKEN="$TOKEN"
-    out="$(cd "$WORK/tree" && "$HERE/../node_modules/.bin/terragucci" rollout modules/service --config "$WORK/release.yml" --mode apply 2>&1)" \
+    out="$(cd "$WORK/tree" && "$HERE/../node_modules/.bin/terragucci" rollout modules/service --config "$WORK/release.yml" --apply 2>&1)" \
       || { echo "$out" >&2; fail "the rollout did not open a wave"; }
     echo "$out"
     ;;

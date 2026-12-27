@@ -364,7 +364,7 @@ function ledgerGone(e: AuditEntry, ledger: LedgerHeld | undefined, since: number
  * audit.jsonl without the report entries of runs that go, for each project
  * in `kept`, and without the ledger entries `ledger` says are gone. Every
  * other line stays, in its place: a ledger entry chant/lifecycle still holds
- * (`terragucci audit --check` finds the record holds every entry its sources
+ * (`terragucci audit record --check` finds the record holds every entry its sources
  * do), and a line that is not an entry. The record's entries after it are
  * returned too. A report entry of a run that goes but recorded at or after
  * `since` (ms) stays, marked deleted and without its url, so the page lists
@@ -411,7 +411,7 @@ export function pruneAudit(text: string | undefined, kept: ReadonlyMap<string, R
   return dropped === 0 && marked === 0 ? null : { text: lines.length ? lines.join("\n") + "\n" : "", entries, dropped, marked };
 }
 
-/** audit.json's counts for the record after the prune; null when it is not the summary terragucci audit writes. */
+/** audit.json's counts for the record after the prune; null when it is not the summary terragucci audit record writes. */
 export function recount(text: string | undefined, entries: readonly AuditEntry[]): AuditSummary | null {
   if (!text) return null;
   try {

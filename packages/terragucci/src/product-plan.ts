@@ -10,7 +10,7 @@
  * (`plan`, `plan-note`, `replan`, `replan-note`), the required check
  * `terragucci/plan` and the `terragucci-report` artifacts stay as they were.
  *
- * The plan verb is terragucci's: `terragucci stage tf-plan` writes the
+ * The plan verb is terragucci's: `terragucci plan --out` writes the
  * report, and `terragucci plan-handoff` turns it into the plan note hand-off
  * (`pr-plan-note.json`), which `pr-post` renders with terragucci's note
  * words, the waves marker among them, and the `terragucci:plan roots=` line

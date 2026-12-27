@@ -349,7 +349,7 @@ export interface UnrecordedNotice {
 }
 
 /**
- * The unrecorded writes `terragucci audit` added on its run, from the files
+ * The unrecorded writes `terragucci audit record` added on its run, from the files
  * it wrote locally (`--out`, default `terragucci-audit`): `audit.json` says
  * how many lines the run appended, and they are the last lines of
  * `audit.jsonl`. Undefined when there are none, or the files are not there.

@@ -228,7 +228,7 @@ export interface Estate {
   projects: EstateProject[];
   /** The newest runs across every project, newest first. */
   recent: EstateRun[];
-  /** The audit trail beside the page, when `terragucci audit` wrote one: its page, how many entries, and when. */
+  /** The audit trail beside the page, when `terragucci audit record` wrote one: its page, how many entries, and when. */
   audit?: { page: string; entries: number; generated: string };
   /** The resource history beside the page, when an apply changed a resource: its page, how many addresses, and when. */
   history?: { page: string; resources: number; generated: string };

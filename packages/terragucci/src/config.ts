@@ -1270,7 +1270,7 @@ export interface ProjectSettings {
   audit_region?: string;
   /**
    * The CloudWatch Logs group a CloudTrail trail delivers the state buckets'
-   * S3 data events to, in `audit_region`: `terragucci audit` reads it to name
+   * S3 data events to, in `audit_region`: `terragucci audit record` reads it to name
    * who wrote a state version no wave or migration recorded. Read by the
    * audit job where it runs; no project's jobs read it.
    */

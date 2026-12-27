@@ -28,7 +28,7 @@
     "recent": { "type": "array", "description": "The 20 newest runs across every project, newest first.", "items": { "$ref": "#/$defs/run" } },
     "audit": {
       "type": "object",
-      "description": "The audit trail beside the page, when terragucci audit wrote one.",
+      "description": "The audit trail beside the page, when terragucci audit record wrote one.",
       "required": ["page", "entries", "generated"],
       "properties": {
         "page": { "type": "string" },

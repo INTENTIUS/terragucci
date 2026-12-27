@@ -120,7 +120,7 @@
 #   check.sh request <template> --name <n> [<request flag>...]
 #                                         terragucci request as the author;
 #                                         exits as it does (0 opened, 1 refused)
-#   check.sh rollout <module> [<version>] terragucci rollout --mode apply as the
+#   check.sh rollout <module> [<version>] terragucci rollout --apply as the
 #                                         author; exits as it does (0 a wave
 #                                         opened or all applied, 3 waiting,
 #                                         1 stopped)
@@ -154,7 +154,7 @@
 #   check.sh behold-action <root> <address>
 #                                         POST /api/templates/action; 0 on 202
 #                                         (behold dispatches terragucci-action.yml)
-#   check.sh behold-history <root> <kind> terragucci audit writes the repo's
+#   check.sh behold-history <root> <kind> terragucci audit record writes the repo's
 #                                         audit.jsonl to the reports bucket in
 #                                         floci, and behold, serving it as its
 #                                         --terragucci source, lists exactly one
@@ -584,8 +584,8 @@ case "${1:-}" in
     shift
     [ $# -ge 1 ] || { log "rollout <module> [<version>]"; exit 2; }
     rc=0
-    tg_net terragucci rollout "$@" --mode apply --json || rc=$?
-    log "terragucci rollout $* --mode apply exited $rc"
+    tg_net terragucci rollout "$@" --apply --json || rc=$?
+    log "terragucci rollout $* --apply exited $rc"
     exit "$rc"
     ;;
   templates-apps)
@@ -655,8 +655,8 @@ case "${1:-}" in
     wait_settled || exit 1
     prefix="hs-${TG_SCENARIO:?}"
     # The audit record the scheduled audit job writes, written now from the repo's ledger.
-    tg_net terragucci audit --bucket s3://terragucci-reports --bucket-endpoint http://floci:4566 --bucket-prefix "$prefix" >&2 \
-      || { log "terragucci audit did not write the audit record"; exit 1; }
+    tg_net terragucci audit record --bucket s3://terragucci-reports --bucket-endpoint http://floci:4566 --bucket-prefix "$prefix" >&2 \
+      || { log "terragucci audit record did not write the audit record"; exit 1; }
     reports="$(mktemp -d "${TMPDIR:-/tmp}/tg-check.XXXXXX")/reports"
     mkdir -p "$reports"
     curl -fsS -o "$reports/audit.jsonl" "$FLOCI/terragucci-reports/$prefix/audit.jsonl" || { log "no $prefix/audit.jsonl in floci"; exit 1; }

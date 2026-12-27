@@ -40,7 +40,7 @@ import { opMessage, requestRules } from "./gated-request";
 
 export const EXPORT_OP = "tf-state-export";
 export const EXPORT_LEDGER = `_gates/${EXPORT_OP}.jsonl`;
-/** Beside the ledger: the line older releases wrote for each export, which `terragucci audit` still reads. */
+/** Beside the ledger: the line older releases wrote for each export, which `terragucci audit record` still reads. */
 export const EXPORT_DONE = `_gates/${EXPORT_OP}/done.jsonl`;
 /** How long a request waits for its approval. */
 const REQUEST_HOURS = 48;

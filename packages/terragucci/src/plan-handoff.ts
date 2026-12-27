@@ -1,6 +1,6 @@
 /**
  * `terragucci plan-handoff`: the plan verb's last line (terragucci issue
- * 1411). `terragucci stage tf-plan` wrote the plan report and the note's
+ * 1411). `terragucci plan` wrote the plan report and the note's
  * data (`note.json`, chant's `PrPlanNote`); this writes chant's plan note
  * hand-off (`pr-plan-note.json`, `planNoteHandoff`) beside them, which the
  * note job's `pr-post` checks, renders with terragucci's note words and

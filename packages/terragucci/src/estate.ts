@@ -14,7 +14,7 @@
  * and the run view (`runs/<commit>/run.json`) of its newest applied commit for the dependency graph,
  * and never a report, a plan's text or a root's plan JSON (see
  * report/estate.ts). Beside the page it reads `audit.json`, the summary
- * `terragucci audit` writes (./audit.ts), so the page can link the audit
+ * `terragucci audit record` writes (./audit.ts), so the page can link the audit
  * trail, and, when an apply changed a resource, the record `audit.jsonl`,
  * for the approver of each apply in `history.html` (report/history.ts).
  * Its `unrecorded-write` entries go beside each root's state versions.
@@ -288,7 +288,7 @@ export async function sources(config: TerragucciConfig, options: Pick<EstateOpti
   return { projects: [...new Set(rows.map((r) => r.project))].sort().map((project) => ({ project, reports: out })), out };
 }
 
-/** The audit trail `terragucci audit` wrote beside the page, from its summary; undefined when there is none or it cannot be read. */
+/** The audit trail `terragucci audit record` wrote beside the page, from its summary; undefined when there is none or it cannot be read. */
 async function auditTrail(store: ObjectStore, prefix: string): Promise<Estate["audit"]> {
   try {
     const text = await store.get(key(prefix, "audit.json"));
