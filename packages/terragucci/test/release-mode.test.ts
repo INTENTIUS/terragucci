@@ -124,6 +124,13 @@ describe("a repo with promotion that uses something only a merge's waves carry",
     };
     process.chdir(dir);
     try {
+      // ci writes the workflow back when it is not what terragucci.yml writes.
+      const workflow = join(dir, ".github/workflows/terragucci.yml");
+      const written = readFileSync(workflow, "utf-8");
+      write(dir, { ".github/workflows/terragucci.yml": `${written}# stale\n` });
+      expect((await run("ci")).text).toContain("terragucci ci: wrote .github/workflows/terragucci.yml");
+      expect(readFileSync(workflow, "utf-8")).toBe(written);
+      expect((await run("ci")).text).toContain("the CI files are already what terragucci.yml writes");
       for (const argv of [["ci"], ["ci", "--check"], ["config", "check"]]) {
         const r = await run(...argv);
         expect(r.text, argv.join(" ")).toContain("delivery stays on merge: apply.when is not set, and config.waves.jobs needs the waves of a merge");

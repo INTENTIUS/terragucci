@@ -178,6 +178,16 @@ describe("config identities --json", () => {
     expect(c.environments[0]!.stages.apply!.aws).toBeNull();
   });
 
+  it("--env prints one environment's entry, and names them all for one it does not have", async () => {
+    const dir = fixture("control");
+    const at = ["--project", "gitlab.com/acme/platform/infra", "--json"];
+    const c = JSON.parse((await run(dir, "config", "identities", "--env", "dev", ...at)).out).results as Identities;
+    expect(c.environments.map((e) => e.name)).toEqual(["dev"]);
+    const bad = await run(dir, "config", "identities", "--env", "qa", ...at);
+    expect(bad.code).toBe(USAGE);
+    expect(JSON.parse(bad.out).error).toContain("--env qa is not an environment of terragucci.yml (environments: prod, dev, default)");
+  });
+
   it("with no environments, has one default entry with each root's own role", async () => {
     const c = JSON.parse((await run(fixture("no-environments"), "config", "identities", "--json", "--repo", "acme/infra")).out).results as Identities;
     expect(c.environments).toHaveLength(1);

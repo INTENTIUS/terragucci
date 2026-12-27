@@ -47,6 +47,7 @@ import { applyWhenOf,
   pipelineEvidence,
   resolveRepo,
   responseTo,
+  deliverySettings,
   rolloutsRepositories,
   rolloutsSchedule,
   rolloutsSoak,
@@ -398,6 +399,7 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
   // The rollout job: when rollouts names a schedule and respond.rollout is not off.
   const rollouts = settings.rollouts && responseTo(settings, "rollout") !== "off" ? rolloutsSchedule(settings.rollouts) : undefined;
   const soak = rolloutsSoak(settings.rollouts);
+  const rolloutToken = deliverySettings(settings, "rollouts").token_env;
   const control = settings.control ? resolveControl(settings.control, options.name ?? basename(resolve(repo))) : undefined;
   // check.pre_commit: tf-check runs the repo's pre-commit hooks as a chant check hook (./pre-commit.ts). The check
   // job also runs chant's ci check when the declaration already names check hooks of its own.
@@ -507,6 +509,8 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
     ...(rollouts ? { rollouts } : {}),
     ...(rollouts && [soak, ...(soak?.overrides ?? [])].some((s) => s?.conditions?.includes("drift")) ? { rolloutDriftSoak: true } : {}),
     ...(settings.templates ? { templates: true } : {}),
+    ...(settings.templates?.token_env ? { requestTokenEnv: settings.templates.token_env } : {}),
+    ...(rolloutToken !== settings.token_env ? { rolloutTokenEnv: rolloutToken } : {}),
     // control: after the last apply, a job tells the control repo (./control-repo.ts). The member is this repo's name in the control repo's workspace.
     ...(control ? { control } : {}),
     // promotion: the merge's last wave cuts a release under the forge-checks gate chant.config.ts sets, which reads the commit's checks.
@@ -752,17 +756,17 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
     notes.push(`recheck is set: add a pipeline schedule with the cron ${settings.recheck.schedule} and the variable TERRAGUCCI_SCHEDULE set to ${RECHECK_SCHEDULE} under CI/CD > Schedules, so the recheck jobs promote a release once its soak ends`);
   }
   if (rollouts && forgeChoice.value === "gitlab") {
-    notes.push(`rollouts is set: add a pipeline schedule with the cron ${rollouts} and the variable TERRAGUCCI_SCHEDULE set to rollouts under CI/CD > Schedules, and give ${settings.token_env ?? "GITLAB_TOKEN"} the api and write_repository scopes so the rollout job can push a wave's branch and open its merge request`);
+    notes.push(`rollouts is set: add a pipeline schedule with the cron ${rollouts} and the variable TERRAGUCCI_SCHEDULE set to rollouts under CI/CD > Schedules, and give ${rolloutToken ?? "GITLAB_TOKEN"} the api and write_repository scopes so the rollout job can push a wave's branch and open its merge request`);
   }
   if (control) {
     notes.push(`control is set: give this repo a ${control.tokenEnv} secret, a token that may dispatch to ${control.repo} and do nothing else; its apply on the default branch then runs ${control.member}'s dependents there with the Op ${control.op}`);
   }
   const elsewhere = rollouts ? rolloutsRepositories(settings.rollouts) : [];
   if (elsewhere.length > 0) {
-    notes.push(`rollouts.repositories is set: ${settings.token_env ? `give ${settings.token_env}` : forgeChoice.value === "gitlab" ? "give GITLAB_TOKEN" : "the job's own token reaches this repository alone, so set token_env to a secret holding one that has"} the right to push a branch and open pull requests in ${elsewhere.map((r) => r.path).join(", ")}`);
+    notes.push(`rollouts.repositories is set: ${rolloutToken ? `give ${rolloutToken}` : forgeChoice.value === "gitlab" ? "give GITLAB_TOKEN" : "the job's own token reaches this repository alone, so set rollouts.token_env to a secret holding one that has"} the right to push a branch and open pull requests in ${elsewhere.map((r) => r.path).join(", ")}`);
   }
   if (settings.rollouts && !rollouts) notes.push("rollouts is set and respond.rollout is off, so no rollout job is written");
-  if (settings.templates && forgeChoice.value === "gitlab") notes.push(`templates is set: a pipeline of the default branch started with CHANT_REQUEST_TEMPLATE and CHANT_REQUEST_NAME runs the request job; give ${settings.token_env ?? "GITLAB_TOKEN"} the api and write_repository scopes so it can push the app's branch and open its merge request`);
+  if (settings.templates && forgeChoice.value === "gitlab") notes.push(`templates is set: a pipeline of the default branch started with CHANT_REQUEST_TEMPLATE and CHANT_REQUEST_NAME runs the request job; give ${deliverySettings(settings, "templates").token_env ?? "GITLAB_TOKEN"} the api and write_repository scopes so it can push the app's branch and open its merge request`);
   if (settings.comments && forgeChoice.value === "gitlab") {
     notes.push(`comments is set: add a pipeline schedule with the cron ${settings.comments} and the variable TERRAGUCCI_SCHEDULE set to comments under CI/CD > Schedules, and give ${settings.token_env ?? "GITLAB_TOKEN"} the api scope and the Developer role so the comments job can answer notes and start pipelines`);
   }
@@ -852,7 +856,9 @@ function withGate(repo: string, path: string, gate: Gate): string {
 }
 
 /** The first line of the terragucci.yml a control repo writes into a project, so a later run knows it may rewrite it. */
-export const PROJECT_CONFIG_HEADER = "# terragucci reconcile writes this file from the control repo's terragucci.yml; edit that file, not this one.";
+export const PROJECT_CONFIG_HEADER = "# terragucci control reconcile writes this file from the control repo's terragucci.yml; edit that file, not this one.";
+/** The first line an earlier release wrote. */
+const EARLIER_PROJECT_CONFIG_HEADER = "# terragucci reconcile writes this file from the control repo's terragucci.yml; edit that file, not this one.";
 
 /** Two values as data, keys in any order. */
 function sameData(a: unknown, b: unknown): boolean {
@@ -878,7 +884,7 @@ function carriedValue(settings: ResolvedSettings, k: (typeof PROJECT_FILE_KEYS)[
 async function projectConfigFile(repo: string, settings: ResolvedSettings): Promise<PlannedFile | undefined> {
   const found = findConfig(repo);
   const path = join(repo, "terragucci.yml");
-  const ours = found === path && readFileSync(path, "utf-8").startsWith(PROJECT_CONFIG_HEADER);
+  const ours = found === path && [PROJECT_CONFIG_HEADER, EARLIER_PROJECT_CONFIG_HEADER].some((h) => readFileSync(path, "utf-8").startsWith(h));
   const keys = PROJECT_FILE_KEYS.filter((k) => carriedValue(settings, k) !== undefined);
   if (found && !ours) {
     const own = resolveRepo(await loadConfig(found));
@@ -1017,6 +1023,12 @@ export function describeInit(repo: string, r: InitResult, dryRun = false): strin
     ...r.notes.map((n) => `note: ${n}`),
   ];
   return lines.join("\n");
+}
+
+/** What `terragucci ci` prints: each file it wrote or removed, and init's notes. */
+export function describeCiFiles(repo: string, r: InitResult): string[] {
+  const changed = r.files.filter((f) => f.status !== "unchanged").map((f) => `${f.status === "removed" ? "removed" : "wrote"} ${relative(repo, f.path)}`);
+  return [...(changed.length > 0 ? changed : ["the CI files are already what terragucci.yml writes"]), ...r.notes.map((n) => `note: ${n}`)];
 }
 
 /** The `--json` form of an init result: paths relative to the repo, file content in full. */

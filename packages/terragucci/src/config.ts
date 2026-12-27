@@ -657,11 +657,11 @@ export interface ControlSettings {
 }
 
 /** `templates`' settings. */
-export const TEMPLATES_KEYS = ["registry", "apps", "require"] as const;
+export const TEMPLATES_KEYS = ["registry", "apps", "require", "token_env"] as const;
 /** `templates.require`: `signed` takes a signed or verified version, `any` an unsigned one too. */
 export const TEMPLATES_REQUIRE = ["signed", "any"] as const;
 export const WATCH_KEYS = ["module", "provider", "follow", "min_age"] as const;
-export const ROLLOUTS_KEYS = ["schedule", "watch", "soak", "repositories", "canary"] as const;
+export const ROLLOUTS_KEYS = ["schedule", "watch", "soak", "repositories", "canary", "token_env"] as const;
 /** A repository's path on its forge, as `rollouts.repositories` lists it. */
 export const ROLLOUTS_REPOSITORY = /^[A-Za-z0-9_][A-Za-z0-9_.-]*(?:\/[A-Za-z0-9_][A-Za-z0-9_.-]*)+$/;
 /**
@@ -747,6 +747,15 @@ export interface RolloutsSettings {
   repositories?: string[];
   /** The ones of `repositories` whose roots move in the first wave. */
   canary?: string[];
+  /** The variable holding the token the rollout's pull requests are opened with. Default: `token_env`. */
+  token_env?: string;
+}
+
+/** The settings a rollout's or a request's pull request is opened with: `rollouts.token_env` or `templates.token_env` in place of `token_env`. */
+export function deliverySettings<S extends Pick<ProjectSettings, "token_env" | "rollouts" | "templates">>(settings: S, of: "rollouts" | "templates"): S {
+  const own = settings[of];
+  const tokenEnv = own && typeof own === "object" ? own.token_env : undefined;
+  return tokenEnv ? { ...settings, token_env: tokenEnv } : settings;
 }
 
 /** The other repositories a rollout moves roots in, and whether each is a canary. */
@@ -847,6 +856,7 @@ export function rolloutsProblems(v: unknown, where: string): string[] {
       });
     }
   }
+  if (v.token_env !== undefined && !(typeof v.token_env === "string" && SECRET_NAME.test(v.token_env))) out.push(`${where}.token_env must name the secret holding the token a rollout's pull requests are opened with, such as ROLLOUT_TOKEN`);
   if (v.soak !== undefined) out.push(...soakProblems(v.soak, `${where}.soak`));
   for (const k of ["repositories", "canary"] as const) {
     const list = v[k];
@@ -868,6 +878,8 @@ export interface TemplatesSettings {
   apps?: string;
   /** The lowest attestation a template version needs. Default `signed`. */
   require?: (typeof TEMPLATES_REQUIRE)[number];
+  /** The variable holding the token a request's pull request is opened with. Default: `token_env`. */
+  token_env?: string;
 }
 
 /** The problems of a `templates` value. */
@@ -881,6 +893,7 @@ export function templatesProblems(v: unknown, where: string): string[] {
     else if (v.apps.startsWith("/") || v.apps.split("/").some((p) => p === ".." || p === "")) out.push(`${where}.apps must be a relative path inside the repo, such as apps/{name}`);
   }
   if (v.require !== undefined && !(TEMPLATES_REQUIRE as readonly string[]).includes(v.require as string)) out.push(`${where}.require must be one of ${TEMPLATES_REQUIRE.join(", ")}`);
+  if (v.token_env !== undefined && !(typeof v.token_env === "string" && SECRET_NAME.test(v.token_env))) out.push(`${where}.token_env must name the secret holding the token a request's pull request is opened with, such as REQUEST_TOKEN`);
   return out;
 }
 
@@ -2002,7 +2015,7 @@ function checkSettings(s: unknown, where: string, problems: string[]): void {
   checkVersion(s.version, s.binary, where, problems);
   checkGenerate(s.generate, `${where}.generate`, problems);
   if (s.audit_region !== undefined && !(typeof s.audit_region === "string" && /^[a-z]{2}(-[a-z]+)+-\d+$/.test(s.audit_region))) {
-    problems.push(`${where}.audit_region must be an AWS region, such as us-east-1`);
+    problems.push(`${where}.drift.audit_log must be aws or aws:<region>, such as aws:us-east-1: drift attribution reads CloudTrail (audit_region: us-east-1 says the same)`);
   }
   if (s.audit_log_group !== undefined && !(typeof s.audit_log_group === "string" && /^[A-Za-z0-9._\-/#]{1,512}$/.test(s.audit_log_group))) {
     problems.push(`${where}.audit_log_group must be a CloudWatch Logs group name, such as aws-cloudtrail-logs-state`);

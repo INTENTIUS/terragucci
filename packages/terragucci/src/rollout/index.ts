@@ -45,7 +45,7 @@ import { PinWavePlanError } from "@intentius/chant/rollout/waves";
 import { terragruntDependencies } from "@intentius/chant-lexicon-terraform/pin";
 import { productWords, TERRAGUCCI_WORDS } from "../ci-words";
 import { detectShape } from "../shape";
-import { checkMode, ConfigError, findConfig, forgeFromHost, loadConfig, parseProjectKey, resolveProject, resolveRepo, rolloutsRepositories, rolloutsSoak, type ResolvedSettings, type SoakSettings, type TerragucciConfig } from "../config";
+import { checkMode, ConfigError, deliverySettings, findConfig, forgeFromHost, loadConfig, parseProjectKey, resolveProject, resolveRepo, rolloutsRepositories, rolloutsSoak, type ResolvedSettings, type SoakSettings, type TerragucciConfig } from "../config";
 import { detectBinary, detectForge, findRoots, rootDependencies } from "../detect";
 import { remoteRepository } from "../remote";
 import { DEFAULT_TOKEN_ENV, targetAt, type Fetch, type ForgeTarget } from "../forge";
@@ -257,7 +257,7 @@ function targetsOf(repo: string, config: TerragucciConfig, options: ProjectOptio
   const settings = resolveRepo(config);
   const refused = detectShape(repo, settings).refuses("rollouts");
   if (refused) throw new ConfigError(`terragucci ${command}: ${refused}`);
-  return repositoryTargets(repo, settings, options);
+  return repositoryTargets(repo, deliverySettings(settings, "rollouts"), options);
 }
 
 /**

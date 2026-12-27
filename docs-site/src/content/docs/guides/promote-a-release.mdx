@@ -39,7 +39,7 @@ A release holds the files of one commit for each environment. It moves through t
    promotion: [dev, staging, prod]
    ```
 
-   Run `npx terragucci init` and commit what it writes. `chant.config.ts` lists the environments in that order, `terragucci.component.ts` holds each root as a component ([The components](#the-components)), and `.chant/pipeline.ts` has one stage per environment. After a change to `terragucci.yml`, `npx terragucci ci` writes the pipeline again.
+   Run `npx terragucci init` and commit what it writes. `chant.config.ts` lists the environments in that order, `terragucci.component.ts` holds each root as a component ([The components](#the-components)), and `.chant/pipeline.ts` has one stage per environment. After a change to `terragucci.yml`, `npx terragucci ci` writes the CI files again.
 
    A merge now cuts a release and applies nothing. The `release-cut` job waits for the commit's checks on the forge. Its log names the label, which is the next version. The first release is `0.1.0`, or the label [`release.first`](/terragucci/reference/config/#apply-from-a-release) gives.
 

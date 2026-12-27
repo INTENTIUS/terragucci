@@ -417,7 +417,7 @@ async function approveCopy(repo: string, op: string, plan: string, o: GateApprov
 /** The gates `terragucci approve <keyword> <target>` answers besides waves, migrations and overrides. */
 export const GATE_KEYWORDS = {
   export: { op: EXPORT_OP, ledger: EXPORT_LEDGER, what: "the state export of", next: (t: string) => `the person who asked runs terragucci state export ${t} again to download it` },
-  unlock: { op: UNLOCK_OP, ledger: UNLOCK_LEDGER, what: "releasing the state lock of", next: (t: string) => `run terragucci unlock-state ${t} again to release it` },
+  unlock: { op: UNLOCK_OP, ledger: UNLOCK_LEDGER, what: "releasing the state lock of", next: (t: string) => `run terragucci state unlock ${t} again to release it` },
   // The gate is `<root>:<address>`, found by the root and the digest (./action.ts approveActionArgs).
   action: { op: ACTION_OP, ledger: ACTION_LEDGER, what: "the action of", next: (t: string) => `the resume job runs it, or the person who asked runs terragucci action ${t} <address> again` },
   // The op and ledger are per pull request: pr-<n>, and _gates/pr-<n>.jsonl (approveCopy).

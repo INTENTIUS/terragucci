@@ -1,6 +1,6 @@
 ---
 title: The CLI's JSON output
-description: The envelope that init, control, plan, drift, rollout, respond, config check, config identities, forge check, query, modules, templates and request print with --json, the exit codes behind it, and the outcome apply writes.
+description: The envelope that init, control, plan, drift, rollout, respond, config check, config identities, forge check, guard check, query, modules, templates and request print with --json, the exit codes behind it, and the outcome apply writes.
 prompt: |
   Read https://intentius.io/terragucci/reference/cli-json/.
   Write a script that runs `npx terragucci plan --json` and branches on the envelope's `exitCode` and `status` and on `results.roots`, printing each failed root's summary.
@@ -26,7 +26,7 @@ With `--json`, these commands print only one JSON object on stdout.
 | Field | Holds |
 |---|---|
 | `schema` | The envelope version. It changes only when a field is removed or changes meaning; new fields can appear without a bump. |
-| `command` | `init`, `control init`, `control put`, `control import`, `control retire`, `control list`, `control reconcile`, `plan`, `drift`, `rollout`, `respond`, `config check`, `config identities`, `forge check`, `query`, `modules`, `templates` or `request`. |
+| `command` | `init`, `control init`, `control put`, `control import`, `control retire`, `control list`, `control reconcile`, `plan`, `drift`, `rollout`, `respond`, `config check`, `config identities`, `forge check`, `guard check`, `query`, `modules`, `templates` or `request`. |
 | `ok` | `true` when the command exited 0. |
 | `exitCode` | The process exit code. A usage or config error exits 1. |
 | `exit` | The same number, under its earlier name. |

@@ -8,6 +8,11 @@ export const SITE = 'https://intentius.io/terragucci';
 export const neverLine =
 	'Never apply, approve (a pull request review or `terragucci approve`), override a policy denial (`terragucci override`), use `--mode apply`, or merge; never touch `.chant/allowed_signers` or `chant/lifecycle`.';
 
+// The commands that write beside those, which promptText adds after the
+// never-line, so a page carries the one line and its prompt names them all.
+export const alsoNeverLine =
+	'`terragucci apply`, `terragucci rollout --apply`, `terragucci control reconcile --apply` and `terragucci state unlock` are for a person to run too.';
+
 export const setupPrompt = [
 	'Set up terragucci in this repository.',
 	`Read ${SITE}/llms.txt first, then`,
@@ -15,6 +20,7 @@ export const setupPrompt = [
 	'Ask me whether waves should wait for an approval, and pass `--gate` to `init` to match.',
 	'Open a pull request with the result.',
 	neverLine,
+	alsoNeverLine,
 ].join('\n');
 
 // A page's `prompt:` front matter, as its text. `prompt: setup` stands for the
@@ -22,5 +28,6 @@ export const setupPrompt = [
 export function promptText(prompt: string | undefined): string | undefined {
 	const text = prompt?.trim();
 	if (!text) return undefined;
-	return text === 'setup' ? setupPrompt : text;
+	if (text === 'setup') return setupPrompt;
+	return text.includes(alsoNeverLine) ? text : `${text}\n${alsoNeverLine}`;
 }

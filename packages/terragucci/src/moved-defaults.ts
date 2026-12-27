@@ -4,7 +4,7 @@
  * and the setting that keeps the one before. The texts are chant's
  * (`movedProductDefaults`), the same in every product.
  */
-import { agentGuardSettings, CLAUDE_SETTINGS_LOCAL } from "@intentius/chant/agent-guard";
+import { agentGuardSettings, CLAUDE_SETTINGS_LOCAL, CLAUDE_SETTINGS_SHARED } from "@intentius/chant/agent-guard";
 import { movedProductDefaults } from "@intentius/chant/product/defaults";
 import { productWords } from "./ci-words";
 import type { ProjectSettings, TerragucciConfig } from "./config";
@@ -17,8 +17,9 @@ const NOT_ON_PROW = new Set(["stage.approval source with rules"]);
 export function movedDefaults(repo: string, config: TerragucciConfig): string[] {
   const { projects, defaults, ...own } = config;
   const each: ProjectSettings[] = projects ? Object.values(projects).map((p) => ({ ...defaults, ...p })) : [own];
-  // The guard's notices are for one written before its settings file moved: writing it again answers them.
-  const guard = agentGuardSettings(repo, "terragucci").includes(CLAUDE_SETTINGS_LOCAL);
+  // The guard's notices are for one written before its settings file moved: writing it again, in the shared file, answers them.
+  const hooks = agentGuardSettings(repo, "terragucci");
+  const guard = hooks.includes(CLAUDE_SETTINGS_LOCAL) && !hooks.includes(CLAUDE_SETTINGS_SHARED);
   const out = new Set<string>();
   for (const settings of each) {
     const forge = settings.forge ?? detectForge(repo)?.value;

@@ -14,7 +14,7 @@ const w = 112;
 		<title id="tg-cr-title">A control repo and its projects</title>
 		<desc id="tg-cr-desc">
 			The control repo holds one terragucci.yml with defaults and three projects.
-			reconcile previews each project, then with --mode apply opens a pull request in the GitHub project and a merge request in the GitLab project, whose pipelines would change, and nothing in the Forgejo project, which is current.
+			reconcile previews each project, then with --apply opens a pull request in the GitHub project and a merge request in the GitLab project, whose pipelines would change, and nothing in the Forgejo project, which is current.
 			Each team reviews and merges its own request, and each project's own pipeline checks, plans and applies, with its state and approvals in that project.
 		</desc>
 		<defs>
@@ -31,7 +31,7 @@ const w = 112;
 
 		<line class="flow" x1="180" y1="72" x2="180" y2="104" marker-end="url(#tg-cr-arrow)" />
 		<text class="small mono" x="190" y="92">reconcile</text>
-		<text class="small muted" x="12" y="92">preview, then --mode apply</text>
+		<text class="small muted" x="12" y="92">preview, then --apply</text>
 
 		<line class="bracket" x1={w / 2} y1="108" x2={248 + w / 2} y2="108" />
 		{projects.map((p) => (

@@ -32,7 +32,8 @@
  *   terragucci waves-spec [--at <rev>] [--spec <file>] [--config <file>] [--own-run-jobs <name,...>]   (the tf-apply spec at a commit, which chant's renderSpec runs)
  *   terragucci check-root <dir> [--binary <b>] [--config <file>] [--base <ref>] [--config <file>] [--base <ref>]
  *   terragucci check-policy [--config <file>] [--base <ref>]
- *   terragucci ci [--check]   (write .chant/pipeline.ts from promotion, environments and waves in terragucci.yml; --check fails when the committed file is stale)
+ *   terragucci ci [--force]   (write the CI files again from terragucci.yml, as init does: the workflows, the files they read, and .chant/pipeline.ts with promotion)
+ *   terragucci ci --check   (exit 1 when the committed .chant/pipeline.ts is stale)
  *   terragucci reject <op> <gate> --plan <digest> --reason <text> [--sign [<key>]]   (turn down the release a stage's gate waits on: chant's reject)
  *   terragucci pause <env> --reason <text> | terragucci resume <env> --reason <text>   (stop or let in releases entering a stage: chant's stage pause and resume)
  *   terragucci release ... | terragucci pipeline ...   (chant's release and pipeline commands; the merge's last wave runs release cut and pipeline artifacts publish with promotion)
@@ -57,7 +58,7 @@
  *   terragucci pin modules [--providers] | pin providers [--root <dir>] [--dry-run] [--mode dry-run|apply] [--no-init] [--lookup] [--config <file>]
  *   terragucci profiles --config <file>
  *   terragucci config check [--config <file>]
- *   terragucci config identities [--config <file>] [--project <host/path>] [--forge <f>] [--repo <owner/name>] [--default-branch <b>] [--owner-id <id>] [--repo-id <id>] [--no-roots]
+ *   terragucci config identities [--env <name>] [--config <file>] [--project <host/path>] [--forge <f>] [--repo <owner/name>] [--default-branch <b>] [--owner-id <id>] [--repo-id <id>] [--no-roots]
  *   terragucci forge check [--config <file>] [--project <host/path>] [--forge <f>] [--repo <owner/name>] [--default-branch <b>] [--owner-id <id>] [--repo-id <id>] [--no-roots] [--require-clouds]   (the identities contract next to the live forge and cloud setup; read-only)
   terragucci approve [wave-<k> | <migration>] [--plan <digest>] [--sign [<key>]] [--actor <name>] [--dry-run] [--no-resume]
  *   terragucci approve [wave-<k> | <migration>] [--plan <digest>] [--sign [<key>]] [--actor <name>] [--dry-run] [--no-resume]   (approve a waiting wave's or migration's digest on chant/lifecycle, then start its apply again with your token)
@@ -72,7 +73,7 @@
  *   terragucci action --from <file> [--forge forgejo]   (run the action the decision names and reply on its pull request; run by the generated action workflow)
  *   terragucci action --resume [--dry-run] [--out <file>]   (run each action whose approval now stands, as the person who asked; run by the resume job)
  *   terragucci migrate revert <migration>   (write the migration that puts back the states an applied migration wrote)
- *   terragucci unlock-state <root> [--binary <b>] [--config <file>] [--actor <name>]   (release a state lock no live run holds, once its approval stands; see unlock.ts)
+ *   terragucci state unlock <root> [--binary <b>] [--config <file>] [--actor <name>]   (release a state lock no live run holds, once its approval stands; see unlock.ts)
  *   terragucci ephemeral up|check|down|sweep [--pr <n>] [--head <sha>] [--reason closed|expired] [--base <ref>]   (a pull request's copy of the ephemeral roots; see ephemeral.ts)
  *   terragucci state export <root> [--version <id>] [--out <file>] [--actor <name>]   (ask for one version of a root's state, and once someone else approved it, download it to this machine)
  *   terragucci override <root> --rule <id> [--rule <id>] --reason <text> [--sign [<key>]] [--actor <name>] [--dry-run]   (override a policy denial of one plan, recorded on chant/lifecycle)
@@ -101,9 +102,10 @@
  *   terragucci query <table> [--where <field><op><value>]... [--since <time>] [--at <rev>] [--config <file>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>] [--json]   (one table, filtered: chant's ledgers on chant/lifecycle (resources, snapshots, runs, gates, deploys, releases, cuts) or the reports bucket's (inventory, versions, changes, history, audit, edges); the "<sql>" form is deprecated)
  *   terragucci view [--export <dir> [--publish]] [--reports <src>] [--project <host/path>] [--port <n>] [--no-open] [--config <file>]   (run the behold BEHOLD_PIN names with npx over the reports bucket: serve and open the browser, or export a static view; read-only)
  *   terragucci mcp [--config <file>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>] [--propose]   (an MCP server on stdio over what terragucci wrote to the reports bucket and the repo, read-only, and the templates in the release catalog; with --propose it also pushes a branch, opens a pull request, asks for an app or add-on from a template and reads the plan; credentials from the environment)
- *   terragucci guard [--config <file>] [--dir <dir>] [--no-hook]   (write wrappers for the binaries and a Claude Code hook that refuse an apply in a pipeline root; see guard.ts)
+ *   terragucci guard check "<command line>" [--json]   (whether the guard lets a command line run: exit 0 when it does, 1 when it refuses; see guard.ts)
+ *   terragucci guard install [--config <file>] [--dir <dir>] [--no-hook]   (write wrappers for the binaries and a Claude Code hook that refuse an apply in a pipeline root; see guard.ts)
  *
- * `--json` on init, control, plan, drift, rollout, config check, config identities, forge check, query, modules, templates and request prints one envelope
+ * `--json` on init, control, plan, drift, rollout, config check, config identities, forge check, guard check, query, modules, templates and request prints one envelope
  * (see envelope.ts) instead of text.
  *
  * Exit codes: 0 done; 1 one or more projects or roots failed; 2 a usage or
@@ -161,7 +163,7 @@ import { atmosInstances, atmosWrite, describeStacks, detectAtmos, instanceStates
 import { terramateWrite } from "./terramate";
 import { credentialWarnings, stateAccess, type StateAccess } from "./state-access";
 import { envelope, ENVELOPE_COMMANDS, EXIT_HELP, type Envelope } from "./envelope";
-import { describeInit, init, initJson } from "./init";
+import { describeCiFiles, describeInit, init, initJson } from "./init";
 import { describeImport, importConfig, IMPORT_SOURCES, type ImportSource } from "./import";
 import { readScalr } from "./import/scalr";
 import { readTfe } from "./import/tfe";
@@ -213,7 +215,7 @@ import { respond } from "./respond";
 import { driftNotice, notify, notifyDrift, notifyUnrecorded, NOTIFY_EVENTS, readOutcome, unrecordedNotice, waveNotice, type WaveEvent } from "./notify";
 import { startRelay } from "./relay-host";
 import { mcp } from "./mcp";
-import { describeGuard, writeGuard } from "./guard";
+import { checkGuard, describeGuard, writeGuard } from "./guard";
 import { describeQuery, describeTable, isSql, query, readTable, SQL_DEPRECATED } from "./query";
 import { driftStarter, pushDriftChange, showDrift, writeDriftPrompt } from "./drift-agent";
 import { parseImport } from "./respond/drift";
@@ -231,7 +233,7 @@ const USAGE = `usage:
   terragucci control import [--config <file>] [--dry-run]   write a config file's projects and defaults as entries
   terragucci control retire <host/owner/name> [--dry-run]   retire a project's entry
   terragucci control list   the active entries
-  terragucci control reconcile [--config <file>] [--mode dry-run|apply] [--project <host/path>]   each project's pipeline from its settings; --mode apply opens a pull request in each one that changes
+  terragucci control reconcile [--config <file>] [--apply] [--project <host/path>]   each project's pipeline from its settings; --apply opens a pull request in each one that changes
   terragucci generate [--check] [--dry-run] [--config <file>]
   terragucci estate [--config <file>] [--out <dir>] [--link-hours <n>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>]
   terragucci audit [--check] [--config <file>] [--out <dir>] [--link-hours <n>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>]
@@ -267,7 +269,7 @@ const USAGE = `usage:
   terragucci auth-provider   (internal: Terragrunt's auth-provider-cmd, run by the generated pipeline)
   terragucci profiles --config <file>
   terragucci config check [--config <file>]
-  terragucci config identities [--config <file>] [--project <host/path>] [--forge github|gitlab|forgejo] [--repo <owner/name>] [--default-branch <branch>] [--owner-id <id>] [--repo-id <id>] [--no-roots]   (per environment and stage: roots, runner, forge environment, cloud identities, the OIDC subject and audience each job presents, and the trust each cloud needs)
+  terragucci config identities [--env <name>] [--config <file>] [--project <host/path>] [--forge github|gitlab|forgejo] [--repo <owner/name>] [--default-branch <branch>] [--owner-id <id>] [--repo-id <id>] [--no-roots]   (per environment and stage: roots, runner, forge environment, cloud identities, the OIDC subject and audience each job presents, and the trust each cloud needs)
   terragucci forge check [--config <file>] [--project <host/path>] [--forge github|gitlab|forgejo] [--repo <owner/name>] [--default-branch <branch>] [--owner-id <id>] [--repo-id <id>] [--no-roots] [--require-clouds]   (compare that contract with the live forge environments, runners, protections and cloud trusts, read-only; exit 1 on a mismatch)
   terragucci comment --layers <a,b;c> --out <file> [--forge github|forgejo] [--agent off|on]
   terragucci comment --forge gitlab --poll --layers <a,b;c> [--when merge|pull-request] [--requires <list>|none] [--waves <n>] [--agent on] [--review]
@@ -289,7 +291,8 @@ const USAGE = `usage:
   terragucci query <table> [--where <field><op><value>]... [--since <time>] [--at <rev>] [--config <file>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>] [--json]   one table's rows, filtered: resources, snapshots, runs, gates, deploys, releases or cuts from chant/lifecycle, or inventory, versions, changes, history, audit or edges from the reports bucket ("<sql>" is deprecated)
   terragucci view [--export <dir> [--publish]] [--reports <dir|s3://<bucket>/<prefix>|https://...>] [--project <host/path>] [--port <n>] [--no-open] [--config <file>]   the repo's roots as one graph in behold, marked from the reports bucket, on your machine
   terragucci mcp [--config <file>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>] [--propose]   an MCP server on stdio: the estate, reports, state versions, audit trail, DORA figures and templates, read-only; with --propose, push a branch, open a pull request and request from a template too; credentials from the environment
-  terragucci guard [--config <file>] [--dir <dir>] [--no-hook]   refuse apply, destroy and -auto-approve in this repo's pipeline roots, for a coding agent's shell
+  terragucci guard check "<command line>"   say whether the agent guard lets a command line run (exit 1 when it refuses)
+  terragucci guard install [--config <file>] [--dir <dir>] [--no-hook]   refuse apply, destroy and -auto-approve in this repo's pipeline roots, for a coding agent's shell
   terragucci approve [wave-<k> | <migration>] [--plan <digest>] [--sign [<key>]] [--actor <name>] [--dry-run] [--no-resume]
   terragucci approve export <root> --plan <digest> [--sign [<key>]] [--actor <name>] [--dry-run]   approve a state export request
   terragucci approve unlock <root> --plan <digest> [--sign [<key>]] [--actor <name>] [--dry-run]   approve releasing a state lock
@@ -300,12 +303,13 @@ const USAGE = `usage:
   terragucci rollback <env> --release <label> [--dry-run] [--json]   deploy an earlier release to <env>
     (export, unlock, action and ephemeral are keywords only with a root or pull request after them; terragucci approve <migration> alone approves a migration of that name)
   terragucci override <root> --rule <id> [--rule <id>] --reason <text> [--sign [<key>]] [--actor <name>] [--dry-run]
-  terragucci ci [--check]   write .chant/pipeline.ts from promotion in terragucci.yml, as init does; --check fails when the committed file is stale
+  terragucci ci [--force]   write the CI files again from terragucci.yml, as init does
+  terragucci ci --check   exit 1 when the committed .chant/pipeline.ts is stale
   terragucci reject <op> <gate> --plan <digest> --reason <text> [--sign [<key>]]   turn down the release a stage's gate waits on
   terragucci pause <env> --reason <text>   stop releases entering a stage; terragucci resume <env> --reason <text> lets them in again
   terragucci release cut <label|auto> --yes | terragucci pipeline artifacts publish --stage <env>   (run by the merge's last wave with promotion: chant's release cut and artifacts publish)
   terragucci migrate revert <migration>
-  terragucci unlock-state <root> [--binary <b>] [--config <file>] [--actor <name>]
+  terragucci state unlock <root> [--binary <b>] [--config <file>] [--actor <name>]
   terragucci action <root> <address> [--json] [--actor <name>] [--binary <b>] [--config <file>]   run one Terraform action block under a gated request (exit 3 while it waits)
   terragucci action --decide --layers <a,b;c> --out <file> [--forge forgejo] | --from <file> [--forge forgejo] | --resume [--dry-run] [--out <file>]   (run by the generated action workflow and resume job)
   terragucci ephemeral up --pr <n> [--head <sha>] [--plan-only] [--report <file>] [--base <ref>] [--binary <b>] [--config <file>]   (run by the generated pipeline)
@@ -319,7 +323,7 @@ const USAGE = `usage:
 
 ${EXIT_HELP}
 
-init, control, plan, drift, rollout, respond, config check, config identities, forge check, query, modules, templates and request take --json: one envelope on stdout.
+init, control, plan, drift, rollout, respond, config check, config identities, forge check, guard check, query, modules, templates and request take --json: one envelope on stdout.
 
 Docs: https://intentius.io/terragucci/`;
 
@@ -452,11 +456,11 @@ async function controlRecords(cwd: string, args: string[], flags: Record<string,
   throw new ConfigError(CONTROL_USAGE);
 }
 
-/** `control reconcile`: every project's pipeline from the control repo's settings, as a pull request in each one that changes with `--mode apply`. */
+/** `control reconcile`: every project's pipeline from the control repo's settings, as a pull request in each one that changes with `--apply`. */
 async function controlReconcile(cwd: string, flags: Record<string, string | true>, json: boolean, emit: (e: Envelope) => number): Promise<number> {
   const config = await controlConfig(cwd, str(flags, "config"));
   if (!config) throw new ConfigError("control reconcile needs --config <file>");
-  const mode = checkMode(str(flags, "mode") ?? "dry-run");
+  const mode = flags.apply === true ? "apply" : checkMode(str(flags, "mode") ?? "dry-run");
   const outcomes = await reconcile(config, { mode, project: str(flags, "project") });
   const code = outcomes.some((o) => o.status === "failed") ? 1 : 0;
   if (json) return emit(envelope("control reconcile", code, { mode, projects: outcomes }));
@@ -470,16 +474,19 @@ const CONTROL_USAGE = "usage: terragucci control init [--forge github|gitlab|for
 function envelopeCommand(cmd: string, args: string[]): string {
   if (cmd === "config") return args[0] === "identities" ? "config identities" : "config check";
   if (cmd === "forge") return "forge check";
+  if (cmd === "guard") return args[0] === "install" ? "guard install" : "guard check";
   return cmd === "control" && args[0] ? `control ${args[0]}` : cmd;
 }
 
 /**
  * The older spellings terragucci reads, from chant's alias table: `relay`,
  * `reconcile`, `publish` and `control records …`. The entry for the defaults
- * was a command of terragucci's own, and is `control put defaults`.
+ * was a command of terragucci's own, and is `control put defaults`. On
+ * `config identities`, `--project` names a control repo's project and `--env`
+ * one environment, so neither is read as the other.
  */
 const OLDER_NAMES: readonly ProductNameAlias[] = [
-  ...productAliases("terragucci", productWords()),
+  ...productAliases("terragucci", productWords()).filter((a) => !(a.command === "config identities" && a.old === "--project")),
   { id: "command.control put", kind: "command", old: "control records defaults", name: "control put defaults" },
   { id: "command.publish", kind: "command", old: "publish", name: "release publish" },
 ];
@@ -1213,7 +1220,12 @@ export async function main(typed: string[]): Promise<number> {
         return done.code;
       }
       case "state": {
-        if (args[0] !== "export" || !args[1]) throw new ConfigError("state takes: state export <root> [--version <id>] [--out <file>] [--actor <name>]");
+        if (args[0] === "unlock") {
+          if (!args[1] || args.length > 2) throw new ConfigError("state unlock takes one root: state unlock <root>");
+          const done = await unlockState(cwd, args[1], { ...(str(flags, "binary") ? { binary: str(flags, "binary") } : {}), ...(str(flags, "config") ? { config: str(flags, "config") } : {}), ...(str(flags, "actor") ? { actor: str(flags, "actor") } : {}), log: (l) => console.log(`terragucci state unlock: ${l}`) });
+          return done.code;
+        }
+        if (args[0] !== "export" || !args[1]) throw new ConfigError("state takes: state export <root> [--version <id>] [--out <file>] [--actor <name>], or state unlock <root>");
         const done = await exportState(cwd, {
           root: args[1],
           ...(str(flags, "version") ? { version: str(flags, "version") } : {}),
@@ -1230,11 +1242,6 @@ export async function main(typed: string[]): Promise<number> {
         console.log(`wrote ${file}: it puts back each state ${args[1]} wrote, to the version it recorded before`);
         console.log(`revert the code of ${args[1]} in the same change; the plan job proves the revert and wave 1 waits for its approval`);
         return 0;
-      }
-      case "unlock-state": {
-        if (!args[0] || args.length > 1) throw new ConfigError("unlock-state takes one root: unlock-state <root>");
-        const done = await unlockState(cwd, args[0], { ...(str(flags, "binary") ? { binary: str(flags, "binary") } : {}), ...(str(flags, "config") ? { config: str(flags, "config") } : {}), ...(str(flags, "actor") ? { actor: str(flags, "actor") } : {}), log: (l) => console.log(`terragucci unlock-state: ${l}`) });
-        return done.code;
       }
       case "action": {
         const forge = str(flags, "forge") ?? "github";
@@ -1397,11 +1404,26 @@ export async function main(typed: string[]): Promise<number> {
         return 0;
       }
       case "guard": {
-        if (args.length) throw new ConfigError("guard takes no arguments: terragucci guard [--config <file>] [--dir <dir>] [--no-hook]");
+        const usage = 'usage: terragucci guard install [--config <file>] [--dir <dir>] [--no-hook], or terragucci guard check "<command line>"';
+        if (args[0] !== "install" && args[0] !== "check") throw new ConfigError(usage);
         const root = repoRoot(cwd);
-        const path = str(flags, "config") ?? findConfig(root);
+        const path = args[0] === "install" ? (str(flags, "config") ?? findConfig(root)) : findConfig(root);
         const config = path ? await loadConfig(resolve(path)) : {};
-        if (config.projects && Object.keys(config.projects).length > 0) throw new ConfigError("terragucci guard guards a repo's own roots; a control repo has none");
+        if (config.projects && Object.keys(config.projects).length > 0) throw new ConfigError(`terragucci guard ${args[0]} is for a repo's own roots; a control repo has none`);
+        if (args[0] === "check") {
+          // The words as typed: a flag in the command line is the command's own. One word is a whole command line, quoted.
+          const typedLine = argv.slice(argv.indexOf("check") + 1).filter((a, i) => !(i === 0 && a === "--"));
+          const words = json ? typedLine.filter((a) => a !== "--json") : typedLine;
+          const line = words.length === 1 ? words[0]! : words.map((a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replaceAll("'", "'\\''")}'`)).join(" ");
+          if (!line.trim()) throw new ConfigError(usage);
+          const refused = checkGuard({ repo: root, settings: resolveRepo(config), cwd }, line);
+          const code = refused ? CHANT_EXIT.failed : 0;
+          if (json) return emit(envelope("guard check", code, { command: line, refused: refused ? { command: refused.what, ...(refused.where ? { root: refused.where } : {}), message: refused.message } : null }));
+          console.log(refused ? refused.message : `terragucci guard: ${line} runs`);
+          return code;
+        }
+        if (json) throw new ConfigError("--json is not available on guard install");
+        if (args.length > 1) throw new ConfigError(usage);
         const dir = str(flags, "dir");
         console.log(describeGuard(writeGuard({ repo: root, settings: resolveRepo(config), ...(dir ? { dir } : {}), ...(flags["no-hook"] === true ? { noHook: true } : {}) })));
         return 0;
@@ -1522,16 +1544,25 @@ export async function main(typed: string[]): Promise<number> {
         const rest = argv.slice(argv.indexOf("ci") + 1);
         // evidence (terragucci issue 1413): the signing lines chant's plan note, plan-evidence and wave evidence jobs run.
         if (args[0] === "evidence") return runChantInProcess(["ci", ...rest], TERRAGUCCI_WORDS);
-        // `.chant/pipeline.ts` from terragucci.yml (./pipeline.ts): written by `terragucci ci`, checked by `terragucci ci --check`.
+        // The CI files init writes, and `.chant/pipeline.ts` with them (./pipeline.ts), which `--check` compares.
         if (args.length === 0) {
           const path = str(flags, "config") ?? findConfig(cwd);
-          if (!path) throw new ConfigError("terragucci ci writes .chant/pipeline.ts from terragucci.yml, and there is none here");
+          if (!path) throw new ConfigError("terragucci ci writes the CI files from terragucci.yml, and there is none here; run terragucci init first");
           const settings = resolveRepo(await loadConfig(resolve(path)));
           const delivered = delivery(cwd, settings, pipelineRoots(cwd));
           if (delivered.problems.length) throw new ConfigError(delivered.problems.join("; "), delivered.problems);
           // How the committed workflows deliver changes with these settings, or what keeps them on merge: said before the file is written or checked.
           for (const l of [...delivered.kept, ...(deliveryChange(cwd, delivered.settings)?.lines ?? [])]) console.log(`terragucci ci: ${l}`);
-          return pipelineCommand(cwd, delivered.settings, { check: flags.check === true });
+          const code = pipelineCommand(cwd, delivered.settings, { check: flags.check === true });
+          if (flags.check === true || code !== 0) return code;
+          // init reads the repository's own config, so a file --config names elsewhere writes the declaration alone.
+          const own = findConfig(cwd);
+          if (own === undefined || resolve(own) !== resolve(path)) {
+            console.log(`terragucci ci: the workflows come from the repository's own terragucci.yml, so --config ${path} wrote none`);
+            return 0;
+          }
+          for (const l of describeCiFiles(cwd, await init(cwd, { bucketCheck: false, force: flags.force === true }))) console.log(`terragucci ci: ${l}`);
+          return 0;
         }
         throw new ConfigError("usage: terragucci ci [--check], or terragucci ci evidence sign ...");
       }
@@ -1698,6 +1729,7 @@ export async function main(typed: string[]): Promise<number> {
           if (!path) throw new ConfigError("no terragucci config here; pass --config <file>");
           const result = await configIdentities(resolve(path), relative(cwd, resolve(path)) || path, {
             ...(str(flags, "project") ? { project: str(flags, "project") } : {}),
+            ...(str(flags, "env") ? { env: str(flags, "env") } : {}),
             ...(str(flags, "forge") ? { forge: str(flags, "forge") } : {}),
             ...(str(flags, "repo") ? { repo: str(flags, "repo") } : {}),
             ...(str(flags, "default-branch") ? { defaultBranch: str(flags, "default-branch") } : {}),

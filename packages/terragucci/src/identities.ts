@@ -681,7 +681,10 @@ export function describeIdentities(c: Identities): string {
 }
 
 export interface ConfigIdentitiesFlags {
+  /** A control repo's project. */
   project?: string;
+  /** One environment, by name; `default` is the roots in none. */
+  env?: string;
   forge?: string;
   repo?: string;
   defaultBranch?: string;
@@ -697,6 +700,14 @@ export interface ConfigIdentitiesFlags {
  * `project` one project of a control repo's, whose roots are elsewhere.
  */
 export async function configIdentities(path: string, file: string, flags: ConfigIdentitiesFlags): Promise<Identities> {
+  const all = await allIdentities(path, file, flags);
+  if (flags.env === undefined) return all;
+  const environments = all.environments.filter((e) => e.name === flags.env);
+  if (environments.length === 0) throw new ConfigError(`--env ${flags.env} is not an environment of ${file} (environments: ${all.environments.map((e) => e.name).join(", ")})`);
+  return { ...all, environments };
+}
+
+async function allIdentities(path: string, file: string, flags: ConfigIdentitiesFlags): Promise<Identities> {
   if (flags.forge !== undefined && !FORGES.includes(flags.forge as ForgeName)) throw new ConfigError(`--forge must be one of ${FORGES.join(", ")}`);
   const config = await loadConfig(path);
   const opts: IdentitiesOptions = {

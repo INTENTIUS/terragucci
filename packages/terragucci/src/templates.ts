@@ -33,7 +33,7 @@ import {
   type TemplateRow,
 } from "@intentius/chant/template-request";
 import { terraformTemplates } from "@intentius/chant-lexicon-terraform/template";
-import { ConfigError, TEMPLATES_APPS, type ResolvedSettings } from "./config";
+import { ConfigError, deliverySettings, TEMPLATES_APPS, type ResolvedSettings } from "./config";
 import type { ChantReleaseCatalogDoc, ChantTemplateRequest } from "./chant-next";
 import { productWords } from "./ci-words";
 import { globMatch } from "./detect";
@@ -197,11 +197,12 @@ export async function request(o: RequestOptions): Promise<RequestResult> {
   return { ...rest, pull_request: pullRequest };
 }
 
-/** The forge the pull request is opened on, with the token `token_env` (or TG_TOKEN) holds. */
+/** The forge the pull request is opened on, with the token `templates.token_env`, `token_env` or TG_TOKEN holds. */
 function requestForge(o: RequestOptions, env: NodeJS.ProcessEnv) {
-  const target = forgeOf(o.cwd, o.settings, env);
+  const settings = deliverySettings(o.settings, "templates");
+  const target = forgeOf(o.cwd, settings, env);
   const token = env.TG_TOKEN || target.token;
-  if (!token) throw new ConfigError(`${o.settings.token_env ?? DEFAULT_TOKEN_ENV[target.kind]} (or TG_TOKEN) is not set; it holds the forge token the pull request is opened with`);
+  if (!token) throw new ConfigError(`${settings.token_env ?? DEFAULT_TOKEN_ENV[target.kind]} (or TG_TOKEN) is not set; it holds the forge token the pull request is opened with`);
   return forgeClient({ ...target, token }, o.fetch ?? globalThis.fetch);
 }
 

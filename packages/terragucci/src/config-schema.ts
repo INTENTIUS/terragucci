@@ -406,6 +406,29 @@ const oidc = map(OIDC_KEYS, {
   then: { required: ["plan_role", "apply_role"] },
 });
 
+/** `identity` as a file writes it: `plan` and `apply` hold an identity per cloud, so the older keys beside them are optional here and config.ts checks the pair. */
+const stageClouds = map(["aws", "gcp", "azure"], {
+  aws: { type: "string", minLength: 1, description: "An IAM role ARN." },
+  gcp: { type: "string", pattern: "^[^@\\s]+@[^@\\s]+$", description: "A service account's email." },
+  azure: { type: "string", minLength: 1, description: "An app registration's client id." },
+}, { minProperties: 1 });
+const stageIdentities = {
+  plan: { ...stageClouds, description: "The read-only identity plan jobs take, per cloud." },
+  apply: { ...stageClouds, description: "The write identity apply jobs take, per cloud." },
+};
+const oidcProps = oidc.properties as Record<string, JsonSchema>;
+const identity: JsonSchema = {
+  type: "object",
+  minProperties: 1,
+  additionalProperties: false,
+  properties: {
+    ...oidcProps,
+    ...stageIdentities,
+    gcp: { ...oidcProps.gcp, required: ["workload_identity_provider"] },
+    azure: { ...oidcProps.azure, required: ["tenant_id", "subscription_id"] },
+  },
+};
+
 const decide = map(DECIDE_KEYS, {
   backend: enumOf(DECIDE_BACKENDS),
   url: { type: "string", pattern: "^https?://[^/\\s]+" },
@@ -620,8 +643,8 @@ function settings(top: boolean): Record<keyof ProjectSettings | (typeof VOCABULA
       description: "The canary wave, the jobs one wave spreads across, extra apply order, and whether a change's roots apply as one composed run.",
     },
     drift: {
-      anyOf: [cron, map(["schedule"], { schedule: str }, { required: ["schedule"] })],
-      description: "A cron schedule for tf-drift, drift.schedule, or false.",
+      anyOf: [cron, map(["schedule", "audit_log"], { schedule: str, audit_log: { type: "string", pattern: "^aws(:[a-z]{2}(-[a-z]+)+-\\d+)?$", description: "The cloud audit log drift attribution reads: aws, or aws:<region>." } }, { minProperties: 1 })],
+      description: "drift.schedule, the cron of the drift check, and drift.audit_log; or that cron alone, or false.",
     },
     synth: { ...nonBlank, description: "The command that writes the roots before any job reads them." },
     image: {
@@ -709,6 +732,7 @@ function settings(top: boolean): Record<keyof ProjectSettings | (typeof VOCABULA
               },
               repositories: { type: "array", minItems: 1, uniqueItems: true, items: { type: "string", pattern: ROLLOUTS_REPOSITORY.source }, description: "The other repositories on this forge a rollout moves pins in, such as acme/orders." },
               canary: { type: "array", minItems: 1, uniqueItems: true, items: { type: "string", pattern: ROLLOUTS_REPOSITORY.source }, description: "The repositories of that list whose roots move in the first wave." },
+              token_env: { ...secret, description: "The secret whose token opens a rollout's pull requests. Default: token_env." },
             }, { required: ["schedule"] }),
           ],
           description: "A cron schedule for the job that opens each rollout's next wave, or false; or a map of that schedule, the watch rules, the soak and the other repositories.",
@@ -732,6 +756,7 @@ function settings(top: boolean): Record<keyof ProjectSettings | (typeof VOCABULA
         registry: { type: "string", pattern: "^https?://[^\\s/]+" },
         apps: { type: "string", pattern: "^(?!/)(?!.*(^|/)\\.\\.(/|$))(?!.*//)(?!.*/$).*\\{name\\}" },
         require: enumOf(TEMPLATES_REQUIRE),
+        token_env: { ...secret, description: "The secret whose token opens a request's pull request. Default: token_env." },
       }),
       description: "Apps from templates: the registry whose catalog lists them, the path of a requested app's root, and the attestation a version needs.",
     },
@@ -803,7 +828,7 @@ function settings(top: boolean): Record<keyof ProjectSettings | (typeof VOCABULA
     tips: { ...bool, description: "Tips in the plan note." },
     modules: { ...modules, description: "Module publishing, attestation and the module registry." },
     oidc: { ...oidc, description: "Cloud identities the jobs take over OIDC: a read-only one for plan, a write one for apply. identity is the vocabulary's key for it." },
-    identity: { ...oidc, description: "Cloud identities the jobs take over OIDC: the vocabulary's key for oidc, which stays accepted." },
+    identity: { ...identity, description: "Cloud identities the jobs take over OIDC: identity.plan.<cloud> and identity.apply.<cloud>. oidc, and plan_role and apply_role in it, stay accepted." },
     parallelism: { ...whole(1), description: "How many roots of one dependency layer plan at once." },
     terragrunt: { ...terragrunt, description: "Terragrunt settings." },
     atmos: { ...map(ATMOS_KEYS, { version: { type: "string", pattern: "^\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.]+)?$" } }), description: "Atmos settings." },
@@ -857,7 +882,7 @@ function settings(top: boolean): Record<keyof ProjectSettings | (typeof VOCABULA
       description: "A model's review of each pull request's intent against its plan.",
     },
     decide: { ...decide, description: "The typed-decision service." },
-    audit_region: { type: "string", pattern: "^[a-z]{2}(-[a-z]+)+-\\d+$", description: "The AWS region whose CloudTrail drift attribution reads." },
+    audit_region: { type: "string", pattern: "^[a-z]{2}(-[a-z]+)+-\\d+$", description: "The AWS region whose CloudTrail drift attribution reads: drift.audit_log: aws:<region> says the same." },
     audit_log_group: { type: "string", pattern: "^[A-Za-z0-9._\\-/#]{1,512}$", description: "The CloudWatch Logs group a CloudTrail trail delivers the state buckets' S3 data events to; terragucci audit reads it to name who wrote a state version no wave or migration recorded." },
     dashboards: { ...dashboards, description: "Dashboards and alert rules written next to the pipeline." },
     own_jobs: {

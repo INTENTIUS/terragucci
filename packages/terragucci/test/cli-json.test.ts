@@ -129,6 +129,12 @@ describe("--json", () => {
     expect(said[1]).toBe("terragucci: apply needs --wave <n> and --layers <a,b;c>");
     expect(await older("stage", "--parallelism", "0", "tf-drift")).toBe("terragucci: 'stage tf-drift' is now 'drift'");
     expect(await older("ci", "check")).toBe("terragucci: 'ci check' is now 'check'");
+    expect(await older("unlock-state")).toBe("terragucci: 'unlock-state' is now 'state unlock'");
+    expect(said[1]).toBe("terragucci: state unlock takes one root: state unlock <root>");
+    expect(await older("guard", "--config", "none.yml")).toBe("terragucci: 'guard' is now 'guard install'");
+    expect(await older("control", "reconcile", "--mode", "apply")).toBe("terragucci: --mode apply is now --apply");
+    // --project names a control repo's project there, so it is never read as --env.
+    expect(await older("config", "identities", "--project", "x", "--config", "none.yml")).not.toContain("is now");
     for (const now of [["plan", "--parallelism", "0"], ["apply", "--wave", "1"], ["drift", "--parallelism", "0"]]) {
       expect(await older(...now), now[0]).not.toContain("is now");
       expect(said).toHaveLength(1);

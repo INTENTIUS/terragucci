@@ -159,7 +159,7 @@ A waiting wave prints its set digest and approval command.
 
 ## State migrations
 
-A file in `migrations/` moves resources between roots' states. `stage tf-plan` proves the first migration not yet applied (a later one plans against the states it writes): every affected root must plan with no change against its new state, or the job fails. Wave 1 of `tf-apply` proves it again before planning its roots and waits on the gate `tf-migrate <name>`. An approval lets it write the new states under each state's lock and record each version before and after.
+A file in `migrations/` moves resources between roots' states. `tf-plan` proves the first migration not yet applied (a later one plans against the states it writes): every affected root must plan with no change against its new state, or the job fails. Wave 1 of `tf-apply` proves it again before planning its roots and waits on the gate `tf-migrate <name>`. An approval lets it write the new states under each state's lock and record each version before and after.
 
 | Exit code | Means |
 |---|---|
@@ -177,7 +177,7 @@ A change reaches many roots one of three ways. Each is a reviewed pull request w
 |---|---|---|---|---|
 | a local module | a pull request that edits it | one plan note for every root that calls it | in gated waves after the merge | the plan note, then the [run view](/terragucci/concepts/waves-and-approvals/#the-run-view) |
 | a module or provider at an exact pin | `terragucci rollout <module> <version> --apply`, or `rollout --provider` | one pull request per wave, changing only that wave's pins or lock files | the next wave's pull request opens once every pull request of the last one merged and its roots applied | the rollout's pull requests, and the dry run of `terragucci rollout`, which names the step it would take |
-| a shared default or pipeline setting | `terragucci control reconcile --mode apply` in a [control repo](/terragucci/concepts/control-repo/) | one pull request per project that changes, with its pipeline, its `terragucci.yml` and any generated files | each project's own team merges it, and its own pipeline applies | each project's pull request |
+| a shared default or pipeline setting | `terragucci control reconcile --apply` in a [control repo](/terragucci/concepts/control-repo/) | one pull request per project that changes, with its pipeline, its `terragucci.yml` and any generated files | each project's own team merges it, and its own pipeline applies | each project's pull request |
 
 <Tabs>
 <TabItem label="One repo">

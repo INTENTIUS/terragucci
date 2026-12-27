@@ -25,10 +25,10 @@ Run `npx terragucci <command>` from a repo's root; a generated pipeline calls th
 | `check` | runs the check hooks `chant.workspace.json` names; the generated `tf-check` job runs it |
 | `run wave` | one job of a chant Op waves pipeline: chant's `run wave` in terragucci's words, with the root hooks, the report and the spec's hooks in the job's process |
 | `waves-spec` | prints the `tf-apply` waves spec at a commit, its rules read from `terragucci.yml` there |
-| `ci` | writes `.chant/pipeline.ts` from `promotion`, `environments` and `waves` in `terragucci.yml`, and the environments' config and secret sets into `chant.workspace.json`; `--check` exits 1 while either differs |
+| `ci` | writes the CI files again from `terragucci.yml`, with `.chant/pipeline.ts` under `promotion` and the environments' config and secret sets in `chant.workspace.json`; `--check` exits 1 while either of those two differs |
 | `reject` | turns down the release a stage's gate waits on: chant's `reject` |
 | `pause`, `resume` | stop releases entering a stage, and let them in again: chant's `stage pause` and `stage resume` |
-| `publish` | publishes each changed module at a new version |
+| `release publish` | publishes each changed module at a new version |
 | `verify-release` | checks one published version of a module: its signature, provenance and SBOM, and its record in the release ledger |
 | `modules` | lists the modules in a registry's release catalog, and with `show` one module's versions, status and consumers; `deprecate`, `yank` and `restore` mark a version on the release ledger |
 | `templates` | lists the templates in the release catalog: each with the versions a request may name, their attestation, kind and form fields; with `apps`, the apps made from them; read only |
@@ -47,7 +47,8 @@ Run `npx terragucci <command>` from a repo's root; a generated pipeline calls th
 | `notify relay` | serves the Approve and Decline buttons of Slack and Teams messages, in your own cloud |
 | `query` | runs one SQL statement over the inventory, versions, changes, history, audit trail and state edges in the reports bucket, on your machine, and prints the rows |
 | `mcp` | an MCP server on stdio over what terragucci wrote to the reports bucket and the repo, for a coding agent; read-only, and with `--propose` it also pushes a branch, opens a pull request, requests an app from a template and reads the plan |
-| `guard` | writes wrappers for the binaries and a Claude Code hook that refuse an apply in a root of the pipeline, for a coding agent's shell |
+| `guard install` | writes wrappers for the binaries and a Claude Code hook that refuse an apply in a root of the pipeline, for a coding agent's shell |
+| `guard check` | says whether that guard lets a command line run |
 | `view` | runs [behold](https://intentius.io/behold/using/terragucci/) on your machine over the repo and its reports bucket: the roots as one graph, each resource marked with what the newest runs found; `--export` writes a static copy |
 | `drift-agent` | writes the drift agent's prompt and opens a pull request with its change, with [`agent.drift`](/terragucci/guides/agent-fix-drift/) |
 | `config check` | validates the config file and lists every problem, then prints the approval mode in force and where it comes from; with `oidc.roles`, the state each role reaches, and a warning for each role that reaches another environment's state; [config check tips](/terragucci/reference/tips/#config-check-tips) after `ok` |
@@ -60,7 +61,7 @@ Run `npx terragucci <command>` from a repo's root; a generated pipeline calls th
 | `check-job` | the first line of an environment's apply job: stops the job unless it runs in the environment's forge environment, on a branch it applies from and on its runner; the generated pipeline runs it |
 | `check-runner` | the first line of a job that applies, under `runner.apply.require: ephemeral`: stops the job unless its runner was started for it; the generated pipeline runs it |
 | `ephemeral` | applies a pull request's copy of the [ephemeral](/terragucci/reference/config/#ephemeral-environments) roots, destroys it on close, and sweeps the copies whose TTL passed; the generated pipeline runs it |
-| `unlock-state` | releases a root's state lock a killed job left, once no run that may hold it is alive and an approval of its lock ID stands, and records the release; a person runs it |
+| `state unlock` | releases a root's state lock a killed job left, once no run that may hold it is alive and an approval of its lock ID stands, and records the release; a person runs it |
 | `auth-provider` | internal: Terragrunt's `auth-provider-cmd`, which the generated Terragrunt pipeline runs |
 | `terramate generate` | internal: fails on stale [Terramate](/terragucci/guides/use-terramate/) generated code (`terramate generate --detailed-exit-code`), then writes each stack's order and inputs beside it; every job of the generated Terramate pipeline runs it first |
 | `atmos write` | internal: writes each Atmos instance to `<stack>/<component>` from `atmos describe stacks`; every job of the generated [Atmos](/terragucci/guides/use-atmos/) pipeline runs it first |
@@ -205,17 +206,15 @@ terragucci control list
 
 The other commands keep the control repo's projects as entries on its `chant/lifecycle`, in place of `projects:` and `defaults:` in `terragucci.yml`. `put` writes one project's settings, or the defaults, from a YAML or JSON file or from standard input with `-`. `import` writes the entries of a whole config file. Each write is a local commit, so push it with `git push origin chant/lifecycle`.
 
-Accepted as well: each of these after `control records`, such as `control records put`.
+Each is accepted after `control records` too, such as `control records put`.
 
 ### control reconcile
 
 ```bash
-terragucci control reconcile [--config <file>] [--mode dry-run|apply] [--project <host/path>]
+terragucci control reconcile [--config <file>] [--apply] [--project <host/path>]
 ```
 
-The earlier spelling `terragucci reconcile` still runs.
-
-`--config` defaults to the config file in the working directory and `--mode` to `dry-run`. `--mode apply` opens a pull request per changed project and never runs `terraform apply` ([glossary](/terragucci/concepts/glossary/#words-that-mean-something-else-in-terraform)). `--project` limits the run to one project.
+`--config` defaults to the config file in the working directory. The command prints each project's change. `--apply` opens a pull request per changed project and never runs `terraform apply` ([glossary](/terragucci/concepts/glossary/#words-that-mean-something-else-in-terraform)). Accepted as well: `terragucci reconcile`, and `--mode apply` for `--apply`. `--project` limits the run to one project.
 
 ## generate
 
@@ -330,7 +329,7 @@ Both `plan --out` and `drift` write the report even when a root refuses to plan.
 terragucci release publish [--dry-run] [--config <file>]
 ```
 
-Publishes the modules the repository holds, and the catalog that lists them. Accepted as well: `terragucci publish`. `--dry-run` lists what would be published and pushes nothing. A git tag that exists with the same content is unchanged and exits 0.
+Publishes the modules the repository holds, and the catalog that lists them. `terragucci publish` is the same command. `--dry-run` lists what would be published and pushes nothing. A git tag that exists with the same content is unchanged and exits 0.
 
 ## verify-release
 
@@ -456,7 +455,7 @@ terragucci respond rollout [--mode dry-run|apply]
 | Flag | Used by | Meaning |
 |---|---|---|
 | `--mode` | all | `dry-run` (the default) or `apply`, which opens the pull request or pushes the commit and never runs `terraform apply` |
-| `--report` | `plan`, `description`, `tips` | the report directory; for `tips`, a `stage tf-plan` report whose plans' renames get a `moved` block, and only those |
+| `--report` | `plan`, `description`, `tips` | the report directory; for `tips`, a `plan` report whose plans' renames get a `moved` block, and only those |
 | `--approved`, `--current`, `--wave` | `wave-refused` | the approved report, the current report directory and the wave number |
 | `--log` | `apply-failed` | the apply log; `-` reads standard input |
 | `--root`, `--import` | `drift` | one root, and `<address>=<id>` for a resource the state does not hold |
@@ -555,7 +554,7 @@ It posts on the forge `--forge` or `TG_FORGE` names (default `github`), with `TG
 terragucci plan-handoff --report <dir> [--env <env>] [--exit <code>]
 ```
 
-The plan job's last line. It writes chant's plan note hand-off, `pr-plan-note.json`, from the report `stage tf-plan` wrote in `--report` (default `terragucci-report`): the note, the counts as the `terragucci/plan` description, and the roots it covers as the note's `<!-- terragucci:plan roots=... -->` line. `--exit` is the plan's exit code: 0 hands off a success, any other a failure. It exits 1 when the report was not written, and writes nothing outside a pull request (`TG_PR`). chant's `plan-note` job posts the hand-off.
+The plan job's last line. It writes chant's plan note hand-off, `pr-plan-note.json`, from the report `plan` wrote in `--report` (default `terragucci-report`): the note, the counts as the `terragucci/plan` description, and the roots it covers as the note's `<!-- terragucci:plan roots=... -->` line. `--exit` is the plan's exit code: 0 hands off a success, any other a failure. It exits 1 when the report was not written, and writes nothing outside a pull request (`TG_PR`). chant's `plan-note` job posts the hand-off.
 
 ## plan-note
 
@@ -583,16 +582,18 @@ chant's `components` commands in terragucci's words. chant's `plan-note` job run
 ## ci
 
 ```text
-terragucci ci [--check] [--config <file>]
+terragucci ci [--force] [--check] [--config <file>]
 ```
 
-Writes `.chant/pipeline.ts` with chant's `pipelineSource`, one stage per environment of `promotion` ([Stages](/terragucci/reference/config/#stages)). Each stage's waves are the committed waves spec's, cut to the environment's roots, so run `terragucci init` first; `init` writes the same file. With `--check` it writes nothing and exits 1 when the committed file is missing or differs, printing the lines that differ. The environments' `config`, `secrets` and `imports`, and `config_sets`, go to `ci.environmentSets` in `chant.workspace.json` the same way. With no `promotion` there is no pipeline file, and the command says so and exits 0.
+Writes the CI files again from `terragucci.yml`: the workflows, the waves spec and the other files they read. `init` writes the same files when it sets a repository up. `--force` replaces a workflow terragucci did not write.
+
+With `promotion`, `.chant/pipeline.ts` is one of them, with one stage per environment ([Stages](/terragucci/reference/config/#stages)). Each stage's waves are the committed waves spec's, cut to the environment's roots, so run `terragucci init` first. `--check` compares that file alone, writes nothing, and exits 1 with the lines that differ. The environments' `config`, `secrets` and `imports`, and `config_sets`, go to `ci.environmentSets` in `chant.workspace.json` the same way.
 
 ```text
-terragucci ci check [--base <ref>] [--output <dir>] [--summary <file>] [<target>...]
+terragucci check [--base <ref>] [--output <dir>] [--summary <file>] [<target>...]
 ```
 
-`ci check` runs the hooks `ci.hooks.check` in `chant.workspace.json` names, read at the base commit. `--base` defaults to the job's base, and on your machine to `HEAD`. The check job runs it last. `terragucci ci evidence` is the evidence jobs' step.
+`check`, also `ci check`, runs the hooks `ci.hooks.check` in `chant.workspace.json` names, read at the base commit. `--base` defaults to the job's base, and on your machine to `HEAD`. The check job runs it last. `terragucci ci evidence` is the evidence jobs' step.
 
 ## reject, pause and resume
 
@@ -614,7 +615,7 @@ terragucci run wave <any other line of chant's run wave>
 
 chant's `run wave`, run in terragucci's process with terragucci's words. It is the line each job of a chant Op waves pipeline runs when the pipeline names `terragucci` as its bin. The flags are chant's, passed on as they are.
 
-A wave job's line, one with `--spec` and `--wave`, also hands chant what [`stage tf-apply`](#plan-and-stage) runs a wave with: each root's binary, environment, sources check and `ci.hooks`, the report rows, the cost, the policy and the holds, and the spec's own hooks (`migrations`, `migration gate` and `report`), which run in the job's own process. With `--phase`, the job is one of a split wave's four:
+A wave job's line, one with `--spec` and `--wave`, also hands chant what [`apply`](#plan-apply-and-drift) runs a wave with: each root's binary, environment, sources check and `ci.hooks`, the report rows, the cost, the policy and the holds, and the spec's own hooks (`migrations`, `migration gate` and `report`), which run in the job's own process. With `--phase`, the job is one of a split wave's four:
 
 | `--phase` | What terragucci adds | Report in `terragucci-report/` |
 |---|---|---|
@@ -624,7 +625,7 @@ A wave job's line, one with `--spec` and `--wave`, also hands chant what [`stage
 | `apply` | the root hooks around each apply | the plans chant applied, what applied, and the gate from chant's decision file (`.chant/op-waves/tf-apply/wave-<k>.json`) |
 | `record` | nothing: chant writes the run records | none |
 
-With `--render-spec`, chant reads the spec that [`waves-spec`](#waves-spec) prints at `--base`. With `CHANT_WAVES_SPEC_RUNS=head` as well, the job's runs come from the spec `waves-spec` prints at `HEAD` with the base beside it, and the rules still from the one at `--base`: the wave then runs a composed run under `waves.compose`, and a wave whose every root an estate migration plans applies nothing. The spec's hooks run in the job's own process, by name; no hook calls back over a socket. Neither `run wave` nor `stage tf-apply` reads `TG_TOKEN` or `TG_SHA` in a wave job: the token is `GITHUB_TOKEN` (on GitLab `GITLAB_TOKEN`, then `CHANT_FORGE_TOKEN`) and the commit `GITHUB_SHA` or `CI_COMMIT_SHA`, else the checkout's `HEAD`. The lines that run no wave job (`--merge`, `--apply-status`, `--waves-outcome`, `--record-plans` and `--approval-status`) take terragucci's words alone. The exit code is chant's, except that a wave terragucci's own hooks stopped exits with their code, as in `stage tf-apply`. `--json` prints chant's result.
+With `--render-spec`, chant reads the spec that [`waves-spec`](#waves-spec) prints at `--base`. With `CHANT_WAVES_SPEC_RUNS=head` as well, the job's runs come from the spec `waves-spec` prints at `HEAD` with the base beside it, and the rules still from the one at `--base`: the wave then runs a composed run under `waves.compose`, and a wave whose every root an estate migration plans applies nothing. The spec's hooks run in the job's own process, by name; no hook calls back over a socket. Neither `run wave` nor `apply` reads `TG_TOKEN` or `TG_SHA` in a wave job: the token is `GITHUB_TOKEN` (on GitLab `GITLAB_TOKEN`, then `CHANT_FORGE_TOKEN`) and the commit `GITHUB_SHA` or `CI_COMMIT_SHA`, else the checkout's `HEAD`. The lines that run no wave job (`--merge`, `--apply-status`, `--waves-outcome`, `--record-plans` and `--approval-status`) take terragucci's words alone. The exit code is chant's, except that a wave terragucci's own hooks stopped exits with their code, as in `stage tf-apply`. `--json` prints chant's result.
 
 ## waves-spec
 
@@ -781,17 +782,21 @@ Without `--propose` the server writes nothing, and with it only the branches, th
 ## guard
 
 ```text
-terragucci guard [--config <file>] [--dir <dir>] [--no-hook]
+terragucci guard install [--config <file>] [--dir <dir>] [--no-hook]
+terragucci guard check "<command line>" [--json]
 ```
 
-Writes a local guard for a coding agent in this checkout, so that the agent's shell cannot apply a root the pipeline owns. It writes, under the checkout's git directory (`.git/terragucci/guard`, or `--dir`), so that nothing of it is committed:
+`guard install` writes a guard for a coding agent, so that the agent's shell cannot apply a root the pipeline owns. Accepted as well: `terragucci guard`. Commit the files it writes, and every checkout is guarded:
 
 | File | Does |
 |---|---|
-| `bin/tofu`, `bin/terraform`, `bin/terragrunt`, `bin/choudoufu` | wrappers to put ahead of the binaries on the agent's `PATH`; each runs the next binary of its name on `PATH` unless the guard refuses the command |
-| `guard.mjs` | the rule, with the repo and its roots as they were when it was written |
+| `.terragucci/agent-bin/tofu`, `terraform`, `terragrunt` and `choudoufu` beside it | wrappers to put ahead of the binaries on the agent's `PATH`; each runs the next binary of its name on `PATH` unless the guard refuses the command |
+| `.claude/hooks/terragucci-guard.mjs` | the rule, with the roots as they were when it was written |
+| `.claude/settings.json` | a PreToolUse hook, which Claude Code runs before each Bash command; the rest of the file stays. `--no-hook` leaves the file alone |
 
-It also adds a PreToolUse hook to `.claude/settings.local.json`, which Claude Code reads, keeping the rest of the file, and lists that file in `.git/info/exclude` unless git already ignores it. `--no-hook` leaves it alone. It prints the `export PATH=...` line for the agent's shell.
+It prints the `export PATH=...` line for the agent's shell. `--dir` writes the script and the wrappers to that directory for this checkout alone, with the hook in `.claude/settings.local.json`, which it lists in `.git/info/exclude`. Claude Code reads both settings files, so a hook an earlier release wrote in the local one still guards.
+
+`guard check` says whether the guard lets a command line run in the working directory. It exits 0 when it does and 1 when it refuses, with the refusal's message.
 
 | In a root of the pipeline (a Terragrunt unit in a Terragrunt repo) | |
 |---|---|
@@ -799,7 +804,7 @@ It also adds a PreToolUse hook to `.claude/settings.local.json`, which Claude Co
 | refused from a directory that holds a root | Terragrunt's `run --all`, `run-all` and `stack run` with any of the above |
 | run | everything else, such as `init`, `validate`, `fmt`, `plan`, `show` and `state list` |
 
-Outside the roots, the wrappers run every command. The hook applies the same rule to the agent's Bash commands, following `cd` and `sh -c`, and refuses `terragucci approve`, `override`, `stage tf-apply`, `unlock-state`, `pr-merge`, `promote`, `rollback`, `--mode apply` and `rollout --apply` anywhere in the repo. A refusal exits non-zero (1 from a wrapper, 2 from the hook) with a message that names `propose` on `terragucci mcp --propose`. Run it again after the roots change. The guard does not stop an agent that runs a binary another way; [the threat model](/terragucci/reference/threat-model/#trust) says what does.
+Outside the roots, the wrappers run every command. The hook applies the same rule to the agent's Bash commands, following `cd` and `sh -c`, and refuses `terragucci apply`, `approve`, `override`, `state unlock`, `pr-merge`, `promote`, `rollback`, `--mode apply`, `rollout --apply` and `control reconcile --apply` anywhere in the repo. A refusal exits non-zero (1 from a wrapper, 2 from the hook) with a message that names `propose` on `terragucci mcp --propose`. Run `guard install` again after the roots change. The guard does not stop an agent that runs a binary another way; [the threat model](/terragucci/reference/threat-model/#trust) says what does.
 
 ## view
 
@@ -907,13 +912,14 @@ terragucci.yml: 1 warning(s)
 ## config identities
 
 ```bash
-terragucci config identities [--config <file>] [--project <host/path>] [--forge github|gitlab|forgejo] [--repo <owner/name>] [--default-branch <branch>] [--owner-id <id>] [--repo-id <id>] [--no-roots]
+terragucci config identities [--env <name>] [--config <file>] [--project <host/path>] [--forge github|gitlab|forgejo] [--repo <owner/name>] [--default-branch <branch>] [--owner-id <id>] [--repo-id <id>] [--no-roots]
 ```
 
 Prints, for each environment in `environments` and for the roots in none, what each kind of job presents to a cloud: the plan job of a pull request, each wave's deciding job, the apply jobs on the default branch, and the drift job. Use it to write each role's trust, or read it with the [Terraform provider](/terragucci/guides/manage-the-control-repo-with-terraform/#read-the-environments-trust). `--json` prints [the contract](/terragucci/reference/cli-json/#config-identities).
 
 | Flag | Meaning |
 |---|---|
+| `--env` | one environment, by its name; `default` is the roots in none |
 | `--project` | a control repo's project, by its key; its roots are elsewhere, so none are listed |
 | `--forge` | the forge, when neither the config, the project key nor the origin remote names it |
 | `--repo` | the repository the jobs run in, as `owner/name` or a GitLab project's full path; default: the project key's, or the origin remote's |
@@ -1018,7 +1024,7 @@ terragucci approve release <env> [--plan <digest>] [--sign]
 | `--actor` | the name the approval records; under `approval: sealed`, your principal in the signers file |
 | `--sign` | seal the approval with this key, or with git's `user.signingkey` when no key is given; the default under `approval: sealed` |
 | `export <root>` | a [state export](#state-export) request for `<root>`; it counts only from someone other than the person who asked |
-| `unlock <root>` | the release of the lock [`unlock-state`](#unlock-state) found on `<root>` |
+| `unlock <root>` | the release of the lock [`state unlock`](#state-unlock) found on `<root>` |
 | `ephemeral <pr>` | the plans of pull request `<pr>`'s [ephemeral environment](#ephemeral): it approves gate `pr-env` of op `pr-<pr>` for the digest the job printed |
 | `ephemeral <pr>` | pull request `<pr>`'s [ephemeral environment](#ephemeral) |
 | `release <env>` | the gate a [promote or rollback](#promote-and-rollback) into `<env>` waits at: the stage's gate in `.chant/pipeline.ts`, for that release in `<env>`, then with `apply.when: release` the gate of each wave that waits, for the plans it printed, or the components' release gate beside a pipeline the repo wrote itself. With `--plan`, only that digest |
@@ -1102,13 +1108,13 @@ state export: wrote /tmp/terragucci-export-Xb3k/envs_dev_app.3HL4kqtJlcpXroDTDmJ
 
 An approval by the person who asked does not count. A request exports once; another export asks again. It never writes a state to the reports bucket or a job artifact.
 
-## unlock-state
+## state unlock
 
 ```bash
-terragucci unlock-state <root> [--actor <name>] [--binary <b>] [--config <file>]
+terragucci state unlock <root> [--actor <name>] [--binary <b>] [--config <file>]
 ```
 
-Releases the state lock a job killed mid-apply left on `<root>`: the lock file an `s3` backend with `use_lockfile = true` takes, a `gcs` backend's lock object, an `azurerm` backend's lease on the state blob, or the lock of GitLab-managed state. A comment never runs it. Run it at a shell with:
+Also spelled `terragucci unlock-state`. Releases the state lock a job killed mid-apply left on `<root>`: the lock file an `s3` backend with `use_lockfile = true` takes, a `gcs` backend's lock object, an `azurerm` backend's lease on the state blob, or the lock of GitLab-managed state. A comment never runs it. Run it at a shell with:
 
 - the backend's credentials;
 - the forge token in the variable `token_env` names (by default `FORGEJO_TOKEN`, `GITHUB_TOKEN` or `GITLAB_TOKEN`);
@@ -1127,10 +1133,10 @@ Releases the state lock a job killed mid-apply left on `<root>`: the lock file a
 | `--binary`, `--config` | as above |
 
 ```text
-terragucci unlock-state: slow: s3://acme-state/slow.tfstate.tflock holds lock 1f0c..., OperationTypeApply by root@runner-7 at 2026-10-09T18:02:11.420Z
-terragucci unlock-state: slow: no run that began before the lock is alive
-terragucci unlock-state: slow: releasing lock 1f0c..., OperationTypeApply by root@runner-7 at 2026-10-09T18:02:11.420Z waits for an approval of digest jcs1-sha256:6d2b.... Approve it with:
-terragucci unlock-state:   terragucci approve unlock slow --plan jcs1-sha256:6d2b...
+terragucci state unlock: slow: s3://acme-state/slow.tfstate.tflock holds lock 1f0c..., OperationTypeApply by root@runner-7 at 2026-10-09T18:02:11.420Z
+terragucci state unlock: slow: no run that began before the lock is alive
+terragucci state unlock: slow: releasing lock 1f0c..., OperationTypeApply by root@runner-7 at 2026-10-09T18:02:11.420Z waits for an approval of digest jcs1-sha256:6d2b.... Approve it with:
+terragucci state unlock:   terragucci approve unlock slow --plan jcs1-sha256:6d2b...
 ```
 
 An approval names one lock. If that lock was released some other way and a new one taken, the approval does not release the new one and the command exits 4.
@@ -1255,7 +1261,7 @@ Prints the directory it unpacked the release to, after checking it against its S
 
 ## --json
 
-`init`, the `control` commands, `plan`, `stage`, `rollout`, `respond`, `config check`, `config identities`, `forge check`, `query`, `modules`, `templates` and `request` take `--json`, which makes the command print only one envelope on stdout. [The CLI's JSON output](/terragucci/reference/cli-json/) lists the fields.
+`init`, the `control` commands, `plan`, `drift`, `rollout`, `respond`, `config check`, `config identities`, `forge check`, `guard check`, `query`, `modules`, `templates` and `request` take `--json`, which makes the command print only one envelope on stdout. [The CLI's JSON output](/terragucci/reference/cli-json/) lists the fields.
 
 ## Exit codes
 
@@ -1267,11 +1273,11 @@ The codes are the same with or without `--json`, and they are chant's: a pipelin
 | 1 | one or more projects or roots failed, or a usage or config error |
 | 2 | `drift`: a root drifted. The generated drift job reports it and stays green |
 | 3 | waiting on an approval, or on a rollout's pull request |
-| 4 | a wave's plans changed after an approval or a policy override no run applied, so `stage tf-apply` applied nothing; or a share's plans changed after its wave decided, and the roots that moved were not applied |
-| 5 | `stage tf-apply --on-held refuse`: another run's apply holds a resource the wave changes; `unlock-state`: a run that may hold the lock is alive, so nothing was asked or released |
-| 6 | `stage tf-apply --stand-down`: a newer push applies instead |
-| 7 | `stage tf-apply`: chant's policy denied the plan and no override counts |
-| 8 | `stage tf-apply`: a decision point was answered with an answer the gate does not pass on, so nothing applied |
+| 4 | a wave's plans changed after an approval or a policy override no run applied, so `apply` applied nothing; or a share's plans changed after its wave decided, and the roots that moved were not applied |
+| 5 | `apply --on-held refuse`: another run's apply holds a resource the wave changes; `state unlock`: a run that may hold the lock is alive, so nothing was asked or released |
+| 6 | `apply --stand-down`: a newer push applies instead |
+| 7 | `apply`: chant's policy denied the plan and no override counts |
+| 8 | `apply`: a decision point was answered with an answer the gate does not pass on, so nothing applied |
 | 9 | `check-job`: the job runs where its environment's apply is not set to run, so it stopped before any token was fetched; or `check-runner`: the job's runner was not started for it |
 
 | Command | 0 | 1 | 3 | 4 |
@@ -1283,14 +1289,14 @@ The codes are the same with or without `--json`, and they are chant's: a pipelin
 | `plan` | done | a root refused to plan | | |
 | `drift` | no drift; 2 when a root drifted | a root refused to plan | | |
 | `apply` | wave applied, or with `--shares` decided for its shares | a root failed, or the policy denied one; `--json`, or a share with no decision file | waits for an approval | plans changed after an approval or a policy override no run applied, or after a share's wave decided |
-| `publish` | done | OCI tag exists already; git tag exists with different content | | |
+| `release publish` | done | OCI tag exists already; git tag exists with different content | | |
 | `rollout` | complete | stopped | waiting | |
 | `request` | pull request opened or already open, or with `--dry-run` its files listed | a refusal, or a chant without template requests | | |
 | `respond` | event handled, even when the response is `off` | unknown event or missing flag | | |
 | `comment` | decision written, or every note answered | forge error, unreadable event file | | |
 | `pr-lock` | locks taken, refused or released | the locks could not be read or pushed, unreadable event file | | |
 | `config check` | `ok`, with or without warnings | problems found | | |
-| `config identities` | printed | no config, an unknown project, or no forge to name | | |
+| `config identities` | printed | no config, an unknown project or environment, or no forge to name | | |
 | `forge check` | no mismatch | a mismatch, or with `--require-clouds` a cloud not checked; no config, an unknown project, or no forge to name | | |
 | `state export` | the version written and recorded | a root, backend or version it does not export, a file inside a git working tree, a CI job, a request exported already, or nobody named | waits for an approval by someone else | |
 | `check-root`, `check-pins`, `check-policy`, `check-sources` | passed | failed | | |
@@ -1302,14 +1308,15 @@ The codes are the same with or without `--json`, and they are chant's: a pipelin
 | `verify-release` | every target verified | a target refused | | |
 | `modules` | printed, the status recorded, or `consumers.json` written or matching | the catalog could not be read, the token was refused, the status record could not be pushed, or with `consumers --check` the file is out of line; no catalog yet, no registry to read, a module the catalog does not list, a version with no release record, or no `--reason` | | |
 | `ephemeral` | applied, destroyed, or nothing to do | a root failed to plan, apply or destroy; no `ephemeral` roots, a backend no key suffix fits, a Terragrunt unit whose `remote_state` key does not read `TERRAGUCCI_EPHEMERAL_SUFFIX` | the copy waits for an approval | an approval stands for other plans of the copy |
-| `unlock-state` | released, or no lock held | no forge token, a forge it cannot read, a backend with no lock file, or a request that released already | waits for an approval of the lock | |
+| `state unlock` | released, or no lock held | no forge token, a forge it cannot read, a backend with no lock file, or a request that released already | waits for an approval of the lock | |
 | `approve`, `override` | approved | `approve --plan` names a digest no wave waits for; no wave waiting, several waiting and none named, no recorded denial, or the rules differ | | |
 | `notify`, `plan-note`, `approval-status` | always, once the flags parse | a bad flag | | |
 | `notify relay` | never: it serves until stopped | a missing setting, a token that can do more than approve, or a repo it cannot read | | |
 | `query` | rows printed | a bad flag or config, a statement that does not run or writes | | |
 | `mcp` | the client closed stdin | a bad flag or config | | |
-| `guard` | the guard written | a bad flag or config, a control repo, no git checkout, or a Claude Code settings file that is not JSON | | |
+| `guard check` | the guard lets the command run | the guard refuses it, or a bad flag or config | | |
+| `guard install` | the guard written | a bad flag or config, a control repo, no git checkout, or a Claude Code settings file that is not JSON | | |
 | `view` | stopped with Ctrl-C, or the view exported | behold stopped or refused the reports; a bad flag or config, or a source behold cannot read | | |
 | `drift-agent` | prompt written; pull request opened, or the change refused with a comment on the issue | git or the forge failed; a bad flag, or a run that opened no drift issue | | |
 
-Code 4 comes from `stage tf-apply` and `ephemeral`, which have no `--json`.
+Code 4 comes from `apply` and `ephemeral`, which have no `--json`.

@@ -1,5 +1,5 @@
 /**
- * `terragucci unlock-state <root>`: release the backend's state lock that a
+ * `terragucci state unlock <root>`: release the backend's state lock that a
  * job killed mid-apply left behind, behind a gate and on the record.
  *
  * A runner that kills a job never lets the binary release its lock, and the
@@ -108,7 +108,7 @@ export async function unlockState(repo: string, root: string, options: UnlockOpt
   // An instance (`<directory>@<name>`) runs in its directory, with the files its own settings name.
   const dir = resolve(repo, rootDirOf(repo, rel));
   if (!rel || rel.split("/").includes("..") || !existsSync(dir) || !statSync(dir).isDirectory()) throw new ConfigError(`${root} is not a root of this repository`);
-  if (config.projects) throw new ConfigError("unlock-state runs in a project's own checkout, not a control repo");
+  if (config.projects) throw new ConfigError("state unlock runs in a project's own checkout, not a control repo");
   const settings: ResolvedSettings = resolveRepo(config);
   const shape = detectShape(repo, settings);
   const binary = options.binary ?? settings.binary ?? shape.binary([rel]).value;
@@ -128,7 +128,7 @@ export async function unlockState(repo: string, root: string, options: UnlockOpt
   const liveRuns = async () => {
     const target = forgeOf(repo, settings, env);
     const tokenEnv = settings.token_env ?? DEFAULT_TOKEN_ENV[target.kind];
-    if (!target.token) throw new ConfigError(`${tokenEnv} is not set; unlock-state reads the forge's runs with it, to know no run holding the lock is alive`);
+    if (!target.token) throw new ConfigError(`${tokenEnv} is not set; state unlock reads the forge's runs with it, to know no run holding the lock is alive`);
     return forgeTargetLiveRuns(target, fetchFn);
   };
   const fetchFn = options.fetch ?? (globalThis.fetch);

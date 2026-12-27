@@ -1395,6 +1395,16 @@ describe("the rollout job", () => {
     expect(doc.permissions).toEqual({ contents: "read" });
   });
 
+  it("gives the rollout and request jobs a token of their own, and token_env's to the one that names none", () => {
+    const files = (o: object) => Object.fromEntries(renderPipeline({ forge: "github", ...input, rollouts: "*/15 * * * *", templates: true, tokenEnv: "FORGE_TOKEN", ...o }).extra!.map((f) => [f.path, f.content]));
+    const own = files({ requestTokenEnv: "REQUEST_TOKEN", rolloutTokenEnv: "ROLLOUT_TOKEN" });
+    expect(own[".github/workflows/terragucci-request.yml"]).toContain("secrets.REQUEST_TOKEN");
+    expect(own[".github/workflows/terragucci-rollout.yml"]).toContain("secrets.ROLLOUT_TOKEN");
+    for (const f of [".github/workflows/terragucci-request.yml", ".github/workflows/terragucci-rollout.yml"]) expect(own[f]).not.toContain("FORGE_TOKEN");
+    const one = files({ rolloutTokenEnv: "ROLLOUT_TOKEN" });
+    expect(one[".github/workflows/terragucci-request.yml"]).toContain("secrets.FORGE_TOKEN");
+  });
+
   it("github: a drift check in the soak adds issues: read, a team list the team token, and an install line holds no secret", () => {
     const doc = body(renderPipeline({ forge: "github", ...input, install: { binary: "tofu", version: "1.12.0" }, rollouts: "*/15 * * * *", rolloutDriftSoak: true, teamToken: true }).extra![0]!.content);
     expect(doc.permissions).toEqual({ contents: "write", "pull-requests": "write", checks: "read", statuses: "read", issues: "read" });

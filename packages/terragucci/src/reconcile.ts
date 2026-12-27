@@ -1,7 +1,7 @@
 /**
  * `terragucci control reconcile`: from a control repo, bring every project's pipeline
  * in line with the config. A dry run (the default) says what each project's
- * pipeline would become. `--mode apply` pushes a branch to each project that
+ * pipeline would become. `--apply` pushes a branch to each project that
  * changes and opens a pull request there; it never writes a default branch.
  * One project failing does not stop the others.
  *

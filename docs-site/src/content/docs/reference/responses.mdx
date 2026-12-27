@@ -62,7 +62,7 @@ terragucci respond tips --mode apply
 terragucci respond tips --report terragucci-report --branch my-change --mode apply
 terragucci respond publish --module modules/network
 terragucci respond version-bump --module modules/network --mode apply
-terragucci respond rollout modules/network 1.4.0 --mode apply
+terragucci rollout modules/network 1.4.0 --apply
 terragucci respond rollout --mode apply
 ```
 
@@ -135,7 +135,7 @@ With `respond.drift: attribute`, each drifted attribute goes through three steps
 |---|---|
 | the `aws` CLI, version 2 | the generated drift job installs it against a pinned SHA-256 unless it is on the path; a pipeline you write installs it the same way |
 | `cloudtrail:LookupEvents` | on the job's role |
-| the region | `audit_region`, else the CLI's |
+| the region | `drift.audit_log: aws:<region>`, else the CLI's |
 | roots or Terragrunt units | `terragucci drift` lists who changed each attribute in the drift issue, under its root or unit |
 | `decide.token_env` | received on GitHub and Forgejo |
 
@@ -173,7 +173,7 @@ terragucci respond description --report terragucci-report --title "retag email" 
 | no canary | adds `waves.canary` |
 | a rename (`--report`) | adds a `moved` block for each resource the plan destroys and creates with the same configuration ([terragucci-moved](/terragucci/reference/tips/#terragucci-moved)), after the new block, in a pull request into `--branch` |
 
-`tips --report` reads the plans of a `stage tf-plan` report and proposes only the `moved` blocks; run it in a checkout of the branch that renamed the resources, after its plan. The generated tips job runs on the default branch after the applies, without `--report`.
+`tips --report` reads the plans of a `plan` report and proposes only the `moved` blocks; run it in a checkout of the branch that renamed the resources, after its plan. The generated tips job runs on the default branch after the applies, without `--report`.
 
 Under [`synth`](/terragucci/guides/plan-cdk-terrain-stacks/#stack-edits) the tips job runs the command first, and only the canary tip opens: the other two would edit files the command writes.
 

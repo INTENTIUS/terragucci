@@ -29,7 +29,7 @@ The config names variables and never holds a value. Put secrets in your forge's 
 |---|---|---|
 | the run's own token (`github.token` on GitHub and Forgejo) | the generated jobs that post or push | comments and statuses; apply also writes [`chant/lifecycle`](/terragucci/concepts/glossary/#chantlifecycle), and `fmt` pushes to the branch |
 | `GITLAB_TOKEN` | the generated jobs on GitLab | a project access token with the `api` scope, as a masked variable; with `comments:` set it also needs the Developer role; with `gitlab.token: protected` it is also a protected variable, and only default-branch jobs get it |
-| `GITHUB_TOKEN`, `GITLAB_TOKEN`, `FORGEJO_TOKEN` | `reconcile`, `rollout` and `respond --mode apply`, by the project's forge | push branches and open pull requests in the projects they touch |
+| `GITHUB_TOKEN`, `GITLAB_TOKEN`, `FORGEJO_TOKEN` | `control reconcile`, `rollout` and `respond --mode apply`, by the project's forge | push branches and open pull requests in the projects they touch |
 | `TG_TOKEN` | the comment, status, note and respond steps; the wave jobs do not get it | set by the job; set it yourself outside a pipeline |
 | `GITHUB_TOKEN` in a wave job's command step | the wave jobs on GitHub and Forgejo | the job's token, as chant's command token: `pull-requests: write`, and `actions: read` with `review.agent`; the wave jobs have no `statuses: write`, since chant's status jobs post `terragucci/apply` |
 | `CHANT_FORGE_TOKEN` | the wave jobs on GitLab, when `token_env` names a variable other than `GITLAB_TOKEN` | that variable's token |
@@ -88,7 +88,7 @@ Set these on the plan job when `reports.bucket` is set, and in the environment `
 
 ## State
 
-What reads a root's state where it is (the version an apply records, `state export`, `unlock-state`, a migration) uses the credentials the backend would: those its configuration names, else these.
+What reads a root's state where it is (the version an apply records, `state export`, `state unlock`, a migration) uses the credentials the backend would: those its configuration names, else these.
 
 | Variable | Meaning |
 |---|---|
@@ -448,6 +448,6 @@ Internal; a value set in `env:` is overwritten.
 | `TF_HTTP_ADDRESS`, `TF_PLUGIN_CACHE_DIR` | read from your job: GitLab state lowers parallelism; the roots of a stage share the cache, or one of the stage's own when it is unset |
 | `TF_CLI_CONFIG_FILE` | set in the image's Dockerfile, which `terragucci image recipe` writes: the CLI config that installs every provider from the image's mirror |
 | `TF_PLUGIN_CACHE_MAY_BREAK_DEPENDENCY_LOCK_FILE` | set to `true` for a root whose `.terraform.lock.hcl` does not pin its providers at the binary's registry, so its init takes them from the shared cache instead of downloading over a copy another plan is running ([Applies side by side](/terragucci/reference/pipeline/#applies-side-by-side)) |
-| `TF_HTTP_USERNAME`, `TF_HTTP_PASSWORD`, `TF_HTTP_LOCK_ADDRESS`, `TF_HTTP_UNLOCK_ADDRESS`, `TF_HTTP_LOCK_METHOD`, `TF_HTTP_UNLOCK_METHOD` | read from your job or shell, as the binary reads them, on [GitLab-managed state](/terragucci/reference/pipeline/#gitlab-managed-state): the serial each apply records, `state export`, `unlock-state` and ephemeral copies |
+| `TF_HTTP_USERNAME`, `TF_HTTP_PASSWORD`, `TF_HTTP_LOCK_ADDRESS`, `TF_HTTP_UNLOCK_ADDRESS`, `TF_HTTP_LOCK_METHOD`, `TF_HTTP_UNLOCK_METHOD` | read from your job or shell, as the binary reads them, on [GitLab-managed state](/terragucci/reference/pipeline/#gitlab-managed-state): the serial each apply records, `state export`, `state unlock` and ephemeral copies |
 
 

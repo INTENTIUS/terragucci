@@ -67,7 +67,7 @@ This one goes in a `terragucci.yml` without `environments`. [Apply a pull reques
 
 ## Move an existing repository to releases
 
-With `promotion` set and `apply.when` left out, the next `init` writes the release workflows. `terragucci ci`, `terragucci ci --check` and `terragucci config check` print that beforehand. Until you commit new workflows, the old ones keep running.
+With `promotion` set and `apply.when` left out, the next `init` or `ci` writes the release workflows. `terragucci ci --check` and `terragucci config check` print that beforehand. Until you commit new workflows, the old ones keep running.
 
 A repo that uses something from the [list above](#apply-on-merge) stays on merge, and `init` writes the same workflows as before. Set `apply: { when: merge }` to stay on merge in any repo.
 

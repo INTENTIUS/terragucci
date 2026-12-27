@@ -83,7 +83,7 @@ If one deploy of every stack in order is all you need, `cdktn deploy` already do
        # synth in terragucci.yml: write the roots before reading them.
        ( set -e; npm ci && npx cdktn synth ) || { tg status terragucci/plan failure "the synth command failed"; echo "terragucci: the synth command failed" >&2; exit 1; }
        ...
-       terragucci stage tf-plan --out terragucci-report --binary tofu --layers 'cdktf.out/stacks/dev,cdktf.out/stacks/prod' ...
+       terragucci plan --out terragucci-report --binary tofu --layers 'cdktf.out/stacks/dev,cdktf.out/stacks/prod' ...
    ```
      </TabItem>
      <TabItem label="GitLab">
@@ -96,7 +96,7 @@ If one deploy of every stack in order is all you need, `cdktn deploy` already do
          # synth in terragucci.yml: write the roots before reading them.
          ( set -e; npm ci && npx cdktn synth ) || { tg status terragucci/plan failure "the synth command failed"; echo "terragucci: the synth command failed" >&2; exit 1; }
          ...
-         terragucci stage tf-plan --out terragucci-report --binary tofu --layers 'cdktf.out/stacks/dev,cdktf.out/stacks/prod' ...
+         terragucci plan --out terragucci-report --binary tofu --layers 'cdktf.out/stacks/dev,cdktf.out/stacks/prod' ...
          PLAN
    ```
      </TabItem>
@@ -141,7 +141,7 @@ A command that fails ends the job; the plan job also sets `terragucci/plan` to f
 | Which stacks a pull request plans | the ones the change affects; see below |
 | Format check | the `.tf`, `.tofu` and `.tfvars` files git tracks, one directory at a time, so the packages `npm ci` installs are left out |
 | Terragrunt | not supported: `init` refuses `synth` in a Terragrunt repo |
-| [Ephemeral environments](/terragucci/guides/ephemeral-environments/#synthesized-roots) | the `ephemeral` job runs the synth command in the pull request's checkout, then copies the stacks `ephemeral.roots` names under keys suffixed `-pr-<n>` |
+| [Ephemeral environments](/terragucci/guides/ephemeral-environments/#synthesized-roots) | the `ephemeral-plan` and `ephemeral` jobs run the synth command in the pull request's checkout, then copy the stacks `ephemeral.roots` names under keys suffixed `-pr-<n>` |
 | [Linked roots](/terragucci/concepts/waves-and-approvals/#linked-roots) | a stack that reads another's state through a remote state data source, such as `DataTerraformRemoteStateS3`, plans on that stack's planned outputs, read from its `cdk.tf.json` |
 | [State migrations](/terragucci/guides/move-resources-between-roots/) | a migration file names stacks by their roots, such as `cdktf.out/stacks/dev`; `tf-plan` proves it against each stack's `cdk.tf.json` after the synth, and wave 1 writes it once approved. Move the construct in the app in the same change, keeping its id, so the address in the other stack is the same |
 

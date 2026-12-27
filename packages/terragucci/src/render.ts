@@ -373,6 +373,9 @@ export interface PipelineInput {
   drift?: string;
   /** `templates:` is set: the request job, in a file of its own. */
   templates?: boolean;
+  /** `templates.token_env` and `rollouts.token_env`, where they name another secret than `token_env`. */
+  requestTokenEnv?: string;
+  rolloutTokenEnv?: string;
   /** `rollouts:`, when `respond.rollout` is not off: the cron of the job that continues every rollout in flight. */
   rollouts?: string;
   /** `rollouts.soak` has a `drift` check: the rollout job reads the open drift issue. */
@@ -1608,6 +1611,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
   const rolloutRender: RolloutRender | undefined = rollouts
     ? {
         ...deliveryBase,
+        ...(input.rolloutTokenEnv ? { tokenEnv: input.rolloutTokenEnv } : {}),
         schedule: rollouts,
         ...(input.rolloutDriftSoak ? { driftSoak: true } : {}),
         ...(installStep ? { install: installStep } : {}),
@@ -1616,7 +1620,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
       }
     : undefined;
   const delivery = [
-    ...(input.templates ? [{ path: REQUEST_PATHS[forge], content: header(image, input.imageFromConfig) + tagComments(requestFile(deliveryBase)) }] : []),
+    ...(input.templates ? [{ path: REQUEST_PATHS[forge], content: header(image, input.imageFromConfig) + tagComments(requestFile({ ...deliveryBase, ...(input.requestTokenEnv ? { tokenEnv: input.requestTokenEnv } : {}) })) }] : []),
     ...(rolloutRender ? [{ path: ROLLOUT_PATHS[forge], content: header(image, input.imageFromConfig) + tagComments(rolloutFile(rolloutRender)) }] : []),
   ];
   const checkBody = withConsumersCheck(withCheckHooks(tg ? terragruntCheckScript(tg, binary) : checkScript(binary, roots, input.synth, input.rootPins === true, input.generate === true, input.atmos !== undefined, input.sources === true, input.mirror === true, input.parallelism), roots, input.checkHooks, tg !== undefined), input.control !== undefined, tg !== undefined);
