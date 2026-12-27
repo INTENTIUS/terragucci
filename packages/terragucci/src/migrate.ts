@@ -291,6 +291,36 @@ export function groupedPipeline(repo: string): string | undefined {
   return undefined;
 }
 
+/**
+ * The generated pipeline that applies before the merge and whose waves' plan
+ * jobs take a cloud identity, or undefined. A migration runs in wave 1's plan
+ * job, which there holds the plan identities alone.
+ */
+export function beforeMergePipeline(repo: string): string | undefined {
+  for (const [forge, rel] of Object.entries(PIPELINE_PATHS)) {
+    const path = join(repo, rel);
+    if (!existsSync(path)) continue;
+    const text = readFileSync(path, "utf-8");
+    if (!text.startsWith(MARKER) || !text.includes("apply-wave-1-plan:")) continue;
+    let doc: unknown;
+    try {
+      doc = parseYAML(text.split("\n").filter((l) => !l.startsWith("#")).join("\n"));
+    } catch {
+      continue;
+    }
+    const jobs = (forge === "gitlab" ? doc : (doc as { jobs?: unknown } | undefined)?.jobs) as Record<string, Record<string, unknown>> | undefined;
+    const plan = jobs?.["apply-wave-1-plan"];
+    if (!plan) continue;
+    if (plan.id_tokens !== undefined || plan["enable-openid-connect"] === true || (plan.permissions as Record<string, unknown> | undefined)?.["id-token"] === "write") return rel;
+  }
+  return undefined;
+}
+
+/** Why a pull request's plan refuses `files`, the migrations no run applied yet, in a repo whose pipeline applies before the merge (beforeMergePipeline). */
+export function beforeMergeMigrationProblem(files: readonly string[], pipeline: string): string {
+  return `${files.join(", ")} ${files.length === 1 ? "is a state migration" : "are state migrations"}, and ${pipeline} applies before the merge: wave 1's plan job runs a migration, and it holds the plan identities alone, which cannot write a state; merge ${files.length === 1 ? "the migration" : "the migrations"} with apply.when: merge, then set it back`;
+}
+
 /** Why a pull request's plan refuses `files`, the migrations no run applied yet, in a repo whose pipeline is `grouped` (groupedPipeline). */
 export function groupedMigrationProblem(files: readonly string[], grouped: string): string {
   return `${files.join(", ")} ${files.length === 1 ? "is a state migration" : "are state migrations"}, and ${grouped} applies each wave in a job per identity: wave 1's deciding job runs a migration, and it holds the plan roles alone, which cannot write a state, so a grouped repo cannot run state migrations; leave ${files.length === 1 ? "the file" : "the files"} out of this change`;
@@ -885,6 +915,11 @@ export async function runMigrations(repo: string, options: RunMigrationsOptions)
   const grouped = options.planOnly && pending.length > 0 ? groupedPipeline(repo) : undefined;
   if (grouped) {
     log(`migrations: ${groupedMigrationProblem(pending.map((m) => m.file), grouped)}`);
+    return { code: EXIT.failed, records: [] };
+  }
+  const beforeMerge = options.planOnly && pending.length > 0 ? beforeMergePipeline(repo) : undefined;
+  if (beforeMerge) {
+    log(`migrations: ${beforeMergeMigrationProblem(pending.map((m) => m.file), beforeMerge)}`);
     return { code: EXIT.failed, records: [] };
   }
   for (const m of migrations) {

@@ -16,7 +16,7 @@ import { wavesSpec, waveCallArgv } from "../src/chant-waves";
 import { renderPipeline, RenderError, type PipelineInput } from "../src/render";
 import { withEnvironmentRoles } from "../src/environments";
 import { shapeProblems } from "../src/refusals";
-import { groupedPipeline, runMigrations } from "../src/migrate";
+import { beforeMergePipeline, groupedPipeline, runMigrations } from "../src/migrate";
 import { PIPELINE_PATHS } from "../src/render";
 import { backend, tmp, write } from "./helpers";
 
@@ -293,6 +293,19 @@ describe("apply groups: state migrations", () => {
       const r = await runMigrations(dir, { binary: "tofu", planOnly: true, log: (l) => void lines.push(l), exec: async () => ({ code: 1, stdout: "", out: "no binary should run" }) });
       expect(r).toEqual({ code: 1, records: [] });
       expect(lines.join("\n")).toContain(`migrations: migrations/move-logs.yml is a state migration, and ${PIPELINE_PATHS[forge]} applies each wave in a job per identity: wave 1's deciding job runs a migration, and it holds the plan roles alone`);
+    }
+  });
+
+  it("a pull request's plan refuses a migration where each wave applies before the merge, whose plan job holds the plan identities", async () => {
+    for (const forge of ["gitlab", "forgejo"] as const) {
+      const before = { applyWhen: "pull-request", ...(forge === "gitlab" ? { comments: "*/5 * * * *", applyMergeTokenEnv: "MERGE_TOKEN" } : {}) } as never;
+      const text = renderPipeline(input(forge, { oidc: TOP }, before)).content;
+      const lines: string[] = [];
+      const run = (dir: string) => runMigrations(dir, { binary: "tofu", planOnly: true, log: (l) => void lines.push(l), exec: async () => ({ code: 1, stdout: "", out: "no binary should run" }) });
+      expect(await run(write(tmp(), { [PIPELINE_PATHS[forge]]: text, "migrations/move-logs.yml": MIGRATION }))).toEqual({ code: 1, records: [] });
+      expect(lines.join("\n")).toContain(`migrations: migrations/move-logs.yml is a state migration, and ${PIPELINE_PATHS[forge]} applies before the merge: wave 1's plan job runs a migration, and it holds the plan identities alone`);
+      // With no cloud identity the plan job holds what the wave does, so nothing is refused for it.
+      expect(beforeMergePipeline(write(tmp(), { [PIPELINE_PATHS[forge]]: renderPipeline(input(forge, {}, before)).content }))).toBeUndefined();
     }
   });
 
