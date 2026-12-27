@@ -76,7 +76,7 @@
  *   terragucci action --resume [--dry-run] [--out <file>]   (run each action whose approval now stands, as the person who asked; run by the resume job)
  *   terragucci migrate revert <migration>   (write the migration that puts back the states an applied migration wrote)
  *   terragucci state unlock <root> [--binary <b>] [--config <file>] [--actor <name>]   (release a state lock no live run holds, once its approval stands; see unlock.ts)
- *   terragucci ephemeral up|check|down|sweep [--pr <n>] [--head <sha>] [--reason closed|expired] [--base <ref>]   (a pull request's copy of the ephemeral roots; see ephemeral.ts)
+ *   terragucci ephemeral prepare|up|check|down|sweep|record [--pr <n>] [--head <sha>] [--reason closed|expired] [--base <ref>]   (a pull request's copy of the ephemeral roots; see ephemeral.ts)
  *   terragucci state export <root> [--version <id>] [--out <file>] [--actor <name>]   (ask for one version of a root's state, and once someone else approved it, download it to this machine)
  *   terragucci override <root> --rule <id> [--rule <id>] --reason <text> [--sign [<key>]] [--actor <name>] [--dry-run]   (override a policy denial of one plan, recorded on chant/lifecycle)
  *   terragucci respond <event> [--mode dry-run|apply] [event flags]
@@ -224,7 +224,7 @@ import { describeQuery, describeTable, query, readTable, type QueryOptions } fro
 import { driftStarter, pushDriftChange, showDrift, writeDriftPrompt } from "./drift-agent";
 import { parseImport } from "./respond/drift";
 import { unlockState } from "./unlock";
-import { ephemeralCheck, ephemeralDown, ephemeralSweep, ephemeralUp } from "./ephemeral";
+import { ephemeralCheck, ephemeralDown, ephemeralPrepare, ephemeralRecord, ephemeralSweep, ephemeralUp } from "./ephemeral";
 import { publishTarget, repoRoot, view, viewProject, viewReports, viewSource } from "./view";
 
 const USAGE = `usage:
@@ -319,10 +319,12 @@ const USAGE = `usage:
   terragucci state unlock <root> [--binary <b>] [--config <file>] [--actor <name>]
   terragucci action <root> <address> [--json] [--actor <name>] [--binary <b>] [--config <file>]   run one Terraform action block under a gated request (exit 3 while it waits)
   terragucci action --decide --layers <a,b;c> --out <file> [--forge forgejo] | --from <file> [--forge forgejo] | --resume [--dry-run] [--out <file>]   (run by the generated action workflow and resume job)
-  terragucci ephemeral up --pr <n> [--head <sha>] [--plan-only] [--report <file>] [--base <ref>] [--binary <b>] [--config <file>]   (run by the generated pipeline)
+  terragucci ephemeral prepare --out <file> [--pr <n> [--head <sha>]] [--base <ref>] [--config <file>]   (run by the generated pipeline)
+  terragucci ephemeral up --pr <n> [--head <sha>] [--plan-only] [--report <file>] [--prepared <file>] [--outcome <file>] [--base <ref>] [--binary <b>] [--config <file>]
   terragucci ephemeral check --pr <n> --head <sha> --report <file> --out <file> [--base <ref>] [--config <file>]
-  terragucci ephemeral down --pr <n> --reason closed|expired [--base <ref>] [--binary <b>] [--config <file>]
-  terragucci ephemeral sweep [--base <ref>] [--binary <b>] [--config <file>]
+  terragucci ephemeral down --pr <n> --reason closed|expired [--prepared <file>] [--outcome <file>] [--base <ref>] [--binary <b>] [--config <file>]
+  terragucci ephemeral sweep [--prepared <file>] [--outcome <file>] [--base <ref>] [--binary <b>] [--config <file>]
+  terragucci ephemeral record --outcome <file> [--pr <n> --head <sha>] [--base <ref>] [--config <file>]
   terragucci state export <root> [--version <id>] [--out <file>] [--actor <name>]
   terragucci respond plan|wave-refused|apply-failed|drift|tips|publish|rollout|version-bump|description [--mode dry-run|apply] [flags]
   terragucci fmt [--binary <b>] [--terragrunt]   format the working tree (run by chant's commit job after a check finds formatting)
@@ -1370,9 +1372,19 @@ async function run(argv: string[]): Promise<number> {
       }
       case "ephemeral": {
         const sub = args[0];
-        const common = { ...(str(flags, "binary") ? { binary: str(flags, "binary") } : {}), ...(str(flags, "config") ? { config: str(flags, "config") } : {}), ...(str(flags, "base") ? { base: str(flags, "base") } : {}), ...(str(flags, "actor") ? { actor: str(flags, "actor") } : {}), log: (l: string) => console.log(`terragucci ephemeral: ${l}`) };
+        const common = { ...(str(flags, "binary") ? { binary: str(flags, "binary") } : {}), ...(str(flags, "config") ? { config: str(flags, "config") } : {}), ...(str(flags, "base") ? { base: str(flags, "base") } : {}), ...(str(flags, "actor") ? { actor: str(flags, "actor") } : {}), ...(str(flags, "prepared") ? { prepared: str(flags, "prepared") } : {}), ...(str(flags, "outcome") ? { outcome: str(flags, "outcome") } : {}), log: (l: string) => console.log(`terragucci ephemeral: ${l}`) };
         if (sub === "sweep") return await ephemeralSweep(cwd, common);
-        if (sub !== "up" && sub !== "check" && sub !== "down") throw new ConfigError("ephemeral takes up, check, down or sweep");
+        if (sub === "prepare" || sub === "record") {
+          const which = { ...(str(flags, "pr") ? { pr: wholeFlag("pr", str(flags, "pr")!) } : {}), ...(str(flags, "head") ? { head: str(flags, "head") } : {}) };
+          if (sub === "record") {
+            if (!common.outcome) throw new ConfigError("ephemeral record takes --outcome <file>");
+            return await ephemeralRecord(cwd, { ...common, ...which, outcome: common.outcome });
+          }
+          const out = str(flags, "out");
+          if (!out) throw new ConfigError("ephemeral prepare takes --out <file>");
+          return await ephemeralPrepare(cwd, { ...common, ...which, out });
+        }
+        if (sub !== "up" && sub !== "check" && sub !== "down") throw new ConfigError("ephemeral takes prepare, up, check, down, sweep or record");
         const pr = wholeFlag("pr", str(flags, "pr") ?? "");
         const head = str(flags, "head");
         const report = str(flags, "report");

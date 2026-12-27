@@ -498,6 +498,16 @@ function fetchLifecycle(repo: string): boolean {
 /** The gate ledger as `chant/lifecycle` on origin holds it now: the waves' gates, or with `path` another op's file. */
 export function readLedger(repo: string, path: string = LEDGER_PATH): GateLedger {
   if (!fetchLifecycle(repo)) return { pending: [], resolutions: [] };
+  return fetchedLedger(repo, path);
+}
+
+/** Bring LEDGER_READ_REF to `chant/lifecycle` on origin, or drop it when origin has none, for a step after this one that holds no token to fetch with. */
+export function refreshLedger(repo: string): void {
+  if (!fetchLifecycle(repo)) git(repo, ["update-ref", "-d", LEDGER_READ_REF]);
+}
+
+/** The gate ledger as LEDGER_READ_REF holds it, fetched by an earlier step ({@link refreshLedger}): nothing asks origin. */
+export function fetchedLedger(repo: string, path: string = LEDGER_PATH): GateLedger {
   const show = git(repo, ["show", `${LEDGER_READ_REF}:${path}`]);
   const ledger = parseLedger(show.status === 0 ? show.stdout : "");
   const applied = git(repo, ["show", `${LEDGER_READ_REF}:${appliedPathFor(path)}`]);

@@ -40,7 +40,7 @@ The state key is the root's own with `-pr-<n>` added: `envs/preview/app/terrafor
 
 3. Let the plan role read the environments' states: the keys `-pr-` is in. The apply role reads and writes them.
 
-4. Run `npx terragucci init` and commit what it writes: the `ephemeral-plan`, `ephemeral-check` and `ephemeral` jobs, and on GitHub and Forgejo the `ephemeral-down` job and the sweep workflow `terragucci-ephemeral.yml`.
+4. Run `npx terragucci init` and commit what it writes: the `ephemeral-plan`, `ephemeral-check`, `ephemeral` and `ephemeral-record` jobs, and on GitHub and Forgejo the `ephemeral-down` job and the sweep workflow `terragucci-ephemeral.yml`.
 
 5. Open a pull request. The `ephemeral-plan` job runs from the default branch's workflow with the plan role. It checks out the pull request's head apart, plans the environment there, and prints the command that approves it (see [The gate](#the-gate)):
 
@@ -75,14 +75,17 @@ terragucci approve ephemeral 12 --plan sha256:6d2b...
 
 It records the approval at chant's gate `pr-env` of op `pr-12`, in `_gates/pr-12.jsonl` on `chant/lifecycle`. The digest names the head commit together with its plan, so each push waits for an approval of its own. Under `approval: sealed` only a sealed approval counts, and `terragucci approve` signs it.
 
-| Job | Runs the pull request's code | Cloud identity |
-|---|---|---|
-| `ephemeral-plan` | yes | plan |
-| `ephemeral-check` | no | none |
-| `ephemeral` | yes, once a person approved that commit with that plan | apply |
-| `ephemeral-down`, the sweep | its roots, for the destroy | apply |
+| Job | Runs the pull request's code | Cloud identity | Forge token |
+|---|---|---|---|
+| `ephemeral-plan` | yes | plan | reads, and is gone before the code starts |
+| `ephemeral-check` | no | none | reads |
+| `ephemeral` | yes, once a person approved that commit with that plan | apply | reads, and is gone before the code starts |
+| `ephemeral-down`, the sweep | its roots, for the destroy | apply | reads, and is gone before the code starts |
+| `ephemeral-record`, and the sweep's record job | no | none | pushes the records to `chant/lifecycle` |
 
-With `identity: apply` under `ephemeral`, one `ephemeral` job plans, waits and applies, all with the apply role. An approval there names the plan's digest alone, so it also covers a later push that plans the same, and a plan with nothing to change restarts the TTL.
+On GitLab every job uses the project token, whose scopes are the ones you gave it. A job that runs the merge request's code unsets it first.
+
+With `identity: apply` under `ephemeral`, one `ephemeral` job plans, waits and applies, all with the apply role. `ephemeral-record` follows it. An approval there names the plan's digest alone, so it also covers a later push that plans the same, and a plan with nothing to change restarts the TTL.
 
 No gate holds a destroy. Closing the pull request is the decision, and so is the TTL the default branch set. Before anything is destroyed, the teardown checks that each root's recorded state key carries `-pr-<n>`, so a root's own state is never destroyed.
 
@@ -93,6 +96,8 @@ An environment expires `ttl` after its last apply, so a pull request that keeps 
 ## The records
 
 Every apply and destroy is a line in `_pr-envs/records.jsonl` on `chant/lifecycle`, and the [audit trail](/terragucci/reference/audit-trail/) lists them as `ephemeral-apply` and `ephemeral-destroy`. Environments applied by terragucci 0.4.42 or earlier are recorded in `_gates/tf-ephemeral/done.jsonl`. terragucci still reads that file, so those environments are destroyed on close or at expiry like the rest. Nothing has to be moved.
+
+The record job writes the lines. It takes each root's state key and result from the job before it. The commit comes from the pull request event, and the approvers from the ledger. After you run a failed `ephemeral` job again on GitLab, run `ephemeral-record` again too.
 
 ## Per forge
 

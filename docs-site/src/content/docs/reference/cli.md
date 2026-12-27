@@ -1172,20 +1172,26 @@ An approval names one lock. If that lock was released some other way and a new o
 ## ephemeral
 
 ```bash
-terragucci ephemeral up --pr <n> [--head <sha>] [--plan-only] [--report <file>] [--base <ref>] [--binary <b>] [--config <file>]
+terragucci ephemeral prepare --out <file> [--pr <n> [--head <sha>]] [--base <ref>] [--config <file>]
+terragucci ephemeral up --pr <n> [--head <sha>] [--plan-only] [--report <file>] [--prepared <file>] [--outcome <file>] [--base <ref>] [--binary <b>] [--config <file>]
 terragucci ephemeral check --pr <n> --head <sha> --report <file> --out <file> [--base <ref>] [--config <file>]
-terragucci ephemeral down --pr <n> --reason closed|expired [--base <ref>] [--binary <b>] [--config <file>]
-terragucci ephemeral sweep [--base <ref>] [--binary <b>] [--config <file>]
+terragucci ephemeral down --pr <n> --reason closed|expired [--prepared <file>] [--outcome <file>] [--base <ref>] [--binary <b>] [--config <file>]
+terragucci ephemeral sweep [--prepared <file>] [--outcome <file>] [--base <ref>] [--binary <b>] [--config <file>]
+terragucci ephemeral record --outcome <file> [--pr <n> --head <sha>] [--base <ref>] [--config <file>]
 ```
 
 The generated pipeline runs it for [`ephemeral`](/terragucci/reference/config/#ephemeral-environments). It reads `ephemeral` from the checkout's terragucci.yml (the default branch, or `--base`) and checks out the pull request's code separately from the forge's pull request ref.
 
 | Subcommand | What it does |
 |---|---|
+| `prepare` | fetches `chant/lifecycle` and the commits the copies are at, and asks the forge whether each live copy's pull request is open, reading it with `TG_TOKEN`; it writes the answers to `--out`. `--pr` limits it to one pull request |
 | `up` | inits each root the globs match at `--head` with `-backend-config` naming its key with `-pr-<n>` added, and plans it. A plan that changes something waits at gate `pr-env` of op `pr-<n>` for an approval, printing `terragucci approve ephemeral <n> --plan <digest>` and exiting 3. The digest names the head commit with the plan, or the plan alone under `identity: apply`. Once approved, or with nothing to change, it applies and appends the copy, each root's state key, its expiry and who approved it to `_pr-envs/records.jsonl`. `--plan-only` plans, prints the command and exits 0; `--report` writes the result as JSON |
 | `check` | reads the report of `up --plan-only` and writes `CHANT_PR_ENV_APPROVED=true` or `=false` to `--out`; it exits 3 until a person has approved that head with that plan, and 0 when the plan changes nothing |
 | `down` | plans the destroy of each root of the live copy and applies it, in reverse order, from the commit the copy applied, and appends the destroy with `--reason` and how many roots it destroyed; with no live copy it does nothing |
 | `sweep` | destroys each live copy whose TTL passed (`expired`), and each whose pull request the forge says is closed or merged (`closed`), reading it with `TG_TOKEN` |
+| `record` | writes the records in `--outcome` to `_pr-envs/records.jsonl` and pushes them. It reads the file as data: the commit comes from `--head`, the expiry from `ttl`, the approvers from the ledger, and it refuses a root `ephemeral.roots` does not match. It exits as the run that wrote the file did, or 1 when a record was refused or the push failed |
+
+`up`, `down` and `sweep` run the pull request's code, so the pipeline starts them without a forge token. With `--prepared` they read what `prepare` fetched. With `--outcome` they write their records to the file for `record`, which runs in a job of its own. On GitLab a run that failed and left a record exits 10 with `--outcome`: the job allows that code, so the pipeline goes on to the record job, which then fails.
 
 These are config errors (exit 1):
 

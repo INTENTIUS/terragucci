@@ -522,6 +522,8 @@ Every apply and destroy is a line in `_pr-envs/records.jsonl` on [`chant/lifecyc
 | `plan-then-apply` (default) | `ephemeral-plan` runs the pull request's code with the plan identity. `ephemeral-check` holds no cloud identity and runs none of that code. `ephemeral` starts with the apply identity once the check finds the approval | the head commit with its plan |
 | `apply` | `ephemeral` plans and applies with the apply identity | the plan |
 
+The jobs that run the pull request's code hold no forge token that can write. `ephemeral-record` pushes the record of an apply or a destroy to `chant/lifecycle`, and it runs none of that code; `sweep-record` does the same for the sweep.
+
 The plan identity needs to read the copies' states, at the keys with `-pr-` in them. Under `plan-then-apply` an empty plan starts no apply.
 
 terragucci runs no CLI workspaces, so a copy uses a state key suffix instead. A suffixed key is a separate state, and its lock file and the bucket listing show it by name. A copy works with an `s3`, `azurerm` or `gcs` backend, and a `local` one; a root on another backend or in HCP Terraform (a `cloud` block) fails its job with a config error naming it.

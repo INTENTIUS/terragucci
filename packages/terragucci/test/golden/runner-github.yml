@@ -585,32 +585,68 @@ jobs:
     runs-on: plan-runner
     container:
       image: img:1
-    if: github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.full_name == github.repository && github.event.action != 'closed'
     permissions:
       contents: read
+    if: github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.full_name == github.repository && github.event.action != 'closed'
+    outputs:
+      report_0: '${{ steps.copy.outputs.report_0 }}'
     concurrency:
       group: terragucci-ephemeral-${{ github.repository }}-${{ github.event.pull_request.number }}-plan
       cancel-in-progress: false
     env:
       TF_VAR_db_password: '${{ secrets.TF_VAR_db_password }}'
       TF_VAR_region: '${{ vars.TF_VAR_region }}'
-      TG_TOKEN: '${{ github.token }}'
       TG_PR: '${{ github.event.pull_request.number }}'
       TG_SHA: '${{ github.event.pull_request.head.sha }}'
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          fetch-depth: 0
-      - name: Plan the pull request's copy of the ephemeral roots
+      - name: Check out the default branch
         shell: bash
-        run: terragucci ephemeral up --plan-only --report .terragucci-ephemeral/plan.json --pr "$TG_PR" --head "$TG_SHA" --binary tofu
-      - name: Hand the plan's report on
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: ephemeral-plan
-          path: .terragucci-ephemeral/plan.json
-          if-no-files-found: ignore
+        env:
+          TG_TOKEN: '${{ github.token }}'
+        run: |-
+          set -eu
+          git config --global --add safe.directory "$PWD" 2>/dev/null || true
+          [ -d .git ] || git init -q .
+          git remote get-url origin >/dev/null 2>&1 || git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          if [ -n "${TG_TOKEN:-}" ]; then
+            chant_auth="$(printf 'x-access-token:%s' "$TG_TOKEN" | base64 | tr -d '\n')"
+            export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $chant_auth"
+            unset chant_auth
+          fi
+          ref="${TG_REF:-$GITHUB_REF}"
+          want="${TG_REF:-$GITHUB_SHA}"
+          case "$ref" in
+            refs/heads/*) target="refs/remotes/origin/${ref#refs/heads/}" ;;
+            refs/tags/*) target="$ref" ;;
+            refs/*) target="refs/remotes/${ref#refs/}" ;;
+            *) target="refs/remotes/origin/terragucci-head" ;;
+          esac
+          if git rev-parse -q --verify HEAD >/dev/null; then git clean -ffdxq; fi
+          git -c protocol.version=2 fetch -q --prune --no-recurse-submodules origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*' "+$want:refs/chant/want"
+          git update-ref "$target" refs/chant/want
+          case "$ref" in
+            refs/heads/*) git checkout -q --force -B "${ref#refs/heads/}" "$target" ;;
+            *) git checkout -q --force --detach "$target" ;;
+          esac
+      - name: Fetch the ledger and the pull request's commits, with the job's token
+        shell: bash
+        env:
+          TG_TOKEN: '${{ github.token }}'
+        run: |-
+          set -eu
+          chant_auth="$(printf 'x-access-token:%s' "$TG_TOKEN" | base64 | tr -d '\n')"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $chant_auth"
+          unset chant_auth
+          terragucci ephemeral prepare --out .terragucci-ephemeral-prepared.json --pr "$TG_PR" --head "$TG_SHA"
+      - id: copy
+        name: Plan the pull request's copy of the ephemeral roots
+        shell: bash
+        run: |-
+          if [ -z "${CHANT_NO_FORGE_TOKEN:-}" ] && [ "${0#*/}" != "$0" ] && [ -f "$0" ] && ! { [ "${0##*/}" = sh ] || [ "${0##*/}" = bash ] || [ "${0##*/}" = dash ]; } && command -v env >/dev/null 2>&1 && command -v bash >/dev/null 2>&1; then exec env -u CHANT_FORGE_TOKEN -u CHANT_GITHUB_TOKEN -u CHANT_FORGEJO_TOKEN -u CHANT_GITLAB_TOKEN -u CHANT_CHECKOUT_TOKEN -u GITHUB_TOKEN -u GH_TOKEN -u FORGEJO_TOKEN -u GITEA_TOKEN -u GITLAB_TOKEN -u CI_JOB_TOKEN -u ACTIONS_RUNTIME_TOKEN -u TG_TOKEN -u TG_MERGE_TOKEN CHANT_NO_FORGE_TOKEN=1 bash --noprofile --norc -e -o pipefail "$0"; fi; unset CHANT_FORGE_TOKEN CHANT_GITHUB_TOKEN CHANT_FORGEJO_TOKEN CHANT_GITLAB_TOKEN CHANT_CHECKOUT_TOKEN GITHUB_TOKEN GH_TOKEN FORGEJO_TOKEN GITEA_TOKEN GITLAB_TOKEN CI_JOB_TOKEN ACTIONS_RUNTIME_TOKEN TG_TOKEN TG_MERGE_TOKEN
+          chant_report="$PWD/.terragucci-ephemeral"
+          chant_handover() { node -e 'const fs=require("fs"),p=require("path"),z=require("zlib");const [dir,out]=process.argv.slice(1);const CHUNK=450000,PARTS=1,NOTE=["report.md"];const all={};const walk=(d,r)=>{let n=[];try{n=fs.readdirSync(d).sort()}catch{return}for(const x of n){const f=p.join(d,x),k=r?r+"/"+x:x;let s;try{s=fs.lstatSync(f)}catch{continue}if(s.isDirectory())walk(f,k);else if(s.isFile())all[k]=fs.readFileSync(f).toString("base64")}};walk(dir,"");const pack=(o)=>z.gzipSync(JSON.stringify(o)).toString("base64");let b=pack(all);if(b.length>CHUNK*PARTS){b=pack(Object.fromEntries(Object.entries(all).filter(([k])=>NOTE.includes(k))));if(b.length>CHUNK*PARTS){b=pack({});console.error("terragucci: the report is too large to hand to the next job, even cut to report.md; it hands on none of it")}else console.error("terragucci: the report is too large to hand to the next job whole; it hands on report.md")}let o="";for(let i=0;i*CHUNK<b.length;i++)o+="report_"+i+"="+b.slice(i*CHUNK,(i+1)*CHUNK)+"\n";fs.appendFileSync(out,o);' "$chant_report" "${GITHUB_OUTPUT:-/dev/null}" || echo "terragucci: the report could not be handed to the next job" >&2; }
+          trap chant_handover EXIT
+          terragucci ephemeral up --plan-only --prepared .terragucci-ephemeral-prepared.json --report .terragucci-ephemeral/plan.json --pr "$TG_PR" --head "$TG_SHA" --binary tofu
   ephemeral-check:
     runs-on:
       - self-hosted
@@ -630,11 +666,13 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-      - name: Get the plan's report
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: ephemeral-plan
-          path: .terragucci-ephemeral
+      - name: Take the plan's report from the plan job
+        shell: bash
+        run: |-
+          set -u
+          node -e 'const fs=require("fs"),p=require("path"),z=require("zlib");const dir=process.argv[1];let b="";for(const l of fs.readFileSync(0,"utf8").split("\n")){if(!l.trim())continue;let s="";try{s=JSON.parse(l)}catch{}if(typeof s==="string")b+=s}if(!b){console.log("chant: the ephemeral-plan job handed on no report");process.exit(0)}let files;try{files=JSON.parse(z.gunzipSync(Buffer.from(b,"base64"),{maxOutputLength:268435456}).toString("utf8"))}catch(e){console.log("chant: the report the ephemeral-plan job handed on does not read: "+e.message);process.exit(0)}if(!files||typeof files!=="object"||Array.isArray(files)){console.log("chant: the report the ephemeral-plan job handed on is not a set of files");process.exit(0)}let n=0;for(const [k,v] of Object.entries(files)){const parts=k.split("/");if(typeof v!=="string"||k.length>1024||parts.some((x)=>!x||x==="."||x===".."||/[\\\x00-\x1f]/.test(x))){console.log("chant: left out "+JSON.stringify(k));continue}try{const f=p.join(dir,...parts);fs.mkdirSync(p.dirname(f),{recursive:true});fs.writeFileSync(f,Buffer.from(v,"base64"));n++}catch(e){console.log("chant: could not write "+JSON.stringify(k)+": "+e.message)}}console.log("chant: took "+n+" report files from the ephemeral-plan job")' .terragucci-ephemeral <<'END_OF_REPORT'
+          ${{ toJSON(needs.ephemeral-plan.outputs.report_0) }}
+          END_OF_REPORT
       - id: check
         name: Ask whether a person approved this head commit with this plan
         shell: bash
@@ -651,8 +689,9 @@ jobs:
     container:
       image: img:1
     permissions:
-      contents: write
-      pull-requests: read
+      contents: read
+    outputs:
+      report_0: '${{ steps.copy.outputs.report_0 }}'
     concurrency:
       group: terragucci-ephemeral-${{ github.repository }}-${{ github.event.pull_request.number }}
       cancel-in-progress: false
@@ -661,16 +700,57 @@ jobs:
     env:
       TF_VAR_db_password: '${{ secrets.TF_VAR_db_password }}'
       TF_VAR_region: '${{ vars.TF_VAR_region }}'
-      TG_TOKEN: '${{ github.token }}'
       TG_PR: '${{ github.event.pull_request.number }}'
       TG_SHA: '${{ github.event.pull_request.head.sha }}'
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          fetch-depth: 0
-      - name: Apply the pull request's copy of the ephemeral roots
+      - name: Check out the default branch
         shell: bash
-        run: terragucci ephemeral up --pr "$TG_PR" --head "$TG_SHA" --binary tofu
+        env:
+          TG_TOKEN: '${{ github.token }}'
+        run: |-
+          set -eu
+          git config --global --add safe.directory "$PWD" 2>/dev/null || true
+          [ -d .git ] || git init -q .
+          git remote get-url origin >/dev/null 2>&1 || git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          if [ -n "${TG_TOKEN:-}" ]; then
+            chant_auth="$(printf 'x-access-token:%s' "$TG_TOKEN" | base64 | tr -d '\n')"
+            export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $chant_auth"
+            unset chant_auth
+          fi
+          ref="${TG_REF:-$GITHUB_REF}"
+          want="${TG_REF:-$GITHUB_SHA}"
+          case "$ref" in
+            refs/heads/*) target="refs/remotes/origin/${ref#refs/heads/}" ;;
+            refs/tags/*) target="$ref" ;;
+            refs/*) target="refs/remotes/${ref#refs/}" ;;
+            *) target="refs/remotes/origin/terragucci-head" ;;
+          esac
+          if git rev-parse -q --verify HEAD >/dev/null; then git clean -ffdxq; fi
+          git -c protocol.version=2 fetch -q --prune --no-recurse-submodules origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*' "+$want:refs/chant/want"
+          git update-ref "$target" refs/chant/want
+          case "$ref" in
+            refs/heads/*) git checkout -q --force -B "${ref#refs/heads/}" "$target" ;;
+            *) git checkout -q --force --detach "$target" ;;
+          esac
+      - name: Fetch the ledger and the pull request's commits, with the job's token
+        shell: bash
+        env:
+          TG_TOKEN: '${{ github.token }}'
+        run: |-
+          set -eu
+          chant_auth="$(printf 'x-access-token:%s' "$TG_TOKEN" | base64 | tr -d '\n')"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $chant_auth"
+          unset chant_auth
+          terragucci ephemeral prepare --out .terragucci-ephemeral-prepared.json --pr "$TG_PR" --head "$TG_SHA"
+      - id: copy
+        name: Apply the pull request's copy of the ephemeral roots
+        shell: bash
+        run: |-
+          if [ -z "${CHANT_NO_FORGE_TOKEN:-}" ] && [ "${0#*/}" != "$0" ] && [ -f "$0" ] && ! { [ "${0##*/}" = sh ] || [ "${0##*/}" = bash ] || [ "${0##*/}" = dash ]; } && command -v env >/dev/null 2>&1 && command -v bash >/dev/null 2>&1; then exec env -u CHANT_FORGE_TOKEN -u CHANT_GITHUB_TOKEN -u CHANT_FORGEJO_TOKEN -u CHANT_GITLAB_TOKEN -u CHANT_CHECKOUT_TOKEN -u GITHUB_TOKEN -u GH_TOKEN -u FORGEJO_TOKEN -u GITEA_TOKEN -u GITLAB_TOKEN -u CI_JOB_TOKEN -u ACTIONS_RUNTIME_TOKEN -u TG_TOKEN -u TG_MERGE_TOKEN CHANT_NO_FORGE_TOKEN=1 bash --noprofile --norc -e -o pipefail "$0"; fi; unset CHANT_FORGE_TOKEN CHANT_GITHUB_TOKEN CHANT_FORGEJO_TOKEN CHANT_GITLAB_TOKEN CHANT_CHECKOUT_TOKEN GITHUB_TOKEN GH_TOKEN FORGEJO_TOKEN GITEA_TOKEN GITLAB_TOKEN CI_JOB_TOKEN ACTIONS_RUNTIME_TOKEN TG_TOKEN TG_MERGE_TOKEN
+          chant_report="$PWD/.terragucci-ephemeral"
+          chant_handover() { node -e 'const fs=require("fs"),p=require("path"),z=require("zlib");const [dir,out]=process.argv.slice(1);const CHUNK=450000,PARTS=1,NOTE=["report.md"];const all={};const walk=(d,r)=>{let n=[];try{n=fs.readdirSync(d).sort()}catch{return}for(const x of n){const f=p.join(d,x),k=r?r+"/"+x:x;let s;try{s=fs.lstatSync(f)}catch{continue}if(s.isDirectory())walk(f,k);else if(s.isFile())all[k]=fs.readFileSync(f).toString("base64")}};walk(dir,"");const pack=(o)=>z.gzipSync(JSON.stringify(o)).toString("base64");let b=pack(all);if(b.length>CHUNK*PARTS){b=pack(Object.fromEntries(Object.entries(all).filter(([k])=>NOTE.includes(k))));if(b.length>CHUNK*PARTS){b=pack({});console.error("terragucci: the report is too large to hand to the next job, even cut to report.md; it hands on none of it")}else console.error("terragucci: the report is too large to hand to the next job whole; it hands on report.md")}let o="";for(let i=0;i*CHUNK<b.length;i++)o+="report_"+i+"="+b.slice(i*CHUNK,(i+1)*CHUNK)+"\n";fs.appendFileSync(out,o);' "$chant_report" "${GITHUB_OUTPUT:-/dev/null}" || echo "terragucci: the report could not be handed to the next job" >&2; }
+          trap chant_handover EXIT
+          terragucci ephemeral up --prepared .terragucci-ephemeral-prepared.json --outcome .terragucci-ephemeral/outcome.json --pr "$TG_PR" --head "$TG_SHA" --binary tofu
   ephemeral-down:
     runs-on:
       - self-hosted
@@ -678,8 +758,9 @@ jobs:
     container:
       image: img:1
     permissions:
-      contents: write
-      pull-requests: read
+      contents: read
+    outputs:
+      report_0: '${{ steps.copy.outputs.report_0 }}'
     concurrency:
       group: terragucci-ephemeral-${{ github.repository }}-${{ github.event.pull_request.number }}
       cancel-in-progress: false
@@ -687,6 +768,70 @@ jobs:
     env:
       TF_VAR_db_password: '${{ secrets.TF_VAR_db_password }}'
       TF_VAR_region: '${{ vars.TF_VAR_region }}'
+      TG_PR: '${{ github.event.pull_request.number }}'
+      TG_SHA: '${{ github.event.pull_request.head.sha }}'
+    steps:
+      - name: Check out the default branch
+        shell: bash
+        env:
+          TG_TOKEN: '${{ github.token }}'
+        run: |-
+          set -eu
+          git config --global --add safe.directory "$PWD" 2>/dev/null || true
+          [ -d .git ] || git init -q .
+          git remote get-url origin >/dev/null 2>&1 || git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          if [ -n "${TG_TOKEN:-}" ]; then
+            chant_auth="$(printf 'x-access-token:%s' "$TG_TOKEN" | base64 | tr -d '\n')"
+            export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $chant_auth"
+            unset chant_auth
+          fi
+          ref="${TG_REF:-$GITHUB_REF}"
+          want="${TG_REF:-$GITHUB_SHA}"
+          case "$ref" in
+            refs/heads/*) target="refs/remotes/origin/${ref#refs/heads/}" ;;
+            refs/tags/*) target="$ref" ;;
+            refs/*) target="refs/remotes/${ref#refs/}" ;;
+            *) target="refs/remotes/origin/terragucci-head" ;;
+          esac
+          if git rev-parse -q --verify HEAD >/dev/null; then git clean -ffdxq; fi
+          git -c protocol.version=2 fetch -q --prune --no-recurse-submodules origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*' "+$want:refs/chant/want"
+          git update-ref "$target" refs/chant/want
+          case "$ref" in
+            refs/heads/*) git checkout -q --force -B "${ref#refs/heads/}" "$target" ;;
+            *) git checkout -q --force --detach "$target" ;;
+          esac
+      - name: Fetch the ledger and the pull request's commits, with the job's token
+        shell: bash
+        env:
+          TG_TOKEN: '${{ github.token }}'
+        run: |-
+          set -eu
+          chant_auth="$(printf 'x-access-token:%s' "$TG_TOKEN" | base64 | tr -d '\n')"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $chant_auth"
+          unset chant_auth
+          terragucci ephemeral prepare --out .terragucci-ephemeral-prepared.json --pr "$TG_PR" --head "$TG_SHA"
+      - id: copy
+        name: Destroy the pull request's copy of the ephemeral roots
+        shell: bash
+        run: |-
+          if [ -z "${CHANT_NO_FORGE_TOKEN:-}" ] && [ "${0#*/}" != "$0" ] && [ -f "$0" ] && ! { [ "${0##*/}" = sh ] || [ "${0##*/}" = bash ] || [ "${0##*/}" = dash ]; } && command -v env >/dev/null 2>&1 && command -v bash >/dev/null 2>&1; then exec env -u CHANT_FORGE_TOKEN -u CHANT_GITHUB_TOKEN -u CHANT_FORGEJO_TOKEN -u CHANT_GITLAB_TOKEN -u CHANT_CHECKOUT_TOKEN -u GITHUB_TOKEN -u GH_TOKEN -u FORGEJO_TOKEN -u GITEA_TOKEN -u GITLAB_TOKEN -u CI_JOB_TOKEN -u ACTIONS_RUNTIME_TOKEN -u TG_TOKEN -u TG_MERGE_TOKEN CHANT_NO_FORGE_TOKEN=1 bash --noprofile --norc -e -o pipefail "$0"; fi; unset CHANT_FORGE_TOKEN CHANT_GITHUB_TOKEN CHANT_FORGEJO_TOKEN CHANT_GITLAB_TOKEN CHANT_CHECKOUT_TOKEN GITHUB_TOKEN GH_TOKEN FORGEJO_TOKEN GITEA_TOKEN GITLAB_TOKEN CI_JOB_TOKEN ACTIONS_RUNTIME_TOKEN TG_TOKEN TG_MERGE_TOKEN
+          chant_report="$PWD/.terragucci-ephemeral"
+          chant_handover() { node -e 'const fs=require("fs"),p=require("path"),z=require("zlib");const [dir,out]=process.argv.slice(1);const CHUNK=450000,PARTS=1,NOTE=["report.md"];const all={};const walk=(d,r)=>{let n=[];try{n=fs.readdirSync(d).sort()}catch{return}for(const x of n){const f=p.join(d,x),k=r?r+"/"+x:x;let s;try{s=fs.lstatSync(f)}catch{continue}if(s.isDirectory())walk(f,k);else if(s.isFile())all[k]=fs.readFileSync(f).toString("base64")}};walk(dir,"");const pack=(o)=>z.gzipSync(JSON.stringify(o)).toString("base64");let b=pack(all);if(b.length>CHUNK*PARTS){b=pack(Object.fromEntries(Object.entries(all).filter(([k])=>NOTE.includes(k))));if(b.length>CHUNK*PARTS){b=pack({});console.error("terragucci: the report is too large to hand to the next job, even cut to report.md; it hands on none of it")}else console.error("terragucci: the report is too large to hand to the next job whole; it hands on report.md")}let o="";for(let i=0;i*CHUNK<b.length;i++)o+="report_"+i+"="+b.slice(i*CHUNK,(i+1)*CHUNK)+"\n";fs.appendFileSync(out,o);' "$chant_report" "${GITHUB_OUTPUT:-/dev/null}" || echo "terragucci: the report could not be handed to the next job" >&2; }
+          trap chant_handover EXIT
+          terragucci ephemeral down --prepared .terragucci-ephemeral-prepared.json --outcome .terragucci-ephemeral/outcome.json --pr "$TG_PR" --reason closed --binary tofu
+  ephemeral-record:
+    runs-on:
+      - self-hosted
+      - linux
+    container:
+      image: img:1
+    needs:
+      - ephemeral
+      - ephemeral-down
+    if: always() && (needs.ephemeral.result != 'skipped' || needs.ephemeral-down.result != 'skipped')
+    permissions:
+      contents: write
+    env:
       TG_TOKEN: '${{ github.token }}'
       TG_PR: '${{ github.event.pull_request.number }}'
       TG_SHA: '${{ github.event.pull_request.head.sha }}'
@@ -694,9 +839,25 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-      - name: Destroy the pull request's copy of the ephemeral roots
+      - if: needs.ephemeral.result != 'skipped'
+        name: Take the records from the ephemeral job
         shell: bash
-        run: terragucci ephemeral down --pr "$TG_PR" --reason closed --binary tofu
+        run: |-
+          set -u
+          node -e 'const fs=require("fs"),p=require("path"),z=require("zlib");const dir=process.argv[1];let b="";for(const l of fs.readFileSync(0,"utf8").split("\n")){if(!l.trim())continue;let s="";try{s=JSON.parse(l)}catch{}if(typeof s==="string")b+=s}if(!b){console.log("chant: the ephemeral job handed on no report");process.exit(0)}let files;try{files=JSON.parse(z.gunzipSync(Buffer.from(b,"base64"),{maxOutputLength:268435456}).toString("utf8"))}catch(e){console.log("chant: the report the ephemeral job handed on does not read: "+e.message);process.exit(0)}if(!files||typeof files!=="object"||Array.isArray(files)){console.log("chant: the report the ephemeral job handed on is not a set of files");process.exit(0)}let n=0;for(const [k,v] of Object.entries(files)){const parts=k.split("/");if(typeof v!=="string"||k.length>1024||parts.some((x)=>!x||x==="."||x===".."||/[\\\x00-\x1f]/.test(x))){console.log("chant: left out "+JSON.stringify(k));continue}try{const f=p.join(dir,...parts);fs.mkdirSync(p.dirname(f),{recursive:true});fs.writeFileSync(f,Buffer.from(v,"base64"));n++}catch(e){console.log("chant: could not write "+JSON.stringify(k)+": "+e.message)}}console.log("chant: took "+n+" report files from the ephemeral job")' .terragucci-ephemeral <<'END_OF_REPORT'
+          ${{ toJSON(needs.ephemeral.outputs.report_0) }}
+          END_OF_REPORT
+      - if: needs.ephemeral-down.result != 'skipped'
+        name: Take the records from the ephemeral-down job
+        shell: bash
+        run: |-
+          set -u
+          node -e 'const fs=require("fs"),p=require("path"),z=require("zlib");const dir=process.argv[1];let b="";for(const l of fs.readFileSync(0,"utf8").split("\n")){if(!l.trim())continue;let s="";try{s=JSON.parse(l)}catch{}if(typeof s==="string")b+=s}if(!b){console.log("chant: the ephemeral-down job handed on no report");process.exit(0)}let files;try{files=JSON.parse(z.gunzipSync(Buffer.from(b,"base64"),{maxOutputLength:268435456}).toString("utf8"))}catch(e){console.log("chant: the report the ephemeral-down job handed on does not read: "+e.message);process.exit(0)}if(!files||typeof files!=="object"||Array.isArray(files)){console.log("chant: the report the ephemeral-down job handed on is not a set of files");process.exit(0)}let n=0;for(const [k,v] of Object.entries(files)){const parts=k.split("/");if(typeof v!=="string"||k.length>1024||parts.some((x)=>!x||x==="."||x===".."||/[\\\x00-\x1f]/.test(x))){console.log("chant: left out "+JSON.stringify(k));continue}try{const f=p.join(dir,...parts);fs.mkdirSync(p.dirname(f),{recursive:true});fs.writeFileSync(f,Buffer.from(v,"base64"));n++}catch(e){console.log("chant: could not write "+JSON.stringify(k)+": "+e.message)}}console.log("chant: took "+n+" report files from the ephemeral-down job")' .terragucci-ephemeral <<'END_OF_REPORT'
+          ${{ toJSON(needs.ephemeral-down.outputs.report_0) }}
+          END_OF_REPORT
+      - name: Record it on chant/lifecycle
+        shell: bash
+        run: terragucci ephemeral record --outcome .terragucci-ephemeral/outcome.json --pr "$TG_PR" --head "$TG_SHA"
   apply-wave-1:
     runs-on:
       - self-hosted

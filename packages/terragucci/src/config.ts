@@ -1534,6 +1534,8 @@ export const EPHEMERAL_IDENTITIES = ["plan-then-apply", "apply"] as const;
 export type EphemeralIdentity = (typeof EPHEMERAL_IDENTITIES)[number];
 /** The output of the job that reads the approval, which the job that applies a pull request's copy starts on. The name is chant's own pull request environments'. */
 export const EPHEMERAL_APPROVED_VAR = "CHANT_PR_ENV_APPROVED";
+/** GitLab's exit code for a copy's run that failed and left a record: the job allows it, so the pipeline goes on to the job that pushes the record. */
+export const EPHEMERAL_UNRECORDED = 10;
 /** `ephemeral.identity`, or chant's default for it. */
 export const ephemeralIdentity = (e: { identity?: EphemeralIdentity } | undefined): EphemeralIdentity => e?.identity ?? productDefault<EphemeralIdentity>("credential.ephemeral", "terragucci")!;
 

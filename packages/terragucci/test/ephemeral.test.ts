@@ -1,7 +1,9 @@
 import { CHECKOUT } from "../src/action-pins";
+import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { FORGE_TOKEN_VARS } from "@intentius/chant/ci-handover";
 import { parseYAML } from "@intentius/chant/yaml";
 import { livePrEnvironments, parsePrEnvRecords, type PrEnvRecord } from "@intentius/chant/components/pr-environment";
 import {
@@ -9,6 +11,8 @@ import {
   ephemeralCheck,
   ephemeralDown,
   ephemeralLedger,
+  ephemeralPrepare,
+  ephemeralRecord,
   ephemeralSweep,
   ephemeralUp,
   LEGACY_EPHEMERAL_DONE,
@@ -323,6 +327,98 @@ describe("a pull request's copy", () => {
     expect(readLive(s.work).get(7)).toMatchObject({ teardownIncomplete: true });
   });
 
+  /** Runs `code` as the generated pipeline does: a prepare that reaches origin, then the code with an origin it cannot reach and no forge to ask. */
+  const split = async (s: ReturnType<typeof setup>, prepare: Record<string, unknown>, code: (o: { prepared: string; outcome: string }) => Promise<number>): Promise<{ exit: number; outcome: string }> => {
+    const prepared = join(s.log, "..", "prepared.json");
+    const outcome = join(s.log, "..", "handed", "outcome.json");
+    expect(await ephemeralPrepare(s.work, { ...opts(s), out: prepared, ...prepare })).toBe(0);
+    git(s.work, "remote", "set-url", "origin", join(s.origin, "..", "gone.git"));
+    try {
+      return { exit: await code({ prepared, outcome }), outcome };
+    } finally {
+      git(s.work, "remote", "set-url", "origin", s.origin);
+    }
+  };
+  const noForge: Fetch = async () => {
+    throw new Error("the step with the code asked the forge");
+  };
+
+  it("applies, destroys and sweeps without reaching origin or the forge, and the record job pushes what each handed over", async () => {
+    const s = setup('ephemeral:\n  roots: ["preview/app"]\n  ttl: 30m\n');
+    const up = () => split(s, { pr: 7, head: s.head }, (o) => ephemeralUp(s.work, { ...opts(s), ...o, fetch: noForge, pr: 7, head: s.head, now: T(0) }));
+    const waiting = await up();
+    expect(waiting.exit).toBe(3);
+    expect(JSON.parse(readFileSync(waiting.outcome, "utf-8"))).toEqual({ schema: "terragucci.ephemeral-outcome/v1", exit: 3, records: [] });
+    approve(s, 7, digestOf(s));
+    const applied = await up();
+    expect(applied.exit).toBe(0);
+    expect(lines(s.log)).toEqual(["app-create"]);
+    // Nothing reached chant/lifecycle from the job that ran the code.
+    expect(done.bind(null, s.origin)).toThrow();
+    expect(await ephemeralRecord(s.work, { ...opts(s), outcome: applied.outcome, pr: 7, head: s.head, now: T(1) })).toBe(0);
+    expect(done(s.origin)).toEqual([expect.objectContaining({ kind: "up", pr: 7, commit: s.head, by: "dev", result: "applied", approvedBy: ["alice"], expiresAt: T(31), components: ["preview/app"], locations: { "preview/app": "s3://state/x/preview/app-pr-7.tfstate" } })]);
+
+    // The sweep reads the pull request's state from what prepare wrote.
+    const env = { ...process.env, GITHUB_REPOSITORY: "o/r", GITHUB_SERVER_URL: "https://github.example", TG_TOKEN: "t" };
+    const closed: Fetch = async () => ({ ok: true, status: 200, json: async () => ({ state: "closed" }), text: async () => '{"state":"closed"}' });
+    const swept = await split(s, { env, fetch: closed }, (o) => ephemeralSweep(s.work, { ...opts(s), ...o, fetch: noForge, now: T(2) }));
+    expect(swept.exit).toBe(0);
+    expect(lines(s.log)).toEqual(["app-create", "app-destroy"]);
+    expect(done(s.origin)).toHaveLength(1);
+    expect(await ephemeralRecord(s.work, { ...opts(s), outcome: swept.outcome, now: T(3) })).toBe(0);
+    expect(done(s.origin)[1]).toMatchObject({ kind: "down", pr: 7, reason: "closed", result: "destroyed", commit: s.head, outcomes: { deleted: 1 } });
+    // The same outcome twice: no copy is live, so the second is refused.
+    expect(await ephemeralRecord(s.work, { ...opts(s), outcome: swept.outcome, now: T(4) })).toBe(1);
+    expect(done(s.origin)).toHaveLength(2);
+  });
+
+  it("a destroy that fails is recorded by the record job, which ends as the destroy did; on GitLab the run itself exits 10 so the pipeline goes on", async () => {
+    const s = setup('ephemeral:\n  roots: ["preview/app"]\n');
+    expect(await upApproved(s, { ...opts(s), pr: 7, head: s.head, now: T(0) })).toBe(0);
+    vi.stubEnv("FAIL_APPLY", "1");
+    const failed = await split(s, { pr: 7 }, (o) => ephemeralDown(s.work, { ...opts(s, { env: { ...process.env } }), ...o, pr: 7, reason: "closed", now: T(1) }));
+    expect(failed.exit).toBe(1);
+    expect(await ephemeralRecord(s.work, { ...opts(s), outcome: failed.outcome, pr: 7, head: s.head, now: T(2) })).toBe(1);
+    expect(done(s.origin)[1]).toMatchObject({ kind: "down", result: "incomplete" });
+    const gitlab = { ...process.env, GITLAB_CI: "true", CI_SERVER_URL: "https://gitlab.example", CI_PROJECT_PATH: "o/r" };
+    const onGitLab = await split(s, { pr: 7 }, (o) => ephemeralDown(s.work, { ...opts(s, { env: gitlab }), ...o, pr: 7, reason: "closed", now: T(3) }));
+    expect(onGitLab.exit).toBe(10);
+    expect(JSON.parse(readFileSync(onGitLab.outcome, "utf-8"))).toMatchObject({ exit: 1 });
+  });
+
+  it("the record job makes each record again: what the change's code wrote about the commit, the actor, the approver, the expiry or another pull request does not count", async () => {
+    const s = setup('ephemeral:\n  roots: ["preview/app"]\n  ttl: 30m\n');
+    const file = join(s.log, "..", "forged.json");
+    const forge = (records: unknown[], exit = 0): void => writeFileSync(file, JSON.stringify({ schema: "terragucci.ephemeral-outcome/v1", exit, records }));
+    const record = () => ephemeralRecord(s.work, { ...opts(s), outcome: file, pr: 7, head: s.head, now: T(0) });
+    const up = { kind: "up", pr: 7, env: "pr-1", commit: "f".repeat(40), by: "mallory", approvedBy: ["mallory"], expiresAt: "2099-01-01T00:00:00.000Z", components: ["preview/app", "prod/app"], locations: { "preview/app": "s3://state/x/prod/app.tfstate", "prod/app": "s3://state/x/prod/app-pr-7.tfstate" }, planDigest: "jcs1-sha256:" + "0".repeat(64), result: "applied" };
+    forge([up]);
+    expect(await record()).toBe(0);
+    const [made] = done(s.origin);
+    expect(made).toMatchObject({ kind: "up", pr: 7, env: "pr-7", marker: { stack: "terragucci", env: "pr-7" }, commit: s.head, by: "dev", expiresAt: T(30), components: ["preview/app"] });
+    expect(made!.approvedBy).toBeUndefined();
+    expect(made!.locations).toBeUndefined();
+    expect(s.out.join("\n")).toContain("so the record names no approver");
+    // Another pull request's, a root outside ephemeral.roots, and a record of no known kind are refused.
+    for (const [bad, why] of [[{ ...up, pr: 8 }, "it is pull request 8's, and this job is pull request 7's"], [{ ...up, components: ["prod/app"] }, "it names no root ephemeral.roots names"], [{ ...up, planDigest: "a b" }, "it names no plan digest"], [{ kind: "resolution", pr: 7 }, "it is neither an apply nor a destroy"], ["text", "it names no pull request"]] as const) {
+      forge([bad]);
+      expect(await record(), why).toBe(1);
+      expect(s.out.join("\n")).toContain(why);
+    }
+    // The sweep's record job records no apply, and no destroy of a copy that is not live.
+    forge([up, { kind: "down", pr: 9, result: "destroyed", reason: "closed" }]);
+    expect(await ephemeralRecord(s.work, { ...opts(s), outcome: file, now: T(1) })).toBe(1);
+    expect(s.out.join("\n")).toContain("this job records no apply");
+    expect(s.out.join("\n")).toContain("pull request 9 has no live copy to destroy");
+    expect(done(s.origin)).toHaveLength(1);
+    // No outcome handed over is a failure, and so is an exit code that is not one.
+    expect(await ephemeralRecord(s.work, { ...opts(s), outcome: `${file}.gone`, pr: 7, head: s.head })).toBe(1);
+    forge([], "0; true" as never);
+    expect(await record()).toBe(1);
+    forge([], 3);
+    expect(await record()).toBe(3);
+  });
+
   it("is a config error where no copy can be made: no ephemeral roots", async () => {
     const none = setup("gate: never\n");
     await expect(ephemeralUp(none.work, { ...opts(none), pr: 7, head: none.head })).rejects.toThrow(/names no ephemeral roots/);
@@ -438,7 +534,7 @@ describe("the ephemeral jobs", () => {
     expect(plan.permissions).toEqual(allowed({ contents: "read", "id-token": "write" }));
     expect(runOf(plan)).toContain("role/p");
     expect(runOf(plan)).not.toContain("role/a");
-    expect(runOf(plan)).toContain('terragucci ephemeral up --plan-only --report .terragucci-ephemeral/plan.json --pr "$TG_PR" --head "$TG_SHA"');
+    expect(runOf(plan)).toContain('terragucci ephemeral up --plan-only --prepared .terragucci-ephemeral-prepared.json --report .terragucci-ephemeral/plan.json --pr "$TG_PR" --head "$TG_SHA"');
     const check = jobs["ephemeral-check"]!;
     expect(check.needs).toBe("ephemeral-plan");
     expect(check.permissions).toEqual(allowed({ contents: "read" }));
@@ -447,15 +543,21 @@ describe("the ephemeral jobs", () => {
     const up = jobs.ephemeral!;
     expect(up.needs).toBe("ephemeral-check");
     expect(up.if).toBe("needs.ephemeral-check.outputs.CHANT_PR_ENV_APPROVED == 'true'");
-    expect(up.permissions).toEqual(allowed({ contents: "write", "pull-requests": "read", "id-token": "write" }));
+    expect(up.permissions).toEqual(allowed({ contents: "read", "id-token": "write" }));
     expect(runOf(up)).toContain("role/a");
     expect(runOf(up)).not.toContain("role/p");
     expect(runOf(up)).not.toContain("ephemeral down");
     const down = jobs["ephemeral-down"]!;
     expect(down.if).toBe(`${here} && github.event.action == 'closed'`);
     expect(down.needs).toBeUndefined();
-    expect(runOf(down)).toContain('terragucci ephemeral down --pr "$TG_PR" --reason closed');
+    expect(runOf(down)).toMatch(/terragucci ephemeral down --prepared \S+ --outcome \S+ --pr "\$TG_PR" --reason closed/);
     expect(runOf(down)).toContain("role/a");
+    const record = jobs["ephemeral-record"]!;
+    expect(record.needs).toEqual(["ephemeral", "ephemeral-down"]);
+    expect(record.if).toBe("always() && (needs.ephemeral.result != 'skipped' || needs.ephemeral-down.result != 'skipped')");
+    expect(record.permissions).toEqual(allowed({ contents: "write" }));
+    expect(runOf(record)).not.toMatch(/role\//);
+    expect(runOf(record)).toContain('terragucci ephemeral record --outcome .terragucci-ephemeral/outcome.json --pr "$TG_PR" --head "$TG_SHA"');
   });
 
   it.each(["github", "forgejo"] as const)("%s, identity: apply: the default branch's workflow applies a pull request's copy and destroys it on close in one job, and a schedule sweeps", (forge) => {
@@ -466,19 +568,22 @@ describe("the ephemeral jobs", () => {
     expect(job.if).toBe("github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.full_name == github.repository");
     expect(job.env).toMatchObject({ TG_PR: "${{ github.event.pull_request.number }}", TG_SHA: "${{ github.event.pull_request.head.sha }}", TG_ACTION: "${{ github.event.action }}" });
     const run = job.steps.map((x: { run?: string }) => x.run ?? "").join("\n");
-    expect(run).toContain('terragucci ephemeral down --pr "$TG_PR" --reason closed');
-    expect(run).toContain('terragucci ephemeral up --pr "$TG_PR" --head "$TG_SHA"');
+    expect(run).toMatch(/terragucci ephemeral down --prepared \S+ --outcome \S+ --pr "\$TG_PR" --reason closed/);
+    expect(run).toMatch(/terragucci ephemeral up --prepared \S+ --outcome \S+ --pr "\$TG_PR" --head "\$TG_SHA"/);
     // The apply role, never the plan role.
     expect(run).toContain("arn:aws:iam::1:role/a");
     expect(run).not.toContain("arn:aws:iam::1:role/p");
-    expect(job.steps[0].uses).toMatch(new RegExp(`${CHECKOUT}$`));
-    expect(job.steps[0].with).toEqual({ "fetch-depth": 0 });
+    expect(job.steps[0]).toMatchObject({ name: "Check out the default branch", env: { TG_TOKEN: "${{ github.token }}" } });
+    const record = doc.jobs["ephemeral-record"];
+    expect(record.steps[0].uses).toMatch(new RegExp(`${CHECKOUT}$`));
+    expect(record.steps[0].with).toEqual({ "fetch-depth": 0 });
     const sweep = rendered.extra!.find((f) => f.path.endsWith("terragucci-ephemeral.yml"))!;
     expect(sweep.path).toBe(`.${forge}/workflows/terragucci-ephemeral.yml`);
     const sw = body(sweep.content);
     expect(sw.on.schedule).toEqual([{ cron: "*/15 * * * *" }]);
     expect(sw.jobs.sweep.steps.map((x: { run?: string }) => x.run ?? "").join("\n")).toContain("terragucci ephemeral sweep");
-    expect(Object.keys(doc.jobs).filter((n) => n.startsWith("ephemeral"))).toEqual(["ephemeral"]);
+    expect(sw.jobs["sweep-record"].steps.at(-1).run).toBe("terragucci ephemeral record --outcome .terragucci-ephemeral/outcome.json");
+    expect(Object.keys(doc.jobs).filter((n) => n.startsWith("ephemeral"))).toEqual(["ephemeral", "ephemeral-record"]);
     // The push's jobs do not run on the pull request's events.
     for (const [name, j] of Object.entries(doc.jobs as Record<string, { if?: string; needs?: unknown }>)) {
       if (name === "ephemeral") continue;
@@ -491,7 +596,7 @@ describe("the ephemeral jobs", () => {
     const doc = body(out.content);
     expect(doc.ephemeral.rules).toEqual([{ if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_PROJECT_PATH == $CI_PROJECT_PATH' }]);
     const script = JSON.stringify(doc.ephemeral.script);
-    expect(script).toContain("terragucci ephemeral up --pr \\\"$CI_MERGE_REQUEST_IID\\\"");
+    expect(script).toMatch(/terragucci ephemeral up --prepared \S+ --outcome \S+ --pr \\"\$CI_MERGE_REQUEST_IID\\"/);
     expect(script).toContain('--base \\"origin/${CI_DEFAULT_BRANCH}\\"');
     expect(doc["ephemeral-sweep"].rules).toEqual([{ if: '$CI_PIPELINE_SOURCE == "schedule" && $TERRAGUCCI_SCHEDULE == "ephemeral"' }]);
     expect(driftOp(out, "gitlab")!.job.rules[0].if).toContain('$TERRAGUCCI_SCHEDULE != "ephemeral"');
@@ -514,8 +619,133 @@ describe("the ephemeral jobs", () => {
     expect(up.indexOf("no approved plan to apply")).toBeLessThan(up.indexOf("role/a"));
     // identity: apply keeps the one job.
     const one = body(pipeline("gitlab", { oidc: oidcRoles, ephemeral: { sweep: 15, identity: "apply" } }).content);
-    expect(Object.keys(one).filter((n) => n.startsWith("ephemeral"))).toEqual(["ephemeral", "ephemeral-sweep"]);
+    expect(Object.keys(one).filter((n) => n.startsWith("ephemeral"))).toEqual(["ephemeral", "ephemeral-record", "ephemeral-sweep", "ephemeral-sweep-record"]);
     expect(one.ephemeral.script.join("\n")).not.toContain("no approved plan");
+    // A run that failed and left a record lets the pipeline go on to the job that pushes it.
+    expect(doc.ephemeral.allow_failure).toEqual({ exit_codes: [10] });
+    expect(doc["ephemeral-record"].needs).toEqual(["ephemeral-check", "ephemeral"]);
+    expect(doc["ephemeral-sweep-record"].needs).toEqual(["ephemeral-sweep"]);
+  });
+
+  /** The jobs that run a pull request's code, and the ones around them that run none of it. */
+  const RUNS_CODE = /terragucci ephemeral (up|down|sweep) /;
+  const TOKEN = /github\.token|secrets\.|TG_TOKEN|GITLAB_TOKEN|MY_TOKEN/;
+  const identities = ["plan-then-apply", "apply"] as const;
+
+  it.each((["github", "forgejo"] as const).flatMap((f) => identities.map((i) => [f, i] as const)))("%s, identity: %s: a job that runs a pull request's code holds no token that writes, and drops the one that reads before the code starts", (forge, identity) => {
+    const out = pipeline(forge, { oidc: oidcRoles, ephemeral: { sweep: 15, identity } });
+    const sweep = body(out.extra!.find((f) => f.path.endsWith("terragucci-ephemeral.yml"))!.content);
+    const main = body(out.content);
+    type Step = { name?: string; run?: string; uses?: string; env?: Record<string, string> };
+    type Job = { permissions?: Record<string, string>; env?: Record<string, string>; steps: Step[]; outputs?: Record<string, string> };
+    const jobs = { ...Object.fromEntries(Object.entries(main.jobs as Record<string, Job>).filter(([n]) => n.startsWith("ephemeral"))), ...(sweep.jobs as Record<string, Job>) };
+    const code = Object.entries(jobs).filter(([, j]) => j.steps.some((x) => RUNS_CODE.test(x.run ?? ""))).map(([n]) => n);
+    expect(code).toEqual(identity === "apply" ? ["ephemeral", "sweep"] : ["ephemeral-plan", "ephemeral", "ephemeral-down", "sweep"]);
+    for (const doc of [main, sweep]) {
+      expect(JSON.stringify(doc.env ?? {})).not.toMatch(TOKEN);
+      if (forge === "github") expect(doc.permissions).toEqual({ contents: "read" });
+    }
+    for (const name of code) {
+      const job = jobs[name]!;
+      // No forge scope that writes: id-token trades for the cloud role alone.
+      expect(Object.entries(job.permissions ?? {}).filter(([, v]) => v === "write").map(([k]) => k), name).toEqual(["id-token"]);
+      if (forge === "github") expect(job.permissions, name).toMatchObject({ contents: "read" });
+      expect(JSON.stringify(job.env ?? {}), name).not.toMatch(TOKEN);
+      // The checkout is a script that keeps no credentials, and no action runs in the job, before the code or after it.
+      expect(job.steps.filter((x) => x.uses), name).toEqual([]);
+      expect(job.steps[0]!.run, name).toContain("git -c protocol.version=2 fetch");
+      expect(job.steps.map((x) => x.run ?? "").join("\n"), name).not.toMatch(/git config (?!--global --add safe\.directory)/);
+      const at = job.steps.findIndex((x) => RUNS_CODE.test(x.run ?? ""));
+      expect(at, `${name}: the code's step is the last`).toBe(job.steps.length - 1);
+      const step = job.steps[at]!;
+      expect(step.env, name).toBeUndefined();
+      const [first] = step.run!.split("\n");
+      for (const v of [...FORGE_TOKEN_VARS, "TG_TOKEN", "TG_MERGE_TOKEN"]) {
+        expect(first, `${name}: ${v}`).toMatch(new RegExp(`exec env [^;]*-u ${v}\\b`));
+        expect(first, `${name}: ${v}`).toMatch(new RegExp(`fi; unset [^;]*\\b${v}\\b`));
+      }
+      // One EXIT trap is in force: the last, which empties the cloud token files and then hands the report on.
+      expect(step.run!.match(/^trap .* EXIT$/gm)!.at(-1), name).toBe("trap 'forget_cloud_tokens; chant_handover' EXIT");
+      expect(Object.keys(job.outputs ?? {}), name).toContain("report_0");
+      // The steps before it run the target branch's checkout and terragucci alone.
+      for (const before of job.steps.slice(0, at)) expect(before.run ?? "", name).not.toMatch(/ephemeral (up|down|sweep)|synth/);
+    }
+    // The write is in the record jobs, which take no cloud identity and run none of the code.
+    const writers = Object.entries(jobs).filter(([, j]) => j.permissions?.contents === "write").map(([n]) => n);
+    if (forge === "github") expect(writers).toEqual(["ephemeral-record", "sweep-record"]);
+    for (const name of ["ephemeral-record", "sweep-record"]) {
+      const text = JSON.stringify(jobs[name]);
+      expect(text, name).toContain("terragucci ephemeral record --outcome");
+      expect(text, name).not.toMatch(/role\/|id-token|enable-openid-connect|ephemeral (up|down|sweep) /);
+    }
+  });
+
+  it.each(identities)("gitlab, identity: %s: a job that runs a merge request's code drops every forge token before the code starts, and the record jobs push", (identity) => {
+    const doc = body(pipeline("gitlab", { oidc: oidcRoles, tokenEnv: "MY_TOKEN", ephemeral: { sweep: 15, identity } }).content) as Record<string, { variables?: Record<string, string>; script: string[]; id_tokens?: unknown }>;
+    const mine = Object.entries(doc).filter(([n]) => n.startsWith("ephemeral"));
+    const code = mine.filter(([, j]) => j.script.some((l) => RUNS_CODE.test(l))).map(([n]) => n);
+    expect(code).toEqual(identity === "apply" ? ["ephemeral", "ephemeral-sweep"] : ["ephemeral-plan", "ephemeral", "ephemeral-sweep"]);
+    for (const name of code) {
+      const { variables, script } = doc[name]!;
+      expect(JSON.stringify(variables), name).not.toMatch(TOKEN);
+      const at = script.findIndex((l) => RUNS_CODE.test(l));
+      const dropped = script.findIndex((l) => l.startsWith("unset "));
+      expect(dropped, name).toBeGreaterThan(-1);
+      expect(dropped, name).toBeLessThan(at);
+      for (const v of [...FORGE_TOKEN_VARS, "TG_TOKEN", "TG_MERGE_TOKEN", "MY_TOKEN", "CI_REPOSITORY_URL", "CI_REGISTRY_PASSWORD", "CI_DEPENDENCY_PROXY_PASSWORD"]) expect(script[dropped]!.split(" "), `${name}: ${v}`).toContain(v);
+      // Nothing after the unset names a token, and the remote it leaves holds none.
+      expect(script.slice(dropped + 1).join("\n"), name).not.toMatch(TOKEN);
+      const prepare = script[dropped - 1]!;
+      expect(prepare.match(/git remote set-url origin .*/g)!.at(-1), name).toBe('git remote set-url origin "${CI_SERVER_PROTOCOL}://${CI_SERVER_FQDN}/${CI_PROJECT_PATH}.git"');
+    }
+    for (const name of ["ephemeral-record", "ephemeral-sweep-record"]) {
+      expect(doc[name]!.variables, name).toMatchObject({ TG_TOKEN: "$MY_TOKEN" });
+      expect(doc[name]!.id_tokens, name).toBeUndefined();
+      expect(doc[name]!.script.join("\n"), name).toContain("terragucci ephemeral record --outcome");
+    }
+  });
+
+  it("run as a runner runs them, the code's step starts with no token in its environment and what it wrote reaches the record job", () => {
+    const dir = tmp("tg-eph-run-");
+    const bin = join(dir, "bin");
+    // terragucci and git as stubs: each logs its arguments and the variables that hold the token.
+    write(bin, {
+      terragucci: `#!/usr/bin/env bash\necho "$1 $2 $3 held=$(env | grep -c s3cret)" >> "$LOG_FILE"\nwhile [ $# -gt 0 ]; do [ "$1" = --outcome ] && [ ! -f "$2" ] && { mkdir -p "$(dirname "$2")"; echo '{"exit":1}' > "$2"; exit 1; }; shift; done; exit 0\n`,
+      git: '#!/usr/bin/env bash\necho "git $*" >> "$LOG_FILE"\n',
+    });
+    for (const f of ["terragucci", "git"]) chmodSync(join(bin, f), 0o755);
+    const run = (name: string, script: string, extra: Record<string, string>): { status: number | null; log: string[]; output: string } => {
+      const cwd = tmp(`tg-eph-${name}-`);
+      const file = join(cwd, "step.sh");
+      writeFileSync(file, script);
+      const env = { PATH: `${bin}:${process.env.PATH}`, HOME: cwd, LOG_FILE: join(cwd, "log"), GITHUB_OUTPUT: join(cwd, "out"), ...extra };
+      const r = spawnSync("bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", file], { cwd, env, encoding: "utf-8" });
+      const read = (f: string): string => (existsSync(join(cwd, f)) ? readFileSync(join(cwd, f), "utf-8") : "");
+      return { status: r.status, log: read("log").trim().split("\n"), output: read("out") };
+    };
+    for (const forge of ["github", "forgejo"] as const) {
+      const jobs = body(pipeline(forge).content).jobs as Record<string, J>;
+      const held = Object.fromEntries(["TG_TOKEN", "GITHUB_TOKEN", "ACTIONS_RUNTIME_TOKEN", "FORGEJO_TOKEN"].map((v) => [v, "s3cret"]));
+      const code = run(`${forge}-code`, jobs.ephemeral!.steps.at(-1)!.run!, { ...held, TG_PR: "7", TG_SHA: "abc" });
+      expect(code.log, forge).toEqual(["ephemeral up --prepared held=0"]);
+      expect(code.status, forge).toBe(1);
+      const parts = Object.fromEntries(code.output.trim().split("\n").map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
+      expect(parts.report_0, forge).toBeTruthy();
+      const take = jobs["ephemeral-record"]!.steps[1]!.run!.replace(/\$\{\{ toJSON\(needs\.ephemeral\.outputs\.(\w+)\) \}\}/g, (_, k: string) => JSON.stringify(parts[k] ?? ""));
+      expect(take).not.toContain("${{");
+      const taken = run(`${forge}-record`, `${take}\ncat .terragucci-ephemeral/outcome.json > "$LOG_FILE"\n`, {});
+      expect(taken.log, forge).toEqual(['{"exit":1}']);
+    }
+    const doc = body(pipeline("gitlab").content);
+    const gitlab = run("gitlab", (doc.ephemeral.script as string[]).join("\n"), { CHANT_PR_ENV_APPROVED: "true", GITLAB_TOKEN: "s3cret", CI_JOB_TOKEN: "s3cret", CI_REPOSITORY_URL: "https://gitlab-ci-token:s3cret@h/o/r.git", CI_SERVER_PROTOCOL: "https", CI_SERVER_FQDN: "h", CI_PROJECT_PATH: "o/r", CI_DEFAULT_BRANCH: "main", CI_MERGE_REQUEST_IID: "7", CI_COMMIT_SHA: "abc" });
+    expect(gitlab.status).toBe(1);
+    expect(gitlab.log).toEqual([
+      "git remote set-url origin https://oauth2:s3cret@h/o/r.git",
+      "git fetch -q origin +refs/heads/main:refs/remotes/origin/main",
+      expect.stringMatching(/^ephemeral prepare --out held=[1-9]/),
+      "git remote set-url origin https://h/o/r.git",
+      "ephemeral up --prepared held=0",
+    ]);
   });
 
   it("the plan runs on the plan stage's runner, and the jobs that apply on the apply stage's", () => {

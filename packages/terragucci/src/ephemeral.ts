@@ -46,6 +46,20 @@
  *       which starts no pipeline when a merge request closes, this is how a
  *       closed merge request loses its copy.
  *
+ * No command that runs a pull request's code (`up`, `down` and `sweep`) holds
+ * a forge token in the generated pipeline. Two commands around it do, and
+ * they run none of that code:
+ *
+ *   terragucci ephemeral prepare --out <file> [--pr <n> [--head <sha>]]
+ *       First, in a step of its own: fetches chant/lifecycle and the commits
+ *       the copies are at, and asks the forge which pull requests are open.
+ *       `--prepared <file>` makes the next step read those and ask nobody.
+ *   terragucci ephemeral record --outcome <file> [--pr <n> --head <sha>]
+ *       Last, in a job of its own: `--outcome <file>` made `up`, `down` or
+ *       `sweep` write its records there and push nothing. This reads them as
+ *       data, writes each again from what the event, the settings at base and
+ *       the ledger say, and pushes it to chant/lifecycle.
+ *
  * A copy's marker is `{ stack: "terragucci", env: "pr-<n>" }`. The teardown
  * reads it back from each root's recorded state key, which carries the
  * suffix, so chant's ownership check holds before anything is destroyed.
@@ -87,6 +101,7 @@ import { samePlanDigest } from "@intentius/chant/lifecycle/plan-digest";
 import {
   prEnvCheck,
   prEnvDown,
+  prEnvHeadApprovalDigest,
   prEnvSweep,
   prEnvUp,
   type PrEnvAdapter,
@@ -96,16 +111,17 @@ import {
 } from "@intentius/chant/components/pr-env-run";
 import { appendPrEnvRecord } from "@intentius/chant/components/pr-env-ledger";
 import { pushLifecycleReport } from "@intentius/chant/lifecycle/git";
-import { livePrEnvironments, parsePrEnvRecords, PR_ENV_LEDGER_DIR, PR_ENV_LEDGER_FILE, type LivePrEnvironment, type PrEnvRecord, type PrEnvReportRow, type PrEnvTeardownAdapter } from "@intentius/chant/components/pr-environment";
+import { livePrEnvironments, parsePrEnvRecords, PR_ENV_GATE, PR_ENV_LEDGER_DIR, PR_ENV_LEDGER_FILE, type LivePrEnvironment, type PrEnvRecord, type PrEnvReportRow, type PrEnvTeardownAdapter } from "@intentius/chant/components/pr-environment";
 import type { TeardownOutcome } from "@intentius/chant/lexicon";
 import { plannerForBinary, terraformChangeSetPart } from "@intentius/chant-lexicon-terraform/change-set";
-import { decideGate, LEDGER_READ_REF, lockTimeoutArgs, readLedger } from "./apply";
+import { decideGate, fetchedLedger, LEDGER_READ_REF, lockTimeoutArgs, readLedger, refreshLedger } from "./apply";
 import { approvalRule } from "./approval";
 import { binaryEnv, runBinarySync } from "./binary-env";
 import {
   ConfigError,
   EPHEMERAL_APPROVED_VAR,
   EPHEMERAL_TTL,
+  EPHEMERAL_UNRECORDED,
   ephemeralIdentity,
   findConfig,
   loadConfig,
@@ -148,8 +164,29 @@ export const EPHEMERAL_ADAPTER = "terragucci";
 export const EPHEMERAL_FILE = "ephemeral.json";
 export const EPHEMERAL_SCHEMA = "terragucci.ephemeral/v1";
 
-/** Exit codes, as chant's pr-env gives them. */
-export const EPHEMERAL_EXIT = { done: 0, failed: 1, waiting: 3 } as const;
+/**
+ * Exit codes, as chant's pr-env gives them. `unrecorded` is GitLab's alone,
+ * with `--outcome`: the run failed and left a record for the record job, so
+ * the pipeline goes on to that job, which ends as the run did.
+ */
+export const EPHEMERAL_EXIT = { done: 0, failed: 1, waiting: 3, unrecorded: EPHEMERAL_UNRECORDED } as const;
+
+export const EPHEMERAL_PREPARED_SCHEMA = "terragucci.ephemeral-prepared/v1";
+export const EPHEMERAL_OUTCOME_SCHEMA = "terragucci.ephemeral-outcome/v1";
+
+/** What `ephemeral prepare` found with the job's token, for the step that holds none. */
+interface Prepared {
+  schema: typeof EPHEMERAL_PREPARED_SCHEMA;
+  /** Each live copy's pull request, as the forge says it stands. One it could not read is left out, and its TTL decides. */
+  states: Record<string, "open" | "closed" | "merged">;
+}
+
+/** What a run that holds no token hands to `ephemeral record`: how it ended, and the records it would have pushed. */
+interface Outcome {
+  schema: typeof EPHEMERAL_OUTCOME_SCHEMA;
+  exit: number;
+  records: PrEnvRecord[];
+}
 
 /** The suffix of a copy's state keys, which is also its environment's name. */
 export const ephemeralSuffix = (pr: number): string => `pr-${pr}`;
@@ -217,20 +254,32 @@ function git(repo: string, args: string[]): { status: number; stdout: string; st
 /** The ref a forge keeps a pull request's head under. */
 export const pullRef = (forge: ForgeName, pr: number): string => (forge === "gitlab" ? `refs/merge-requests/${pr}/head` : `refs/pull/${pr}/head`);
 
+/** Where the checkout keeps the head of pull request `pr`. */
+const pulledRef = (pr: number): string => `refs/terragucci/ephemeral/${pr}`;
+
+/** The head {@link fetchPull} fetched; undefined when it fetched none. */
+function pulledHead(repo: string, pr: number): string | undefined {
+  const at = git(repo, ["rev-parse", "-q", "--verify", pulledRef(pr)]);
+  return at.status === 0 && at.stdout ? at.stdout : undefined;
+}
+
+/** Fetch pull request `pr`'s head, and `commit` when the head does not hold it. Returns the head, undefined when it could not be fetched. */
+function fetchPull(repo: string, forge: ForgeName, pr: number, commit: string | undefined): string | undefined {
+  const f = git(repo, ["fetch", "-q", "origin", `+${pullRef(forge, pr)}:${pulledRef(pr)}`]);
+  if (commit && git(repo, ["cat-file", "-e", `${commit}^{commit}`]).status !== 0) git(repo, ["fetch", "-q", "origin", commit]);
+  return f.status === 0 ? pulledHead(repo, pr) : undefined;
+}
+
 /**
  * A detached worktree at `commit`, the code of pull request `pr`: fetched
  * from the forge's pull request ref when the checkout lacks it. Falls back to
- * the ref's head when the commit is gone (a force push), saying so.
+ * the ref's head when the commit is gone (a force push), saying so. With
+ * `prepared` an earlier step fetched them ({@link fetchPull}).
  */
-function checkoutPull(repo: string, forge: ForgeName, pr: number, commit: string | undefined, log: (l: string) => void): { dir: string; commit: string; done: () => void } {
+function checkoutPull(repo: string, forge: ForgeName, pr: number, commit: string | undefined, log: (l: string) => void, prepared = false): { dir: string; commit: string; done: () => void } {
   const has = (c: string): boolean => git(repo, ["cat-file", "-e", `${c}^{commit}`]).status === 0;
-  const local = `refs/terragucci/ephemeral/${pr}`;
   let head: string | undefined;
-  if (!commit || !has(commit)) {
-    const f = git(repo, ["fetch", "-q", "origin", `+${pullRef(forge, pr)}:${local}`]);
-    if (f.status === 0) head = git(repo, ["rev-parse", local]).stdout;
-    if (commit && !has(commit)) git(repo, ["fetch", "-q", "origin", commit]);
-  }
+  if (!commit || !has(commit)) head = prepared ? pulledHead(repo, pr) : fetchPull(repo, forge, pr, commit);
   let at = commit;
   if (!at || !has(at)) {
     if (!head) throw new ConfigError(`the code of pull request ${pr} could not be fetched (${pullRef(forge, pr)}${commit ? ` or ${commit}` : ""})`);
@@ -319,9 +368,15 @@ export interface EphemeralOptions {
   fetch?: Fetch;
   exec?: EphemeralExec;
   log?: (line: string) => void;
+  /** What `ephemeral prepare` wrote: nothing is fetched and the forge is not asked, since the step holds no token. */
+  prepared?: string;
+  /** Where the run's records go, for `ephemeral record` to push: this run pushes nothing. */
+  outcome?: string;
 }
 
 interface Ready {
+  /** The `--prepared` file, read. */
+  prepared?: Prepared;
   settings: ResolvedSettings;
   roots: string[];
   /** A Terragrunt repo: its units are copied through Terragrunt, with the suffix in TERRAGUCCI_EPHEMERAL_SUFFIX. */
@@ -374,7 +429,24 @@ async function ready(repo: string, options: EphemeralOptions): Promise<Ready> {
   const forge: ForgeName = settings.forge ?? (env.GITLAB_CI === "true" ? "gitlab" : env.GITEA_ACTIONS === "true" || env.FORGEJO_ACTIONS === "true" ? "forgejo" : "github");
   const binary = options.binary ?? copyBinary(repo, settings, shape);
   const actor = options.actor || actorOf({ env, login: false, fallback: "terragucci" });
-  return { settings, roots: e.roots, ...(terragrunt ? { terragrunt } : {}), ...(shape.prepare ? { synth: shape.prepare } : {}), ttl: ttlMs(e.ttl ?? EPHEMERAL_TTL) ? (e.ttl ?? EPHEMERAL_TTL) : EPHEMERAL_TTL, forge, binary, ...(configPath ? { configPath } : {}), env, log, exec: options.exec ?? runBinary, actor };
+  return { ...(options.prepared ? { prepared: readPrepared(options.prepared) } : {}), settings, roots: e.roots, ...(terragrunt ? { terragrunt } : {}), ...(shape.prepare ? { synth: shape.prepare } : {}), ttl: ttlMs(e.ttl ?? EPHEMERAL_TTL) ? (e.ttl ?? EPHEMERAL_TTL) : EPHEMERAL_TTL, forge, binary, ...(configPath ? { configPath } : {}), env, log, exec: options.exec ?? runBinary, actor };
+}
+
+function readPrepared(file: string): Prepared {
+  let read: Partial<Prepared> | undefined;
+  try {
+    read = JSON.parse(readFileSync(resolve(file), "utf-8")) as Partial<Prepared>;
+  } catch {
+    read = undefined;
+  }
+  if (read?.schema !== EPHEMERAL_PREPARED_SCHEMA || typeof read.states !== "object" || read.states === null) throw new ConfigError(`${file} is not what terragucci ephemeral prepare writes`);
+  return read as Prepared;
+}
+
+/** Write `value` as JSON at `file`, making its directory. */
+function writeJson(file: string, value: unknown): void {
+  mkdirSync(dirname(resolve(file)), { recursive: true });
+  writeFileSync(resolve(file), `${JSON.stringify(value, null, 2)}\n`);
 }
 
 // ── the records ─────────────────────────────────────────────────────────────
@@ -444,9 +516,9 @@ function lifecycleFile(repo: string, path: string): string {
 }
 
 /** Every record of this repository's copies, oldest first: the legacy ones, then chant's. */
-export function readRecords(repo: string): PrEnvRecord[] {
-  // readLedger fetches chant/lifecycle into the ref the files are read from.
-  readLedger(repo, EPHEMERAL_RECORDS);
+export function readRecords(repo: string, prepared = false): PrEnvRecord[] {
+  // readLedger fetches chant/lifecycle into the ref the files are read from; `ephemeral prepare` did it already in a prepared job.
+  if (!prepared) readLedger(repo, EPHEMERAL_RECORDS);
   return [...legacyRecords(lifecycleFile(repo, LEGACY_EPHEMERAL_DONE)), ...parsePrEnvRecords(lifecycleFile(repo, EPHEMERAL_RECORDS))];
 }
 
@@ -471,10 +543,11 @@ async function pullState(fetchFn: Fetch, r: Ready, pr: number): Promise<"open" |
  * (`appendPrEnvRecord`, chant#4551), pushed. A push that did not land is
  * logged; the local commit stays and the next push carries it.
  */
-async function chantAppendPrEnv(repo: string, record: PrEnvRecord, log: (line: string) => void): Promise<void> {
+async function chantAppendPrEnv(repo: string, record: PrEnvRecord, log: (line: string) => void): Promise<boolean> {
   await appendPrEnvRecord(record, { cwd: repo });
   const pushed = await pushLifecycleReport({ cwd: repo });
   if (!pushed.pushed) log(`pull request ${record.pr}: its ${record.kind} record was not pushed (${pushed.pushWarning ?? "no remote"})`);
+  return pushed.pushed;
 }
 
 /**
@@ -483,14 +556,21 @@ async function chantAppendPrEnv(repo: string, record: PrEnvRecord, log: (line: s
  * pushed, the gate decided from `_gates/pr-<n>.jsonl` (under `approval:
  * sealed`, only a sealed approval counts), and the pull request's state from
  * the forge. Nothing is posted on the pull request; the job's log says it.
+ * With `--prepared` they read what an earlier step fetched, and with
+ * `--outcome` a record is kept in `held` instead of pushed.
  */
-async function ports(repo: string, r: Ready, options: EphemeralOptions, gate = false): Promise<PrEnvPorts> {
+async function ports(repo: string, r: Ready, options: EphemeralOptions, gate = false, held: PrEnvRecord[] = []): Promise<PrEnvPorts> {
+  const prepared = r.prepared;
   const fetchFn = options.fetch ?? (globalThis.fetch);
   const rule = gate ? await approvalRule(repo, { at: options.base ?? "HEAD", ...(r.configPath ? { config: r.configPath } : {}) }) : undefined;
   r.sealed = rule?.mode === "sealed";
   return {
-    readRecords: async () => readRecords(repo),
+    readRecords: async () => [...readRecords(repo, prepared !== undefined), ...held],
     async appendRecord(record) {
+      if (options.outcome) {
+        held.push(record);
+        return;
+      }
       try {
         // chant's writer (chant#4551) appends under the member prefix and checks the record.
         await chantAppendPrEnv(repo, record, r.log);
@@ -499,7 +579,7 @@ async function ports(repo: string, r: Ready, options: EphemeralOptions, gate = f
       }
     },
     async decideGate({ op, gate: name, digest }) {
-      const ledger = readLedger(repo, `_gates/${op}.jsonl`);
+      const ledger = (prepared ? fetchedLedger : readLedger)(repo, `_gates/${op}.jsonl`);
       const resolutions = !r.sealed
         ? ledger.resolutions
         : ledger.resolutions.filter((x) => {
@@ -511,9 +591,163 @@ async function ports(repo: string, r: Ready, options: EphemeralOptions, gate = f
       const d = decideGate({ ...ledger, resolutions }, name, digest, options.now ?? new Date().toISOString());
       return d.status === "approved" ? { status: "approved", approvedBy: [d.by] } : { status: d.status === "refused" ? "changed" : "pending" };
     },
-    pullRequestState: (pr) => pullState(fetchFn, r, pr),
+    async pullRequestState(pr) {
+      if (!prepared) return pullState(fetchFn, r, pr);
+      const state = prepared.states[String(pr)];
+      if (state !== "open" && state !== "closed" && state !== "merged") throw new Error("the prepare step could not read it");
+      return state;
+    },
     log: r.log,
     warn: r.log,
+  };
+}
+
+/** Hand a run's records to the record job when `--outcome` asks for it, and answer the exit code the job ends with. */
+function handOver(r: Ready, options: EphemeralOptions, held: PrEnvRecord[], exit: number): number {
+  if (!options.outcome) return exit;
+  writeJson(options.outcome, { schema: EPHEMERAL_OUTCOME_SCHEMA, exit, records: held } satisfies Outcome);
+  if (held.length > 0) r.log(`the record job keeps ${held.length === 1 ? "the record" : `${held.length} records`} on chant/lifecycle${r.forge === "gitlab" ? "; when you run this job again, run the record job again after it" : ""}`);
+  return exit !== 0 && held.length > 0 && r.forge === "gitlab" ? EPHEMERAL_EXIT.unrecorded : exit;
+}
+
+// ── prepare ─────────────────────────────────────────────────────────────────
+
+export interface PrepareOptions extends EphemeralOptions {
+  /** Where what the forge said is written, for `--prepared`. */
+  out: string;
+  /** The one pull request the job is for. Default: every live copy's, as the sweep needs. */
+  pr?: number;
+  head?: string;
+}
+
+/**
+ * What a job that runs a pull request's code needs from origin and the
+ * forge, fetched with the token in a step before that code: chant/lifecycle,
+ * the commits, and which pull requests are open. It runs none of the code.
+ */
+export async function ephemeralPrepare(repo: string, options: PrepareOptions): Promise<number> {
+  const r = await ready(repo, options);
+  refreshLedger(repo);
+  const live = [...livePrEnvironments(readRecords(repo, true)).values()].filter((e) => options.pr === undefined || e.pr === options.pr);
+  if (options.pr !== undefined) fetchPull(repo, r.forge, options.pr, options.head);
+  for (const e of live) fetchPull(repo, r.forge, e.pr, e.commit || undefined);
+  const states: Prepared["states"] = {};
+  if (options.pr === undefined) {
+    for (const e of live) {
+      try {
+        states[String(e.pr)] = await pullState(options.fetch ?? globalThis.fetch, r, e.pr);
+      } catch (err) {
+        r.log(`could not read whether pull request ${e.pr} is open (${(err as Error).message}), so its TTL decides`);
+      }
+    }
+  }
+  writeJson(options.out, { schema: EPHEMERAL_PREPARED_SCHEMA, states } satisfies Prepared);
+  return EPHEMERAL_EXIT.done;
+}
+
+// ── record ──────────────────────────────────────────────────────────────────
+
+export interface RecordOptions extends EphemeralOptions {
+  /** The file `--outcome` named in the job that ran the pull request's code. */
+  outcome: string;
+  /** The pull request and head the event names. Unset, only destroys are recorded, as the sweep's are. */
+  pr?: number;
+  head?: string;
+}
+
+/**
+ * Push the records a job that ran a pull request's code handed over. The
+ * file is that code's to write, so each record is made again: the pull
+ * request, commit, marker, expiry and actor come from the event and the
+ * settings at base, the approvers from the ledger, and a root or state key
+ * counts only when `ephemeral.roots` names it and the key carries `-pr-<n>`.
+ * Ends as the run it records did, or 1 when a record was refused or did not
+ * reach origin.
+ */
+export async function ephemeralRecord(repo: string, options: RecordOptions): Promise<number> {
+  const r = await ready(repo, options);
+  let handed: Partial<Outcome> | undefined;
+  try {
+    handed = JSON.parse(readFileSync(resolve(options.outcome), "utf-8")) as Partial<Outcome>;
+  } catch {
+    handed = undefined;
+  }
+  if (handed?.schema !== EPHEMERAL_OUTCOME_SCHEMA || !Array.isArray(handed.records)) {
+    r.log("the job before this one handed over no outcome, so nothing is recorded; a copy it applied is not on chant/lifecycle, and running that job again records it");
+    return EPHEMERAL_EXIT.failed;
+  }
+  const { outcome: _, ...own } = options;
+  const p = await ports(repo, r, own, true);
+  const live = livePrEnvironments(await p.readRecords());
+  let failed = false;
+  for (const raw of handed.records as unknown[]) {
+    const made = await remade(repo, raw, r, options, p, live);
+    if (typeof made === "string") {
+      r.log(`a record was refused: ${made}`);
+      failed = true;
+      continue;
+    }
+    try {
+      if (!(await chantAppendPrEnv(repo, made, r.log))) failed = true;
+      else r.log(`pull request ${made.pr}: ${made.kind === "up" ? `its copy is recorded as ${made.result}, expiring ${made.expiresAt}` : `its destroy is recorded as ${made.result}`}`);
+    } catch (e) {
+      r.log(`pull request ${made.pr}: its ${made.kind} was not recorded on chant/lifecycle: ${(e as Error).message}`);
+      failed = true;
+    }
+  }
+  const { exit } = handed;
+  return failed ? EPHEMERAL_EXIT.failed : typeof exit === "number" && Number.isInteger(exit) && exit >= 0 && exit < 126 ? exit : EPHEMERAL_EXIT.failed;
+}
+
+/** A handed record made again from what this job knows, or why it is refused. */
+async function remade(repo: string, raw: unknown, r: Ready, options: RecordOptions, p: PrEnvPorts, live: ReturnType<typeof livePrEnvironments>): Promise<PrEnvRecord | string> {
+  const h = (typeof raw === "object" && raw !== null ? raw : {}) as Partial<PrEnvRecord>;
+  const pr = h.pr;
+  if (typeof pr !== "number" || !Number.isInteger(pr) || pr < 1) return "it names no pull request";
+  if (options.pr !== undefined && pr !== options.pr) return `it is pull request ${pr}'s, and this job is pull request ${options.pr}'s`;
+  const env = ephemeralSuffix(pr);
+  const now = options.now ?? new Date().toISOString();
+  const runUrl = runUrlOf(repo, r);
+  const common = { version: 1 as const, pr, env, template: EPHEMERAL_TEMPLATE, marker: { stack: EPHEMERAL_STACK, env }, by: r.actor, timestamp: now, releaseTarget: false as const, ...(runUrl ? { runUrl } : {}) };
+  if (h.kind === "down") {
+    const was = live.get(env);
+    if (!was) return `pull request ${pr} has no live copy to destroy`;
+    const count = (v: unknown): number => (typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : 0);
+    const o = h.outcomes;
+    return {
+      ...common,
+      kind: "down",
+      commit: was.commit,
+      components: [EPHEMERAL_ADAPTER],
+      planDigest: "",
+      result: h.result === "destroyed" ? "destroyed" : "incomplete",
+      reason: h.reason === "expired" ? "expired" : "closed",
+      outcomes: { deleted: count(o?.deleted), failed: count(o?.failed), retained: count(o?.retained), notPrunable: count(o?.notPrunable), skipped: count(o?.skipped), holes: count(o?.holes) },
+    };
+  }
+  if (h.kind !== "up") return `pull request ${pr}: it is neither an apply nor a destroy`;
+  if (options.pr === undefined || !options.head) return `pull request ${pr}: this job records no apply`;
+  const components = [...new Set((Array.isArray(h.components) ? h.components : []).filter((c): c is string => typeof c === "string" && r.roots.some((g) => globMatch(g, c))))];
+  if (components.length === 0) return `pull request ${pr}: it names no root ephemeral.roots names`;
+  const suffixed = new RegExp(`-${env}(?![0-9])`);
+  const locations = Object.fromEntries(components.flatMap((c) => {
+    const at = h.locations?.[c];
+    return typeof at === "string" && suffixed.test(at) ? [[c, at]] : [];
+  }));
+  if (typeof h.planDigest !== "string" || !/^[A-Za-z0-9:_-]{1,200}$/.test(h.planDigest)) return `pull request ${pr}: it names no plan digest`;
+  const digest = ephemeralIdentity(r.settings.ephemeral) === "apply" ? h.planDigest : prEnvHeadApprovalDigest(options.head, h.planDigest);
+  const approval = await p.decideGate({ op: ephemeralOp(pr), gate: PR_ENV_GATE, digest, description: env });
+  if (approval.status !== "approved") r.log(`pull request ${pr}: no approval of ${digest} stands on the ledger, so the record names no approver`);
+  return {
+    ...common,
+    kind: "up",
+    commit: options.head,
+    components,
+    ...(Object.keys(locations).length > 0 ? { locations } : {}),
+    planDigest: h.planDigest,
+    result: h.result === "applied" ? "applied" : "failed",
+    expiresAt: new Date(new Date(now).getTime() + ttlMs(r.ttl)!).toISOString(),
+    ...(approval.status === "approved" ? { approvedBy: approval.approvedBy ?? [] } : {}),
   };
 }
 
@@ -671,8 +905,9 @@ export async function ephemeralUp(repo: string, options: UpOptions): Promise<num
   const r = await ready(repo, options);
   const { pr } = options;
   const label = `pull request ${pr}`;
-  const p = await ports(repo, r, options, true);
-  const code = checkoutPull(repo, r.forge, pr, options.head, r.log);
+  const held: PrEnvRecord[] = [];
+  const p = await ports(repo, r, options, true, held);
+  const code = checkoutPull(repo, r.forge, pr, options.head, r.log, r.prepared !== undefined);
   const work = mkdtempSync(join(tmpdir(), "terragucci-ephemeral-plans-"));
   try {
     const adapter = copyAdapter(r, code, work, label);
@@ -691,15 +926,13 @@ export async function ephemeralUp(repo: string, options: UpOptions): Promise<num
       ...(runUrl ? { runUrl } : {}),
       ...(options.now ? { now: () => new Date(options.now!) } : {}),
     });
-    if (options.report) {
-      mkdirSync(dirname(resolve(options.report)), { recursive: true });
-      writeFileSync(resolve(options.report), `${JSON.stringify(result.report, null, 2)}\n`);
-    }
+    if (options.report) writeJson(options.report, result.report);
+    const exit = handOver(r, options, held, result.exit);
     if (adapter.refused instanceof ConfigError || adapter.refused instanceof CopyRefusedError) throw adapter.refused instanceof ConfigError ? adapter.refused : new ConfigError(adapter.refused.message);
     if (adapter.refused) return EPHEMERAL_EXIT.failed;
     report(r, label, result, options.planOnly === true);
     if (result.record) await writeLive(repo, r, p, pr, options.now ?? new Date().toISOString());
-    return result.exit;
+    return exit;
   } finally {
     code.done();
     rmSync(work, { recursive: true, force: true });
@@ -776,7 +1009,7 @@ export function ephemeralTeardown(repo: string, r: Ready, work: string): PrEnvTe
     name: EPHEMERAL_ADAPTER,
     async checkout(live) {
       const label = `pull request ${live.pr}`;
-      const code = checkoutPull(repo, r.forge, live.pr, live.commit || undefined, r.log);
+      const code = checkoutPull(repo, r.forge, live.pr, live.commit || undefined, r.log, r.prepared !== undefined);
       const done = (): void => code.done();
       try {
         if (r.synth) {
@@ -813,7 +1046,8 @@ const headOf = (repo: string): string => git(repo, ["rev-parse", "HEAD"]).stdout
 /** Destroy pull request `pr`'s live copy through a planned destroy, and record it. No copy: nothing to do. */
 export async function ephemeralDown(repo: string, options: DownOptions): Promise<number> {
   const r = await ready(repo, options);
-  const p = await ports(repo, r, options);
+  const held: PrEnvRecord[] = [];
+  const p = await ports(repo, r, options, false, held);
   const live = livePrEnvironments(await p.readRecords()).get(ephemeralSuffix(options.pr));
   const runUrl = runUrlOf(repo, r);
   const work = mkdtempSync(join(tmpdir(), "terragucci-ephemeral-plans-"));
@@ -828,16 +1062,17 @@ export async function ephemeralDown(repo: string, options: DownOptions): Promise
     ...(runUrl ? { runUrl } : {}),
     ...(options.now ? { now: () => new Date(options.now!) } : {}),
   }).finally(() => rmSync(work, { recursive: true, force: true }));
-  downReport(r, options.pr, result);
+  downReport(r, options.pr, result, options.outcome !== undefined);
+  const exit = handOver(r, options, held, result.exit);
   if (result.record) await writeLive(repo, r, p, options.pr, options.now ?? new Date().toISOString());
-  return result.exit;
+  return exit;
 }
 
-function downReport(r: Ready, pr: number, result: PrEnvRunResult): void {
+function downReport(r: Ready, pr: number, result: PrEnvRunResult, handed = false): void {
   const label = `pull request ${pr}`;
   const rep = result.report;
   if (rep.status === "absent") r.log(`${label} has no live ephemeral copy, so there is nothing to destroy`);
-  else if (rep.status === "destroyed") r.log(`${label}: its copy is destroyed, recorded in ${EPHEMERAL_RECORDS} on chant/lifecycle`);
+  else if (rep.status === "destroyed") r.log(`${label}: its copy is destroyed${handed ? "" : `, recorded in ${EPHEMERAL_RECORDS} on chant/lifecycle`}`);
   else if (rep.status === "refused") r.log(`${label}: ${rep.message ?? "its teardown was refused"}`);
   else r.log(`${label}: its copy was not wholly destroyed${rep.message ? ` (${rep.message})` : ""}; it stays live, and the next sweep tries again`);
 }
@@ -847,7 +1082,8 @@ function downReport(r: Ready, pr: number, result: PrEnvRunResult): void {
 /** Destroy every live copy whose TTL passed or whose pull request closed. Returns the worst exit code. */
 export async function ephemeralSweep(repo: string, options: EphemeralOptions = {}): Promise<number> {
   const r = await ready(repo, options);
-  const p = await ports(repo, r, options);
+  const held: PrEnvRecord[] = [];
+  const p = await ports(repo, r, options, false, held);
   const runUrl = runUrlOf(repo, r);
   const work = mkdtempSync(join(tmpdir(), "terragucci-ephemeral-plans-"));
   const { exit, results } = await prEnvSweep({
@@ -859,9 +1095,10 @@ export async function ephemeralSweep(repo: string, options: EphemeralOptions = {
     ...(options.now ? { now: () => new Date(options.now!) } : {}),
   }).finally(() => rmSync(work, { recursive: true, force: true }));
   const now = options.now ?? new Date().toISOString();
+  const ends = handOver(r, options, held, exit);
   for (const res of results) {
-    downReport(r, res.report.pr, res);
+    downReport(r, res.report.pr, res, options.outcome !== undefined);
     if (res.record) await writeLive(repo, r, p, res.report.pr, now);
   }
-  return exit;
+  return ends;
 }
