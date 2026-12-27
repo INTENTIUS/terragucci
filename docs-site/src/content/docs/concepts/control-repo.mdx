@@ -68,7 +68,7 @@ projects:
 
 | Run | Result per project |
 |---|---|
-| `reconcile`, the preview | unchanged or would change, the files, and setup tips; nothing is written |
+| `control reconcile`, the preview | unchanged or would change, the files, and setup tips; nothing is written |
 | `control reconcile --apply` | for a project that changes, a commit on `terragucci/pipeline` and a pull request (a merge request on GitLab), opened or updated; an unchanged project gets none |
 
 `--apply` never writes a default branch and runs no `terraform apply`. One project failing does not stop the others; the command names it and exits 1. A later run opens a pull request only where something changed.

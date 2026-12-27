@@ -243,7 +243,7 @@ pass:
 | State move | a backend move or by hand, as above |
 | Stack and environment settings | [`terragucci import`](#import) reads the repo's files and admin code, not the platforms' APIs; what lives only on the platform is copied by hand |
 | Tasks (ad hoc commands) | none; state changes come through pull requests |
-| Drift reconciliation | the drift job reports and opens a pull request for drift on a literal; it never applies to put the code back |
+| Drift reconciliation | the drift job reports, and with `respond.drift: pull-request` opens a pull request for drift on a literal; it never applies to put the code back |
 | Push, trigger, login and task policies | no counterpart; see [policies](#policies) |
 | Blueprints, templates in the UI | none; a new root is a directory in a pull request |
 | Sensitive variables | not exported by the platform; recreated from their source |
@@ -255,7 +255,7 @@ Push, trigger and login policies have no counterpart. The pipeline plans what a 
 
 Tasks, the ad hoc commands run against a stack or environment, do not exist. A state change comes from an `import`, `removed` or `moved` block, or a migration, in a reviewed commit. Hooks do not run at a destroy or a task.
 
-Drift reconciliation is not done: the drift job reports and opens a pull request for drift on a literal, and never applies to put the code back.
+Drift reconciliation is not done: the drift job reports, opens a pull request for drift on a literal where `respond.drift` asks for one, and never applies to put the code back.
 
 Blueprints and templates in the UI are replaced by a template request, which opens a pull request, and by a new root as a directory in a pull request.
 
