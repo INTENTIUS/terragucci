@@ -43,7 +43,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      id-token: write
       checks: read
       statuses: read
       actions: read
@@ -51,12 +50,11 @@ jobs:
       CHANT_RELEASE_COMMIT: ${{ needs.gate.outputs.commit }}
       CHANT_RELEASE_LABEL: ${{ needs.gate.outputs.label }}
       GITHUB_TOKEN: ${{ github.token }}
+      CHANT_RELEASE_PUBLISH_ENV: "OCI_USERNAME,OCI_PASSWORD"
       CHANT_RELEASE_GIT_TOKEN: ${{ github.token }}
       GIT_CONFIG_COUNT: "1"
       GIT_CONFIG_KEY_0: credential.${{ github.server_url }}.helper
       GIT_CONFIG_VALUE_0: "!f() { test \"$1\" = get && echo username=x-access-token && echo \"password=$CHANT_RELEASE_GIT_TOKEN\"; }; f"
-      OCI_USERNAME: "${{ github.actor }}"
-      OCI_PASSWORD: "${{ github.token }}"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -113,8 +111,6 @@ jobs:
     env:
       CHANT_RELEASE_LABEL: ${{ needs.gate.outputs.label }}
       GITHUB_TOKEN: ${{ github.token }}
-      OCI_USERNAME: "${{ github.actor }}"
-      OCI_PASSWORD: "${{ github.token }}"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -146,3 +142,6 @@ jobs:
       - run: echo "CHANT_RELEASE_DIGESTS=$RUNNER_TEMP/chant-release-digests.json" >> "$GITHUB_ENV"
       - run: node scripts/build-cli.mjs
       - run: npx chant release publish "$CHANT_RELEASE_LABEL" --require-provenance --yes
+        env:
+          OCI_USERNAME: "${{ github.actor }}"
+          OCI_PASSWORD: "${{ github.token }}"
