@@ -106,6 +106,8 @@ export interface PlanJobsInput {
    * the chant terragucci is built on carries it.
    */
   commentAllow?: { allow: Record<string, string[]>; tokenSecret?: string };
+  /** GitLab: the variables that hold the models' keys, which the plan job drops before the change's code runs. */
+  modelKeys?: readonly string[];
 }
 
 /** chant's `commentAllow` option for these jobs, or nothing. */
@@ -217,7 +219,7 @@ export const PLAN_EVIDENCE_JOB = `${PLAN_NAMES.jobNames.plan}-evidence`;
  * pipeline, and with `evidence` the `plan-evidence` job before the note.
  */
 export function gitlabPlanJobs(input: PlanJobsInput): { plan: Record<string, unknown>; note: Record<string, unknown>; evidence?: Record<string, unknown> } {
-  const { entries } = generateGitlabProductPlanPipeline(input.planEnv ?? PLAN_ENV, { words: planWords(input.atlantis === true), image: input.image, productPlan: planOptions(input), ...(input.cache !== undefined ? { cache: input.cache } : {}), ...(input.evidence ? { evidence: input.evidence } : {}) });
+  const { entries } = generateGitlabProductPlanPipeline(input.planEnv ?? PLAN_ENV, { words: planWords(input.atlantis === true), image: input.image, productPlan: planOptions(input), ...(input.cache !== undefined ? { cache: input.cache } : {}), ...(input.evidence ? { evidence: input.evidence } : {}), ...(input.modelKeys?.length ? { modelKeys: input.modelKeys } : {}) });
   const found = new Map(entries);
   const plan = found.get(PLAN_NAMES.jobNames.plan) as Record<string, unknown> | undefined;
   const note = found.get(PLAN_NAMES.jobNames.note) as Record<string, unknown> | undefined;

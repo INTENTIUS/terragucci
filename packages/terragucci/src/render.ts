@@ -677,9 +677,9 @@ const gitlabOnlyApproved = (what: string): string => `if [ "\${${EPHEMERAL_APPRO
  * The script of a GitLab job that runs a merge request's code: what needs the
  * project's token first, in a shell of its own that leaves a remote without
  * one; then the job's shell drops every variable that holds a forge token,
- * the job token's other names among them; then the code.
+ * the job token's other names among them, and the models' keys; then the code.
  */
-function gitlabEphemeralLines(step: "plan" | "up" | "sweep", tokenEnv: string, oidc: OidcSettings | undefined, binary: Binary, prelude: EphemeralPrelude | undefined, bash: (tag: string, body: string) => string): string[] {
+function gitlabEphemeralLines(step: "plan" | "up" | "sweep", tokenEnv: string, oidc: OidcSettings | undefined, binary: Binary, prelude: EphemeralPrelude | undefined, bash: (tag: string, body: string) => string, modelKeys: readonly string[]): string[] {
   const identity = step === "plan" ? "plan" : "apply";
   const sweep = step === "sweep";
   return [
@@ -691,7 +691,7 @@ function gitlabEphemeralLines(step: "plan" | "up" | "sweep", tokenEnv: string, o
       `terragucci ephemeral prepare --out ${EPHEMERAL_PREPARED}${sweep ? "" : ` ${mergeRequestArgs}`}`,
       'git remote set-url origin "${CI_SERVER_PROTOCOL}://${CI_SERVER_FQDN}/${CI_PROJECT_PATH}.git"',
     ].join("\n")),
-    `unset ${[...new Set([...FORGE_TOKEN_VARS, "TG_TOKEN", "TG_MERGE_TOKEN", tokenEnv, "CI_REPOSITORY_URL", "CI_REGISTRY_PASSWORD", "CI_DEPENDENCY_PROXY_PASSWORD"])].join(" ")}`,
+    `unset ${[...new Set([...FORGE_TOKEN_VARS, "TG_TOKEN", "TG_MERGE_TOKEN", tokenEnv, "CI_REPOSITORY_URL", "CI_REGISTRY_PASSWORD", "CI_DEPENDENCY_PROXY_PASSWORD", ...modelKeys])].join(" ")}`,
     bash(sweep ? "SWEEP" : "EPHEMERAL", [
       ...cloudLoginLines("gitlab", oidc, identity, "terragucci-ephemeral"),
       ...(prelude ? [prelude(identity)] : []),
@@ -1536,6 +1536,20 @@ function commentWords(input: PipelineInput, forge: ForgeName, prApply: boolean, 
   };
 }
 
+/**
+ * GitLab: the CI/CD variables that hold a model's key, which GitLab hands to every job: the review's, the comment
+ * agent's and the refused-wave summary's. Each job that runs a merge request's code drops them first. Empty on GitHub
+ * and Forgejo, where a secret reaches only the step that names it.
+ */
+function gitlabModelKeys(input: Pick<PipelineInput, "forge" | "review" | "agentComment" | "respond" | "waveSummary">): string[] {
+  if (input.forge !== "gitlab") return [];
+  return [...new Set([
+    ...(input.review ? [input.review.keySecret] : []),
+    ...(input.agentComment ? [input.agentComment.keySecret] : []),
+    ...(input.respond?.["wave-refused"] === "summary" ? [input.waveSummary?.keyEnv ?? "ANTHROPIC_API_KEY"] : []),
+  ])];
+}
+
 /** An environment with the unset entries left out. */
 const definedEnv = (env: Record<string, string | undefined>): Record<string, string> => Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => e[1] !== undefined));
 
@@ -1841,6 +1855,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
   const planTradeSpec = needsToken ? planTrade(input.oidc, credentials, input.reports?.role, env, stageAudience(oidc, "plan")) : undefined;
   const planLogin = needsToken && !planTradeSpec ? loginSpec(oidc, "plan", "terragucci-plan") : undefined;
   const planEnvName = input.planEnv ?? PLAN_ENV;
+  const modelKeys = gitlabModelKeys(input);
   const planInput: PlanJobsInput = {
     forge,
     image,
@@ -1869,6 +1884,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
     ...(input.evidence ? { evidence: input.evidence } : {}),
     // comment_allow for chant's re-plan and apply comment (GitHub and Forgejo, on a chant that carries it).
     ...(input.commentAllow && forge !== "gitlab" ? { commentAllow: input.commentAllow } : {}),
+    ...(modelKeys.length > 0 ? { modelKeys } : {}),
   };
   // chant's product pipeline gives the generator the apply status, the stale marking of the plan notes, the before-merge
   // mode and the names its comment job re-runs or dispatches by, from the same shape and names (./render-waves.ts).
@@ -1889,19 +1905,20 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
     applyStatus: true,
     // The plan notes a push made stale, marked beside wave 1 (chant's pr-post --stale, in place of terragucci's own).
     staleNotes: true,
+    ...(modelKeys.length > 0 ? { modelKeys } : {}),
     ...(forge !== "gitlab" ? { commentJob: { jobName: "apply-comment" }, ...(wavesBm ? { wavesBeforeMerge: wavesBm } : {}) } : {}),
   });
   const wavesPipeline = { ...(wavesProduct.waves?.pipeline ?? {}), ...(forge === "gitlab" && wavesBm ? { beforeMerge: { ...wavesBm, gate: "tf-apply" } } : {}) };
 
   if (input.comments && forge !== "gitlab") throw new RenderError(`comments: ${COMMENTS_GITLAB_ONLY}`);
   // agent.comment is chant's agent job (chant#4616), in a workflow of its own.
-  const chantAgent = input.agentComment && !(forge === "gitlab" && !input.comments) ? chantAgentFiles(forge, image, input.agentComment, MARKER, input.commentAllow, tokenEnv) : undefined;
+  const chantAgent = input.agentComment && !(forge === "gitlab" && !input.comments) ? chantAgentFiles(forge, image, input.agentComment, MARKER, input.commentAllow, tokenEnv, { modelKeys }) : undefined;
   if (input.agentComment && !(forge === "gitlab" && !input.comments) && !chantAgent) throw new RenderError("agent.comment: chant's agent job wrote no jobs for this pipeline");
   // respond.commit is chant's commit jobs, in a workflow of their own too.
   if (input.commitComment && forge === "gitlab" && !input.comments) throw new RenderError(`respond.commit: ${NEEDS_COMMENTS_ON_GITLAB.commit}`);
   const commitRunner = runnerOf(input.runner, undefined);
   const commitFiles = input.commitComment
-    ? commitCommentFiles({ forge, image, binary, terragrunt: Boolean(tg), marker: MARKER, ...(commitRunner !== undefined ? { runner: commitRunner } : {}), ...(installStep ? { install: installStep } : {}), ...(input.commentAllow ? { allow: input.commentAllow } : {}), ...(tokenEnv ? { tokenEnv } : {}) })
+    ? commitCommentFiles({ forge, image, binary, terragrunt: Boolean(tg), marker: MARKER, ...(commitRunner !== undefined ? { runner: commitRunner } : {}), ...(installStep ? { install: installStep } : {}), ...(input.commentAllow ? { allow: input.commentAllow } : {}), ...(tokenEnv ? { tokenEnv } : {}), modelKeys })
     : [];
   if (forge === "gitlab") {
     if (input.agentComment && !input.comments) throw new RenderError(`agent.comment: ${NEEDS_COMMENTS_ON_GITLAB.agent}`);
@@ -1954,9 +1971,9 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
     // token: then there is no fmt job, and nothing commits formatting.
     const glFmt = fmtOn && !protectedToken;
     // The check runs the branch's code (synth, validate's providers, the policy engine). Its shell drops every forge
-    // token variable GitLab hands the job before it runs anything, so none of that code inherits one.
+    // token variable GitLab hands the job before it runs anything, and the models' keys, so none of that code inherits one.
     // With respond.fmt on, the body leaves the finding dotenv for chant's commit job; the tokens are dropped before either.
-    const glCheckBody = [`unset ${[...new Set(["TG_TOKEN", "TG_MERGE_TOKEN", ...FORGE_TOKEN_VARS, ...(tokenEnv ? [tokenEnv] : [])])].join(" ")}`, glFmt ? gitlabFindingBody(checkBody) : checkBody].join("\n");
+    const glCheckBody = [`unset ${[...new Set(["TG_TOKEN", "TG_MERGE_TOKEN", ...FORGE_TOKEN_VARS, ...(tokenEnv ? [tokenEnv] : []), ...modelKeys])].join(" ")}`, glFmt ? gitlabFindingBody(checkBody) : checkBody].join("\n");
     const check = new GitLabJob({
       stage: "check",
       image: jobImage,
@@ -2000,6 +2017,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
         script: installStep ? [installStep] : [],
         tokenEnv: tokenEnv ?? DEFAULT_TOKEN_ENV.gitlab,
         bin: TERRAGUCCI_WORDS.bin,
+        modelKeys,
         onPush: true,
         after: { job: "check", rules: [{ if: `$CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH != $CI_DEFAULT_BRANCH${notBranches} && $CI_PIPELINE_SOURCE != "schedule"${notMrApply}` }] },
       });
@@ -2155,7 +2173,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
       const { TG_TOKEN: _, ...tokenless } = gitlabEnv;
       const copyJob = { stage: "apply", image: jobImage as never, variables: { ...gitlabEnv, TG_PR: "$CI_MERGE_REQUEST_IID", GIT_DEPTH: "0" }, rules: [new Rule({ if: mine })] };
       const codeJob = { ...copyJob, variables: { ...tokenless, TG_PR: "$CI_MERGE_REQUEST_IID", GIT_DEPTH: "0" } };
-      const codeLines = (step: "plan" | "up" | "sweep"): string[] => [...(installStep ? [installStep] : []), ...gitlabEphemeralLines(step, tokenEnv ?? "GITLAB_TOKEN", oidc, binary, ephemeralPrelude, bash)];
+      const codeLines = (step: "plan" | "up" | "sweep"): string[] => [...(installStep ? [installStep] : []), ...gitlabEphemeralLines(step, tokenEnv ?? "GITLAB_TOKEN", oidc, binary, ephemeralPrelude, bash, modelKeys)];
       const handed = { when: "always", paths: [`${EPHEMERAL_REPORT_DIR}/`] };
       // The one failure the pipeline goes on after: a run that failed and left a record to keep. The record job ends as the run did.
       const goesOn = { allow_failure: { exit_codes: [EPHEMERAL_UNRECORDED] } as never };

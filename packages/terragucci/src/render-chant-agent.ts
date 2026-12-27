@@ -119,15 +119,16 @@ export interface ChantAgentFiles {
 /**
  * The agent's files on chant's job, or undefined when chant writes none. `image` is the pipeline's, which carries terragucci; `marker` is
  * the first line every file terragucci writes starts with. On GitLab the agent job reads the note that asked with the project's
- * token: `tokenEnv` names its variable when that is not GITLAB_TOKEN, which chant reads by itself. chant drops it before the model runs.
+ * token: `tokenEnv` names its variable when that is not GITLAB_TOKEN, which chant reads by itself. chant drops it before the model runs,
+ * with every key of `modelKeys` but the agent's own.
  */
-export function chantAgentFiles(forge: ForgeName, image: string, agent: AgentCommentInput, marker: string, allow?: { allow: Record<string, string[]>; tokenSecret?: string }, tokenEnv?: string): ChantAgentFiles | undefined {
+export function chantAgentFiles(forge: ForgeName, image: string, agent: AgentCommentInput, marker: string, allow?: { allow: Record<string, string[]>; tokenSecret?: string }, tokenEnv?: string, o: { modelKeys?: readonly string[] } = {}): ChantAgentFiles | undefined {
   const words = agentWords();
   const jobs = productPipelineJobs(forge, "default", { words, agent: chantAgentOptions(agent, allow) });
   if (!jobs.agent) return undefined;
   const spec = jobs.agent.spec;
   const noteToken = tokenEnv && tokenEnv !== "GITLAB_TOKEN" ? { beforeScript: [`export CHANT_GITLAB_TOKEN="$${tokenEnv}"`] } : {};
-  const options = { image, ...(forge === "gitlab" ? { opsStage: COMMENTS_STAGE, opsFileName: "terragucci-agent.yml", ...noteToken } : {}) };
+  const options = { image, ...(forge === "gitlab" ? { opsStage: COMMENTS_STAGE, opsFileName: "terragucci-agent.yml", ...noteToken, ...(o.modelKeys?.length ? { modelKeys: o.modelKeys } : {}) } : {}) };
   const specText = JSON.stringify({ ops: [spec], options }, null, 2) + "\n";
   const yaml = opWorkflow(forge, words, spec, options);
   if (!yaml) return undefined;

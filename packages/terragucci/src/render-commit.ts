@@ -66,6 +66,8 @@ export interface CommitCommentInput {
   allow?: { allow: Record<string, string[]>; tokenSecret?: string };
   /** GitLab: the variable the job reads the merge request and the note with. */
   tokenEnv?: string;
+  /** GitLab: the variables that hold the models' keys, which the commit job drops before its command runs. */
+  modelKeys?: readonly string[];
 }
 
 /** The commit comment's files: the spec and the workflow. */
@@ -88,7 +90,7 @@ export function commitCommentFiles(i: CommitCommentInput): { path: string; conte
     // The commit job reads the note that asked; chant drops the token before the command runs.
     ...(i.forge === "gitlab" && i.tokenEnv && i.tokenEnv !== "GITLAB_TOKEN" ? [`export CHANT_GITLAB_TOKEN="$${i.tokenEnv}"`] : []),
   ];
-  const options = { image: i.image, ...(before.length > 0 ? { beforeScript: before } : {}), ...(i.forge === "gitlab" ? { opsStage: COMMENTS_STAGE, opsFileName: "terragucci-commit.yml" } : {}) };
+  const options = { image: i.image, ...(before.length > 0 ? { beforeScript: before } : {}), ...(i.forge === "gitlab" ? { opsStage: COMMENTS_STAGE, opsFileName: "terragucci-commit.yml", ...(i.modelKeys?.length ? { modelKeys: i.modelKeys } : {}) } : {}) };
   const yaml = opWorkflow(i.forge, words, spec, options);
   if (!yaml) throw new Error("respond.commit: chant's generator wrote no workflow");
   return [
