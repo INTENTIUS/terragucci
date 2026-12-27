@@ -38,7 +38,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { parseProductComment } from "@intentius/chant/ci-product-words";
 import { commentProductWords, productWords } from "./ci-words";
 import { ConfigError } from "./config";
-import { jobReads, poster, type Fetch } from "./forge";
+import { jobReads, jobToken, poster, type Fetch } from "./forge";
 import { commentCell, leftOut } from "./import/guide";
 import { jobTeamReads, mayRun, type AllowCommand, type CommentAllow, type TeamReads } from "./comment-allow";
 
@@ -242,8 +242,9 @@ export interface CommentOptions {
 export function apiOf(env: NodeJS.ProcessEnv): { api: string; repo: string; token: string } {
   const repo = env.GITHUB_REPOSITORY;
   const api = env.GITHUB_API_URL || (env.GITHUB_SERVER_URL ? `${env.GITHUB_SERVER_URL}/api/v1` : undefined);
-  const token = env.TG_TOKEN;
-  if (!repo || !api || !token) throw new ConfigError("comment needs GITHUB_REPOSITORY, GITHUB_API_URL or GITHUB_SERVER_URL, and TG_TOKEN in the environment");
+  // A wave job's command step holds the job token as GITHUB_TOKEN (jobTokenEnv).
+  const token = jobToken("github", env);
+  if (!repo || !api || !token) throw new ConfigError("comment needs GITHUB_REPOSITORY, GITHUB_API_URL or GITHUB_SERVER_URL, and TG_TOKEN or GITHUB_TOKEN in the environment");
   return { api, repo, token };
 }
 
