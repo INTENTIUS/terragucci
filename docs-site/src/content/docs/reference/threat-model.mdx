@@ -15,6 +15,19 @@ import { Tabs, TabItem } from '@astrojs/starlight/components';
 
 The pipeline runs as jobs in your CI, so its trust is your forge's. Each stage gets the least it needs, and the runner settings let you put apply on machines that pull request code never reaches.
 
+## Own the pipeline
+
+The guards on this page are jobs in your repository and roles in your cloud account. terragucci generates a clear starting point, and your team decides how each guard is set.
+
+| Pattern | Where you own it |
+|---|---|
+| Split jobs | `plan` runs the pull request's code, and `plan-note` writes the note with the target branch's code. Both are in the generated pipeline file |
+| Cloud identities | The plan and apply roles are in your cloud account. `npx terragucci config identities` prints the trust each one needs |
+| Approvals | Each approval is a record on your repository's `chant/lifecycle` branch, bound to the digest of the plans it was shown |
+| Apply machine | `apply.runtime` names a profile in your `chant.config.ts`, and the machine runs in your own account |
+
+Branch protection and your roles' trust policies complete the setup. The sections below list the settings for each forge.
+
 ## Each job's reach
 
 | Guard | What it keeps apart | Section |

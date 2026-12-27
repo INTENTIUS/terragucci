@@ -8,6 +8,8 @@ Built on chant; can run choudoufu as its engine.
 
 CI does this: each job runs in your forge's CI and writes to your git and your bucket.
 
+It is a starting point your team owns. The whole pipeline is CI files in your repository, set from `terragucci.yml`. terragucci adds no service.
+
 | You get | How |
 |---|---|
 | [No server to host](https://intentius.io/terragucci/concepts/how-it-works/#components) | Every job runs in your CI. State, plan reports and approvals stay in your git and your bucket. |

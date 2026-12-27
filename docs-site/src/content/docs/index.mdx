@@ -84,6 +84,10 @@ choudoufu is the OpenTofu fork from the team behind terragucci. Set `binary: cho
 | Changes to different resources of one estate apply at the same time; an overlapping change waits, or is refused, before it reaches the cloud; a killed apply leaves nothing to release | [Locking with choudoufu](/terragucci/concepts/locking-and-staleness/#with-choudoufu) |
 | A role scoped to one estate by an IAM condition on the `tofu-estate` tag, refused on another estate's resources | [Live resource markers](/terragucci/concepts/locking-and-staleness/#live-resource-markers) |
 
+## A pipeline you own
+
+`init` writes the plan and apply jobs into your repository as CI files, with an approval gate between them. The jobs take the two cloud roles you name, so your ABAC policies on those roles apply to both. You set the gate and the waves in `terragucci.yml`, and keep jobs of your own beside them with [`own_jobs`](/terragucci/reference/config/#jobs-of-your-own). Each change to the pipeline is a diff your team reviews. terragucci adds no service.
+
 ## Pull request automation
 
 These are plain CI jobs in your pipeline.
