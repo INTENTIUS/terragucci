@@ -2,10 +2,14 @@
  * The models' keys, and the jobs that run a pull request's code. GitLab hands a project's CI/CD variables to every job,
  * so each job there that runs a merge request's code drops the keys first. GitHub and Forgejo hand a secret to the step
  * that names it. No job that runs a pull request's code before its merge holds one on any forge.
+ *
+ * With apply before merge the same jobs hold no forge token that writes, and take the apply role only behind the job
+ * that approved the commit and its plan (`CHANGE`).
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { FORGE_TOKEN_VARS } from "@intentius/chant/ci-handover";
 import { parseYAML } from "@intentius/chant/yaml";
 import type { ForgeName } from "../src/config";
 import { init } from "../src/init";
@@ -124,6 +128,129 @@ describe("the models' keys on GitLab", () => {
     const unset = Object.values(files).join("\n").split("\n").filter((l) => /\bunset /.test(l)).join("\n");
     expect(unset).toContain("CI_JOB_TOKEN");
     expect(unset).not.toMatch(/ANTHROPIC_API_KEY|REVIEW_KEY|AGENT_KEY|SUMMARY_KEY/);
+  });
+});
+
+const PLAN_ROLE = "arn:aws:iam::111111111111:role/plan";
+const APPLY_ROLE = "arn:aws:iam::111111111111:role/apply";
+
+type Step = { name?: string; uses?: string; run?: string; env?: Record<string, string>; with?: Record<string, unknown> };
+type AnyJob = Omit<GitlabJob, "rules"> & { if?: string; needs?: string | (string | { job: string })[]; permissions?: Record<string, string>; env?: Record<string, string>; variables?: Record<string, string>; steps: Step[]; rules?: { if?: string; when?: string }[] };
+
+/** Every job of every file `written` gave, with its workflow's own environment. */
+const everyJob = (forge: ForgeName, files: Record<string, string>): { name: string; job: AnyJob; env: Record<string, string> }[] =>
+  forge === "gitlab"
+    ? gitlabJobs(files).map(([name, job]) => ({ name, job: job as AnyJob, env: {} }))
+    : Object.entries(files)
+        .filter(([f]) => /^\.(github|forgejo)\/workflows\//.test(f))
+        .flatMap(([, text]) => {
+          const doc = parseYAML(text) as { env?: Record<string, string>; permissions?: Record<string, string>; jobs: Record<string, AnyJob> };
+          return Object.entries(doc.jobs).map(([name, job]) => ({ name, job: { ...job, permissions: job.permissions ?? doc.permissions ?? {} }, env: doc.env ?? {} }));
+        });
+
+/**
+ * The jobs that run a pull request's code, on every forge: the command that starts it, the cloud role the job may take,
+ * the job that approved the commit and its plan before a job takes the apply role, and the key of the job's own model.
+ * `applied`: the commits a review environment was applied from, each approved when it was applied.
+ */
+const CHANGE: Record<string, { code: RegExp; role?: string; gate?: string; applied?: true; own?: string }> = {
+  check: { code: /terragucci check-/ },
+  fmt: { code: /terragucci commit run/ },
+  plan: { code: /terragucci plan --out/, role: PLAN_ROLE },
+  replan: { code: /terragucci plan --out/, role: PLAN_ROLE },
+  "apply-wave-1-plan": { code: /terragucci run wave .*--phase plan/, role: PLAN_ROLE },
+  "apply-wave-1": { code: /terragucci run wave .*--phase apply/, role: APPLY_ROLE, gate: "apply-wave-1-gate" },
+  "ephemeral-plan": { code: /terragucci ephemeral up --plan-only/, role: PLAN_ROLE },
+  ephemeral: { code: /terragucci ephemeral up/, role: APPLY_ROLE, gate: "ephemeral-check" },
+  "ephemeral-down": { code: /terragucci ephemeral down/, role: APPLY_ROLE, applied: true },
+  sweep: { code: /terragucci ephemeral sweep/, role: APPLY_ROLE, applied: true },
+  "ephemeral-sweep": { code: /terragucci ephemeral sweep/, role: APPLY_ROLE, applied: true },
+  "terragucci-commit": { code: /terragucci commit run/ },
+  "terragucci-agent": { code: /terragucci agent run/, own: "AGENT_KEY" },
+};
+/** The job that starts a wave's machine, on the default branch's code. */
+const STARTER = "apply-wave-1-share-1";
+/** The jobs that run the default branch's code alone. */
+const DEFAULT_BRANCH = [...RUNS_NONE, ...RUNS_MERGED, "check-report", "replan-note", "apply-comment", "sweep-record", "terragucci-drift-agent", "terragucci-drift-agent-push"];
+
+const FORGE_TOKEN = /\$\{\{[^}]*(github\.token|secrets\.(GITHUB_TOKEN|AGENT_TOKEN|MERGE_TOKEN|TERRAGUCCI_COMMIT_TOKEN))/;
+const tokensIn = (env: Record<string, unknown> | undefined): string[] => Object.entries(env ?? {}).filter(([k, v]) => k === "CHANT_GIT_TOKEN" || (FORGE_TOKEN_VARS as readonly string[]).includes(k) || FORGE_TOKEN.test(String(v))).map(([k]) => k);
+const needsOf = (job: AnyJob): string[] => [job.needs ?? []].flat().map((n) => (typeof n === "string" ? n : n.job));
+/** A checkout of the pull request's head into the job's tree. */
+const TAKES_HEAD = /git checkout [^\n]*"\$(HEAD_SHA|CHANT_BEFORE_MERGE_HEAD)"/;
+
+describe.each(["github", "forgejo", "gitlab"] as const)("apply before merge on %s", (forge) => {
+  it.each([["in the forge's own jobs", false], ["on a runtime", true]] as const)("%s: each job that runs the pull request's code holds no token that writes and no model key, and takes the apply role after its gate alone", async (_, onRuntime) => {
+    const { apply } = BEFORE_MERGE(forge);
+    const files = await written(forge, onRuntime ? { ephemeral: undefined, apply: { ...apply, runtime: { on: "fly", secrets: ["FLY_API_TOKEN"] } } } : { apply });
+    const jobs = everyJob(forge, files);
+    const named = (name: string): AnyJob => jobs.find((j) => j.name === name)!.job;
+    expect(jobs.map((j) => j.name).filter((n) => !(n in CHANGE) && !DEFAULT_BRANCH.includes(n) && !(onRuntime && n === STARTER)), "a job this test does not know: say whether it runs a pull request's code").toEqual([]);
+    const applying = onRuntime ? STARTER : "apply-wave-1";
+    for (const n of ["plan", "apply-wave-1-plan", "apply-wave-1-gate", applying]) expect(jobs.map((j) => j.name)).toContain(n);
+
+    for (const { name, job, env } of jobs) {
+      const known = CHANGE[name];
+      const text = JSON.stringify(job) + Object.entries(files).filter(([f]) => f.endsWith(".sh") && JSON.stringify(job).includes(f)).map(([, t]) => t).join("\n");
+      if (!known) {
+        expect(text, `${name} takes the apply role`).not.toContain(APPLY_ROLE);
+        expect(text, `${name} checks the change out`).not.toMatch(/git checkout [^"\\]*\\"\$(HEAD_SHA|CHANT_BEFORE_MERGE_HEAD)\\"/);
+        continue;
+      }
+      for (const role of [PLAN_ROLE, APPLY_ROLE]) expect(text.includes(role), `${name} takes ${role}`).toBe(role === known.role);
+      if (known.role === APPLY_ROLE && !known.applied) {
+        expect(needsOf(job), name).toContain(known.gate!);
+        expect(known.gate! in CHANGE, `${known.gate} runs the default branch's code`).toBe(false);
+        // The job does not start where its gate refused.
+        if (forge === "gitlab") expect((job.rules ?? []).some((r) => r.when === "always"), name).toBe(false);
+        else expect(job.if, name).toMatch(new RegExp(`needs\\.${known.gate}\\.(result == 'success'|outputs\\.\\w+ == 'true')`));
+      }
+      if (forge === "gitlab") {
+        const lines = linesOf(job.script);
+        const code = lines.findIndex((l) => known.code.test(l));
+        expect(code, `${name} runs ${known.code}`).toBeGreaterThan(0);
+        for (const v of [...FORGE_TOKEN_VARS, "MERGE_TOKEN", ...KEYS.filter((k) => k !== known.own), ...(onRuntime ? ["FLY_API_TOKEN"] : [])]) expect(lines.slice(0, code).some((l) => drops(l, v)), `${name} drops ${v}`).toBe(true);
+        expect(tokensIn(job.variables), name).toEqual([]);
+        continue;
+      }
+      // GitHub holds the job's token to these; Forgejo reads no `permissions:`, so there the steps alone hold it off.
+      if (forge === "github") for (const scope of ["contents", "actions", "packages"]) expect(job.permissions?.[scope], `${name} ${scope}`).not.toBe("write");
+      expect([...tokensIn(job.env), ...tokensIn(env)], `${name}'s environment`).toEqual([]);
+      const code = job.steps.findIndex((s) => known.code.test(s.run ?? ""));
+      expect(code, `${name} runs ${known.code}`).toBeGreaterThan(0);
+      for (const s of job.steps) {
+        if (/actions\/checkout@/.test(s.uses ?? "")) expect(s.with?.["persist-credentials"], `${name} keeps the checkout's token`).toBe(false);
+        expect(s.run ?? "", `${name} keeps the checkout's token`).not.toMatch(/git config [^\n]*extraheader/i);
+      }
+      for (const s of job.steps.slice(code)) expect(tokensIn(s.env), `${name}: ${s.name}`).toEqual([]);
+      const run = linesOf([job.steps[code]!.run!]);
+      const starts = run.slice(0, run.findIndex((l) => known.code.test(l)));
+      for (const v of FORGE_TOKEN_VARS) expect(starts.some((l) => new RegExp(`unset [^\\n]*\\b${v}\\b`).test(l)), `${name} drops ${v}`).toBe(true);
+      for (const key of [...KEYS, "DRIFT_KEY"]) expect(JSON.stringify([job, env]).includes(`secrets.${key}`), `${name} ${key}`).toBe(key === known.own);
+    }
+
+    if (!onRuntime) return;
+    // No job of the forge holds the apply role: the machine's profile does.
+    expect(jobs.filter(({ job }) => JSON.stringify(job).includes(APPLY_ROLE)).map((j) => j.name)).toEqual([]);
+    const starter = named(STARTER);
+    expect(needsOf(starter)).toContain("apply-wave-1-gate");
+    const lines = linesOf(forge === "gitlab" ? starter.script : starter.steps.map((s) => s.run ?? ""));
+    expect(lines.filter((l) => TAKES_HEAD.test(l))).toEqual([]);
+    expect(lines.filter((l) => /terragucci run wave/.test(l))).toEqual([expect.stringMatching(/--on fly .*--phase apply/)]);
+    // The machine starts with the job's variables: at most a token that reads the repository.
+    if (forge === "gitlab") {
+      expect(tokensIn(starter.variables)).toEqual([]);
+      const start = lines.findIndex((l) => /terragucci run wave/.test(l));
+      for (const v of [...FORGE_TOKEN_VARS, "MERGE_TOKEN", ...KEYS]) expect(lines.slice(0, start).some((l) => drops(l, v)), v).toBe(true);
+      expect(lines.slice(0, start).some((l) => drops(l, "FLY_API_TOKEN"))).toBe(false);
+      return;
+    }
+    expect(starter.if).toContain("needs.apply-wave-1-gate.result == 'success'");
+    const start = starter.steps.find((s) => /terragucci run wave/.test(s.run ?? ""))!;
+    expect(tokensIn(starter.env)).toEqual([]);
+    expect(start.env ?? {}).toEqual(forge === "github" ? { CHANT_GIT_READ_TOKEN: "${{ github.token }}" } : {});
+    if (forge === "github") expect(starter.permissions).toEqual({ contents: "read" });
+    expect(JSON.stringify(starter)).not.toMatch(/secrets\.(REVIEW|AGENT|SUMMARY|DRIFT)_KEY/);
   });
 });
 

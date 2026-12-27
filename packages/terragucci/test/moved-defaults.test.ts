@@ -1,9 +1,10 @@
 // The defaults chant's product contract moved: what a config that leaves the
 // setting out gets now, that the old value set explicitly still does what it
 // did, and the line `config check` prints for each.
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { checkoutApproval, quorumOf } from "../src/approval";
-import { defaultApprovalOf, opensDriftPr, responseTo, validateConfig, type TerragucciConfig } from "../src/config";
+import { defaultApprovalOf, loadConfig, opensDriftPr, responseTo, validateConfig, type TerragucciConfig } from "../src/config";
 import { environmentWaves } from "../src/environments";
 import { movedDefaults } from "../src/moved-defaults";
 import { renderPipeline, type PipelineInput } from "../src/render";
@@ -117,6 +118,29 @@ describe("the other notices", () => {
     expect(notices({})).toEqual([]);
     // A control repo's bucket is its defaults'.
     expect(notices({ defaults: { reports: bucket }, projects: { "github.com/a/x": {} } }).filter((n) => n.includes("audit record"))).toHaveLength(1);
+  });
+
+  it("the plan identity of an apply before merge, where the config names one", async () => {
+    const identity = { plan_role: "arn:aws:iam::111111111111:role/plan", apply_role: "arn:aws:iam::111111111111:role/apply" };
+    const said = "terragucci: the plan of an apply before merge is made with the plan identity; it was made with the apply identity, which a job now takes only once that commit and its plan are approved. Write the CI files again; where the plan reads with a permission the apply role alone had, grant it to the role identity.plan names, or name another role there";
+    // As a checkout's config is read, whose `identity` the loader folds.
+    const read = async (c: unknown): Promise<string[]> => {
+      const dir = write(tmp(), { "terragucci.yml": JSON.stringify(c) });
+      return movedDefaults(dir, await loadConfig(join(dir, "terragucci.yml")));
+    };
+    expect(await read({ forge: "github", identity, apply: { when: "pull-request" } })).toEqual([said]);
+    expect(await read({ forge: "github", identity, apply: { when: "merge" } })).toEqual([]);
+    expect(await read({ forge: "github", apply: { when: "pull-request" } })).toEqual([]);
+  });
+
+  it("an apply before merge with an apply identity alone is refused, naming the plan identity to set", async () => {
+    for (const [cloud, identity] of [["aws", { apply: { aws: "arn:aws:iam::111111111111:role/apply" } }], ["gcp", { gcp: { workload_identity_provider: "projects/1/locations/global/workloadIdentityPools/p/providers/q" }, apply: { gcp: "apply@acme.iam.gserviceaccount.com" } }]] as const) {
+      const dir = write(tmp(), { "terragucci.yml": JSON.stringify({ forge: "github", identity, apply: { when: "pull-request" } }) });
+      const why = await loadConfig(join(dir, "terragucci.yml")).then(() => "", (e: Error & { problems?: string[] }) => [e.message, ...(e.problems ?? [])].join("\n"));
+      expect(why).toContain(`apply.when: an apply before merge plans with the plan identity, and identity.plan.${cloud} names none; set identity.plan.${cloud} to a read-only identity (the apply identity serves an approved plan)`);
+    }
+    const alone = { forge: "github", binary: "tofu", version: "1.10.6", image: "img:1", layers: [["app"]], env: {}, applyWhen: "pull-request", oidc: { apply_role: "arn:aws:iam::111111111111:role/apply" } } as unknown as PipelineInput;
+    expect(() => renderPipeline(alone)).toThrow("identity.plan.aws names none");
   });
 
   it("the review agent's instructions, unless the config names the file", () => {
