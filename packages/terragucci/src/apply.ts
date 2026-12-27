@@ -153,6 +153,7 @@ import { changesSomething, jobForge, pullOf, reviewDigest, reviewForge, reviewWa
 import { AGENT_NOT_EXCLUDED, judge, mergeExcluded, notCounted, pullInvolvement, tokenUsers, whyInvolved, type Excluded, type Involved } from "./involved";
 import { gitlabReviewCalls, gitlabReviewOf } from "./gitlab-agent";
 import { artifactBytes, noReview, reviewOfPull, type FetchBytes, type PolicyReview } from "./review-agent";
+import { answersLine, waveRiskQuestions } from "./risk-questions";
 import { baseCommit, sealRefusal, type GateSigners } from "./seal";
 import { type PlanCone } from "./cone";
 import type { WaveFacts } from "./report/wave-telemetry";
@@ -1584,6 +1585,8 @@ function stepAfterPlan(s: StepContext): import("@intentius/chant/op").OpWaveAfte
       if (planned.job !== "wave" && planned.job !== "decide") return {};
       if (planned.risk) w.risk = structuredClone(planned.risk);
       const label = j.label;
+      const answered = planned.risk && answersLine(planned.risk);
+      if (answered) console.log(`${label}: ${answered}`);
       const plans = (w.planned ?? []) as PlannedRoot[];
       const changing = plans.filter((p) => changesSomething(p.plan));
       const changes = plans.reduce((n, p) => n + p.changes, 0);
@@ -2224,6 +2227,10 @@ function waveJobHook(s: StepContext, work: string): import("@intentius/chant/op"
     hookExec: s.chant.spawnExecAsync,
     runHooks: [report, stepRunHooks(s)],
     hooks: servedHooks(repo, options, ctx, jobOf),
+    riskQuestions: (base) => {
+      const env = options.env ?? process.env;
+      return waveRiskQuestions(repo, base, { env, sha: jobCommit(env, repo), ...(s.settings.forge ? { forge: s.settings.forge } : {}), ...(ctx.configPath ? { config: ctx.configPath } : {}), ...(options.fetch ? { fetch: options.fetch } : {}) });
+    },
     onEnd: ({ wave, result }) => {
       if (result?.hosted) hostedFacts(s, jobOf(wave).w, result);
     },

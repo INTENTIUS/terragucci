@@ -148,6 +148,10 @@ deny contains msg if {
 
 The policy gets the risk only from the review job's artifact in a run of the default branch's review workflow. On GitLab the review note names its review job, and the wave reads that job's artifact once GitLab says the job is `review` in a pipeline of the default branch. A note someone posts on the pull request or an artifact the pull request's own pipeline keeps is ignored. A denied wave applies nothing; a listed person can [override](/terragucci/reference/policy/#overriding-a-denial) one plan as for any denial. [`input.review`](/terragucci/reference/policy/#review) lists the fields.
 
+## Questions in the change risk
+
+With [`risk.questions`](/terragucci/reference/config/#change-risk), the review also answers questions of your own from 0 to 1, and a wave's change risk counts the answers.
+
 ## MCP or `--json`
 
 The review command gets everything in its prompt and runs with no tools, so it needs neither. An agent at your desk that follows up on a review reads the pull request's plan reports through [`terragucci mcp`](/terragucci/guides/agent-read-over-mcp/) (`index`, then `report`), and checks a config it changes with `terragucci config check --json`.

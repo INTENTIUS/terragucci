@@ -118,8 +118,8 @@ function topRules(rules: readonly ApprovalRuleNode[]): (ApprovalRuleConfig | App
   });
 }
 
-/** A `risk` map with its rules in chant's words. */
-const riskConfig = ({ approval_rules, ...rest }: RiskSettings): RiskConfig => ({ ...rest, ...(approval_rules?.length ? { approval_rules: approval_rules.map(stageRule) } : {}) });
+/** A `risk` map with its rules in chant's words. `questions` stay out: the wave hands chant its own at base (`riskQuestions`, ./risk-questions.ts). */
+const riskConfig = ({ approval_rules, questions: _asked, ...rest }: RiskSettings): RiskConfig => ({ ...rest, ...(approval_rules?.length ? { approval_rules: approval_rules.map(stageRule) } : {}) });
 
 /**
  * The root each component of a release is in each environment of

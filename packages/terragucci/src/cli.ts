@@ -152,7 +152,7 @@ import { decidePlanLock, reached } from "./comment-apply";
 import { pushAgentChange, writePrompt } from "./agent-comment";
 import { checkCostLimit, recordOutcome, recordPushOutcome, AGENT_FEATURES, type AgentFeature, type AgentRunRecord } from "./agent-record";
 import { detectForge as detectPrForge } from "@intentius/chant/pr-forge";
-import { artifactBytes, fetchPlanReport, postReview, reviewSubject, writeReviewPrompt, REVIEW_INSTRUCTIONS } from "./review-agent";
+import { artifactBytes, defaultBranchQuestions, fetchPlanReport, postReview, reviewSubject, writeReviewPrompt, REVIEW_INSTRUCTIONS } from "./review-agent";
 import { addressWarnings, detectForge, findRoots, modulesLeftOut, type WavesAfter } from "./detect";
 import { rootConfigOf, rootsInputProblems } from "./root-config";
 import { atmosInstances, atmosWrite, describeStacks, detectAtmos, instanceStates } from "./atmos";
@@ -1590,7 +1590,7 @@ export async function main(typed: string[]): Promise<number> {
           const f = reviewForgeOf(reviewForge === "forgejo" || (reviewForge === undefined && (process.env.GITEA_ACTIONS === "true" || process.env.FORGEJO_ACTIONS === "true")) ? "forgejo" : "github", process.env);
           const { subject, run } = await reviewSubject(event, f);
           console.log(`terragucci review: ${await fetchPlanReport(f, artifactBytes(process.env), subject, run, report)}`);
-          const w = writeReviewPrompt({ report, instructions: str(flags, "instructions") ?? REVIEW_INSTRUCTIONS, pull: subject });
+          const w = writeReviewPrompt({ report, instructions: str(flags, "instructions") ?? REVIEW_INSTRUCTIONS, pull: subject, questions: await defaultBranchQuestions(cwd) });
           console.log(`terragucci review: wrote the prompt for pull request ${w.pr} at ${w.head.slice(0, 8)}; instructions: ${w.instructions === "default" ? "the default branch's" : "none on the default branch"}${w.changed ? ", which this pull request changes" : ""}`);
           return 0;
         }

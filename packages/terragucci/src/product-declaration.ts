@@ -89,7 +89,7 @@ const SUPPORT: Readonly<Record<string, Support>> = {
   ...supported("config.labels.<label>", "stage.promote on a runtime"),
   ...supported("config.rollouts.repositories", "config.rollouts.canary"),
   ...supported("config.apply.merge_method"),
-  ...gap(CAPABILITIES, "config.risk.questions"),
+  ...supported("config.risk.questions"),
   ...supported("config.approval_rules.<rule>.all", "config.approval_rules.<rule>.any", "config.telemetry.endpoint"),
   "config.locks.grain": { refused: "a Terraform state locks as a whole, so one lock covers a root" },
   "config.forges": { refused: "one repository has one forge, which `forge` names or the origin remote settles" },

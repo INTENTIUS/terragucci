@@ -16,6 +16,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { assertGatePolicySource, type GatePolicySource } from "@intentius/chant/policy-source";
 import { parseYAMLDocument } from "@intentius/chant/yaml";
+import { changeRiskProblems, type ChangeRiskQuestion } from "@intentius/chant/change-risk";
 import { productConfigProblems } from "@intentius/chant/ci-product";
 import { pipelineFromConfig, type PipelineEnvironmentConfig, type StageHookConfig } from "@intentius/chant/pipeline";
 import { type BucketRef } from "@intentius/chant/object-store";
@@ -1284,6 +1285,37 @@ export interface RiskSettings {
   approve_above?: number;
   /** Under an environment only: the approval rules the stage's gate takes on top of its own when the risk is over its score. */
   approval_rules?: StageApprovalRule[];
+  /** At the top level only: questions the review of each pull request answers, whose answers count in the score. */
+  questions?: RiskQuestion[];
+}
+
+/** One of `risk.questions`: chant's change risk question in the config's words. */
+export interface RiskQuestion {
+  id: string;
+  text: string;
+  /** Its weight in the score, from 0 to 1. */
+  weight: number;
+  /** An answer above this asks for an approval whatever the score; so does no answer. */
+  approve_above?: number;
+}
+
+/** `risk.questions` in chant's words. */
+export const riskQuestionsOf = (s: Pick<ProjectSettings, "risk">): ChangeRiskQuestion[] =>
+  (s.risk?.questions ?? []).map(({ approve_above, ...q }) => ({ ...q, ...(approve_above !== undefined ? { approveAbove: approve_above } : {}) }));
+
+/** Why `risk.questions` cannot be asked on GitLab: chant reads a review note by the accounts GitHub's and Forgejo's job tokens act as. */
+export const RISK_QUESTIONS_NOT_GITLAB = "a wave reads the review's answers on GitHub and Forgejo; leave risk.questions unset on GitLab";
+
+/** What is wrong with `risk.questions`: chant's own checks, then what has to be set for them to be answered and read. */
+export function riskQuestionProblems(s: Record<string, unknown>, where: string): string[] {
+  const risk = isObject(s.risk) ? s.risk : {};
+  if (risk.questions === undefined) return [];
+  const words = Array.isArray(risk.questions) ? risk.questions.map((q) => (isObject(q) ? Object.fromEntries(Object.entries(q).map(([k, v]) => [k === "approve_above" ? "approveAbove" : k, v])) : q)) : risk.questions;
+  const out = changeRiskProblems("risk", { questions: words }, { quorum: false, questions: true }).map((p) => `${where}.${p.replaceAll("`", "").replaceAll("approveAbove", "approve_above")}`);
+  if (!(isObject(s.review) && s.review.agent === true)) out.push(`${where}.risk.questions: the review answers them, so set review.agent to true`);
+  if (risk.approve_above === undefined) out.push(`${where}.risk.questions: an answer counts in the risk score, so set risk.approve_above, the score above which a wave waits for an approval`);
+  if (s.forge === "gitlab") out.push(`${where}.risk.questions: ${RISK_QUESTIONS_NOT_GITLAB}`);
+  return out;
 }
 
 /** `release`: whether a merge cuts a release once the first stage applied, and its label. */
@@ -2089,7 +2121,7 @@ function checkSettings(s: unknown, where: string, problems: string[]): void {
   if (s.promotion !== undefined) checkPromotion(s.promotion, `${where}.promotion`, problems, s);
   if (s.promote !== undefined) checkPromote(s.promote, `${where}.promote`, problems);
   if (where === "config" && s.promotion !== undefined) problems.push(...promotionNeeds(s as ProjectSettings, where));
-  if (where === "config") problems.push(...stageKeyProblems(s));
+  if (where === "config") problems.push(...stageKeyProblems(s), ...riskQuestionProblems(s, where));
   if (s.parallelism !== undefined && !(Number.isInteger(s.parallelism) && (s.parallelism as number) >= 1)) {
     problems.push(`${where}.parallelism must be a whole number of 1 or more`);
   }
@@ -2621,6 +2653,7 @@ export function gitlabPrApplyProblems(s: Record<string, unknown>, where: string)
   const token = [
     ...(agentOn && !s.comments ? [`${where}.agent.comment: ${NEEDS_COMMENTS_ON_GITLAB.agent}`] : []),
     ...(reviewOn && !s.comments ? [`${where}.review: ${NEEDS_COMMENTS_ON_GITLAB.review}`] : []),
+    ...(s.forge === undefined && isObject(s.risk) && s.risk.questions !== undefined ? [`${where}.risk.questions: ${RISK_QUESTIONS_NOT_GITLAB}`] : []),
   ];
   const a = s.apply;
   if (!isObject(a) || a.when !== "pull-request") return token;
@@ -3450,6 +3483,7 @@ export function mergeOnlySettings(s: ProjectSettings): MergeOnly[] {
   if (s.control !== undefined) no("control", "the control repo is told once the waves of a merge applied");
   if (s.agent?.["apply-failed"]) no("agent.apply-failed", "the agent reads the failed applies the waves of a merge record");
   if (s.runtime === "prow") no("runtime", "Prow's jobs apply the waves of a merge");
+  if (s.risk?.questions !== undefined) no("risk.questions", "the waves of a merge read the answers from the merged pull request's review");
   return out;
 }
 

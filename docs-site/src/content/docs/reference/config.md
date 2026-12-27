@@ -649,6 +649,29 @@ chant scores each wave's change set from 0 to 1: destroys, replacements and the 
 
 A wave's [policy](/terragucci/guides/write-a-policy/) reads the record as `input.risk`: `score`, `level`, each reason with its `weight` and `contribution`, `approveAbove` and `over`. A `deny` or `hold` rule may use it. An `allow_unattended` rule is read from the input without `input.risk`, so the score adds holds and denials and lets no wave through. The wave's report carries the record as `waves[].risk`, and the plan note shows it in a table of reasons beside the threshold.
 
+`risk.questions` adds questions of your own to the score. The [review](#the-review) of each pull request answers them from 0 (no concern) to 1:
+
+```yaml
+review:
+  agent: true
+risk:
+  approve_above: 0.5
+  questions:
+    - id: data-loss
+      text: Could this change lose data that no backup holds?
+      weight: 0.6
+      approve_above: 0.3
+```
+
+| Key | Meaning |
+|---|---|
+| `id` | the answer's name in the review note and the wave's record: lowercase letters, digits, `-` and `_` |
+| `text` | the question the review answers |
+| `weight` | how much an answer of 1 adds to the score, from 0 to 1 |
+| `approve_above` | optional: an answer above it makes the wave wait for an approval, whatever the score |
+
+A question the review left unanswered counts as 1. The questions are read from the config before the change, so a pull request answers the ones already in force. A wave takes the answers from the review note once they match the review the default branch's workflow kept; otherwise it stops and names the note. The questions belong to the waves of a merge on GitHub and Forgejo, and need `review.agent: true` and `risk.approve_above`.
+
 ### Planning dependents again
 
 `replan_dependents` names roots whose readers are planned again when an output they read comes out changed after their apply. The plan waits at the gate `pr-apply-replan` and names the upstream root and the outputs that changed; it applies once someone approves it. terragucci writes the list into the waves spec it renders, and chant's wave job runs the step.

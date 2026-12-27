@@ -48,7 +48,7 @@ import { join } from "node:path";
 import { apiOf, BRANCH, SHA } from "./comment";
 import { TOKEN_USERS } from "./comment-apply";
 import { unzipEntry } from "@intentius/chant/ci-image";
-import { ConfigError, type ProjectSettings } from "./config";
+import { ConfigError, riskQuestionsOf, type ProjectSettings } from "./config";
 import { detectForge } from "@intentius/chant/pr-forge";
 import { poster, type Fetch } from "./forge";
 
@@ -57,7 +57,7 @@ export const PLAN_NOTE_FILE = "note.md";
 import type { ReviewForge, ReviewedPull } from "./review";
 import type { RunArtifact, WorkflowRun } from "@intentius/chant/pr-forge-reads";
 import { productReviewMarker, productReviewNoteBody, productReviewPrompt, type ReviewWords } from "@intentius/chant/op/activities/review-product";
-import { REVIEW_COMMAND, REVIEW_RISKS as RISKS, riskOf, type ReviewRisk as Risk } from "@intentius/chant/op/activities/review-agent";
+import { answersOf, MAX_DIFF, quoted, REVIEW_COMMAND, REVIEW_MARKER_PREFIX, REVIEW_RISKS as RISKS, reviewResultMarker, riskOf, type ReviewAnswers, type ReviewQuestion, type ReviewRisk as Risk } from "@intentius/chant/op/activities/review-agent";
 
 /** Where the review instructions live on the default branch unless `review.instructions` names another file. */
 export const REVIEW_INSTRUCTIONS = ".terragucci/review.md";
@@ -92,6 +92,19 @@ export const REVIEW_FILE = "review.md";
 
 /** The note's first line, and the marker a wave reads the risk from. */
 export const REVIEW_MARK = "<!-- terragucci:review ";
+
+/** The first line of a note that answers `risk.questions`: chant's review marker, by which a wave finds the answers. */
+export const ANSWERED_MARK = `${REVIEW_MARKER_PREFIX}terragucci`;
+
+/** The ids ASKED_FILE names. */
+function askedIds(text: string): { id: string }[] {
+  try {
+    const ids = (JSON.parse(text) as { ids?: unknown }).ids;
+    return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string" && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(id)).map((id) => ({ id })) : [];
+  } catch {
+    return [];
+  }
+}
 
 /** What `input.review` holds in a `tf-apply` wave. */
 export interface PolicyReview {
@@ -135,11 +148,24 @@ export interface PromptParts {
   /** The default branch, as the prompt names it. */
   defaultBranch: string;
   instructionsPath: string;
+  /** `risk.questions` on the default branch, which the review answers after its risk line. */
+  questions?: readonly ReviewQuestion[];
+}
+
+/** The questions of `risk.questions`, after the prompt: chant's lines for them, answered below the risk line. */
+function questionsPrompt(questions: readonly ReviewQuestion[], defaultBranch: string): string {
+  return [
+    "",
+    `After the risk line, answer each question below on a line of its own, exactly \`answer <id>: <number>\`, where the number runs from 0 (the change gives no reason for concern) to 1 (it gives every reason). The questions come from the default branch, ${defaultBranch}.`,
+    "",
+    ...questions.map((q) => `- ${q.id}: ${quoted(q.text.replace(/\s+/g, " ").trim())}`),
+    "",
+  ].join("\n");
 }
 
 /** The review's prompt, chant's productReviewPrompt in terragucci's words over the plan note and the policy results. */
 export function reviewPrompt(p: PromptParts): string {
-  return productReviewPrompt({
+  const prompt = productReviewPrompt({
     pr: p.pr,
     title: p.title,
     description: p.body,
@@ -152,6 +178,24 @@ export function reviewPrompt(p: PromptParts): string {
       { tag: "policy", name: "the policy results", text: p.policy },
     ],
   }, TG_REVIEW_WORDS);
+  return p.questions?.length ? `${prompt}${questionsPrompt(p.questions, p.defaultBranch)}` : prompt;
+}
+
+/** Whether the prompt carries less than the whole plan note or diff: no answer about the change stands then, as in chant's own review. */
+export const reviewIsCut = (p: Pick<PromptParts, "planNote" | "diff">): boolean => (p.planNote?.length ?? 0) > MAX_NOTE || p.diff.length > MAX_DIFF;
+
+/** What the review job keeps of `risk.questions`: the ids asked, and whether the prompt was cut. */
+export const ASKED_FILE = "asked.json";
+
+/** The answers a review job's output gives to `questions`: every one unknown when the command failed or its prompt was cut. */
+export function reviewAnswers(o: { review: string; rc: string; asked: string }, questions: readonly { id: string }[]): ReviewAnswers {
+  let cut = true;
+  try {
+    cut = (JSON.parse(o.asked) as { cut?: unknown }).cut !== false;
+  } catch {
+    // A review made before the questions were set answers none of them.
+  }
+  return answersOf(o.rc.trim() === "0" ? o.review : "", questions.map((q) => ({ id: q.id, text: "" })), cut);
 }
 
 /** The policy results the prompt carries: each planned root's result, denials and warnings. */
@@ -185,6 +229,19 @@ export interface WritePromptOptions {
   git?: (args: string[]) => string;
   /** The pull request, when the caller read it already (reviewSubject); else the event file's `pull_request`. */
   pull?: ReviewSubject;
+  /** `risk.questions` on the default branch (defaultBranchQuestions). */
+  questions?: readonly ReviewQuestion[];
+}
+
+/** `risk.questions` in the default branch's config, which the change under review cannot edit. */
+export async function defaultBranchQuestions(cwd: string, env: NodeJS.ProcessEnv = process.env): Promise<ReviewQuestion[]> {
+  let named: unknown = env.TG_DEFAULT_BRANCH;
+  if (!named) named = readEvent(env)?.repository?.default_branch;
+  if (typeof named !== "string" || !BRANCH.test(named)) return [];
+  const { configAtBase } = await import("./report/policy");
+  const read = await configAtBase(cwd, `refs/remotes/origin/${named}`);
+  if ("error" in read) throw new ConfigError(`risk.questions could not be read on ${named}: ${read.error}`);
+  return riskQuestionsOf(read.config).map(({ id, text }) => ({ id, text }));
 }
 
 /** The pull request a review run reviews. */
@@ -277,6 +334,7 @@ export function writeReviewPrompt(o: WritePromptOptions): WrittenPrompt {
     ...(instructions !== undefined ? { instructions } : {}),
     defaultBranch,
     instructionsPath: path,
+    ...(o.questions?.length ? { questions: o.questions } : {}),
   });
   mkdirSync(join(dir, "out"), { recursive: true });
   mkdirSync(join(dir, "work"), { recursive: true });
@@ -289,6 +347,7 @@ export function writeReviewPrompt(o: WritePromptOptions): WrittenPrompt {
   writeFileSync(join(dir, "out", "instructions"), `${written.instructions}${changed ? " changed" : ""}\n`);
   // What was reviewed, for the wave that reads the verdict: the pull request, its head, and the base the diff was taken against.
   writeFileSync(join(dir, "out", REVIEWED_FILE), `${JSON.stringify({ pr, head, base })}\n`);
+  if (o.questions?.length) writeFileSync(join(dir, "out", ASKED_FILE), `${JSON.stringify({ ids: o.questions.map((q) => q.id), cut: reviewIsCut({ diff, ...(planNote !== undefined ? { planNote } : {}) }) })}\n`);
   return written;
 }
 
@@ -338,11 +397,16 @@ export async function postReview(o: PostReviewOptions): Promise<{ posted: boolea
   if (!/^\d+$/.test(pr) || !SHA.test(head)) return { posted: false, risk: "unknown", reason: "TG_PR and TG_SHA must name the pull request and its head, so nothing was posted" };
   const read = (name: string): string => (existsSync(join(o.dir, name)) ? readFileSync(join(o.dir, name), "utf-8") : "");
   const rc = read("rc").trim();
-  const body = reviewNoteBody({ head, review: read(REVIEW_FILE), rc, instructions: read("instructions") });
-  const risk = parseReviewMarker(body)?.risk ?? "unknown";
+  const note = reviewNoteBody({ head, review: read(REVIEW_FILE), rc, instructions: read("instructions") });
+  const risk = parseReviewMarker(note)?.risk ?? "unknown";
+  // risk.questions: chant reads a wave's answers from a note under its own marker, so the note starts with chant's lines then.
+  const ids = askedIds(read(ASKED_FILE));
+  const answers = reviewAnswers({ review: read(REVIEW_FILE), rc, asked: read(ASKED_FILE) }, ids);
+  const mark = ids.length ? ANSWERED_MARK : REVIEW_MARK;
+  const body = ids.length ? `${ANSWERED_MARK} -->\n${reviewResultMarker(head, risk, answers)}\n${note}\n\nAnswers: ${ids.map(({ id }) => `${id} ${answers[id]}`).join(", ")}.` : note;
   try {
     // Only a note the run's own token wrote is the review note: a pull request's author cannot plant one for the job to edit.
-    await poster(detectForge(env) === "forgejo" ? "forgejo" : "github", env, doFetch).upsertComment(Number(pr), REVIEW_MARK, body, { author: [...TOKEN_USERS] });
+    await poster(detectForge(env) === "forgejo" ? "forgejo" : "github", env, doFetch).upsertComment(Number(pr), mark, body, { author: [...TOKEN_USERS] });
   } catch (e) {
     return { posted: false, risk, reason: `the review note was not posted: ${(e as Error).message}` };
   }
@@ -517,7 +581,7 @@ export function untrustedRun(run: WorkflowRun | undefined, forge: "github" | "fo
  * included, and any run's token can post a note, so neither counts by itself.
  * `skipped` says which artifacts were passed over, and why.
  */
-export async function reviewOfPull(f: ReviewForge, pr: ReviewedPull, bytes: ArtifactFiles, forge: "github" | "forgejo"): Promise<PolicyReview & { run?: number; skipped: { run: number | null; why: string }[] }> {
+export async function reviewOfPull(f: ReviewForge, pr: ReviewedPull, bytes: ArtifactFiles, forge: "github" | "forgejo", questions: readonly { id: string }[] = []): Promise<PolicyReview & { answers?: ReviewAnswers; run?: number; skipped: { run: number | null; why: string }[] }> {
   const skipped: { run: number | null; why: string }[] = [];
   const name = reviewArtifactName(pr.head);
   const artifacts = newestFirst(await f.reads.artifacts(name, { limit: 50 }), name);
@@ -547,7 +611,8 @@ export async function reviewOfPull(f: ReviewForge, pr: ReviewedPull, bytes: Arti
       skipped.push({ run: runId, why: `it reviewed ${reviewed ? `pull request ${String(reviewed.pr)} at ${String(reviewed.head).slice(0, 8)} against ${String(reviewed.base)}` : "no pull request it names"}, not pull request ${pr.number} against ${defaultBranch}` });
       continue;
     }
-    return { found: true, risk: verdictOf({ review: entryOf(zip, REVIEW_FILE) ?? "", rc: entryOf(zip, "rc") ?? "" }), pull_request: pr.number, head: pr.head, run: runId, skipped };
+    const out = { review: entryOf(zip, REVIEW_FILE) ?? "", rc: entryOf(zip, "rc") ?? "", asked: entryOf(zip, ASKED_FILE) ?? "" };
+    return { found: true, risk: verdictOf(out), ...(questions.length ? { answers: reviewAnswers(out, questions) } : {}), pull_request: pr.number, head: pr.head, run: runId, skipped };
   }
   return { ...noReview(pr), skipped };
 }

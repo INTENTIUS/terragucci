@@ -473,9 +473,15 @@ const stageRule: JsonSchema = {
 const stageRules: JsonSchema = { type: "array", minItems: 1, items: ref("stage_rule") };
 const share: JsonSchema = { anyOf: [whole(0), { type: "string", pattern: "^[0-9]+(\\.[0-9]+)?%$" }] };
 const isoTime: JsonSchema = { type: "string", minLength: 1 };
+const zeroToOne: JsonSchema = { type: "number", minimum: 0, maximum: 1 };
+const riskQuestions: JsonSchema = {
+  type: "array",
+  minItems: 1,
+  items: { type: "object", required: ["id", "text", "weight"], properties: { id: { type: "string", pattern: "^[a-z0-9][a-z0-9_-]{0,63}$" }, text: { type: "string", minLength: 1 }, weight: zeroToOne, approve_above: zeroToOne }, additionalProperties: false },
+};
 const risk = (stage: boolean): JsonSchema => ({
   type: "object",
-  properties: { approve_above: { type: "number", minimum: 0, maximum: 1 }, ...(stage ? { approval_rules: { type: "array", minItems: 1, items: ref("stage_rule") } } : {}) },
+  properties: { approve_above: { type: "number", minimum: 0, maximum: 1 }, ...(stage ? { approval_rules: { type: "array", minItems: 1, items: ref("stage_rule") } } : { questions: riskQuestions }) },
   additionalProperties: false,
 });
 const setSecrets: JsonSchema = { type: "object", additionalProperties: { anyOf: [str, { type: "object", additionalProperties: str }] } };
@@ -875,7 +881,7 @@ function settings(top: boolean): Record<keyof ProjectSettings | (typeof VOCABULA
       items: pat(ENVIRONMENT_NAME),
       description: "The order a release moves through the environments, first to last: names of environments, each once. With it, terragucci init and terragucci ci write .chant/pipeline.ts.",
     },
-    risk: { ...risk(false), description: "risk.approve_above: the change risk score above which a wave needs an approval of its own." },
+    risk: { ...risk(false), description: "risk.approve_above: the change risk score above which a wave needs an approval of its own. risk.questions: questions the pull request's review answers from 0 to 1, each with its weight in the score." },
     replan_dependents: { type: "array", minItems: 1, items: glob, description: "The roots whose dependents are planned again when an output they read changes after an apply." },
     config_sets: { type: "object", additionalProperties: environmentSet, description: "Shared sets of config and secrets that environments import." },
     release: { type: "object", properties: { cut: bool, label: str, first: str }, additionalProperties: false, description: "Whether a merge cuts a release, its label, and the version an auto cut starts from in a repo with no release." },
