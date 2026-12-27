@@ -28,7 +28,7 @@ import {
 import { gatePreview } from "../src/tg-preview-gate";
 import type { PlannedOutput } from "../src/planned-outputs";
 import { rc, RUN } from "./report-fixtures";
-import { git, tmp, write } from "./helpers";
+import { emptyOriginMain, git, tmp, write } from "./helpers";
 
 const out = (value: unknown, unknown: unknown = false, sensitive = false): PlannedOutput => ({ value, unknown, sensitive });
 
@@ -181,6 +181,7 @@ function previewRepo(units: Unit[] = UNITS): string {
     ...Object.fromEntries(units.map((u) => [`${u.path}/terragrunt.hcl`, unitHcl(u)])),
   });
   git(repo, "init", "-q");
+  emptyOriginMain(repo);
   return repo;
 }
 

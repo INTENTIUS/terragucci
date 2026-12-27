@@ -31,7 +31,7 @@ import { detectShape } from "../src/shape";
 import { resolveRepo } from "../src/config";
 import { REPORT_MINOR, type Report } from "../src/report/schema";
 import { rc } from "./report-fixtures";
-import { git, tmp, write } from "./helpers";
+import { emptyOriginMain, git, tmp, write } from "./helpers";
 
 const unit = (deps: string[] = []): string =>
   [
@@ -57,6 +57,7 @@ function liveRepo(extra: Record<string, string> = {}): string {
   });
   git(repo, "init", "-q");
   git(repo, "remote", "add", "origin", "https://github.com/acme/live.git");
+  emptyOriginMain(repo);
   return repo;
 }
 

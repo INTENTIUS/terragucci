@@ -721,7 +721,9 @@ To trust a publisher, commit their `cosign.pub` at the path `key` names. For eac
 | Job | Reads the setting and the keys from |
 |---|---|
 | `tf-plan` | the base branch, as it reads [the policy](/terragucci/reference/policy/#the-base-branch-decides), so a pull request cannot turn the check off or trust a key of its own |
-| `tf-check` | the base branch when its checkout has it, else the checkout |
+| `tf-check` | the base branch, the same way |
+
+A pull request that renames or deletes the config file changes nothing here: the base's file is found under any name terragucci reads. A run whose checkout lacks the base stops and names the fetch it needs.
 
 A registry source is checked where its registry says the version is: the tarball's bytes, or the git tag or OCI artifact its download points at, each checked as that kind of source is. Under `download: tarball` a release is signed and recorded in the ledger before `versions` lists it. The jobs read the registry over HTTPS, as `tofu init` does, so a private CA's certificate goes in `NODE_EXTRA_CA_CERTS`.
 

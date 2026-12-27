@@ -16,20 +16,24 @@
  *
  * The setting and the keys are read from the base when there is one, as the
  * policy is, so a pull request cannot turn the check off or trust a key of
- * its own; a pull request may turn it on.
+ * its own; a pull request may turn it on. chant picks the config that governs
+ * and walks the pins (`lifecycle/release-require`); the releases, and how one
+ * verifies, are terragucci's publisher here (modulePublisher).
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { join, posix } from "node:path";
+import { join, posix, relative } from "node:path";
 import type { KeyObject } from "node:crypto";
 import type { Hcl2Json } from "@intentius/chant/terraform/parse";
+import { isEmptyBase } from "@intentius/chant/gate-decision";
+import { governingRequire, requireReleases, type PackageUse, type PublishedRelease, type RequirePublisher } from "@intentius/chant/lifecycle/release-require";
 import { isTerragruntFile, readModulePin } from "@intentius/chant-lexicon-terraform/pin";
-import { ConfigError, resolveProject, resolveRepo, type ModulesSettings, type SourceProxy } from "../config";
+import { CONFIG_NAMES, ConfigError, resolveProject, resolveRepo, type ModulesSettings, type SourceProxy } from "../config";
 import { registryProxies } from "../sources";
 import { loadHclParser } from "../rollout/parser";
 import { stackUnitSource } from "../tg-stacks";
-import { configAtBase, type TrustedOptions } from "../report/policy";
+import { configAtBase, unreadableBase, type TrustedOptions } from "../report/policy";
 import { pinFiles, pinVersion } from "../rollout/pins";
 import { moduleTarAt } from "./archive";
 import { attestKey } from "./attest";
@@ -101,26 +105,44 @@ export interface GoverningModules {
 /**
  * The `modules:` settings in force: the base's when it requires attested
  * releases (a pull request cannot drop the check or swap a key), else the
- * checkout's.
+ * checkout's. chant's governingRequire looks for the config at the base under
+ * every name it may have, so a pull request that renames or deletes the file
+ * turns nothing off. A base the checkout lacks, or a config there that names
+ * `require` and cannot be read, is a ConfigError.
  */
 export async function governingModules(repo: string, checkout: ModulesSettings | undefined, base: string | undefined, options: TrustedOptions = {}): Promise<GoverningModules> {
   const fromDisk = (path: string): string | undefined => (existsSync(join(repo, path)) ? readFileSync(join(repo, path), "utf-8") : undefined);
-  if (base) {
-    const at = await configAtBase(repo, base, options);
-    if ("config" in at) {
-      const settings = options.project ? resolveProject(at.config, options.project) : resolveRepo(at.config);
-      if (settings.modules?.require === "attested") {
-        return {
-          modules: settings.modules,
-          from: "base",
-          read: (path) => {
-            const r = spawnSync("git", ["-C", repo, "show", `${base}:./${path}`], { encoding: "utf-8" });
-            return r.status === 0 ? r.stdout : undefined;
-          },
-        };
-      }
-    }
-  }
+  if (!base || isEmptyBase(base)) return { modules: checkout, read: fromDisk, from: "checkout" };
+  const missing = unreadableBase(repo, base);
+  if (missing) throw new ConfigError(`modules.require could not be read at the base: ${missing}`);
+  // A base commit that holds no file has no config in force, and chant would take it for a missing commit.
+  if (spawnSync("git", ["-C", repo, "ls-tree", "--full-tree", base], { encoding: "utf-8" }).stdout === "") return { modules: checkout, read: fromDisk, from: "checkout" };
+  // chant reads a commit's files from the repository's root, and this repo may be a directory in one.
+  const at = (args: string[]): string => spawnSync("git", ["-C", repo, "rev-parse", ...args], { encoding: "utf-8" }).stdout.trim();
+  const prefix = at(["--show-prefix"]);
+  const given = options.config ? relative(repo, options.config).split("\\").join("/") : undefined;
+  const dir = given ? posix.dirname(given) : ".";
+  const configs = [...new Set([...(given && !given.startsWith("../") ? [given] : []), ...CONFIG_NAMES.map((n) => posix.join(dir, n))])];
+  // The base's config, folded and checked as terragucci reads any: chant's own read finds it and hands its text here.
+  const read = await configAtBase(repo, base, options);
+  let atBase = true;
+  const governing = governingRequire<ModulesSettings | undefined>({
+    repo: at(["--show-toplevel"]) || repo,
+    base,
+    configs: configs.map((c) => `${prefix}${c}`),
+    parse: (text) => {
+      // The checkout's own settings came in, read already.
+      if (!atBase) return checkout;
+      if ("config" in read) return (options.project ? resolveProject(read.config, options.project) : resolveRepo(read.config)).modules;
+      if (/\brequire\b/.test(text)) throw new ConfigError(`modules.require could not be read at the base: ${read.error}`);
+      return undefined;
+    },
+    requires: (m) => {
+      atBase = false;
+      return m?.require === "attested";
+    },
+  });
+  if (governing.from === "base") return { modules: governing.config, from: "base", read: (path) => governing.read(`${prefix}${posix.normalize(path)}`) };
   return { modules: checkout, read: fromDisk, from: "checkout" };
 }
 
@@ -261,21 +283,50 @@ export function yankedPin(ledger: Ledger, module: string, pin: string, core: Pic
   return undefined;
 }
 
+/** A module call as chant's check walks it. */
+interface ModuleUse extends PackageUse {
+  call: string;
+}
+
 /** Check every call of one root against the checked sources. */
 export async function checkRootPins(repo: string, root: string, sources: CheckedSource[], parser: Hcl2Json, options: RequireOptions = {}): Promise<PinCheck> {
+  if (sources.length === 0) return { refused: [], verified: [] };
+  const uses = (await rootCalls(repo, root, parser)).map((c): ModuleUse => {
+    const pin = readModulePin(c.source, c.version);
+    return { file: c.file, call: c.call, package: pin.module, version: pin.pin, ...(pin.pin === null ? { unpinned: `it pins no release (${pin.unpinned ?? "no pin"}), and modules.require: attested checks one` } : {}) };
+  });
+  const got = await requireReleases(uses, [await modulePublisher(repo, sources, options)]);
+  return {
+    refused: got.refused.map(({ use, reason }) => ({ file: use.file, call: use.call, module: use.package, version: use.version ?? "no version", why: reason })),
+    verified: got.verified.map(({ use }) => `${use.call} ${use.package} ${use.version}`),
+  };
+}
+
+/** One pinned release, and where its publisher keeps it. */
+interface PinnedRelease {
+  source: CheckedSource;
+  module: string;
+  /** The module source, its proxy's address replaced by the upstream's. */
+  base: string;
+  pinned: string;
+  /** Whether `base` is a registry address, which says where the version is. */
+  registry: boolean;
+  git?: { url: string; subdir: string };
+  oci?: string;
+}
+
+/** The checked sources as chant's publisher: the one release a call pins, from the first source that publishes it, and why it does not verify. */
+async function modulePublisher(repo: string, sources: CheckedSource[], options: RequireOptions): Promise<RequirePublisher<ModuleUse>> {
   const env = options.env ?? process.env;
   const ledgers = options.ledgers ?? new Map<string, Ledger | undefined>();
-  const out: PinCheck = { refused: [], verified: [] };
-  if (sources.length === 0) return out;
   // A proxy stands a source in for its upstream: the pin is checked as the upstream's, and read through the proxy.
   const proxied = await registryProxies(options.proxies);
   const ledgerAt = (where: string): Ledger | undefined => {
     if (!ledgers.has(where)) ledgers.set(where, fetchLedger(repo, where));
     return ledgers.get(where);
   };
-  for (const c of await rootCalls(repo, root, parser)) {
-    const pin = readModulePin(c.source, c.version);
-    const written = pin.module.split("?")[0]!;
+  const releases = async (use: ModuleUse): Promise<PublishedRelease[] | undefined> => {
+    const written = use.package.split("?")[0]!;
     const base = (proxied && proxied.lib.moduleThroughProxy(written, proxied.list)?.upstream) ?? written;
     let source: CheckedSource | undefined;
     let module = "";
@@ -297,29 +348,22 @@ export async function checkRootPins(repo: string, root: string, sources: Checked
         module = git.subdir;
       }
     }
-    if (!source) continue;
-    const refuse = (version: string, why: string): void => void out.refused.push({ file: c.file, call: c.call, module: pin.module, version, why });
-    if (pin.pin === null) {
-      refuse("no version", `it pins no release (${pin.unpinned ?? "no pin"}), and modules.require: attested checks one`);
-      continue;
-    }
+    if (!source) return undefined;
+    const at = { source, module, base, pinned: use.version ?? "", registry: reg !== undefined, git, oci };
+    return use.version === null ? [] : [{ version: use.version, problem: () => problem(at) }];
+  };
+  /** Why the release a call pins does not verify, or undefined when it does. */
+  const problem = async ({ source, module, base, pinned, registry: reg, git, oci }: PinnedRelease): Promise<string | undefined> => {
     let ledger: Ledger | undefined;
     try {
       ledger = ledgerAt(source.ledger);
     } catch (e) {
-      refuse(pin.pin, (e as Error).message);
-      continue;
+      return (e as Error).message;
     }
-    if (!ledger) {
-      refuse(pin.pin, `${shown(source.ledger)} has no chant/lifecycle branch, so no release is recorded`);
-      continue;
-    }
+    if (!ledger) return `${shown(source.ledger)} has no chant/lifecycle branch, so no release is recorded`;
     // A yanked release is refused before anything is fetched; it stays in the registry, so the refusal is the only stop.
-    const yanked = yankedPin(ledger, module, pin.pin, releaseCatalog);
-    if (yanked) {
-      refuse(pin.pin, yanked);
-      continue;
-    }
+    const yanked = yankedPin(ledger, module, pinned, releaseCatalog);
+    if (yanked) return yanked;
     const verifyGit = (url: string, subdir: string, tag: string): void => {
       if (!subdir) throw new AttestationError("the source names no module directory (//<path>)");
       const commit = fetchTag(repo, source!.tags ?? url, tag);
@@ -356,31 +400,32 @@ export async function checkRootPins(repo: string, root: string, sources: Checked
       if (reg) {
         // Where the registry says the version is, checked as that kind of source.
         const location = proxied
-          ? await proxied.lib.registryLocation(base, pin.pin, { proxies: proxied.list, ...(options.fetch ? { fetch: options.fetch } : {}) })
-          : await registryLocation(base, pin.pin, options.fetch);
+          ? await proxied.lib.registryLocation(base, pinned, { proxies: proxied.list, ...(options.fetch ? { fetch: options.fetch } : {}) })
+          : await registryLocation(base, pinned, options.fetch);
         const query = new URLSearchParams(location.split("?")[1] ?? "");
         if (location.startsWith("oci://")) {
           const tag = query.get("tag");
-          if (!tag) throw new AttestationError(`the registry points ${pin.pin} at ${location}, which names no tag`);
+          if (!tag) throw new AttestationError(`the registry points ${pinned} at ${location}, which names no tag`);
           await verifyOci(ociRepository(location), tag);
         } else if (location.startsWith("git::") || splitGitSource(location)?.url.endsWith(".git")) {
           const at = splitGitSource(location);
           const ref = query.get("ref");
-          if (!at || !ref) throw new AttestationError(`the registry points ${pin.pin} at ${location}, which names no tag`);
+          if (!at || !ref) throw new AttestationError(`the registry points ${pinned} at ${location}, which names no tag`);
           verifyGit(at.url, at.subdir, ref);
         } else {
           const bytes = proxied ? Buffer.from(await proxied.lib.fetchTarball(location, options.fetch ? { fetch: options.fetch } : {})) : await fetchTarball(location, options.fetch);
-          verifyRelease({ module, version: pin.pin, bytes, byName: true }, ledger, source.key);
+          verifyRelease({ module, version: pinned, bytes, byName: true }, ledger, source.key);
         }
-      } else if (git) verifyGit(git.url, module, pin.pin);
-      else await verifyOci(oci!, pin.pin);
-      out.verified.push(`${c.call} ${pin.module} ${pin.pin}`);
+      } else if (git) verifyGit(git.url, module, pinned);
+      else await verifyOci(oci!, pinned);
+      return undefined;
     } catch (e) {
+      // Any other error refuses the pin as well: chant says the release could not be checked.
       if (!(e instanceof AttestationError) && !(e instanceof RegistryError) && !(e instanceof Error && (e.name === "OciError" || e.name === "RegistryError"))) throw e;
-      refuse(pin.pin, e.message);
+      return e.message;
     }
-  }
-  return out;
+  };
+  return { name: "modules.require", releases };
 }
 
 /** One line per refusal, naming the root, the call, the module, the version and why. */

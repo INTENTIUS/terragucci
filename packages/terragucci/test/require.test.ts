@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ConfigError, validateConfig } from "../src/config";
@@ -197,6 +197,38 @@ describe("the base decides", () => {
     expect((await checkRootPins(repo, "envs/dev", sources, await parser())).refused).toHaveLength(1);
     // With no base, the checkout's settings govern, and they check nothing.
     expect(await pinChecker(repo, { publish: "git-tags" }, undefined)).toBeUndefined();
+  });
+
+  it("keeps the check on when a pull request renames the config or deletes it, from a repo in a subdirectory too", async () => {
+    const pair = keyPair();
+    const { repo, pin } = await published(pair);
+    git(repo, "branch", "base");
+    handTag(repo, "0.1.1");
+    pin("0.1.1");
+    renameSync(join(repo, "terragucci.yml"), join(repo, "terragucci.yaml"));
+    write(repo, { "terragucci.yaml": "roots: [\"envs/*\"]\n" });
+    // The run reads the renamed file, and the base still has the old name.
+    for (const config of ["terragucci.yaml", undefined]) {
+      const pins = await pinChecker(repo, undefined, "base", config ? { config: join(repo, config) } : {}, { parser: await parser() });
+      expect((await pins!("envs/dev")).refused, String(config)).toHaveLength(1);
+    }
+
+    // The product's directory inside a larger repository: the config and the key are read under it.
+    const outer = tmp("terragucci-require-");
+    write(outer, { "infra/terragucci.yml": CONFIG, "infra/cosign.pub": pair.pem });
+    git(outer, "init", "-q", "-b", "main");
+    commit(outer, "infra");
+    renameSync(join(outer, "infra/terragucci.yml"), join(outer, "infra/terragucci.json"));
+    const governing = await governingModules(join(outer, "infra"), undefined, "main", { config: join(outer, "infra/terragucci.json") });
+    expect([governing.from, governing.modules?.require, governing.read("cosign.pub")]).toEqual(["base", "attested", pair.pem]);
+  });
+
+  it("stops the run when the base is not in the checkout, or its config names require and cannot be read", async () => {
+    const { repo } = await published(keyPair());
+    await expect(governingModules(repo, undefined, "origin/gone")).rejects.toThrow(/modules\.require could not be read at the base: origin\/gone is not a commit/);
+    write(repo, { "terragucci.yml": "modules:\n  require: attested\n  no_such_key: 1\n" });
+    commit(repo, "a config this version cannot read");
+    await expect(governingModules(repo, undefined, "main")).rejects.toThrow(/modules\.require could not be read at the base/);
   });
 
   it("stops every root when the governing key is missing", async () => {
