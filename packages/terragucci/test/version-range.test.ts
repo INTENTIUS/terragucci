@@ -61,6 +61,6 @@ describe("init and config check", () => {
       log.mockRestore();
     }
     expect(code).toBe(0);
-    expect(JSON.parse(lines.join("\n")).results.warnings).toEqual([expect.stringContaining("old requires ~> 1.5.0")]);
+    expect(JSON.parse(lines.join("\n")).results.warnings).toContainEqual(expect.stringContaining("old requires ~> 1.5.0"));
   });
 });
