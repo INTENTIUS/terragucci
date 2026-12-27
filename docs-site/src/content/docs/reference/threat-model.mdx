@@ -41,7 +41,7 @@ The pipeline runs as jobs in your CI, so its trust is your forge's. Each stage g
 | The drift agent's command, with `agent.drift` | edit files after the drift job opens the drift issue | no forge token and no cloud role in its step; its change comes back as a pull request, refused when it touches a guarded path, that plans and applies like any other |
 | An agent connected to `terragucci mcp` | read the estate, reports, state versions, audit trail and DORA figures | the server's tools only read, and it holds the reports bucket's read credentials from its own environment, never from the agent |
 | An agent connected to `terragucci mcp --propose` | push a branch other than the default branch, `chant/lifecycle` and the `apply.branches` branches, open a pull request from it, and comment `/terragucci plan` | the pull request plans and goes through the gate like any other; no tool approves, applies, overrides or merges; the forge token is the server's, and what it can do is what the token can do |
-| An agent in a checkout with cloud credentials in its shell | whatever those credentials allow: an apply, a destroy or a state edit outside the pipeline | `terragucci guard` refuses the binaries' apply, destroy, import, state edits and `-auto-approve` in a pipeline root, and a hook refuses them in Claude Code's Bash tool; it does not stop a binary run by a path the hook does not see, from a script, or after the agent edits the hook or `PATH`. The control is the credentials: a plan role that cannot write, per-environment state roles (`oidc.roles`), and approvals bound to the plan digest |
+| An agent in a checkout with cloud credentials in its shell | whatever those credentials allow: an apply, a destroy or a state edit outside the pipeline | `terragucci guard install` puts a guard in front that refuses the binaries' apply, destroy, import, state edits and `-auto-approve` in a pipeline root, and a hook refuses them in Claude Code's Bash tool; it does not stop a binary run by a path the hook does not see, from a script, or after the agent edits the hook or `PATH`. The control is the credentials: a plan role that cannot write, per-environment state roles (`identity.roles`), and approvals bound to the plan digest |
 | A fork's author | nothing | forks get no plan job and never apply |
 | The [chat relay](#the-chat-relay), in your cloud | under `ledger` and `pr-review`, record an approval of a waiting digest in the name of a chat user the signers file lists | Slack's or Teams' signature on each request, the signers file on the default branch, the digest waiting, and an approve-only token |
 
@@ -56,7 +56,8 @@ The pipeline runs as jobs in your CI, so its trust is your forge's. Each stage g
 |---|---|---|---|---|
 | `check` | a push to any branch; a fork's pull request | the pushed branch | `github.token`, `contents: read`, only in the checkout, before the branch's code; the step that runs that code is the job's last | none |
 | `check-report` | after `check` | none of the change's; the check job's report read as data | `github.token`, `contents: read` | none |
-| `fmt` | a failed `check` of a push to a branch other than the default | the pushed branch's files, formatted, never run | `github.token`, `contents: write` | none |
+| `fmt` | a failed `check` of a push to a branch other than the default | the pushed branch's files, formatted, never run | `github.token`, `contents: read`, `pull-requests: read` | none |
+| `fmt-push` | after `fmt` | the formatting, as a patch | `github.token`: contents, pull requests and issues write | none |
 | `plan` | a pull request from the repo | the change | `github.token`, `statuses: write`, only in the step before the checkout and in the checkout; the step that runs the change's code is the job's last | plan role |
 | `plan-note` | after `plan` | none of the change's; the plan job's report, note and status read as data | `github.token`: statuses and pull requests write | none |
 | `replan` | `/terragucci plan` | the change's head, from the default branch's workflow | `github.token`: statuses and pull requests write, only in the step that reads the comment and the two checkouts, before the head's code runs; the step that runs it is the job's last | plan role, as keys traded for the job's OIDC token before the change's code runs; with `oidc.azure`, the token ([Re-plan](#re-plan)) |
@@ -65,22 +66,37 @@ The pipeline runs as jobs in your CI, so its trust is your forge's. Each stage g
 | `apply-wave-<k>-share-<s>` | with `waves.jobs`, after its wave's deciding job | merged code | `github.token`, `contents: write`, `pull-requests: write` | apply role |
 | `apply-wave-<k>-<group>`, and `-share-<s>` with `waves.jobs` | with groups, after its wave's deciding job | merged code; it applies its group's roots alone | `github.token`, `contents: write`, `pull-requests: write` | its group's apply identities alone; an environment's group runs in its forge environment |
 | `apply-wave-<k>-plan`, `apply-wave-<k>` with `apply.when: pull-request` | the waves `apply-comment` dispatches | the decided head of the open change | `github.token`, `contents: read` | apply role in `apply-wave-<k>`, which applies the saved plan |
-| `apply-wave-<k>-gate`, `apply-wave-<k>-record` | the same | none of the change's | `github.token`, `contents: write`, `pull-requests: write` | none |
+| `apply-wave-<k>-gate`, `apply-wave-<k>-record` | the same | none of the change's; with `respond.wave-refused: summary` these two hold the model's key, and `apply-wave-<k>-plan` and `apply-wave-<k>` hold none | `github.token`, `contents: write`, `pull-requests: write` | none |
 | `apply-wave-<k>-status`, `apply-done` | after each wave; `apply-done` after the last | none | `github.token`, `statuses: write` | none |
 | `stale-notes` | a push to the default branch, beside wave 1 | none | `github.token`, `pull-requests: write`, `statuses: write` | none |
 | `apply-comment` | `/terragucci apply` | none of the change's: the default branch's commit | `github.token`, `actions: write`, `contents: write`, `pull-requests: write` | none |
+| `reject-comment` | `/terragucci reject`, with `promotion` | none of the change's: the default branch's commit | `github.token`, `contents: write`, `pull-requests: write` | none |
 | `pr-merge` | `apply.merge: auto`, after the last wave | none of the change's | the merge token; `github.token`, `contents: write`, `pull-requests: write` | none |
 | `pr-lock` | `pull_request_target` and lock comments, with `locks: plan` | none of the change's; its diff read as data, from the default branch's workflow | `github.token`, `contents: write`, statuses and pull requests write | none |
 | `confirm` | a push, with `apply.when: pull-request` | merged code | contents read, statuses write | plan role |
 | `approval` | a review of a pull request from the repo, with `approval: pr-review` | none of the change's; the head's plan note read as data | `github.token`: statuses write, pull requests read | none |
-| `drift` | the `drift` schedule | the default branch | `contents: write`, issues | plan role |
+| `drift` | the `drift` schedule | the default branch | `github.token`, `contents: read`, `issues: write` | plan role |
 | `tips` | a push to the default branch | merged code | `contents: write`, pull requests | none |
 | `version-bump` | after the last apply, with `respond.version-bump: suggest` | merged code; it opens release pull requests | `github.token`, `contents: write`, pull requests; the `decide` key when set | none |
 | `publish` | after the last apply, with `modules.publish` | merged code; it pushes module tags | `github.token`, `contents: write`; the registry secrets, and with `modules.attest` `COSIGN_PRIVATE_KEY` and `COSIGN_PASSWORD`, which no other job holds | none |
 | `resume` | the resume schedule, with `apply.resume` | none; it re-runs a waiting wave's job through the API | `github.token` | none |
 | `rollout` | the rollout schedule, with `rollouts:` | the default branch; it edits pins and opens pull requests, and runs none of their code | the `token_env` secret, else `github.token`; `contents: write`, pull requests | none |
-| `agent` | `/terragucci agent` | the change's head, with no credentials in the checkout | the job's own, kept from the agent's step | none |
-| `agent-push` | after `agent` | a patch, never run | the `agent.token_env` secret | none |
+| `request` | a dispatch, with `templates` | the default branch; it opens a pull request from a template and runs none of it | `github.token`, `contents: write`, `pull-requests: write` | none |
+| `release-cut` | a push to the default branch, with `promotion` | the default branch | `github.token`, `contents: write`; actions, checks and statuses read | none |
+| `promote-<env>`, `recheck-<env>` | a dispatch, and the recheck schedule, with `promotion` | the release's code, merged | `github.token`, `contents: write`; with `risk.questions`, actions and pull requests read | the environment's apply identity, traded before the checkout; the job runs in the forge environment |
+| `promote-<env>` and its `-decide` jobs, with `apply.runtime` | the same | the same | `github.token`, `contents: write` | the plan identity, traded before the checkout |
+| `promote-<env>-…-share-<s>`, with `apply.runtime` | after its wave's deciding job | none in the job: the machine it starts applies the release | `github.token`, `contents: write`; the secrets `apply.runtime.secrets` names | none |
+| `promote-<env>-finish`, with `apply.runtime` | after the stage's waves | none | `github.token`, `contents: write` | none |
+| `ephemeral-plan` | `pull_request_target` of a pull request from the repo, with `ephemeral` | the change's head, from the default branch's workflow | `github.token`, `contents: read`, only in the checkout and the step that fetches the ledger and the commits, before the change's code; the step that runs that code is the job's last | plan role, as a token file |
+| `ephemeral-check` | after `ephemeral-plan` | none of the change's; the plan's report read as data | `github.token`, `contents: read` | none |
+| `ephemeral`, `ephemeral-down` | once `ephemeral-check` finds the approval; the pull request's close | the change's head, or the commit the copy was applied from | as `ephemeral-plan` | apply role, as a token file |
+| `ephemeral-record` | after `ephemeral` or `ephemeral-down` | none of the change's; the roots, state keys and result read as data | `github.token`, `contents: write` | none |
+| `sweep` | the sweep schedule, with `ephemeral` | the commit each expired copy was applied from | `github.token`, contents and pull requests read, gone before that code starts | apply role, as a token file |
+| `sweep-record` | after `sweep` | none of the change's | `github.token`, `contents: write` | none |
+| `terragucci-commit` | `/terragucci fmt`, with `respond.commit` | the change's files, formatted, never run | `github.token`, contents and pull requests read, kept from the command's step | none |
+| `terragucci-commit-push` | after `terragucci-commit` | a patch, never run | the secret `TERRAGUCCI_COMMIT_TOKEN`; `github.token`, `contents: read` | none |
+| `terragucci-agent` | `/terragucci agent` | the change's head, with no credentials in the checkout | the job's own, kept from the agent's step | none |
+| `terragucci-agent-push` | after `terragucci-agent` | a patch, never run | the `agent.token_env` secret | none |
 | `terragucci-drift-agent` | after `terragucci-drift` opens the drift issue, with `agent.drift` | the default branch, with no credentials in the checkout; the drift report as data in a prompt | `github.token`, `contents: read`, kept from the agent's step | none |
 | `terragucci-drift-agent-push` | after `terragucci-drift-agent` | a patch, never run | the `agent.token_env` secret | none |
 | `review` | `workflow_run` after the pipeline's run of a pull request from the repo, with `review.agent`; the review workflow is the default branch's | the change's diff, title and description, and its run's plan report, as data in a prompt; the command and the instructions from the default branch | `github.token`: contents, actions and pull requests read, kept from the command's step | none |
@@ -90,6 +106,7 @@ The pipeline runs as jobs in your CI, so its trust is your forge's. Each stage g
 |---|---|
 | `repo:<owner>/<repo>:pull_request` | `plan` |
 | `repo:<owner>/<repo>:environment:<name>` | with `environments`, an environment's `apply-wave-<k>-<group>` jobs, which run in its forge environment; the environment's deployment branch rule decides which refs may run them |
+| `repo:<owner>/<repo>:environment:<env>` | with `promotion`, the `promote-<env>` and `recheck-<env>` jobs, whose subject names the stage's forge environment |
 | the default branch's ref | every other job a comment, a schedule or a push to the default branch starts |
 
 </TabItem>
@@ -98,8 +115,9 @@ The pipeline runs as jobs in your CI, so its trust is your forge's. Each stage g
 | Job | Runs on | Code | Forge token | Cloud identity |
 |---|---|---|---|---|
 | `check` | a push to any branch | the pushed branch | `GITLAB_TOKEN` and the job token, dropped before the branch's code runs; no `GITLAB_TOKEN` with `gitlab.token: protected` | none |
-| `fmt` | a failed `check` on a branch other than the default; not with `gitlab.token: protected` | the branch's files, formatted, never run | `GITLAB_TOKEN` | none |
-| `plan` | a merge request from the project | the change | `GITLAB_TOKEN`, `api` scope; none with `gitlab.token: protected` | plan role |
+| `fmt` | a failed `check` on a branch other than the default; not with `gitlab.token: protected` | the branch's files, formatted, never run | none in its step | none |
+| `fmt-push` | after `fmt` | the formatting, as a patch | `GITLAB_TOKEN` | none |
+| `plan` | a merge request from the project | the change | `GITLAB_TOKEN` and the job token, dropped before the change's code runs; no `GITLAB_TOKEN` with `gitlab.token: protected` | plan role |
 | `apply-wave-<k>` | a push to the default branch | merged code | `GITLAB_TOKEN` | apply role; with [one apply job per identity](/terragucci/concepts/waves-and-approvals/#one-apply-job-per-identity), every group's plan identities on the plan audience, and no apply role |
 | `apply-wave-<k>-<group>` | with groups, after its wave's deciding job | merged code; it applies its group's roots alone | `GITLAB_TOKEN` | its group's apply identities alone; an environment's group runs in its forge environment, whose claims its token carries, with its `oidc.audience` as `aud` when set |
 | `apply-wave-<k>-status`, `apply-done` | after each wave; `apply-done` after the last | none | `GITLAB_TOKEN` | none |
@@ -110,6 +128,20 @@ The pipeline runs as jobs in your CI, so its trust is your forge's. Each stage g
 | `publish` | after the last apply, with `modules.publish` | merged code; it pushes module tags | `GITLAB_TOKEN`; the registry variables, and with `modules.attest` `COSIGN_PRIVATE_KEY` and `COSIGN_PASSWORD`; GitLab hands project variables to every job, so mark them Protected and Masked | none |
 | `resume` | the schedule with `TERRAGUCCI_SCHEDULE=resume`, with `apply.resume` | none; it retries the default branch's waiting apply job through the API | `GITLAB_TOKEN` | none |
 | `rollout` | the schedule with `TERRAGUCCI_SCHEDULE=rollouts`, with `rollouts:` | the default branch; it edits pins and opens merge requests, and runs none of their code | `GITLAB_TOKEN` | none |
+| `request` | a default-branch pipeline started with `CHANT_REQUEST_TEMPLATE`, with `templates` | the default branch; it opens a merge request from a template and runs none of it | `GITLAB_TOKEN`, scoped to the environment `terragucci-request` | none |
+| `release-cut` | a push to the default branch, with `promotion` | the default branch | `GITLAB_TOKEN` | none |
+| `promote-<env>`, `recheck-<env>` | a pipeline started with `CHANT_PROMOTE_STAGE`, and the recheck schedule, with `promotion` | the release's code, merged | `GITLAB_TOKEN` | the environment's apply identity, traded before the release's code; with `apply.runtime`, the plan identity |
+| `promote-<env>-…-share-<s>`, with `apply.runtime` | after its wave's deciding job | none in the job: the machine it starts applies the release | `GITLAB_TOKEN`; the secrets `apply.runtime.secrets` names | none |
+| `ephemeral-plan` | a merge request from the project, with `ephemeral` | the change's head, with terragucci.yml read from the default branch | `GITLAB_TOKEN` and the job token, unset before the change's code runs | plan role, as a token file |
+| `ephemeral-check` | after `ephemeral-plan` | none of the change's; the plan's report read as data | `GITLAB_TOKEN` | none |
+| `ephemeral` | once `ephemeral-check` finds the approval | the change's head | as `ephemeral-plan` | apply role, as a token file |
+| `ephemeral-record` | after `ephemeral` | none of the change's; the roots, state keys and result read as data | `GITLAB_TOKEN` | none |
+| `ephemeral-sweep` | the schedule with `TERRAGUCCI_SCHEDULE=ephemeral` | the commit each expired copy, or closed merge request's copy, was applied from | as `ephemeral-plan` | apply role, as a token file |
+| `ephemeral-sweep-record` | after `ephemeral-sweep` | none of the change's | `GITLAB_TOKEN` | none |
+| `terragucci-agent` | a default-branch pipeline `comments` starts for `/terragucci agent` | the change's head | `GITLAB_TOKEN` and the job token, unset before the agent runs | none |
+| `terragucci-agent-push` | after `terragucci-agent` | a patch, never run | the `agent.token_env` variable, scoped to the environment `terragucci-agent-push` | none |
+| `terragucci-commit` | a default-branch pipeline `comments` starts for `/terragucci fmt`, with `respond.commit` | the change's files, formatted, never run | `GITLAB_TOKEN` and the job token, unset before the command runs | none |
+| `terragucci-commit-push` | after `terragucci-commit` | a patch, never run | `TERRAGUCCI_COMMIT_TOKEN`, scoped to the environment `terragucci-commit-push` | none |
 | `comments` | the comments schedule, with `comments:` set | the default branch; notes read as data, the author's role checked; with `gitlab.token: protected`, the plan job's note and status read as data | `GITLAB_TOKEN`, to reply, post plan notes, and start or retry pipelines; with `apply.when: pull-request` also the merge token | none |
 | `apply-wave-<k>-plan`, `apply-wave-<k>` | a default-branch pipeline `comments` starts, with `apply.when: pull-request` | the default branch's pipeline file, then the decided head of the open change | none: both drop the forge tokens before the head's code runs | apply role in `apply-wave-<k>`, which applies the saved plan |
 | `apply-wave-<k>-gate`, `apply-wave-<k>-record` | the same pipeline | none of the change's | `GITLAB_TOKEN` | none |
@@ -118,7 +150,9 @@ The pipeline runs as jobs in your CI, so its trust is your forge's. Each stage g
 
 | GitLab fact | What it means |
 |---|---|
-| no agent comment | no job pushes to a merge request's branch |
+| the jobs that push to a merge request's branch | `fmt-push`, and from a pipeline of the default branch `terragucci-agent-push` and `terragucci-commit-push`; each applies a patch and runs none of the branch's code |
+| a model's key is a CI/CD variable, which GitLab hands to every job | each job that runs a merge request's code unsets the review's, the agent's and the refused-wave summary's keys before that code starts; `terragucci-agent` keeps its own. The jobs that use a key run in pipelines of the default branch, so mark the variables Protected and a merge request's own pipeline never gets them |
+| `apply.approval: pull-request` | each wave reads the merge request's author with `GITLAB_TOKEN`, and leaves the author's approval out; an author it can't read keeps the wave at its own gate |
 | a merge request's own pipeline never applies | with `apply.when: pull-request` the apply runs in a pipeline of the default branch, so its OIDC subject is the default branch's and the apply role keeps trusting that alone |
 | the `comments` job starts that pipeline with the merge token | the one token that may run a pipeline on the protected default branch; protected and scoped to the `terragucci-merge` environment, which only `comments` and `pr-merge` name |
 | the pipeline's variables name the merge request, the decided head and the decision's digest | they are pointers: each wave job checks them against the decision on `chant/lifecycle` before any credential, and applies nothing when the merge request's head moved |
@@ -137,6 +171,7 @@ The pipeline runs as jobs in your CI, so its trust is your forge's. Each stage g
 | `check` | a push to any branch; a fork's pull request | the pushed branch | the run's own in the steps before the branch's code, dropped from the step that runs it, which is the job's last | none |
 | `check-report` | after `check` | none of the change's; the check job's report read as data | the run's own | none |
 | `fmt` | a failed `check` of a push to a branch other than the default | the pushed branch's files, formatted, never run | the run's own | none |
+| `fmt-push` | after `fmt` | the formatting, as a patch | the run's own | none |
 | `plan` | a pull request from the repo | the change | the run's own in the steps before the change's code, dropped from the step that runs it, which is the job's last | plan role |
 | `plan-note` | after `plan` | none of the change's; the plan job's report, note and status read as data | the run's own | none |
 | `replan` | `/terragucci plan` | the change's head, from the default branch's workflow | the run's own in the steps before the change's code, dropped from the step that runs it, which is the job's last | plan role, as keys traded for the job's OIDC token before the change's code runs; with `oidc.azure`, the token ([Re-plan](#re-plan)) |
@@ -145,10 +180,11 @@ The pipeline runs as jobs in your CI, so its trust is your forge's. Each stage g
 | `apply-wave-<k>-share-<s>` | with `waves.jobs`, after its wave's deciding job | merged code | the run's own | apply role |
 | `apply-wave-<k>-<group>`, and `-share-<s>` with `waves.jobs` | with groups, after its wave's deciding job | merged code; it applies its group's roots alone | the run's own | its group's apply identities alone, on a token with the same subject as every other group's |
 | `apply-wave-<k>-plan`, `apply-wave-<k>` with `apply.when: pull-request` | the waves `apply-comment` dispatches | the decided head of the open change | the run's own, dropped from the step that runs the head's code | apply role in `apply-wave-<k>`, which applies the saved plan |
-| `apply-wave-<k>-gate`, `apply-wave-<k>-record` | the same | none of the change's | the run's own | none |
+| `apply-wave-<k>-gate`, `apply-wave-<k>-record` | the same | none of the change's; with `respond.wave-refused: summary` these two hold the model's key, and `apply-wave-<k>-plan` and `apply-wave-<k>` hold none | the run's own | none |
 | `apply-wave-<k>-status`, `apply-done` | after each wave; `apply-done` after the last | none | the run's own | none |
 | `stale-notes` | a push to the default branch, beside wave 1 | none | the run's own | none |
 | `apply-comment` | `/terragucci apply` | none of the change's: the default branch's commit | the run's own | none |
+| `reject-comment` | `/terragucci reject`, with `promotion` | none of the change's: the default branch's commit | the run's own | none |
 | `pr-merge` | `apply.merge: auto`, after the last wave | none of the change's | the merge token, required | none |
 | `pr-lock` | `pull_request_target` and lock comments, with `locks: plan` | none of the change's; its diff read as data, from the default branch's workflow | the run's own | none |
 | `confirm` | a push, with `apply.when: pull-request` | merged code | the run's own | plan role |
@@ -159,8 +195,19 @@ The pipeline runs as jobs in your CI, so its trust is your forge's. Each stage g
 | `publish` | after the last apply, with `modules.publish` | merged code; it pushes module tags | the run's own; the registry secrets, and with `modules.attest` `COSIGN_PRIVATE_KEY` and `COSIGN_PASSWORD`, which no other job holds | none |
 | `resume` | the resume schedule, with `apply.resume` | none; it dispatches a waiting wave's job again | the run's own | none |
 | `rollout` | the rollout schedule, with `rollouts:` | the default branch; it edits pins and opens pull requests, and runs none of their code | the `token_env` secret, else the run's own | none |
-| `agent` | `/terragucci agent` | the change's head, with no credentials in the checkout | the run's own, kept from the agent's step | none |
-| `agent-push` | after `agent` | a patch, never run | the `agent.token_env` secret | none |
+| `request` | a dispatch, with `templates` | the default branch; it opens a pull request from a template and runs none of it | the run's own | none |
+| `release-cut` | a push to the default branch, with `promotion` | the default branch | the run's own | none |
+| `promote-<env>`, `recheck-<env>` | a dispatch, and the recheck schedule, with `promotion` | the release's code, merged | the run's own | the environment's apply identity, traded before the checkout; with `apply.runtime`, the plan identity |
+| `promote-<env>-…-share-<s>`, with `apply.runtime` | after its wave's deciding job | none in the job: the machine it starts applies the release | the run's own; the secrets `apply.runtime.secrets` names | none |
+| `ephemeral-plan` | `pull_request_target` of a pull request from the repo, with `ephemeral` | the change's head, from the default branch's workflow | the run's own in the steps before the change's code, dropped from the step that runs it, which is the job's last | plan role, as a token file |
+| `ephemeral-check` | after `ephemeral-plan` | none of the change's; the plan's report read as data | the run's own | none |
+| `ephemeral`, `ephemeral-down` | once `ephemeral-check` finds the approval; the pull request's close | the change's head, or the commit the copy was applied from | the run's own in the steps before the change's code, dropped from the step that runs it, which is the job's last | apply role, as a token file |
+| `ephemeral-record`, `sweep-record` | after the job whose records they push | none of the change's; the roots, state keys and result read as data | the run's own | none |
+| `sweep` | the sweep schedule, with `ephemeral` | the commit each expired copy was applied from | the run's own in the steps before the change's code, dropped from the step that runs it, which is the job's last | apply role, as a token file |
+| `terragucci-commit` | `/terragucci fmt`, with `respond.commit` | the change's files, formatted, never run | the run's own, kept from the command's step | none |
+| `terragucci-commit-push` | after `terragucci-commit` | a patch, never run | the secret `TERRAGUCCI_COMMIT_TOKEN` | none |
+| `terragucci-agent` | `/terragucci agent` | the change's head, with no credentials in the checkout | the run's own, kept from the agent's step | none |
+| `terragucci-agent-push` | after `terragucci-agent` | a patch, never run | the `agent.token_env` secret | none |
 | `terragucci-drift-agent` | after `terragucci-drift` opens the drift issue, with `agent.drift` | the default branch, with no credentials in the checkout; the drift report as data in a prompt | the run's own, kept from the agent's step | none |
 | `terragucci-drift-agent-push` | after `terragucci-drift-agent` | a patch, never run | the `agent.token_env` secret | none |
 | `review` | `pull_request_target` of a pull request from the repo, with `review.agent`; the review workflow is the base branch's | the change's diff, title and description, and its run's plan report, as data in a prompt; the command and the instructions from the default branch | the run's own, which can write, kept from the command's step | none |
@@ -335,7 +382,7 @@ After the checks the change's providers, modules and external data sources run w
 
 ## The chat relay
 
-[`terragucci relay`](/terragucci/guides/approve-from-chat/) turns a Slack click or a Teams reply into an approval line on `chant/lifecycle`. It runs in your cloud, and terragucci hosts no part of it.
+[`terragucci notify relay`](/terragucci/guides/approve-from-chat/) turns a Slack click or a Teams reply into an approval line on `chant/lifecycle`. It runs in your cloud, and terragucci hosts no part of it.
 
 | Guard | Stops |
 |---|---|

@@ -26,7 +26,7 @@ Each row names who may take the action, what enforces it, and the key that chang
 
 | Action | Who may | Enforced by | Set by |
 |---|---|---|---|
-| Open a pull request and get a plan | anyone with write access; a fork's pull request gets no plan | the forge; the plan job's role is read-only and its trust names your repo | `oidc.plan_role` |
+| Open a pull request and get a plan | anyone with write access; a fork's pull request gets no plan | the forge; the plan job's role is read-only and its trust names your repo | `identity.plan.<cloud>` |
 | Re-plan from a comment or a dispatch | write access (on GitLab, Developer or above); anyone else gets no plan ([comment checks](/terragucci/reference/pipeline/#apply-from-a-comment)) | the forge's permissions, read by the comment job | `comments` on GitLab |
 | Lock or unlock a pull request's roots, `/terragucci lock` and `unlock` | write access | the `pr-lock` job | `locks: plan` under `apply.when: merge`; otherwise the comment does not run, and with `apply.when: pull-request` `/terragucci apply` takes the locks |
 | Merge | branch protection: required reviews and the required `terragucci/plan` status ([settings per forge](/terragucci/reference/threat-model/#branch-protection)) | the forge | the forge's rules |
