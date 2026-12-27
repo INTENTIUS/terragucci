@@ -318,7 +318,7 @@ Read the plan note, then run the command it names from a checkout, before or aft
 npx terragucci approve pull-request 42 --plan jcs1-sha256:2c5a... --actor github:alice
 ```
 
-It prints the roots, the destroys and the replacements it approves. Each wave plans again and applies while its plan is covered. A wave whose plan moved waits at its own gate, and `terragucci approve wave-<k>` approves it. A wave that already waited when you approved runs again as in [step 4](#approve-from-a-checkout). [The setting's reference](/terragucci/reference/config/#one-approval-for-a-merge) lists the approval modes it goes with.
+It prints the roots, the destroys and the replacements it approves. Each wave plans again and applies while its plan is covered. [`approval_rules`](#more-than-one-approver) and [the rule on eligible approvers](#eligible-approvers) count the people who approved the pull request's plans; add `--sign` for a rule that counts signed approvals. A wave whose plan moved, or whose rules aren't met, waits at its own gate, and `terragucci approve wave-<k>` approves it. A wave that already waited when you approved runs again as in [step 4](#approve-from-a-checkout). [The setting's reference](/terragucci/reference/config/#one-approval-for-a-merge) lists the approval modes it goes with.
 
 ## Roots on HCP Terraform
 

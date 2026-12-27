@@ -1035,7 +1035,7 @@ The command reads the forge with GET requests only, and sends AWS one action, `G
 
 ```bash
 terragucci approve [wave-<k> | <migration>] [--plan <digest>] [--actor <name>] [--sign [<key>]] [--dry-run] [--no-resume]
-terragucci approve pull-request <n> --plan <digest> [--report <dir>] [--actor <name>] [--dry-run]
+terragucci approve pull-request <n> --plan <digest> [--report <dir>] [--actor <name>] [--sign [<key>]] [--dry-run]
 terragucci approve export <root> --plan <digest> [--sign]
 terragucci approve unlock <root> --plan <digest> [--sign]
 terragucci approve ephemeral <pr> --plan <digest> [--sign]

@@ -157,4 +157,13 @@ A synth command that fails stops the job, and nothing applies.
 
 Unmerged pull request code, its synth command included, runs with the plan role until a person approves that commit, and with the apply role after. Under `identity: apply` it runs with the apply role from the start, as it does under [apply before merge](/terragucci/guides/apply-before-merge/). Scope the apply role to the `-pr-` keys with [a role per environment](/terragucci/guides/scope-state-access/), and require reviews in branch protection.
 
+The roots' module downloads run after the forge token is gone, so a private module needs a credential of its own:
+
+| Module source | Give the jobs |
+|---|---|
+| a private registry, on any forge | [your own image](/terragucci/guides/run-steps/#run-the-jobs-in-your-own-image) with a CLI config that holds the host's `credentials` block, and `TF_CLI_CONFIG_FILE` naming it |
+| a private registry, on GitLab | a CI/CD variable `TF_TOKEN_<host>`, such as `TF_TOKEN_modules_example_com` |
+
+The pull request's code can read that credential, so use one that only reads modules.
+
 Every flag is on [CLI commands](/terragucci/reference/cli/#ephemeral), and every key on [terragucci.yml keys](/terragucci/reference/config/#ephemeral-environments).

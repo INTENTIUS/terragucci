@@ -340,9 +340,9 @@ apply:
 
 Under `pull-request`, the plan job keeps the change set of its plans in the report as `change-set.json`, and the plan note names the command that approves it, [`terragucci approve pull-request <n> --plan <digest>`](/terragucci/reference/cli/#approve). Each wave still plans again after the merge. It applies when each root's plan is the approved one or makes only changes the approved one holds, and an approval of the wave's own plan counts as well.
 
-The approval is a line on the ledger and counts for whoever recorded it: [the rule on eligible approvers](/terragucci/guides/approve-a-wave/#eligible-approvers) reads approvals of a wave's own plan. `approval: pr-review` ties one review of the pull request to its reviewer and covers every wave too.
+[`approval_rules`](/terragucci/guides/approve-a-wave/#more-than-one-approver) and [the rule on eligible approvers](/terragucci/guides/approve-a-wave/#eligible-approvers) judge this approval as they judge a wave's own: with `count: 2`, two people approve the pull request's plans, and an approval by its author is left out. The wave reads the author from the forge with the job's token. When it can't read one, or a rule isn't met, it waits at its own gate and its log says why. `approval: pr-review` ties one review of the pull request to its reviewer and covers every wave too.
 
-`config check` accepts `pull-request` with `apply.when: merge` and `approval: ledger`, and refuses it beside `approval.require_signed`, `approval_rules`, `apply.point`, `waves.compose: true` and `runtime: prow`. The wave reads the key at base, so the merge that sets it is still approved wave by wave.
+`config check` accepts `pull-request` with `apply.when: merge` and `approval: ledger`, and refuses it beside `approval.require_signed`, `apply.point`, `waves.compose: true` and `runtime: prow`. With `approval_rules`, write `approval: ledger` out, since the rules make `pr-review` the default. The wave reads the key at base, so the merge that sets it is still approved wave by wave.
 
 ## Apply before merge
 
@@ -1020,7 +1020,7 @@ agent:
 | `max_runs` | none | the most summaries a day |
 | `max_cost_usd` | none | the most US dollars the summaries may cost a day |
 
-These are chant's `agent.wave-refused` keys, written into the waves' spec as `waveSummary`, and the wave jobs carry them as `CHANT_WAVE_SUMMARY_*` variables. They are read under `summary` only. A summary that cannot run, fails or is past a limit leaves the diff alone and the note says the summary was skipped. The summary approves nothing and changes no exit code.
+These are chant's `agent.wave-refused` keys, written into the waves' spec as `waveSummary`, and the wave jobs carry them as `CHANT_WAVE_SUMMARY_*` variables. They are read under `summary` only. The key goes to the jobs that run the default branch's code: each `apply-wave-<k>` after a merge, and with `apply.when: pull-request` each wave's `-gate` and `-record` jobs. A summary that cannot run, fails or is past a limit leaves the diff alone and the note says the summary was skipped. The summary approves nothing and changes no exit code.
 
 ## The review
 
