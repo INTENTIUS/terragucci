@@ -10,7 +10,7 @@
  *   terragucci control reconcile --config <file> [--mode dry-run|apply] [--project <key>]   (earlier: reconcile)
  *   terragucci generate [--check] [--dry-run] [--config <file>]
  *   terragucci estate [--config <file>] [--out <dir>] [--link-hours <n>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>]
- *   terragucci audit [--where <field><op><value>]... [--since <time>] [--json] [--config <file>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>]   (the audit trail's entries, filtered; one of --json, --where or --since asks for the read, and `audit` with none is read as `audit record`)
+ *   terragucci audit <table> [--where <field><op><value>]... [--since <time>] [--at <rev>] [--json] [--config <file>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>]   (a table of the audit trail: approvals, applies, runs or ephemeral, or any of query's; with a filter or --json and no table, the stored record; `audit` with neither is read as `audit record`)
  *   terragucci audit record [--check] [--config <file>] [--out <dir>] [--link-hours <n>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>]
  *   terragucci plan [--root <glob>] [--project <key>] [--config <file>]
  *   terragucci release publish [--dry-run] [--config <file>]   (earlier: publish)
@@ -125,6 +125,7 @@ import { actorOf } from "@intentius/chant/actor";
 import { planFile, writePlannedFiles } from "@intentius/chant/planned-files";
 import { productAliases, rewriteProductArgv, type ProductNameAlias } from "@intentius/chant/product/contract";
 import { productDefault } from "@intentius/chant/product/defaults";
+import { parseProductQuery, type ProductQuery } from "@intentius/chant/product/query";
 import { productWords, TERRAGUCCI_WORDS } from "./ci-words";
 import { environmentRootProblems, withEnvironmentRoles } from "./environments";
 import { secretRootProblems } from "./root-secrets";
@@ -134,8 +135,8 @@ import { runCheckJob, type JobExpectation } from "./check-job";
 import { checkRunner } from "./check-runner";
 import { environmentTips, planApplyRunnerTip } from "./environment-tips";
 import { agentLoginWarning, configWarnings, APPLY_REQUIRES, APPLY_WHEN, APPROVALS, BINARIES, checkMode, ConfigError, FORGES, findConfig, forgeFromHost, GATES, gitlabPrApplyProblems, imageBase, imageMirror, loadConfig, normalizeGate, parseProjectKey, resolveProject, resolveRepo, responseTo, type ApplyRequire, type ApplyWhen, type Approval, type Binary, type ForgeName, type Gate, type GateName, type ProjectSettings, type TerragucciConfig } from "./config";
-import { configSchemaProblems } from "./config-schema";
 import { configDirectory } from "./config-lookup";
+import { configSchemaProblems } from "./config-schema";
 import { checkoutApproval, type ApprovalMode } from "./approval";
 import { decideComment, writeDecision } from "./comment";
 import { commentAllowAt } from "./comment-allow";
@@ -218,7 +219,7 @@ import { driftNotice, notify, notifyDrift, notifyUnrecorded, NOTIFY_EVENTS, read
 import { startRelay } from "./relay-host";
 import { mcp } from "./mcp";
 import { checkGuard, describeGuard, writeGuard } from "./guard";
-import { describeQuery, describeTable, isSql, query, readTable, type QueryOptions } from "./query";
+import { describeQuery, describeTable, query, readTable, type QueryOptions } from "./query";
 import { driftStarter, pushDriftChange, showDrift, writeDriftPrompt } from "./drift-agent";
 import { parseImport } from "./respond/drift";
 import { unlockState } from "./unlock";
@@ -238,8 +239,8 @@ const USAGE = `usage:
   terragucci control reconcile [--config <file>] [--apply] [--project <host/path>]   each project's pipeline from its settings; --apply opens a pull request in each one that changes
   terragucci generate [--check] [--dry-run] [--config <file>]
   terragucci estate [--config <file>] [--out <dir>] [--link-hours <n>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>]
-  terragucci audit --json|--where <field><op><value>|--since <time> [--config <file>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>]   the audit trail's entries, filtered
-  terragucci audit record [--check] [--config <file>] [--out <dir>] [--link-hours <n>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>]
+  terragucci audit <table> [--where <field><op><value>]... [--since <time>] [--at <rev>] [--config <file>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>] [--json]   a table of the audit trail: approvals, applies, runs or ephemeral; with a filter or --json and no table, the stored record's entries
+  terragucci audit record [--check] [--config <file>] [--out <dir>] [--link-hours <n>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>]   build the audit record and store it in the reports bucket
   terragucci plan [--root <glob>] [--project <host/path>] [--config <file>]   plan the roots on this machine and print each one's counts
   terragucci plan --out <dir> [--root <glob>] [--project <host/path>] [--config <file>] [--report-url <url>] [--layers <a,b;c>] [--binary <b>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>] [--bucket-url <url>] [--terragrunt] [--base <ref>] [--forge github|forgejo|gitlab] [--parallelism <n>] [--no-cost]   plan the roots a change reaches and write the report
   terragucci apply --wave <n> --layers <a,b;c> [--canary <globs>] [--binary <b>] [--gate always|on-destructive|never] [--approval ledger|pr-review|sealed] [--config <file>] [--parallelism <n>] [--terragrunt [--rest]] [--base <ref>] [--shares <n> [--share <s>] [--decided <file>]] [--branches <branch>=<globs>[;...] [--branch <name>]] [--groups <group>=<globs>[;...] [--group <name>]] [--on-held wait|refuse] [--stand-down]   apply one wave behind its gate
@@ -513,8 +514,11 @@ function olderStage(typed: string[]): { argv: string[]; notices: string[] } {
   return { argv: [now, ...rest, ...(report ? ["--out", REPORT_DIR] : [])], notices: [`'stage ${stage}' is now '${now}${now === "plan" ? " --out <dir>" : ""}'`] };
 }
 
-/** Printed where a line written for the older `audit`, which wrote the trail, still writes it. */
-export const AUDIT_RECORD_NOTICE = "'audit' is now 'audit record', and this run writes the audit trail as before; 'audit' with --json, --where or --since reads it";
+/** The tables `audit <table>` prints in terragucci's words, by chant's ledger table. Any other table of `query` passes as written. */
+const AUDIT_TABLES: Readonly<Record<string, string>> = { approvals: "gates", ephemeral: "pr_envs" };
+
+/** The query flags that take a value beside chant's own. */
+const QUERY_VALUE_FLAGS = ["--config", "--bucket", "--bucket-endpoint", "--bucket-prefix"];
 
 /** The binary terragucci.yml names, when it names one and can be read. */
 async function configBinary(cwd: string): Promise<string | undefined> {
@@ -554,14 +558,14 @@ function gitRevParse(dir: string, ref: string): string | undefined {
   }
 }
 
-export async function main(typed: string[]): Promise<number> {
-  const older = olderStage(typed);
-  const { argv, notices } = rewriteProductArgv(older.argv, OLDER_NAMES);
-  for (const n of [...older.notices, ...notices]) console.error(`terragucci: ${n}`);
 /** A usage or config error exits 1 under chant's table (chant#4553, ruling C). */
 const USAGE_EXIT = CHANT_EXIT.failed;
 
 /** One command line, run from the directory of the config it uses (./config-lookup.ts). */
+export async function main(typed: string[]): Promise<number> {
+  const older = olderStage(typed);
+  const { argv, notices } = rewriteProductArgv(older.argv, OLDER_NAMES);
+  for (const n of [...older.notices, ...notices]) console.error(`terragucci: ${n}`);
   const shell = process.cwd();
   let at;
   try {
@@ -598,13 +602,18 @@ async function run(argv: string[]): Promise<number> {
     const reports = bucket ? { reports: { bucket, ...(str(flags, "bucket-endpoint") ? { endpoint: str(flags, "bucket-endpoint") } : {}), ...(str(flags, "bucket-prefix") ? { prefix: str(flags, "bucket-prefix") } : {}) } } : {};
     return { config: path ? await loadConfig(resolve(path)) : {}, reports };
   };
+  /** What a `query` line asks for, read by chant's parser; `audit <table>` takes the same line. */
+  const queryOf = (line: readonly string[]): ProductQuery => {
+    const q = parseProductQuery(line, { valueFlags: QUERY_VALUE_FLAGS });
+    if ("error" in q) throw new ConfigError(q.error);
+    const stray = q.rest.find((a) => a.startsWith("--") && a !== "--json" && !QUERY_VALUE_FLAGS.includes(a.split("=")[0]!));
+    if (stray !== undefined) throw new ConfigError(`${cmd} does not take ${stray}`);
+    return q;
+  };
   /** One table's rows, filtered by `--where`, `--since` and `--at`, printed as text or the envelope. */
-  const readRows = async (table: string): Promise<number> => {
-    if (flags.where === true) throw new ConfigError("--where needs <field><op><value>, such as --where op=tf-apply");
-    const since = str(flags, "since");
-    const at = str(flags, "at");
+  const readRows = async ({ table, where, since, at }: Extract<ProductQuery, { form: "table" }>): Promise<number> => {
     const { config, reports } = await readerOf();
-    const result = await readTable(config, table, { ...reports, cwd, ...(repeated.where ? { where: repeated.where } : {}), ...(since !== undefined ? { since } : {}), ...(at !== undefined ? { at } : {}) });
+    const result = await readTable(config, table, { ...reports, cwd, ...(where.length ? { where } : {}), ...(since !== undefined ? { since } : {}), ...(at !== undefined ? { at } : {}) });
     if (json) return emit(envelope(cmd, 0, result));
     console.log(describeTable(result));
     return 0;
@@ -703,13 +712,14 @@ async function run(argv: string[]): Promise<number> {
         return result.unreadable.length ? 1 : 0;
       }
       case "audit": {
-        const [sub, extra] = args;
-        if (extra !== undefined || (sub !== undefined && sub !== "record")) throw new ConfigError("audit is audit [--where <field><op><value>]... [--since <time>] [--json], which reads the audit trail, or audit record [--check], which writes it");
-        // `audit` alone was the command that writes, and a scheduled job may still run it: it reads only when the line asks for a read.
-        const writes = ["check", "out", "link-hours"].some((f) => flags[f] !== undefined);
-        if (sub === undefined && !writes && (json || flags.where !== undefined || flags.since !== undefined)) return await readRows("audit");
-        if (json) throw new ConfigError("--json is not available on audit record; audit --json reads the trail");
-        if (sub === undefined) console.error(`terragucci: ${AUDIT_RECORD_NOTICE}`);
+        // chant's alias table has read an older line that writes as `audit record`, so `audit` here prints: a table, or the stored record.
+        if (args[0] !== "record") {
+          const q = queryOf(args[0] === undefined ? ["audit", ...argv.slice(1)] : argv.slice(1));
+          if (q.form === "sql") throw new ConfigError('audit prints a table; a statement goes to query --sql "<sql>"');
+          return await readRows({ ...q, table: AUDIT_TABLES[q.table] ?? q.table });
+        }
+        if (args.length > 1) throw new ConfigError("audit record takes no arguments: audit record [--check] [--out <dir>]");
+        if (json) throw new ConfigError("--json is not available on audit record; query audit --json reads the stored record");
         const hours = str(flags, "link-hours");
         const linkSeconds = hours === undefined ? undefined : Math.round(Number(hours) * 3600);
         if (hours !== undefined && !(Number(hours) > 0)) throw new ConfigError(`--link-hours is ${JSON.stringify(hours)}; use a number of hours, up to 168`);
@@ -1425,21 +1435,13 @@ async function run(argv: string[]): Promise<number> {
         throw new ConfigError("drift-agent is drift-agent prompt, drift-agent show or drift-agent push");
       }
       case "query": {
-        const [what, extra] = args;
-        // `query "<sql>"` is the statement without its flag, and runs as it always has.
-        const sql = str(flags, "sql") ?? (what !== undefined && isSql(what) ? what : undefined);
-        if (sql !== undefined) {
-          if (extra !== undefined || (flags.sql !== undefined && what !== undefined)) throw new ConfigError("query --sql takes one statement and no table");
-          const unused = ["where", "since", "at"].filter((f) => flags[f] !== undefined);
-          if (flags.sql !== undefined && unused.length > 0) throw new ConfigError(`--${unused[0]} filters a table; with --sql, put it in the statement`);
-          const { config, reports } = await readerOf();
-          const result = await query(config, sql, reports);
-          if (json) return emit(envelope("query", 0, result));
-          console.log(describeQuery(result));
-          return 0;
-        }
-        if (what === undefined || what.trim() === "" || extra !== undefined) throw new ConfigError('query reads one table: terragucci query <table> [--where <field><op><value>]... [--since <time>] [--at <rev>], such as terragucci query gates --where op=tf-apply; or runs one statement: terragucci query --sql "<sql>"');
-        return await readRows(what);
+        const q = queryOf(argv.slice(1));
+        if (q.form === "table") return await readRows(q);
+        const { config, reports } = await readerOf();
+        const result = await query(config, q.sql, reports);
+        if (json) return emit(envelope("query", 0, result));
+        console.log(describeQuery(result));
+        return 0;
       }
       case "mcp": {
         // stdout is the protocol's: nothing else is printed there.

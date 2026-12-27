@@ -18,7 +18,7 @@ Run `npx terragucci <command>` anywhere in a repo ([config lookup](/terragucci/r
 | `control reconcile` | from a [control repo](/terragucci/concepts/control-repo/), opens a pull request in each project that needs a change |
 | `generate` | writes each root's backend, provider and version files from the [`generate` key](/terragucci/guides/generate-root-files/), and in a Terragrunt repo `terragucci.hcl`, which each unit includes; `--check` refuses one that differs, and the generated `tf-check` job runs it |
 | `estate` | writes one page for every project, `estate.html`, `estate.json`, `dora.json` and `policy-metrics.json`, to the reports bucket, and prints a link to it: presigned on S3, a signed URL on GCS, a SAS on Azure Blob |
-| `audit` | prints the [audit trail](/terragucci/reference/audit-trail/)'s entries, filtered |
+| `audit` | prints a table of the [audit trail](/terragucci/reference/audit-trail/), filtered: `approvals`, `applies`, `runs` or `ephemeral` |
 | `audit record` | appends every approval, apply, policy override and refused wave across the projects to the [audit trail](/terragucci/reference/audit-trail/), `audit.jsonl` in the reports bucket, with its page and a link to it, and every state version no wave or migration wrote; `--check` reports what the record lacks |
 | `plan` | plans every root and prints the result; with `--out`, plans the roots a change reaches, groups them, and writes the report |
 | `apply` | applies one wave behind its gate |
@@ -250,13 +250,25 @@ terragucci estate [--config <file>] [--out <dir>] [--link-hours <n>]
 ## audit
 
 ```bash
-terragucci audit [--json] [--where <field><op><value>]... [--since <time>]
-    [--config <file>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>]
+terragucci audit <table> [--where <field><op><value>]... [--since <time>] [--at <rev>]
+    [--json] [--config <file>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>]
 terragucci audit record [--check] [--config <file>] [--out <dir>] [--link-hours <n>]
     [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>]
 ```
 
-With `--json`, `--where` or `--since`, `audit` prints the trail's entries as [`query audit`](#query) does. With none of those flags it is read as `audit record` and prints a notice, so a job scheduled before the two were separate still writes the trail.
+`audit <table>` prints a table of the trail and writes nothing. It takes the filters of [`query`](#query).
+
+| Table | Rows |
+|---|---|
+| `approvals` | the gates and their approvals: `gates` in `query` |
+| `applies` | each apply under an approval, and how it ended |
+| `runs` | the run records |
+| `ephemeral` | the pull request environments that went up or down: `pr_envs` in `query` |
+| any other table of `query` | the same rows as `query` prints |
+
+With `--json`, `--where` or `--since` and no table, `audit` prints the stored record's entries, as `query audit` does.
+
+An `audit` line with no table and none of those three flags, or with `--check`, `--out` or `--link-hours`, runs as `audit record` and prints a notice. A job scheduled before the two were separate still writes the trail.
 
 These flags are the ones `audit record` takes.
 
@@ -729,9 +741,9 @@ terragucci query --sql "<statement>"
     [--config <file>] [--json] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>]
 ```
 
-Reads one table and prints the rows its filters keep. `resources`, `snapshots`, `runs`, `gates`, `deploys`, `releases` and `cuts` are read from the local `chant/lifecycle` branch, as `chant ledger` reads them. `inventory`, `versions`, `changes`, `history`, `audit` and `edges` are read from the reports bucket. [Query the estate](/terragucci/guides/query-with-sql/) lists the tables and the filters.
+Reads one table and prints the rows its filters keep. `resources`, `snapshots`, `runs`, `gates`, `applies`, `pr_envs`, `deploys`, `releases`, `release_status`, `control_entries` and `cuts` are read from the local `chant/lifecycle` branch, as `chant ledger` reads them. `inventory`, `versions`, `changes`, `history`, `audit` and `edges` are read from the reports bucket. [Query the estate](/terragucci/guides/query-with-sql/) lists the tables and the filters.
 
-`--sql` runs one SQL statement over the bucket's tables, on Node.js 22.13 or later; a statement given without the flag runs too.
+`--sql` runs one SQL statement over the bucket's tables, on Node.js 22.13 or later. A statement given without the flag runs the same and prints a notice.
 
 | Flag | Meaning |
 |---|---|

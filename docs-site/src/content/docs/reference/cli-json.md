@@ -275,6 +275,6 @@ The issuer is `https://token.actions.githubusercontent.com` on github.com and `h
 
 A table, filter or revision that is refused exits 1 with `error` naming its code: `table-unknown`, `filter-invalid`, `revision-unknown` or `ledger-unreadable`.
 
-`terragucci audit --json` prints the same fields for the `audit` table.
+`terragucci audit <table> --json` prints the same fields, and `terragucci audit --json` prints them for the `audit` table.
 
 `terragucci query --sql "<statement>" --json` prints `columns`, `rows` (SQL `NULL` is `null`) and `tables`, the row count of each bucket table.

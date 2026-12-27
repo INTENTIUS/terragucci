@@ -21,8 +21,11 @@
  *   The same filters apply, and the document has the ledger read's fields.
  *
  * `terragucci query --sql "<sql>"` runs a statement over the bucket's tables
- * on `node:sqlite`, loaded only by it. The statement on its own, without the
- * flag, runs the same.
+ * on `node:sqlite`, loaded only by it. chant's alias table reads a statement on
+ * its own, without the flag, as that one, with a notice.
+ *
+ * `terragucci audit <table>` prints a table too, and `audit` with a filter the
+ * table `audit`.
  *
  * Nothing is written by either form.
  */
@@ -185,9 +188,8 @@ export async function runQuery(sql: string, data: QueryData): Promise<QueryResul
   }
 }
 
-/** `terragucci query "<sql>"` (deprecated): read the bucket, run the statement. */
+/** `terragucci query --sql "<sql>"`: read the bucket, run the statement. */
 export async function query(config: TerragucciConfig, sql: string, options: QueryOptions = {}): Promise<QueryResult> {
-  if (sql.trim() === "") throw new ConfigError('terragucci query needs a statement: terragucci query "SELECT * FROM inventory"');
   const data = await readQueryData(config, options);
   return runQuery(sql, data);
 }
@@ -195,11 +197,6 @@ export async function query(config: TerragucciConfig, sql: string, options: Quer
 /** The rows as an aligned table, a header and a count: chant query's own layout, which reads only the columns and rows. */
 export function describeQuery(r: QueryResult): string {
   return formatQueryResult({ columns: r.columns, rows: r.rows } as ChantQueryResult);
-}
-
-/** Whether `text` is an SQL statement rather than a table name: what `query --sql` takes, written without the flag. */
-export function isSql(text: string): boolean {
-  return /\s/.test(text.trim()) || ["select", "with", "values"].includes(firstWord(text));
 }
 
 /** The column `--since` compares on each bucket table, or null for one with no time. */

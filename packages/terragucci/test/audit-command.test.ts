@@ -25,9 +25,11 @@ vi.mock("../src/query", async (original) => ({
   describeQuery: () => "rows",
 }));
 
-import { AUDIT_RECORD_NOTICE, main } from "../src/cli";
+import { main } from "../src/cli";
 
-const NOTICE = `terragucci: ${AUDIT_RECORD_NOTICE}`;
+/** chant's line, from its alias table. */
+const NOTICE = "terragucci: 'audit' is now 'audit record': it builds and stores the record. To print a table, name it first, such as audit approvals";
+const SQL_NOTICE = `terragucci: 'query "<sql>"' is now 'query --sql "<sql>"'`;
 
 async function run(...argv: string[]): Promise<{ code: number; out: string[]; err: string[] }> {
   const cwd = process.cwd();
@@ -75,24 +77,46 @@ describe("terragucci audit", () => {
     expect(calls.wrote).toEqual([]);
   });
 
-  it("refuses --json on the writer, and a second word it has no command for", async () => {
-    expect((await run("audit", "record", "--json")).code).toBe(1);
-    expect((await run("audit", "list")).code).toBe(1);
+  it("prints a table named first, in terragucci's words or the ledger's own, and writes nothing", async () => {
+    expect(await run("audit", "approvals", "--since", "7d")).toEqual({ code: 0, out: ["rows"], err: [] });
+    for (const table of ["applies", "runs", "ephemeral", "history"]) await run("audit", table);
+    expect(calls.read.map((r) => r[0])).toEqual(["gates", "applies", "runs", "pr_envs", "history"]);
+    expect(calls.read[0]).toEqual(["gates", undefined, "7d"]);
     expect(calls.wrote).toEqual([]);
+  });
+
+  it("refuses a writer's flag beside a table, --json on the writer, and a second word", async () => {
+    expect((await run("audit", "approvals", "--check")).err).toEqual(["terragucci: audit does not take --check"]);
+    expect((await run("audit", "record", "--json")).code).toBe(1);
+    expect((await run("audit", "record", "approvals")).code).toBe(1);
+    expect((await run("audit", "approvals", "runs")).code).toBe(1);
+    expect(calls.wrote).toEqual([]);
+    expect(calls.read).toEqual([]);
   });
 });
 
-describe("terragucci query --sql", () => {
-  it("runs one statement, with the flag or on its own, and prints no notice", async () => {
+describe("terragucci query", () => {
+  it("runs one statement with --sql, and reads one on its own as that, with one notice", async () => {
     expect(await run("query", "--sql", "SELECT * FROM audit")).toEqual({ code: 0, out: ["rows"], err: [] });
-    expect(await run("query", "SELECT * FROM audit")).toEqual({ code: 0, out: ["rows"], err: [] });
+    expect(await run("query", "SELECT * FROM audit")).toEqual({ code: 0, out: ["rows"], err: [SQL_NOTICE] });
     expect(calls.sql).toEqual(["SELECT * FROM audit", "SELECT * FROM audit"]);
     expect(calls.read).toEqual([]);
   });
 
-  it("refuses a table or a filter beside the statement", async () => {
-    expect((await run("query", "audit", "--sql", "SELECT 1")).err).toEqual(["terragucci: query --sql takes one statement and no table"]);
-    expect((await run("query", "--sql", "SELECT 1", "--since", "7d")).err).toEqual(["terragucci: --since filters a table; with --sql, put it in the statement"]);
+  it("reads one table with its filters, the reports bucket's flags beside them", async () => {
+    expect(await run("query", "gates", "--where", "op=tf-apply", "--where=gate=wave-1", "--bucket", "s3://reports", "--json")).toMatchObject({ code: 0, err: [] });
+    expect(calls.read).toEqual([["gates", ["op=tf-apply", "gate=wave-1"], undefined]]);
+  });
+
+  it("refuses a table or a filter beside the statement, two tables, none, and a flag it does not have", async () => {
+    expect((await run("query", "audit", "--sql", "SELECT 1")).err).toEqual(["terragucci: query takes a table or --sql, and this line has both: audit"]);
+    expect((await run("query", "--sql", "SELECT 1", "--since", "7d")).err).toEqual(["terragucci: --since filters a table; put the condition in the --sql statement"]);
+    expect((await run("query", "gates", "runs")).err).toEqual(["terragucci: query reads one table, and this line names gates, runs"]);
+    expect((await run("query", "--sql", " ")).err[0]).toMatch(/^terragucci: --sql takes a statement/);
+    expect((await run("query")).err[0]).toMatch(/^terragucci: query takes a table/);
+    expect((await run("query", "gates", "--wher", "op=x")).code).toBe(1);
+    expect((await run("query", "gates", "--limit")).err).toEqual(["terragucci: query does not take --limit"]);
     expect(calls.sql).toEqual([]);
+    expect(calls.read).toEqual([]);
   });
 });

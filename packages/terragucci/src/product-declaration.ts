@@ -62,9 +62,9 @@ const SUPPORT: Readonly<Record<string, Support>> = {
     "command.view", "command.view --export", "command.view --port", "command.view --no-open",
     "command.mcp", "command.mcp --propose",
     "command.plan", "command.apply", "command.apply --wave", "command.drift", "command.write ci",
-    "command.import", "command.state export", "command.state export --out", "command.state unlock", "command.query", "command.audit", "command.guard",
-    // chant's id for `guard install`, whose suffix is empty.
-    "command.",
+    "command.import", "command.state export", "command.state export --out", "command.state unlock", "command.guard", "command.guard install",
+    "command.query", "command.query --where", "command.query --since", "command.query --at", "command.query --sql", "command.query --config",
+    "command.audit", "command.audit --since", "command.audit --where", "command.audit record", "command.audit record --check", "command.audit record --bucket",
   ),
   ...supported(
     "command.check", "command.check --base", "command.notify relay", "command.control init", "command.control init --forge",
@@ -244,7 +244,8 @@ export const declaration: ProductDeclaration = {
     "stage.drift issue per": "target",
     "stage.wave order": "environment",
     "command.query": "table",
-    "command.audit": "writes",
+    "command.audit": "reads",
+    "command.audit record": "writes",
     "config.review instructions": REVIEW.instructions,
     "config.lookup": "repository",
     "artifact.agent guard": ".claude/settings.json",
