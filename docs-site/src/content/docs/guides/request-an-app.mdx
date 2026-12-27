@@ -44,7 +44,7 @@ A person or an agent asks for an app from a template, and terragucci opens a pul
 
 2. Publish the module. The release carries `template.yml`, and `terragucci templates list` shows the template with the versions a request may name.
 
-3. Set `templates` in `terragucci.yml` and run `npx terragucci init`. On GitHub and Forgejo it writes `terragucci-request.yml`, a workflow a form dispatches with `template`, `version`, `name` and `inputs`.
+3. Set `templates` in `terragucci.yml` and run `npx terragucci init`. On GitHub and Forgejo it writes `terragucci-request.yml`, a workflow a form dispatches with `template`, `version`, `name` and `inputs`. On GitLab it writes `.gitlab/terragucci-request.yml`, and a form starts a pipeline of the default branch with `CHANT_REQUEST_TEMPLATE`, `CHANT_REQUEST_VERSION`, `CHANT_REQUEST_NAME` and `CHANT_REQUEST_INPUTS`.
 
    ```yaml
    templates:

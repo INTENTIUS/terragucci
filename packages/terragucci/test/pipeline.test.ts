@@ -1360,26 +1360,27 @@ describe("the rollout job", () => {
     expect(r.extra!.length).toBe(1);
     const doc = body(rollout.content);
     expect(doc.on.schedule).toEqual([{ cron: "*/15 * * * *" }]);
-    expect(Object.keys(doc.on.workflow_dispatch.inputs)).toEqual(["module", "version"]);
+    expect(Object.keys(doc.on.workflow_dispatch.inputs)).toEqual(["package", "version", "module"]);
     expect(Object.keys(doc.jobs)).toEqual(["rollout"]);
-    expect(doc.jobs.rollout.env.TG_TOKEN).toBe("${{ github.token }}");
-    const run = doc.jobs.rollout.steps.map((s: any) => s.run).filter(Boolean).join("\n");
-    expect(run).toContain(`export ${forge === "github" ? "GITHUB_TOKEN" : "FORGEJO_TOKEN"}="$TG_TOKEN"`);
-    expect(run).toContain("terragucci respond rollout --mode apply");
-    expect(run).not.toContain("|| true");
+    // The last step alone holds the token: the checkout keeps none, and the job has none.
+    const steps = doc.jobs.rollout.steps;
+    expect(doc.jobs.rollout.env).toBeUndefined();
+    expect(steps[0].with).toEqual({ "fetch-depth": 0, "persist-credentials": false });
+    expect(steps.at(-1).env[forge === "github" ? "GITHUB_TOKEN" : "FORGEJO_TOKEN"]).toBe("${{ github.token }}");
+    expect(steps.at(-1).run).toContain("terragucci respond rollout --mode apply");
+    expect(steps.at(-1).run).not.toContain("|| true");
+    expect(doc.permissions).toEqual(forge === "github" ? { contents: "write", "pull-requests": "write", checks: "read", statuses: "read" } : undefined);
   });
 
-  it.each(["github", "forgejo"] as const)("%s: the rollout workflow's dispatch takes module and version, and starts that rollout (golden)", (forge) => {
+  it.each(["github", "forgejo"] as const)("%s: the rollout workflow's dispatch takes package and version, and module as package's earlier name (golden)", (forge) => {
     const rollout = renderPipeline({ forge, ...input, rollouts: "*/15 * * * *" }).extra!.find((f) => f.path === `.${forge}/workflows/terragucci-rollout.yml`)!;
     const doc = body(rollout.content);
     expect(doc.name).toBe("terragucci-rollout");
-    expect(doc.on.workflow_dispatch.inputs).toEqual({
-      module: { description: expect.any(String), required: false, type: "string" },
-      version: { description: expect.any(String), required: false, type: "string" },
-    });
-    expect(doc.jobs.rollout.env).toMatchObject({ TG_MODULE: "${{ github.event.inputs.module }}", TG_VERSION: "${{ github.event.inputs.version }}" });
-    const run = doc.jobs.rollout.steps.map((s: any) => s.run).filter(Boolean).join("\n");
-    expect(run).toContain('terragucci rollout "$@" --apply || code=$?');
+    const optional = { description: expect.any(String), required: false, type: "string" };
+    expect(doc.on.workflow_dispatch.inputs).toEqual({ package: optional, version: optional, module: optional });
+    const step = doc.jobs.rollout.steps.at(-1);
+    expect(step.env).toMatchObject({ CHANT_ROLLOUT_PACKAGE: "${{ github.event.inputs.package || github.event.inputs.module }}", CHANT_ROLLOUT_VERSION: "${{ github.event.inputs.version }}" });
+    expect(step.run).toContain('terragucci rollout --apply "$@" || code=$?');
     const path = join(__dirname, "golden", `rollout-${forge}.yml`);
     if (process.env.UPDATE_GOLDEN || !existsSync(path)) writeFileSync(path, rollout.content);
     expect(rollout.content).toBe(readFileSync(path, "utf-8"));
@@ -1387,20 +1388,47 @@ describe("the rollout job", () => {
 
   it("github: with token_env the job opens the wave and pushes its branch with that secret, so the wave's pull request is planned", () => {
     const doc = body(renderPipeline({ forge: "github", ...input, rollouts: "*/15 * * * *", tokenEnv: "ROLLOUT_TOKEN" }).extra![0]!.content);
-    expect(doc.jobs.rollout.env.TG_TOKEN).toBe("${{ secrets.ROLLOUT_TOKEN }}");
-    expect(doc.jobs.rollout.steps[0].with).toEqual({ "fetch-depth": 0, token: "${{ secrets.ROLLOUT_TOKEN }}" });
-    expect(doc.jobs.rollout.permissions).toEqual({ contents: "write", "pull-requests": "write", statuses: "read", checks: "read" });
-    expect(doc.jobs.rollout.steps.map((s: any) => s.run).join("\n")).toContain('export ROLLOUT_TOKEN="$TG_TOKEN"');
+    const steps = doc.jobs.rollout.steps;
+    expect(steps.at(-1).env).toMatchObject({ ROLLOUT_TOKEN: "${{ secrets.ROLLOUT_TOKEN }}", GITHUB_TOKEN: "${{ secrets.ROLLOUT_TOKEN }}" });
+    expect(steps[0].with).toEqual({ "fetch-depth": 0, "persist-credentials": false });
+    // The job's own token then reads the contents and nothing else.
+    expect(doc.permissions).toEqual({ contents: "read" });
+  });
+
+  it("github: a drift check in the soak adds issues: read, a team list the team token, and an install line holds no secret", () => {
+    const doc = body(renderPipeline({ forge: "github", ...input, install: { binary: "tofu", version: "1.12.0" }, rollouts: "*/15 * * * *", rolloutDriftSoak: true, teamToken: true }).extra![0]!.content);
+    expect(doc.permissions).toEqual({ contents: "write", "pull-requests": "write", checks: "read", statuses: "read", issues: "read" });
+    const [, install, run] = doc.jobs.rollout.steps;
+    expect(install.run).toContain("terragucci install tofu 1.12.0");
+    expect(install.env).toBeUndefined();
+    expect(run.env.TG_TEAM_TOKEN).toBe("${{ secrets.TG_TEAM_TOKEN }}");
+  });
+
+  it("gitlab: a pipeline started for a request or a rollout runs that job alone", () => {
+    const out = renderPipeline({ forge: "gitlab", ...input, rollouts: "*/15 * * * *", templates: true });
+    const doc = body(out.content);
+    expect(doc.include).toEqual(expect.arrayContaining([{ local: ".gitlab/terragucci-request.yml" }, { local: ".gitlab/terragucci-rollout.yml" }]));
+    expect(doc.stages).toEqual(expect.arrayContaining(["request", "rollout"]));
+    const startable = Object.entries<any>(doc).filter(([, j]) => j?.script && (j.rules ?? []).some((r: any) => !/== "(push|schedule|merge_request_event)"|CHANT_PLAN_NOTES == "1"/.test(r.if)));
+    expect(startable.length).toBeGreaterThan(0);
+    for (const [name, j] of startable) for (const r of j.rules) expect(r.if, name).toMatch(/\$CHANT_REQUEST_TEMPLATE == null && \$CHANT_ROLLOUT_PACKAGE == null/);
+    const request = body(out.extra!.find((f) => f.path === ".gitlab/terragucci-request.yml")!.content).request;
+    expect(request.environment).toEqual({ name: "terragucci-request", action: "access" });
+    expect(request.script.at(-1)).toContain('terragucci request "$@"');
   });
 
   it("gitlab: the rollouts schedule runs the rollout job, and drift leaves that schedule's pipelines alone", () => {
     const out = renderPipeline({ forge: "gitlab", ...input, rollouts: "*/15 * * * *", drift: "0 6 * * *" });
     const doc = body(out.content);
-    expect(doc.rollout.rules).toEqual([{ if: '$CI_PIPELINE_SOURCE == "schedule" && $TERRAGUCCI_SCHEDULE == "rollouts"' }]);
-    expect(doc.rollout.script.join("\n")).toContain("terragucci respond rollout --mode apply");
-    expect(doc.rollout.variables.GIT_DEPTH).toBe("0");
+    const { rollout } = body(out.extra!.find((f) => f.path === ".gitlab/terragucci-rollout.yml")!.content);
+    expect(rollout.rules).toEqual([
+      { if: '$CI_PIPELINE_SOURCE == "schedule" && $TERRAGUCCI_SCHEDULE == "rollouts" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH' },
+      { if: "$CI_PIPELINE_SOURCE =~ /^(web|api|trigger)$/ && $CHANT_ROLLOUT_PACKAGE && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH" },
+    ]);
+    expect(rollout.script.join("\n")).toContain("terragucci respond rollout --mode apply");
+    expect(rollout.variables.GIT_DEPTH).toBe("0");
     expect(driftOp(out, "gitlab")!.job.rules).toEqual([{ if: '$CI_PIPELINE_SOURCE == "schedule" && $TERRAGUCCI_SCHEDULE != "comments" && $TERRAGUCCI_SCHEDULE != "resume" && $TERRAGUCCI_SCHEDULE != "rollouts" && $TERRAGUCCI_SCHEDULE != "ephemeral" && $TERRAGUCCI_SCHEDULE != "plan-notes" && $CHANT_PLAN_NOTES == null' }]);
-    expect(doc.check.rules).toEqual([{ if: '$CI_PIPELINE_SOURCE != "schedule" && $CHANT_PLAN_NOTES == null' }]);
+    expect(doc.check.rules).toEqual([{ if: '$CI_PIPELINE_SOURCE != "schedule" && $CHANT_PLAN_NOTES == null && $CHANT_ROLLOUT_PACKAGE == null' }]);
   });
 
   it("gitlab: with apply.resume too, drift leaves both the resume and the rollouts schedules alone", () => {

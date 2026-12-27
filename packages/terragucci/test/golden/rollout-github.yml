@@ -10,55 +10,63 @@ on:
     - cron: '*/15 * * * *'
   workflow_dispatch:
     inputs:
-      module:
-        description: The module or template to roll out, such as acme/bucket/aws; empty continues every rollout in flight
+      package:
+        description: The package to roll out; empty continues every rollout in flight
         required: false
         type: string
       version:
         description: The version to move to; empty for the newest published one
         required: false
         type: string
-
-permissions:
-  contents: read
+      module:
+        description: The earlier name of package, still read
+        required: false
+        type: string
 
 env:
   TF_IN_AUTOMATION: '1'
   TF_INPUT: '0'
 
 concurrency:
-  group: terragucci-rollout-${{ github.repository }}
+  group: terragucci-rollout
   cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  checks: read
+  statuses: read
 
 jobs:
   rollout:
+    if: github.event_name == 'schedule' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
-    container:
-      image: img:1
-    permissions:
-      contents: write
-      pull-requests: write
-      statuses: read
-      checks: read
-    env:
-      TG_TOKEN: '${{ github.token }}'
-      TG_MODULE: '${{ github.event.inputs.module }}'
-      TG_VERSION: '${{ github.event.inputs.version }}'
+    timeout-minutes: 60
+    container: img:1
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - name: Start the dispatched rollout, or open the next wave of each rollout whose last wave merged and applied
-        shell: bash
+          persist-credentials: false
+      - name: Start the named rollout, or continue each one in flight
+        env:
+          GITHUB_TOKEN: '${{ github.token }}'
+          CHANT_ROLLOUT_PACKAGE: '${{ github.event.inputs.package || github.event.inputs.module }}'
+          CHANT_ROLLOUT_VERSION: '${{ github.event.inputs.version }}'
         run: |-
-          set -u
-          export GITHUB_TOKEN="$TG_TOKEN"
-          if [ -n "${TG_MODULE:-}" ]; then
-            set -- "$TG_MODULE"
-            [ -z "${TG_VERSION:-}" ] || set -- "$@" "$TG_VERSION"
-            code=0
-            terragucci rollout "$@" --apply || code=$?
-            [ "$code" -eq 3 ] || exit "$code"
+          set -eu
+          chant_auth="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.${GITHUB_SERVER_URL%/}/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $chant_auth"
+          unset chant_auth
+          for v in "${CHANT_ROLLOUT_PACKAGE:-}" "${CHANT_ROLLOUT_VERSION:-}"; do
+            case "$v" in -*) echo "a value cannot start with -" >&2; exit 2 ;; esac
+          done
+          code=0
+          if [ -n "${CHANT_ROLLOUT_PACKAGE:-}" ]; then
+            set -- "$CHANT_ROLLOUT_PACKAGE"
+            [ -z "${CHANT_ROLLOUT_VERSION:-}" ] || set -- "$@" "$CHANT_ROLLOUT_VERSION"
+            terragucci rollout --apply "$@" || code=$?
           else
-            terragucci respond rollout --mode apply
+            terragucci respond rollout --mode apply || code=$?
           fi
+          [ "$code" -eq 3 ] || exit "$code"

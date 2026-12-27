@@ -72,9 +72,9 @@ Every root that pins the module moved to the new version through one pull reques
 
    | Forge | Job | Token | Schedule |
    |---|---|---|---|
-   | GitHub | its own workflow, `terragucci-rollout.yml`, which you can also start by hand, with the `module` and `version` inputs below | the secret `token_env` names, else the job's own; GitHub runs no workflow for a pull request the job's own token opens, so name a secret holding a token that can push branches and open pull requests | the `rollouts` cron |
+   | GitHub | its own workflow, `terragucci-rollout.yml`, which you can also start by hand, with the `package` and `version` inputs below | the secret `token_env` names, else the job's own; GitHub runs no workflow for a pull request the job's own token opens, so name a secret holding a token that can push branches and open pull requests | the `rollouts` cron |
    | Forgejo | the same | the secret `token_env` names, else the job's own | the `rollouts` cron |
-   | GitLab | the `rollout` job in the pipeline | the `token_env` variable | a pipeline schedule with that cron and the variable `TERRAGUCCI_SCHEDULE` set to `rollouts`; `init` prints the steps |
+   | GitLab | the `rollout` job, in `.gitlab/terragucci-rollout.yml`, which the pipeline includes | the `token_env` variable | a pipeline schedule with that cron and the variable `TERRAGUCCI_SCHEDULE` set to `rollouts`; `init` prints the steps |
 
    `token_env` is the project's forge token variable, shared beyond the rollout: on GitLab every job that pushes or opens a merge request reads it, and on GitHub and Forgejo the fmt, tips, version-bump and drift jobs export their own token under that name. `respond.rollout: off` leaves the rollout job out.
 
@@ -240,12 +240,14 @@ The first command gives each app an `upgrade`: the newest active release above i
 
 | Input | Meaning |
 |---|---|
-| `module` | the module or template, such as `acme/bucket/aws`; empty continues every one in flight, as the schedule does |
+| `package` | the module or template, such as `acme/bucket/aws`; empty continues every one in flight, as the schedule does. A dispatch that sends it as `module` is read the same |
 | `version` | the release to move to; empty for the newest published |
 
 ```bash
-gh workflow run terragucci-rollout.yml -f module=acme/bucket/aws -f version=1.3.0
+gh workflow run terragucci-rollout.yml -f package=acme/bucket/aws -f version=1.3.0
 ```
+
+On GitLab, start a pipeline of the default branch with the variables `CHANT_ROLLOUT_PACKAGE` and `CHANT_ROLLOUT_VERSION`.
 
 A dispatch that finds the wave still open, or its apply not yet reported, ends without failing. Without a readable catalog the run names roots instead of apps and adds a note.
 

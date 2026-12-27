@@ -391,7 +391,7 @@ With `--app <app>`, the template must be an add-on template (`kind: addon` in it
 
 A refusal exits 1, pushes nothing, and with `--json` puts its `code` and every refusal in `results`: `unknown-version`, `not-active` (deprecated or yanked), `unsigned` (below `templates.require`), `unknown-input`, `missing-input`, `sensitive-input`, `input-type`, `bad-name`, `not-a-template` (the version has no `template.yml`), `not-a-root` (the app's path matches none of `roots`), `app-exists` (the app's directory is on the default branch), `wrong-kind` (an add-on template without `--app`, or an app template with it), `not-an-app` (`--app` names no root with a `module "app"` call on the default branch), `unknown-output` (an `app.<output>` the app's module does not have) and `addon-exists` (the app's root already has `addon-<addon>.tf` or a module of that name). Each opened pull request is a `request` entry in the [audit trail](/terragucci/reference/audit-trail/). The command needs a chant with template requests, and on an older one it exits 1 and names it.
 
-With `templates` set, `init` writes the request workflow, `.github/workflows/terragucci-request.yml` (`.forgejo/workflows/` on Forgejo). It runs on `workflow_dispatch` with the inputs `template`, `version` (empty for the newest), `name`, `inputs` (a JSON object, default `{}`), `app` (for an add-on, the app it goes into) and `claimed_by` (optional), and runs `terragucci request --via form` with the actor who dispatched it as the requester and `claimed_by` as `--claimed-by`. A form dispatches it by that file name. It pushes and opens with `token_env`'s secret when the config names one, since GitHub starts no workflow for a pull request the job's own token opens.
+With `templates` set, `init` writes the request workflow, `.github/workflows/terragucci-request.yml` (`.forgejo/workflows/` on Forgejo). It runs on `workflow_dispatch` with the inputs `template`, `version` (empty for the newest), `name`, `inputs` (a JSON object, default `{}`), `app` (for an add-on, the app it goes into) and `claimed_by` (optional), and runs `terragucci request --via form` with the actor who dispatched it as the requester and `claimed_by` as `--claimed-by`. A form dispatches it by that file name. On GitLab `init` writes `.gitlab/terragucci-request.yml`, which the pipeline includes: a pipeline of the default branch started with `CHANT_REQUEST_TEMPLATE` and `CHANT_REQUEST_NAME`, and any of `CHANT_REQUEST_VERSION`, `CHANT_REQUEST_INPUTS`, `CHANT_REQUEST_APP` and `CHANT_REQUEST_CLAIMED_BY`, runs the job alone. It pushes and opens with `token_env`'s secret when the config names one, since GitHub starts no workflow for a pull request the job's own token opens.
 
 ## rollout
 
@@ -419,7 +419,16 @@ The edit rewrites only the `version` literal, or adds a `version = "..."` line a
 
 `--dry-run` prints the table (root, call, module or provider, constraint, resolved version) and plans no waves. Without it the command also plans the waves, as `rollout` does without `--apply`, and `--mode apply` opens the next wave's pull requests. Only roots are read, so a constraint in a reusable module stays as written, and a control repository is refused, since the versions come from one checkout's init state.
 
-The rollout workflow that `init` writes for `rollouts` is `.github/workflows/terragucci-rollout.yml`, or the same name under `.forgejo/workflows/`. Its `workflow_dispatch` takes the optional inputs `module` and `version`. Dispatched with `module`, it runs `terragucci rollout <module> [<version>] --apply`, where exit 3 does not fail the job. On its schedule it runs `terragucci respond rollout --mode apply`.
+The rollout workflow that `init` writes for `rollouts` is `.github/workflows/terragucci-rollout.yml`, or the same name under `.forgejo/workflows/`. Its `workflow_dispatch` takes the optional inputs `package` and `version`, and reads `module` as `package`'s earlier name. On GitLab the job is in `.gitlab/terragucci-rollout.yml`, which the pipeline includes, and a pipeline of the default branch starts it with the variables `CHANT_ROLLOUT_PACKAGE` and `CHANT_ROLLOUT_VERSION`. Started with a package, it runs `terragucci rollout --apply <module> [<version>]`, where exit 3 does not fail the job. On its schedule it runs `terragucci respond rollout --mode apply`.
+
+| Forge | Token the `request` and `rollout` jobs hold | Permissions of the job's own token |
+|---|---|---|
+| GitHub, with `token_env` | that secret | `contents: read` |
+| GitHub, without it | the job's own | `contents: write` and `pull-requests: write`; the rollout also `checks: read` and `statuses: read`, and `issues: read` when its soak checks drift |
+| Forgejo | the secret `token_env` names, else the job's own | Forgejo's runner reads no `permissions` |
+| GitLab | the variable `token_env` names, else `GITLAB_TOKEN`, with the `api` and `write_repository` scopes; scope it to the environments `terragucci-request` and `terragucci-rollout` when no other job needs it | the job token is dropped |
+
+Both jobs run from the default branch and take no cloud identity. Only the step that runs terragucci holds the token.
 
 ## fmt
 

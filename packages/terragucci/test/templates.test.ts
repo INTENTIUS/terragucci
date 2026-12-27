@@ -369,8 +369,8 @@ describe("the request workflow", () => {
     expect(f?.status).toBe("created");
     expect(f!.content).toMatch(/workflow_dispatch:\n {4}inputs:\n {6}template:/);
     for (const k of ["template", "version", "name", "inputs", "app", "claimed_by"]) expect(f!.content).toContain(`      ${k}:\n`);
-    expect(f!.content).toContain('--app "$TG_APP"');
-    expect(f!.content).toContain('--claimed-by "$TG_CLAIMED_BY"');
+    expect(f!.content).toContain('--app "$CHANT_REQUEST_APP"');
+    expect(f!.content).toContain('--claimed-by "$CHANT_REQUEST_CLAIMED_BY"');
     expect(f!.content).toContain("terragucci request");
     golden(`request-${forge}.yml`, f!.content);
     expect(existsSync(join(dir, file))).toBe(false);

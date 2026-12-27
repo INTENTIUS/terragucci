@@ -47,6 +47,7 @@ import { applyWhenOf,
   responseTo,
   rolloutsRepositories,
   rolloutsSchedule,
+  rolloutsSoak,
   type Approval,
   type Binary,
   type ForgeName,
@@ -68,7 +69,8 @@ import { agentCommentInput, agentDriftInput, agentTriggerInput } from "./agent-c
 import { REVIEW_PATHS, reviewInput } from "./review-agent";
 import { GL_ROOT_FILE, gitlabCi } from "./gitlab-ci";
 import { resolveControl } from "./control-repo";
-import { EPHEMERAL_PATHS, MARKER, PIPELINE_PATHS, RenderError, renderPipeline, REQUEST_PATHS, RESUME_PATHS, resumeCron, ROLLOUT_PATHS, type PipelineInput } from "./render";
+import { EPHEMERAL_PATHS, MARKER, PIPELINE_PATHS, RenderError, renderPipeline, RESUME_PATHS, resumeCron, type PipelineInput } from "./render";
+import { REQUEST_PATHS, ROLLOUT_PATHS } from "./render-delivery";
 import { prowPipeline } from "./init-prow";
 import { PLAN_NOTES_CRON, PLAN_NOTES_SCHEDULE, PLAN_NOTES_VAR, planEnv } from "./product-plan";
 import { COMPONENTS_PATH, componentsDecl, componentsJson, componentsWrittenByTerragucci } from "./components-decl";
@@ -393,6 +395,7 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
   const carried = (TOOL_VERSIONS as Record<string, string>)[binary.value];
   // The rollout job: when rollouts names a schedule and respond.rollout is not off.
   const rollouts = settings.rollouts && responseTo(settings, "rollout") !== "off" ? rolloutsSchedule(settings.rollouts) : undefined;
+  const soak = rolloutsSoak(settings.rollouts);
   const control = settings.control ? resolveControl(settings.control, options.name ?? basename(resolve(repo))) : undefined;
   // check.pre_commit: tf-check runs the repo's pre-commit hooks as a chant check hook (./pre-commit.ts). The check
   // job also runs chant's ci check when the declaration already names check hooks of its own.
@@ -500,7 +503,8 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
     ...(settings.reports ? { reports: settings.reports } : {}),
     ...(settings.drift ? { drift: settings.drift } : {}),
     ...(rollouts ? { rollouts } : {}),
-    ...(settings.templates && forgeChoice.value !== "gitlab" ? { templates: true } : {}),
+    ...(rollouts && [soak, ...(soak?.overrides ?? [])].some((s) => s?.conditions?.includes("drift")) ? { rolloutDriftSoak: true } : {}),
+    ...(settings.templates ? { templates: true } : {}),
     // control: after the last apply, a job tells the control repo (./control-repo.ts). The member is this repo's name in the control repo's workspace.
     ...(control ? { control } : {}),
     // promotion: the merge's last wave cuts a release under the forge-checks gate chant.config.ts sets, which reads the commit's checks.
@@ -552,8 +556,8 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
   if (existsSync(pipelinePath) && !options.force && !readFileSync(pipelinePath, "utf-8").startsWith(MARKER)) {
     throw new ConfigError(`${pipeline.path} exists and terragucci did not write it; move it aside or pass --force`);
   }
-  const rolloutRel = forgeChoice.value === "gitlab" ? undefined : ROLLOUT_PATHS[forgeChoice.value];
-  const requestRel = forgeChoice.value === "gitlab" ? undefined : REQUEST_PATHS[forgeChoice.value];
+  const rolloutRel = ROLLOUT_PATHS[forgeChoice.value];
+  const requestRel = REQUEST_PATHS[forgeChoice.value];
   const reviewRel = forgeChoice.value === "gitlab" ? undefined : REVIEW_PATHS[forgeChoice.value];
   const ephemeralRel = forgeChoice.value === "gitlab" ? undefined : EPHEMERAL_PATHS[forgeChoice.value];
   const resumeRel = forgeChoice.value === "gitlab" ? undefined : RESUME_PATHS[forgeChoice.value];
@@ -756,7 +760,7 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
     notes.push(`rollouts.repositories is set: ${settings.token_env ? `give ${settings.token_env}` : forgeChoice.value === "gitlab" ? "give GITLAB_TOKEN" : "the job's own token reaches this repository alone, so set token_env to a secret holding one that has"} the right to push a branch and open pull requests in ${elsewhere.map((r) => r.path).join(", ")}`);
   }
   if (settings.rollouts && !rollouts) notes.push("rollouts is set and respond.rollout is off, so no rollout job is written");
-  if (settings.templates && forgeChoice.value === "gitlab") notes.push("templates is set: on GitLab no request workflow is written, so run terragucci request from a checkout to open an app's merge request");
+  if (settings.templates && forgeChoice.value === "gitlab") notes.push(`templates is set: a pipeline of the default branch started with CHANT_REQUEST_TEMPLATE and CHANT_REQUEST_NAME runs the request job; give ${settings.token_env ?? "GITLAB_TOKEN"} the api and write_repository scopes so it can push the app's branch and open its merge request`);
   if (settings.comments && forgeChoice.value === "gitlab") {
     notes.push(`comments is set: add a pipeline schedule with the cron ${settings.comments} and the variable TERRAGUCCI_SCHEDULE set to comments under CI/CD > Schedules, and give ${settings.token_env ?? "GITLAB_TOKEN"} the api scope and the Developer role so the comments job can answer notes and start pipelines`);
   }
