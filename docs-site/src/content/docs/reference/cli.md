@@ -7,7 +7,7 @@ prompt: |
   Read only. Never apply, approve (a pull request review or `terragucci approve`), override a policy denial (`terragucci override`), use `--mode apply`, or merge; never touch `.chant/allowed_signers` or `chant/lifecycle`.
 ---
 
-Run `npx terragucci <command>` from a repo's root; a generated pipeline calls the same commands.
+Run `npx terragucci <command>` anywhere in a repo ([config lookup](/terragucci/reference/config/#config-lookup)); a generated pipeline calls the same commands.
 
 | Command | Does |
 |---|---|
@@ -215,7 +215,7 @@ Each is accepted after `control records` too, such as `control records put`.
 terragucci control reconcile [--config <file>] [--apply] [--project <host/path>]
 ```
 
-`--config` defaults to the config file in the working directory. The command prints each project's change. `--apply` opens a pull request per changed project and never runs `terraform apply` ([glossary](/terragucci/concepts/glossary/#words-that-mean-something-else-in-terraform)). Accepted as well: `terragucci reconcile`, and `--mode apply` for `--apply`. `--project` limits the run to one project.
+`--config` defaults to [the nearest config file](/terragucci/reference/config/#config-lookup). The command prints each project's change. `--apply` opens a pull request per changed project and never runs `terraform apply` ([glossary](/terragucci/concepts/glossary/#words-that-mean-something-else-in-terraform)). Accepted as well: `terragucci reconcile`, and `--mode apply` for `--apply`. `--project` limits the run to one project.
 
 ## generate
 
@@ -234,7 +234,7 @@ terragucci estate [--config <file>] [--out <dir>] [--link-hours <n>]
 
 | Flag | Meaning |
 |---|---|
-| `--config` | the config file; default the one in the working directory |
+| `--config` | the config file; default [the nearest one](/terragucci/reference/config/#config-lookup) |
 | `--out` | where the page is written locally; default `terragucci-estate` |
 | `--link-hours` | how long the link lives; default 24, at most 168 |
 | `--bucket`, `--bucket-endpoint`, `--bucket-prefix` | the bucket to read and write (`s3://<bucket>`, `gs://<bucket>` or `az://<account>/<container>`), in place of `reports` in a repo's config |
@@ -263,7 +263,7 @@ These flags are the ones `audit record` takes.
 | Flag | Meaning |
 |---|---|
 | `--check` | build the entries again and compare them with the record; write nothing; exit code 1 naming each entry the record lacks |
-| `--config` | the config file; default the one in the working directory |
+| `--config` | the config file; default [the nearest one](/terragucci/reference/config/#config-lookup) |
 | `--out` | where the record, page and summary are written locally; default `terragucci-audit` |
 | `--link-hours` | how long the link to `audit.html` lives; default 24, at most 168 |
 | `--bucket`, `--bucket-endpoint`, `--bucket-prefix` | the bucket to read and write, in place of `reports` in a repo's config |
@@ -739,7 +739,7 @@ Reads one table and prints the rows its filters keep. `resources`, `snapshots`, 
 | `--where` | a clause `<field><op><value>`, with `=`, `!=`, `<`, `<=`, `>`, `>=` or `~`; give it more than once and every clause must hold |
 | `--since` | the rows from an ISO date or time on, or from a span back from now such as `7d` |
 | `--at` | a commit of `chant/lifecycle` to read the ledger tables at; the bucket's tables refuse it |
-| `--config` | the config file; default the one in the working directory |
+| `--config` | the config file; default [the nearest one](/terragucci/reference/config/#config-lookup) |
 | `--bucket`, `--bucket-endpoint`, `--bucket-prefix` | the bucket to read, in place of `reports` in a repo's config |
 | `--json` | the envelope, with the table read in `results` ([JSON output](/terragucci/reference/cli-json/#query)) |
 
@@ -838,7 +838,7 @@ npx --yes -p @intentius/behold@0.34.3 -p @intentius/chant-lexicon-terraform@^0.1
 | `--no-open` | serve without opening the browser |
 | `--export` | write a static view to the directory instead of serving, without each root's source text |
 | `--publish` | with `--export`, also upload the view to `<prefix>/views/behold/<commit>/` in the reports bucket, where no run writes; `<prefix>/views/behold/index.html` opens the newest commit, and the 30 newest are kept |
-| `--config` | the config file; default the one in the working directory or at the repo's root |
+| `--config` | the config file; default [the nearest one](/terragucci/reference/config/#config-lookup) |
 
 | Reports in | behold reads |
 |---|---|

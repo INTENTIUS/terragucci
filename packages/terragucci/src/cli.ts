@@ -135,6 +135,7 @@ import { checkRunner } from "./check-runner";
 import { environmentTips, planApplyRunnerTip } from "./environment-tips";
 import { agentLoginWarning, configWarnings, APPLY_REQUIRES, APPLY_WHEN, APPROVALS, BINARIES, checkMode, ConfigError, FORGES, findConfig, forgeFromHost, GATES, gitlabPrApplyProblems, imageBase, imageMirror, loadConfig, normalizeGate, parseProjectKey, resolveProject, resolveRepo, responseTo, type ApplyRequire, type ApplyWhen, type Approval, type Binary, type ForgeName, type Gate, type GateName, type ProjectSettings, type TerragucciConfig } from "./config";
 import { configSchemaProblems } from "./config-schema";
+import { configDirectory } from "./config-lookup";
 import { checkoutApproval, type ApprovalMode } from "./approval";
 import { decideComment, writeDecision } from "./comment";
 import { commentAllowAt } from "./comment-allow";
@@ -557,8 +558,32 @@ export async function main(typed: string[]): Promise<number> {
   const older = olderStage(typed);
   const { argv, notices } = rewriteProductArgv(older.argv, OLDER_NAMES);
   for (const n of [...older.notices, ...notices]) console.error(`terragucci: ${n}`);
-  // A usage or config error exits 1 under chant's table (chant#4553, ruling C).
-  const USAGE_EXIT = CHANT_EXIT.failed;
+/** A usage or config error exits 1 under chant's table (chant#4553, ruling C). */
+const USAGE_EXIT = CHANT_EXIT.failed;
+
+/** One command line, run from the directory of the config it uses (./config-lookup.ts). */
+  const shell = process.cwd();
+  let at;
+  try {
+    at = configDirectory(argv, shell);
+  } catch (e) {
+    if (!(e instanceof ConfigError)) throw e;
+    const { cmd, flags, args } = parse(argv);
+    if (flags.json === true) console.log(JSON.stringify(envelope(envelopeCommand(cmd, args), USAGE_EXIT, null, e.message), null, 2));
+    else console.error(`terragucci: ${e.message}`);
+    return USAGE_EXIT;
+  }
+  if (!at) return run(argv);
+  console.error(at.notice);
+  process.chdir(at.dir);
+  try {
+    return await run(at.argv);
+  } finally {
+    process.chdir(shell);
+  }
+}
+
+async function run(argv: string[]): Promise<number> {
   const { cmd, flags, args, repeated } = parse(argv);
   const cwd = process.cwd();
   const json = flags.json === true;

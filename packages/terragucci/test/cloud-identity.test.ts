@@ -144,12 +144,13 @@ describe("config check: the state each role reaches", () => {
     const text = await check(dir);
     expect(text.code).toBe(0);
     expect(text.out).toContain(`  ${PROD.apply} (apply, envs/prod/**): s3://state/prod/app.tfstate; reads s3://state/dev/app.tfstate`);
-    expect(text.err).toContain("1 warning(s)");
+    // The other is the config lookup's notice, which every repository gets.
+    expect(text.err).toContain("2 warning(s)");
     expect(text.err).toContain("another environment's state");
     const json = await check(dir, "--json");
     const env = JSON.parse(json.out);
     expect(json.code).toBe(0);
-    expect(env.results.warnings).toHaveLength(1);
+    expect(env.results.warnings.filter((w: string) => w.includes("another environment's state"))).toHaveLength(1);
     expect(env.results.state_access).toHaveLength(4);
   });
 });

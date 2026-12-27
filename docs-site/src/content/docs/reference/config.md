@@ -8,7 +8,21 @@ prompt: |
   Never apply, approve (a pull request review or `terragucci approve`), override a policy denial (`terragucci override`), use `--mode apply`, or merge; never touch `.chant/allowed_signers` or `chant/lifecycle`.
 ---
 
-terragucci reads `terragucci.yml`, `.yaml`, `.json` or `.ts` from the repo root; two is an error. `terragucci config check` lists every problem.
+terragucci reads `terragucci.yml`, `.yaml`, `.json` or `.ts`; two in one directory is an error. `terragucci config check` lists every problem.
+
+## Config lookup
+
+A command uses the nearest config from the directory you run it in up to the repo root, the first directory that holds `.git`. Outside a repo it looks in the current directory. `--config <file>` names another file.
+
+From a folder below the config, the command prints the file it uses and runs from that file's directory:
+
+```console
+$ cd envs/dev
+$ terragucci plan
+terragucci: using ../../terragucci.yml; before, a run here used no config
+```
+
+The plan, the state locks, the names on the ledger and the files written by default are the same as from the config's directory. On the command line, a root or a glob is spelled as `terragucci.yml` spells it. A path given to a file flag, such as `--out`, starts from the directory you are in. `guard` and `install` run where you are.
 
 ## Schema
 

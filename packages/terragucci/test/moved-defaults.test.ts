@@ -10,7 +10,10 @@ import { renderPipeline, type PipelineInput } from "../src/render";
 import { tmp, write } from "./helpers";
 
 const config = (c: unknown): TerragucciConfig => validateConfig(c, "t");
-const notices = (c: unknown, dir = tmp()): string[] => movedDefaults(dir, config(c));
+/** The notice every repository gets: which config a command run in a folder uses. */
+const LOOKUP = "terragucci: a command run in a folder with no config of its own uses the nearest one above it, up to the repository's root, and prints its path; it used none, so the same run now follows this config; pass --config to name another file";
+/** The notices but that one. */
+const notices = (c: unknown, dir = tmp()): string[] => movedDefaults(dir, config(c)).filter((n) => n !== LOOKUP);
 const pipeline = (respond?: PipelineInput["respond"]): string =>
   JSON.stringify(renderPipeline({ forge: "forgejo", binary: "tofu", version: "1.10.6", image: "img:1", layers: [["app"]], env: {}, drift: "0 6 * * *", ...(respond ? { respond } : {}) }));
 
@@ -55,7 +58,7 @@ describe("approvals with approval_rules", () => {
     const kept = config({ approval: "ledger", approval_rules: [{ ...RULE, not_author: false }] });
     expect(checkoutApproval(tmp(), kept)?.mode).toBe("ledger");
     expect(quorumOf(kept.approval_rules!)).toEqual([{ targets: ["envs/prod/**"], count: 2 }]);
-    expect(movedDefaults(tmp(), kept)).toEqual([]);
+    expect(movedDefaults(tmp(), kept)).toEqual([LOOKUP]);
   });
 
   it("approval: ledger with a rule that says nothing about the author is a config that runs", () => {
@@ -105,6 +108,20 @@ describe("the waves' order", () => {
 });
 
 describe("the other notices", () => {
+  it("the config a command run in a folder uses, in every repository", () => {
+    expect(movedDefaults(tmp(), config({}))).toEqual([LOOKUP]);
+  });
+
+  it("which audit command writes, with a reports bucket", () => {
+    const bucket = { bucket: "s3://reports" };
+    expect(notices({ reports: bucket })).toEqual([
+      "terragucci: audit reads the trail and stores nothing; audit record builds the record and stores it; a step that runs audit with no table still writes the record, and says so. Change it to audit record",
+    ]);
+    expect(notices({})).toEqual([]);
+    // A control repo's bucket is its defaults'.
+    expect(notices({ defaults: { reports: bucket }, projects: { "github.com/a/x": {} } }).filter((n) => n.includes("audit record"))).toHaveLength(1);
+  });
+
   it("the review agent's instructions, unless the config names the file", () => {
     expect(notices({ review: { agent: true } })).toEqual([
       "terragucci: the review agent's instructions are read from .chant/review.md; they were read from .terragucci/review.md, which still counts where .chant/review.md is missing; move the file, or set review.instructions to its path",

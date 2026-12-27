@@ -246,7 +246,7 @@ export const declaration: ProductDeclaration = {
     "command.query": "table",
     "command.audit": "writes",
     "config.review instructions": REVIEW.instructions,
-    "config.lookup": "directory",
+    "config.lookup": "repository",
     "artifact.agent guard": ".claude/settings.json",
     "exit.drift": CHANT_DRIFT_EXIT,
     "exit.guard": CHANT_EXIT.failed,
