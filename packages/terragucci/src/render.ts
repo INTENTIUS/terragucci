@@ -109,11 +109,11 @@ export const runnerEvaluatedIf = "(env.TF_IN_AUTOMATION || 'set') != ''";
  * on `runner.default`.
  */
 export function jobStage(name: string): RunnerStage | undefined {
-  if (name === "plan" || name === "replan") return "plan";
+  if (name === "plan" || name === "replan" || name === "ephemeral-plan") return "plan";
   if (name === "drift") return "drift";
   // chant's comment job applies nothing itself: it re-runs or dispatches the waves' jobs.
   if (name === "apply-comment") return undefined;
-  if (name.startsWith("apply-") || ["confirm", "resume", "ephemeral", "ephemeral-sweep", "sweep"].includes(name)) return "apply";
+  if (name.startsWith("apply-") || ["confirm", "resume", "ephemeral", "ephemeral-down", "ephemeral-sweep", "sweep"].includes(name)) return "apply";
   return undefined;
 }
 
@@ -124,7 +124,7 @@ function needsOf(needs: unknown): string[] {
 }
 
 /** terragucci's own jobs that take the apply identity, beside chant's wave and promote jobs: the pull request copies and their sweep, and the day-2 action. */
-const APPLYING_JOBS = ["ephemeral", "ephemeral-sweep", "sweep", "action"];
+const APPLYING_JOBS = ["ephemeral", "ephemeral-down", "ephemeral-sweep", "sweep", "action"];
 
 /** The runner `runner` gives a job of `stage`, or undefined to keep the job's default. */
 export function runnerOf(runner: RunnerSettings | undefined, stage: RunnerStage | undefined): RunnerSpec | undefined {
@@ -145,14 +145,14 @@ export function runnerOf(runner: RunnerSettings | undefined, stage: RunnerStage 
  * (APPLYING_JOBS) first check that their runner was started for them, and the
  * day-2 action runs on the apply stage's runner, whose provisioner says so.
  */
-export function placeJobs(jobs: Map<string, unknown>, runner: RunnerSettings | undefined, forge: ForgeName, ephemeral: EphemeralPlan = EPHEMERAL_PLAN): void {
+export function placeJobs(jobs: Map<string, unknown>, runner: RunnerSettings | undefined, forge: ForgeName): void {
   if (runner === undefined) return;
   const started = requiresStartedRunner(runner);
   for (const [name, job] of jobs) {
     const props = (job as { props?: Record<string, unknown> }).props;
     if (name === "workflow" || !props) continue;
     if (started && APPLYING_JOBS.includes(name)) Object.assign(props, requireRunnerStart(props, forge));
-    const spec = runnerOf(runner, name === "ephemeral" ? ephemeral.runner : name === "action" && started ? "apply" : jobStage(name));
+    const spec = runnerOf(runner, name === "action" && started ? "apply" : jobStage(name));
     if (spec === undefined) continue;
     if (forge === "gitlab") props.tags = typeof spec === "string" ? [spec] : Array.isArray(spec) ? [...spec] : [...(spec.labels ?? [])];
     else props["runs-on"] = typeof spec === "string" ? spec : Array.isArray(spec) ? [...spec] : { group: spec.group, ...(spec.labels ? { labels: [...spec.labels] } : {}) };
@@ -202,7 +202,7 @@ export function deferDeepSkips(entities: Map<string, unknown>): void {
 }
 import { ATMOS_WRITE } from "./atmos";
 import { ATMOS_DRIFT_PR, ATMOS_DRIFT_PR_SHORT, ATMOS_ROLLOUTS } from "./refusals";
-import { AGENT_LOGIN, APPLY_REQUIRES, BRANCHES_NOT_PR_APPLY, COMMENTS_GITLAB_ONLY, SYNTH_DRIFT_PR, SYNTH_DRIFT_PR_SHORT, SYNTH_ROLLOUTS, WAVE_JOBS_NOT_PR_APPLY, PR_APPLY_NEEDS_ON_GITLAB, NEEDS_COMMENTS_ON_GITLAB, NO_GITLAB_PLAN_LOCKS, ENVIRONMENTS_PR_APPLY, ENVIRONMENTS_RESUME, ENVIRONMENTS_EPHEMERAL, responseTo, type ApplyMerge, type ApplyMergeMethod, type ApplyRequire, type ApplyWhen, type Approval, type Binary, type ForgeName, type Gate, type GitLabToken, type OidcSettings, type RespondEvent, type RolePair, AGENT_DRIFT_RESPOND, EPHEMERAL_NOT_PROTECTED, passProblems, checksRunnerStart, requiresStartedRunner, runnerByStage, runnerProblems, type PassSettings, type RunnerSettings, type RunnerSpec, type RunnerStage, type AudienceStage } from "./config";
+import { AGENT_LOGIN, APPLY_REQUIRES, BRANCHES_NOT_PR_APPLY, COMMENTS_GITLAB_ONLY, SYNTH_DRIFT_PR, SYNTH_DRIFT_PR_SHORT, SYNTH_ROLLOUTS, WAVE_JOBS_NOT_PR_APPLY, PR_APPLY_NEEDS_ON_GITLAB, NEEDS_COMMENTS_ON_GITLAB, NO_GITLAB_PLAN_LOCKS, ENVIRONMENTS_PR_APPLY, ENVIRONMENTS_RESUME, ENVIRONMENTS_EPHEMERAL, opensDriftPr, responseTo, type ApplyMerge, type ApplyMergeMethod, type ApplyRequire, type ApplyWhen, type Approval, type Binary, type ForgeName, type Gate, type GitLabToken, type OidcSettings, type RespondEvent, type RolePair, AGENT_DRIFT_RESPOND, EPHEMERAL_NOT_PROTECTED, ephemeralIdentity, type EphemeralIdentity, passProblems, checksRunnerStart, requiresStartedRunner, runnerByStage, runnerProblems, type PassSettings, type RunnerSettings, type RunnerSpec, type RunnerStage, type AudienceStage } from "./config";
 import { DEFAULT_TOKEN_ENV } from "./forge";
 import { profileFor, RUNTIME_REFUSALS, runtimeVariables, waveRuntime, type ApplyRuntimeSettings } from "./apply-runtime";
 import type { ResolvedControl } from "./control-repo";
@@ -244,7 +244,8 @@ import {
   terragruntJobEnv,
   type TerragruntPipelineInput,
 } from "./render-terragrunt";
-import { CHECKOUT, tagComments, uploadArtifact } from "./action-pins";
+import { CHECKOUT, downloadArtifact, tagComments, uploadArtifact } from "./action-pins";
+import { PR_ENV_APPROVED_VAR } from "@intentius/chant/ci-jobs";
 import { resolveCommitSpec } from "@intentius/chant/ci-commit";
 import { ciToolInstallLine } from "@intentius/chant/ci-image";
 import { githubCommitJobs } from "@intentius/chant-lexicon-github/components/commit-jobs";
@@ -451,7 +452,7 @@ export interface PipelineInput {
    * closed (ephemeral.ts). The roots and the TTL are read from terragucci.yml
    * at base when the jobs run, so the pipeline carries only the schedule.
    */
-  ephemeral?: { sweep: number; plan?: EphemeralPlan };
+  ephemeral?: { sweep: number; identity?: EphemeralIdentity };
   /** `runner`: the runner each job runs on, as `runs-on` (GitHub, Forgejo) or `tags` (GitLab); see placeJobs. Unset, every job keeps the default. */
   runner?: RunnerSettings;
   /** `pass`: secret and variable names the jobs that plan, apply and check drift get as environment variables (GitHub and Forgejo). */
@@ -566,31 +567,46 @@ export const EPHEMERAL_PATHS: Record<Exclude<ForgeName, "gitlab">, string> = {
   forgejo: ".forgejo/workflows/terragucci-ephemeral.yml",
 };
 
-/** The identity `terragucci ephemeral up` logs in with, and the runner stage its job is placed by. A close and the sweep destroy with the apply identity whatever this says. */
-export interface EphemeralPlan {
-  identity: "plan" | "apply";
-  runner: RunnerStage;
-}
-/** What the ephemeral job renders with (terragucci issue 1610). `up` plans the head and, once its digest is approved, applies it in the same step. */
-export const EPHEMERAL_PLAN: EphemeralPlan = { identity: "apply", runner: "apply" };
+/** The plan job's report, handed on to the check job as an artifact. */
+const EPHEMERAL_REPORT_DIR = ".terragucci-ephemeral";
+const EPHEMERAL_REPORT = `${EPHEMERAL_REPORT_DIR}/plan.json`;
+/** What the check job answered: `CHANT_PR_ENV_APPROVED=true` or `=false`. */
+const EPHEMERAL_ANSWER = "terragucci-ephemeral-approved.env";
+/** The jobs `ephemeral.identity: plan-then-apply` adds beside `ephemeral`. */
+const EPHEMERAL_PLAN_JOB = "ephemeral-plan";
+const EPHEMERAL_CHECK_JOB = "ephemeral-check";
+const EPHEMERAL_DOWN_JOB = "ephemeral-down";
 
 /**
- * The ephemeral job's script (GitHub and Forgejo): on the pull request's
- * closed event its copy is destroyed, on any other its head's copy applies.
- * The job runs the default branch's workflow (pull_request_target) on its
- * checkout, and `terragucci ephemeral` checks the head out apart.
+ * A step of the ephemeral jobs (GitHub and Forgejo): `plan` plans the head
+ * with the plan identity and hands its report on, `check` asks whether a
+ * person approved that head with that plan and logs in nowhere, `up` plans
+ * and applies with the apply identity, and `down` destroys the copy. The jobs
+ * run the default branch's workflow (pull_request_target) on its checkout,
+ * and `terragucci ephemeral` checks the head out apart.
  */
-export function ephemeralScript(forge: ForgeName, oidc: OidcSettings | undefined, binary: Binary, prelude?: EphemeralPrelude, plan: EphemeralPlan = EPHEMERAL_PLAN): string {
+function ephemeralStep(step: "plan" | "check" | "up" | "down", forge: ForgeName, oidc: OidcSettings | undefined, binary: Binary, prelude?: EphemeralPrelude): string {
   const credentials = (stage: "plan" | "apply") => [...cloudLoginLines(forge, oidc, stage, "terragucci-ephemeral"), ...(prelude ? [prelude(stage)] : [])];
-  // One login for both when they take one identity, else each its own.
-  const shared = plan.identity === "apply";
+  if (step === "plan") return [...credentials("plan"), `terragucci ephemeral up --plan-only --report ${EPHEMERAL_REPORT} --pr "$TG_PR" --head "$TG_SHA" --binary ${binary}`].join("\n");
+  if (step === "check") {
+    return ["set +e", `terragucci ephemeral check --pr "$TG_PR" --head "$TG_SHA" --report ${EPHEMERAL_REPORT} --out ${EPHEMERAL_ANSWER}`, "code=$?", `[ -f ${EPHEMERAL_ANSWER} ] && cat ${EPHEMERAL_ANSWER} >>"$GITHUB_OUTPUT"`, 'exit "$code"'].join("\n");
+  }
+  if (step === "down") return [...credentials("apply"), `terragucci ephemeral down --pr "$TG_PR" --reason closed --binary ${binary}`].join("\n");
+  return [...credentials("apply"), `terragucci ephemeral up --pr "$TG_PR" --head "$TG_SHA" --binary ${binary}`].join("\n");
+}
+
+/**
+ * The one ephemeral job's script with `ephemeral.identity: apply` (GitHub and
+ * Forgejo): on the pull request's closed event its copy is destroyed, on any
+ * other its head's copy plans and applies, all with the apply identity.
+ */
+export function ephemeralScript(forge: ForgeName, oidc: OidcSettings | undefined, binary: Binary, prelude?: EphemeralPrelude): string {
   return [
-    ...(shared ? credentials("apply") : []),
+    ...cloudLoginLines(forge, oidc, "apply", "terragucci-ephemeral"),
+    ...(prelude ? [prelude("apply")] : []),
     'if [ "${TG_ACTION:-}" = closed ]; then',
-    ...(shared ? [] : credentials("apply")),
     `  terragucci ephemeral down --pr "$TG_PR" --reason closed --binary ${binary}`,
     "else",
-    ...(shared ? [] : credentials(plan.identity)),
     `  terragucci ephemeral up --pr "$TG_PR" --head "$TG_SHA" --binary ${binary}`,
     "fi",
   ].join("\n");
@@ -600,18 +616,27 @@ export function ephemeralScript(forge: ForgeName, oidc: OidcSettings | undefined
 export type EphemeralPrelude = (stage: "plan" | "apply") => string;
 
 /**
- * The ephemeral job on GitLab, in the merge request's pipeline: the head's
- * copy applies, with terragucci.yml read from the default branch, fetched
- * first. GitLab starts no pipeline when a merge request closes, so the sweep
- * destroys a closed merge request's copy.
+ * The ephemeral jobs on GitLab, in the merge request's pipeline: `plan`,
+ * `check` and `up` as on the other forges ({@link ephemeralStep}), with
+ * terragucci.yml read from the default branch, fetched first. `approved`
+ * makes `up` stop before the login unless the check answered yes. GitLab
+ * starts no pipeline when a merge request closes, so the sweep destroys a
+ * closed merge request's copy.
  */
-export function gitlabEphemeralScript(oidc: OidcSettings | undefined, binary: Binary, prelude?: EphemeralPrelude, plan: EphemeralPlan = EPHEMERAL_PLAN): string {
+export function gitlabEphemeralScript(oidc: OidcSettings | undefined, binary: Binary, prelude?: EphemeralPrelude, step: "plan" | "check" | "up" = "up", approved = false): string {
+  const at = `--pr "$CI_MERGE_REQUEST_IID" --head "\${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}" --base "origin/\${CI_DEFAULT_BRANCH}"`;
+  const identity = step === "plan" ? "plan" : "apply";
   return [
+    ...(approved ? [`if [ "\${${PR_ENV_APPROVED_VAR}:-}" != true ]; then echo "no approved plan to apply"; exit 0; fi`] : []),
     gitlabPushRemote,
     'git fetch -q origin "+refs/heads/${CI_DEFAULT_BRANCH}:refs/remotes/origin/${CI_DEFAULT_BRANCH}"',
-    ...cloudLoginLines("gitlab", oidc, plan.identity, "terragucci-ephemeral"),
-    ...(prelude ? [prelude(plan.identity)] : []),
-    `terragucci ephemeral up --pr "$CI_MERGE_REQUEST_IID" --head "\${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}" --base "origin/\${CI_DEFAULT_BRANCH}" --binary ${binary}`,
+    ...(step === "check"
+      ? [`terragucci ephemeral check ${at} --report ${EPHEMERAL_REPORT} --out ${EPHEMERAL_ANSWER}`]
+      : [
+          ...cloudLoginLines("gitlab", oidc, identity, "terragucci-ephemeral"),
+          ...(prelude ? [prelude(identity)] : []),
+          `terragucci ephemeral up ${step === "plan" ? `--plan-only --report ${EPHEMERAL_REPORT} ` : ""}${at} --binary ${binary}`,
+        ]),
   ].join("\n");
 }
 
@@ -1526,7 +1551,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
   const ephemeral = input.ephemeral;
   // ephemeral in a Terragrunt repo: the jobs prepare units through Terragrunt, with the caches and the apply roles every apply job has.
   const ephemeralPrelude: EphemeralPrelude | undefined = ephemeral && tg ? (stage) => [cacheExports(), ...terragruntCredentials(stage, credentials)].join("\n") : undefined;
-  const ephemeralPlan = ephemeral?.plan ?? EPHEMERAL_PLAN;
+  const ephemeralSplit = ephemeral !== undefined && ephemeralIdentity(ephemeral) === "plan-then-apply";
   // runner.apply.require: ephemeral: each wave job checks its runner before it does anything else. placeJobs adds the check to terragucci's own applying jobs.
   const waveJob = (job: Record<string, unknown>): Record<string, unknown> => (checksRunnerStart(input.runner, forge, applyRuntime !== undefined) && runsWave(job) ? requireRunnerStart(job, forge) : job);
   if (ephemeral && forge === "gitlab" && input.gitlabToken === "protected") throw new RenderError(`ephemeral: ${EPHEMERAL_NOT_PROTECTED}`);
@@ -1740,9 +1765,9 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
   // pull request follows.
   const fmtOn = responds(input.respond, "fmt");
   // init refuses these first, through the repo's shape (./shape.ts), in that shape's words; this holds for a pipeline input built another way.
-  if (input.synth && drift && responseTo({ respond: input.respond }, "drift") === "pull-request") throw new RenderError(`respond.drift: ${input.atmos ? ATMOS_DRIFT_PR : SYNTH_DRIFT_PR}`);
+  if (input.synth && drift && input.respond?.drift === "pull-request") throw new RenderError(`respond.drift: ${input.atmos ? ATMOS_DRIFT_PR : SYNTH_DRIFT_PR}`);
   if (input.synth && rollouts) throw new RenderError(`rollouts: ${input.atmos ? ATMOS_ROLLOUTS : SYNTH_ROLLOUTS}`);
-  const driftPr = !input.synth && responds(input.respond, "drift") ? { tokenEnv } : undefined;
+  const driftPr = !input.synth && opensDriftPr({ respond: input.respond }) ? { tokenEnv } : undefined;
   if (input.agentDrift && !drift) throw new RenderError("agent.drift runs when the drift job opens the drift issue; set drift to a cron schedule");
   if (input.agentDrift && driftPr) throw new RenderError(`respond.drift: ${AGENT_DRIFT_RESPOND}`);
   // Tips are pull requests from the default branch, for plain roots and Terragrunt repos alike.
@@ -2059,14 +2084,30 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
       // ephemeral: a merge request from this project applies its copy of the ephemeral roots with the apply role, as its
       // own pipeline runs it; a schedule with TERRAGUCCI_SCHEDULE=ephemeral destroys the copies whose TTL passed or
       // whose merge request closed, since GitLab starts no pipeline when one closes.
+      // ephemeral.identity: plan-then-apply puts the plan, with the plan role, and the check, with none, in jobs before it.
+      const mine = '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_PROJECT_PATH == $CI_PROJECT_PATH';
+      const copyJob = { stage: "apply", image: jobImage as never, variables: { ...gitlabEnv, TG_PR: "$CI_MERGE_REQUEST_IID", GIT_DEPTH: "0" }, rules: [new Rule({ if: mine })] };
+      if (ephemeralSplit) {
+        jobs.set(EPHEMERAL_PLAN_JOB, new GitLabJob({
+          ...copyJob,
+          resource_group: "terragucci-ephemeral-plan-$CI_MERGE_REQUEST_IID",
+          ...idTokens("plan"),
+          script: script(bash("EPHEMERAL", gitlabEphemeralScript(oidc, binary, ephemeralPrelude, "plan"))),
+          artifacts: { when: "always", paths: [`${EPHEMERAL_REPORT_DIR}/`] } as never,
+        }));
+        jobs.set(EPHEMERAL_CHECK_JOB, new GitLabJob({
+          ...copyJob,
+          needs: [EPHEMERAL_PLAN_JOB],
+          script: [bash("EPHEMERAL", gitlabEphemeralScript(oidc, binary, undefined, "check"))],
+          artifacts: { reports: { dotenv: EPHEMERAL_ANSWER } } as never,
+        }));
+      }
       jobs.set("ephemeral", new GitLabJob({
-        stage: "apply",
-        image: jobImage as never,
-        variables: { ...gitlabEnv, TG_PR: "$CI_MERGE_REQUEST_IID", GIT_DEPTH: "0" },
-        rules: [new Rule({ if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_PROJECT_PATH == $CI_PROJECT_PATH' })],
+        ...copyJob,
+        ...(ephemeralSplit ? { needs: [EPHEMERAL_CHECK_JOB] } : {}),
         resource_group: "terragucci-ephemeral-$CI_MERGE_REQUEST_IID",
-        ...idTokens(ephemeralPlan.identity),
-        script: script(bash("EPHEMERAL", gitlabEphemeralScript(oidc, binary, ephemeralPrelude, ephemeralPlan))),
+        ...idTokens("apply"),
+        script: script(bash("EPHEMERAL", gitlabEphemeralScript(oidc, binary, ephemeralPrelude, "up", ephemeralSplit))),
       }));
       jobs.set("ephemeral-sweep", new GitLabJob({
         stage: "apply",
@@ -2079,7 +2120,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
       }));
     }
     // chant's jobs run where the spec's runner and job groups put them.
-    placeJobs(new Map([...jobs].filter(([n]) => !chantJobs.has(n))), input.runner, forge, ephemeralPlan);
+    placeJobs(new Map([...jobs].filter(([n]) => !chantJobs.has(n))), input.runner, forge);
     const out = text(gitlabSerializer.serialize(jobs)).replace(/^stages:\n((?: {2}- .*\n)+)/, (_, list: string) => {
       const listed = list.trimEnd().split("\n").map((l) => l.replace(/^ {2}- /, ""));
       // The drift Op's job is in the included file; its stage keeps the place terragucci's drift job had, after publish.
@@ -2323,16 +2364,65 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
     // ephemeral: the default branch's workflow on pull_request_target, so a pull request cannot change the job that applies
     // its copy or drop the destroy on close. The job checks out the default branch, and terragucci ephemeral reads its
     // settings there and checks the head out apart. Forks never apply.
-    entities.set("ephemeral", new Job({
-      "runs-on": "ubuntu-latest",
-      container: { image },
-      if: `github.event_name == 'pull_request_target' && ${sameRepo}`,
+    const target = `github.event_name == 'pull_request_target' && ${sameRepo}`;
+    const copyEnv = { TG_TOKEN: "${{ github.token }}", TG_PR: "${{ github.event.pull_request.number }}", TG_SHA: "${{ github.event.pull_request.head.sha }}" };
+    const group = "terragucci-ephemeral-${{ github.repository }}-${{ github.event.pull_request.number }}";
+    const onRunner = { "runs-on": "ubuntu-latest", container: { image } };
+    const applying = {
+      ...onRunner,
       permissions: { contents: "write", "pull-requests": "read", ...(needsToken ? { "id-token": "write" } : {}) },
       ...openid(needsToken),
-      concurrency: { group: "terragucci-ephemeral-${{ github.repository }}-${{ github.event.pull_request.number }}", "cancel-in-progress": false },
-      env: { ...passed, TG_TOKEN: "${{ github.token }}", TG_PR: "${{ github.event.pull_request.number }}", TG_SHA: "${{ github.event.pull_request.head.sha }}", TG_ACTION: "${{ github.event.action }}", ...headersEnv },
-      steps: steps(new Step({ name: "Apply the pull request's copy of the ephemeral roots, or destroy it once it closes", shell: "bash", run: ephemeralScript(forge, oidc, binary, ephemeralPrelude, ephemeralPlan) }), false, true),
-    }));
+      concurrency: { group, "cancel-in-progress": false },
+    };
+    if (ephemeralSplit) {
+      // plan-then-apply: the head's code plans with the plan role, the check runs none of it and logs in nowhere, and no
+      // job takes the apply role until the check says a person approved this head with this plan.
+      const open = `${target} && github.event.action != 'closed'`;
+      entities.set(EPHEMERAL_PLAN_JOB, new Job({
+        ...onRunner,
+        if: open,
+        permissions: { contents: "read", ...(needsToken ? { "id-token": "write" } : {}) },
+        ...openid(needsToken),
+        concurrency: { group: `${group}-plan`, "cancel-in-progress": false },
+        env: { ...passed, ...copyEnv, ...headersEnv },
+        steps: [
+          ...steps(new Step({ name: "Plan the pull request's copy of the ephemeral roots", shell: "bash", run: ephemeralStep("plan", forge, oidc, binary, ephemeralPrelude) }), false, true),
+          new Step({ name: "Hand the plan's report on", if: "always()", uses: uploadArtifact(forge), with: { name: EPHEMERAL_PLAN_JOB, path: EPHEMERAL_REPORT, "if-no-files-found": "ignore" } }),
+        ],
+      }));
+      entities.set(EPHEMERAL_CHECK_JOB, new Job({
+        ...onRunner,
+        needs: EPHEMERAL_PLAN_JOB,
+        permissions: { contents: "read" },
+        outputs: { [PR_ENV_APPROVED_VAR]: `\${{ steps.check.outputs.${PR_ENV_APPROVED_VAR} }}` },
+        env: copyEnv,
+        steps: [
+          new Step({ uses: CHECKOUT, with: { "fetch-depth": 0 } }),
+          new Step({ name: "Get the plan's report", uses: downloadArtifact(forge), with: { name: EPHEMERAL_PLAN_JOB, path: EPHEMERAL_REPORT_DIR } }),
+          new Step({ id: "check", name: "Ask whether a person approved this head commit with this plan", shell: "bash", run: ephemeralStep("check", forge, oidc, binary) }),
+        ],
+      }));
+      entities.set("ephemeral", new Job({
+        ...applying,
+        needs: EPHEMERAL_CHECK_JOB,
+        if: `needs.${EPHEMERAL_CHECK_JOB}.outputs.${PR_ENV_APPROVED_VAR} == 'true'`,
+        env: { ...passed, ...copyEnv, ...headersEnv },
+        steps: steps(new Step({ name: "Apply the pull request's copy of the ephemeral roots", shell: "bash", run: ephemeralStep("up", forge, oidc, binary, ephemeralPrelude) }), false, true),
+      }));
+      entities.set(EPHEMERAL_DOWN_JOB, new Job({
+        ...applying,
+        if: `${target} && github.event.action == 'closed'`,
+        env: { ...passed, ...copyEnv, ...headersEnv },
+        steps: steps(new Step({ name: "Destroy the pull request's copy of the ephemeral roots", shell: "bash", run: ephemeralStep("down", forge, oidc, binary, ephemeralPrelude) }), false, true),
+      }));
+    } else {
+      entities.set("ephemeral", new Job({
+        ...applying,
+        if: target,
+        env: { ...passed, ...copyEnv, TG_ACTION: "${{ github.event.action }}", ...headersEnv },
+        steps: steps(new Step({ name: "Apply the pull request's copy of the ephemeral roots, or destroy it once it closes", shell: "bash", run: ephemeralScript(forge, oidc, binary, ephemeralPrelude) }), false, true),
+      }));
+    }
   }
   for (const [name, job] of ghWaves.jobs) entities.set(name, new Job(waveJob(job)));
   if (prApply) {
@@ -2417,7 +2507,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
   // chant's jobs run where the spec's runner and job groups put them; the comment job, which applies nothing, on runner.default.
   const chantJobs = new Set([...ghWaves.jobs.map(([n]) => n), ...(ghWaves.resume ?? []).map(([n]) => n)]);
   const serialize = (jobs: Map<string, Declarable>): string => {
-    placeJobs(new Map([...jobs].filter(([n]) => !chantJobs.has(n))), input.runner, forge, ephemeralPlan);
+    placeJobs(new Map([...jobs].filter(([n]) => !chantJobs.has(n))), input.runner, forge);
     // Each action is pinned by SHA (./action-pins.ts); its release goes beside it as a comment.
     return tagComments(text((forge === "forgejo" ? forgejoSerializer : githubSerializer).serialize(jobs)));
   };
@@ -2484,7 +2574,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
         ...openid(needsToken),
         concurrency: { group: "terragucci-ephemeral-sweep-${{ github.repository }}", "cancel-in-progress": false },
         env: { ...passed, TG_TOKEN: "${{ github.token }}", ...headersEnv },
-        steps: steps(new Step({ name: "Destroy the ephemeral copies whose TTL passed or whose pull request closed", shell: "bash", run: ephemeralSweepScript(forge, oidc, binary) }), false, true),
+        steps: steps(new Step({ name: "Destroy the ephemeral copies whose TTL passed or whose pull request closed", shell: "bash", run: ephemeralSweepScript(forge, oidc, binary, ephemeralPrelude) }), false, true),
       })],
     ]);
     extra.push({ path: EPHEMERAL_PATHS[forge], content: header(image, input.imageFromConfig) + serialize(sweep) });

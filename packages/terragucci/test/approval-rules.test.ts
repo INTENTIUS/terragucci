@@ -23,8 +23,9 @@ describe("approval_rules as chant's quorum rules", () => {
   it("maps roots to targets and not_author to notAuthor, with a count of 1 when unset", () => {
     expect(quorumOf([prod, staging])).toEqual([
       { targets: ["envs/prod/**"], count: 2, roles: ["platform"], notAuthor: true },
-      { targets: ["envs/staging/**"], count: 1, roles: ["platform", "app-leads"] },
+      { targets: ["envs/staging/**"], count: 1, roles: ["platform", "app-leads"], notAuthor: true },
     ]);
+    expect(quorumOf([{ ...staging, not_author: false }])).toEqual([{ targets: ["envs/staging/**"], count: 1, roles: ["platform", "app-leads"] }]);
   });
 
   it("a wave takes every rule a root of it matches", () => {
@@ -43,13 +44,14 @@ describe("approval_rules as chant's quorum rules", () => {
 });
 
 describe("all and any groups", () => {
-  const two = { roots: ["envs/prod/**"], count: 2 };
-  const lead = { roots: ["envs/prod/**"], roles: ["release-manager"] };
+  const two = { roots: ["envs/prod/**"], count: 2, not_author: false };
+  const lead = { roots: ["envs/prod/**"], roles: ["release-manager"], not_author: false };
   const group = { name: "fast-path", any: [two, lead] };
 
   it("the config takes them nested up to three deep, and holds each rule to its checks", () => {
     expect(() => validateConfig({ approval: "sealed", approval_rules: [group, { all: [staging, { any: [prod] }] }] }, "t")).not.toThrow();
-    expect(() => validateConfig({ approval_rules: [group] }, "t")).toThrow(/approval_rules\[0\]\.any\[1\]: approval: ledger does not prove/);
+    expect(() => validateConfig({ approval_rules: [group] }, "t")).not.toThrow();
+    expect(() => validateConfig({ approval: "ledger", approval_rules: [group] }, "t")).toThrow(/approval_rules\[0\]\.any\[1\]: approval: ledger does not prove/);
     expect(() => validateConfig({ approval: "sealed", approval_rules: [{ all: [two], any: [lead] }] }, "t")).toThrow(/names both all and any/);
     expect(() => validateConfig({ approval: "sealed", approval_rules: [{ any: [] }] }, "t")).toThrow(/approval_rules\[0\]\.any must be a list of rules or groups/);
     expect(() => validateConfig({ approval: "sealed", approval_rules: [{ any: [{ count: 2 }] }] }, "t")).toThrow(/approval_rules\[0\]\.any\[0\]\.roots must be a list of root globs/);
@@ -59,8 +61,9 @@ describe("all and any groups", () => {
   it("are chant's groups, and a wave takes the rules in them its roots match", () => {
     const nodes = quorumOf([group]);
     expect(nodes).toEqual([{ name: "fast-path", any: [{ targets: ["envs/prod/**"], count: 2 }, { targets: ["envs/prod/**"], count: 1, roles: ["release-manager"] }] }]);
-    expect(rulesNeedProof(nodes)).toBe(true);
-    expect(rulesNeedProof(quorumOf([{ any: [two] }]))).toBe(false);
+    expect(rulesNeedProof([group])).toBe(true);
+    expect(rulesNeedProof([{ any: [two] }])).toBe(false);
+    expect(rulesNeedProof([{ any: [{ ...two, not_author: true }] }])).toBe(true);
     expect(rulesReport(nodes, ["envs/dev/app"])).toEqual([]);
     const report = rulesReport(quorumOf([staging, group, { all: [{ any: [two] }] }]), ["envs/prod/app"]);
     expect(report.map((r) => r.group)).toEqual(["any fast-path", "any fast-path", "all 2 > any 1"]);
@@ -84,7 +87,7 @@ describe("a wave under approval_rules", () => {
   const alice = sshKey();
   const bob = sshKey();
   const files = {
-    "terragucci.yml": `approval: sealed\napproval_rules:\n  - roots: ["a"]\n    count: 2\n    roles: [platform]\n`,
+    "terragucci.yml": `approval: sealed\napproval_rules:\n  - roots: ["a"]\n    count: 2\n    roles: [platform]\n    not_author: false\n`,
     ".chant/allowed_signers": `${signerLine("alice", alice)}\n${signerLine("bob", bob)}\n`,
     ".chant/trust.json": JSON.stringify({ schema: 1, roles: { platform: ["alice", "bob"] } }),
   };
@@ -125,7 +128,7 @@ describe("a wave under approval_rules", () => {
     vi.spyOn(console, "log").mockImplementation((l: string) => void lines.push(l));
     const { work, origin, bin } = setup({
       ...files,
-      "terragucci.yml": `approval: sealed\napproval_rules:\n  - name: fast-path\n    any:\n      - roots: ["a"]\n        count: 2\n      - roots: ["a"]\n        roles: [release-manager]\n`,
+      "terragucci.yml": `approval: sealed\napproval_rules:\n  - name: fast-path\n    any:\n      - roots: ["a"]\n        count: 2\n        not_author: false\n      - roots: ["a"]\n        roles: [release-manager]\n        not_author: false\n`,
       ".chant/trust.json": JSON.stringify({ schema: 1, roles: { "release-manager": ["bob"] } }),
     });
     expect(await applyWave(work, opts(bin, 0))).toBe(3);
@@ -142,11 +145,21 @@ describe("a wave under approval_rules", () => {
     vi.spyOn(console, "log").mockImplementation((l: string) => void lines.push(l));
     const { work, origin, bin } = setup({
       ...files,
-      "terragucci.yml": `approval: sealed\napproval_rules:\n  - any:\n      - roots: ["a"]\n        count: 2\n      - roots: ["a"]\n        roles: [release-manager]\n`,
+      "terragucci.yml": `approval: sealed\napproval_rules:\n  - any:\n      - roots: ["a"]\n        count: 2\n      - roots: ["a"]\n        roles: [release-manager]\n        not_author: false\n`,
       ".chant/trust.json": JSON.stringify({ schema: 1, roles: { "release-manager": ["bob"] } }),
     });
     expect(await applyWave(work, opts(bin, 0))).toBe(3);
     approve(origin, sealedBy("bob", digestOf(lines), 1));
     expect(await applyWave(work, opts(bin, 2))).toBe(0);
+  });
+
+  it("a rule that says nothing about the author waits where the change's author cannot be read", async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((l: string) => void lines.push(l));
+    const { work, origin, bin } = setup({ ...files, "terragucci.yml": `approval: sealed\napproval_rules:\n  - roots: ["a"]\n    count: 1\n` });
+    expect(await applyWave(work, opts(bin, 0))).toBe(3);
+    approve(origin, sealedBy("bob", digestOf(lines), 1));
+    expect(await applyWave(work, opts(bin, 2))).toBe(3);
+    expect(lines.join("\n")).toContain("not the author");
   });
 });

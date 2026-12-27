@@ -16,7 +16,7 @@ Every stage takes the root directories and the binary.
 | `tf-check` | format, `validate`, and with [`choudoufu`](/terragucci/concepts/glossary/#choudoufu) a [live check](#check) that needs no cloud credentials; with [`policy`](/terragucci/reference/policy/) set, the policy's own tests | read the repository, with no forge token; when the check finds formatting it exits 3, and chant's commit job formats the pull request's head and pushes the commit (`respond.fmt: commit`, the default; in a Terragrunt repo it runs `terragrunt hcl fmt` too; not with `gitlab.token: protected`) | pass or fail, the log, and the check report |
 | `tf-plan` | plans the affected roots in one run and posts the grouped summary; with [`policy`](/terragucci/reference/policy/) set, fails a denied root | read the repository, comment on pull requests | the grouped summary, and a plan digest per root |
 | `tf-apply` | applies one job per wave; a wave the [gate policy](#gate-policy) holds (under the default `on-destructive`, one that destroys or replaces) waits for an approval; with [`policy`](/terragucci/reference/policy/) set, refuses a denied wave | read the repository, write the [`chant/lifecycle`](/terragucci/concepts/glossary/#chantlifecycle) branch under every gate, post statuses and pull request comments; with `waves.jobs`, push the run's shared lock tag | per wave, whether it waited and its approval command |
-| `tf-drift` | plans every root `-refresh-only` on a schedule and groups what changed outside Terraform | read the repository, write issues | the plan report, and one drift issue |
+| `tf-drift` | plans every root `-refresh-only` on a schedule and groups what changed outside Terraform | read the repository, write issues | the plan report, and a drift issue per root |
 | `tf-publish` | publishes each changed module as an OCI artifact or a git tag | read the repository, push tags or to the registry | the new version and its digest |
 | `tf-rollout` | opens one pull request per wave, moving the pin for that wave's roots | open pull requests, in every project of the wave | per wave, its pull requests and their state |
 
@@ -114,15 +114,15 @@ drift:
 | Identity | with `oidc`, the plan job's read-only role; it never applies |
 | Fails | when a root cannot be refreshed. The command exits 2 when it finds drift, and the job reports it and stays green |
 | Report | stage `tf-drift` ([the report](/terragucci/reference/report/)), kept as an artifact |
-| Issue | at most one open per project, titled `terragucci: drift found`, below |
-| By hand | `npx terragucci stage tf-drift`; with no forge token it writes the report and `issue.md` only, and `--forge` tells GitHub from Forgejo |
+| Issue | at most one open per root, titled `terragucci: drift found in <root>`, below |
+| By hand | `npx terragucci drift`; with no forge token it writes the report and `issue.md` only, and `--forge` tells GitHub from Forgejo |
 
-| This run finds | The issue |
+| This run finds in the root | The root's issue |
 |---|---|
 | drift, and none is open | opens, with a table of each drifted resource and what moved in it |
 | drift, and one is open | updates in place when what drifted changed; the same drift leaves it as it is |
-| no drift in any root | closes, with a comment naming the commit |
-| no drift, but a root could not be planned | stays as it is, since that root is unknown |
+| no drift | closes, with a comment naming the commit |
+| a plan that failed | stays as it is, since the root is unknown |
 
 | Forge | Issue token | Schedule |
 |---|---|---|

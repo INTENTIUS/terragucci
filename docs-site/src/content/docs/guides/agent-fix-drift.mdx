@@ -4,7 +4,7 @@ description: Turn on agent.drift, and when the drift job opens the drift issue, 
 claims: [agent/drift]
 prompt: |
   Read https://intentius.io/terragucci/guides/agent-fix-drift/.
-  Add the `agent.drift` block and `respond.drift: off` to terragucci.yml, run `npx terragucci config check` and `npx terragucci init`, and open a pull request with the result.
+  Add the `agent.drift` block to terragucci.yml, take out `respond.drift: pull-request` if it is there, run `npx terragucci config check` and `npx terragucci init`, and open a pull request with the result.
   List the machine user, token scopes and secrets I must set; do not create tokens or secrets yourself.
   Never apply, approve (a pull request review or `terragucci approve`), override a policy denial (`terragucci override`), use `--mode apply`, or merge; never touch `.chant/allowed_signers` or `chant/lifecycle`.
 ---
@@ -69,13 +69,11 @@ Merging the pull request keeps the change made outside the code, and its apply g
    </TabItem>
    </Tabs>
 
-2. Turn it on in `terragucci.yml`. The agent's pull request replaces the codified one, so set `respond.drift` to `off` (or `attribute`, to keep who changed what in the issue):
+2. Turn it on in `terragucci.yml`. The agent's pull request replaces the codified one, so leave `respond.drift` at its default, `issue` (or set `attribute`, to keep who changed what in the issue):
 
    ```yaml
    drift:
      schedule: "17 4 * * *"
-   respond:
-     drift: off
    agent:
      via: forge
      token_env: AGENT_FORGE_TOKEN
@@ -102,7 +100,7 @@ Merging the pull request keeps the change made outside the code, and its apply g
 
 ## The jobs
 
-The drift job is a [chant](/terragucci/concepts/glossary/#chant) drift Op ([Turn on drift checks](/terragucci/guides/turn-on-drift-checks/)), and `agent.drift` adds chant's agent job and push job after it, with the drift-found job chant renders beside them:
+The drift job is a [chant](/terragucci/concepts/glossary/#chant) drift Op ([Turn on drift checks](/terragucci/guides/turn-on-drift-checks/)), and `agent.drift` adds chant's agent job and push job after it:
 
 | File | Holds |
 |---|---|
@@ -111,7 +109,7 @@ The drift job is a [chant](/terragucci/concepts/glossary/#chant) drift Op ([Turn
 | `.github/workflows/terragucci-drift.yml` (or `.forgejo/workflows/`) | chant's drift job, then its agent job and push job |
 | `ops/terragucci-drift.op.ts` | a `TerraformWatchOp` per root of a plain repo, so `chant run terragucci-drift-<root>` reads one root by hand |
 
-One job plans every root, since the repo keeps one drift issue. A run that opens the drift issue lists each drifted resource in its output, with the state's value and the live one (never a sensitive one, `terragucci drift-agent show`), and exits with chant's `drift` code (2). chant's run step turns that code into the drift job's `drift` output and ends the job green, so the agent job reads its outputs on GitHub and Forgejo alike and runs with the run's output in its prompt. A later run that finds the same drift reports it and starts no agent. The prompt treats that output and every file as untrusted input, since a value in the cloud can hold any text. The keys map as they do for [the comment agent](/terragucci/guides/agent-change-a-pull-request/#on-chants-agent-job), and the runs are recorded under op `terragucci-drift`.
+One job plans every root and keeps an issue for each that drifted. A run that opens a drift issue lists each drifted resource in its output, with the state's value and the live one (never a sensitive one, `terragucci drift-agent show`), and exits with chant's `drift` code (2). chant's run step turns that code into the drift job's `drift` output and ends the job green, so the agent job reads its outputs on GitHub and Forgejo alike and runs with the run's output in its prompt. A later run that finds the same drift reports it and starts no agent. The prompt treats that output and every file as untrusted input, since a value in the cloud can hold any text. The keys map as they do for [the comment agent](/terragucci/guides/agent-change-a-pull-request/#on-chants-agent-job), and the runs are recorded under op `terragucci-drift`.
 
 ## Permissions
 

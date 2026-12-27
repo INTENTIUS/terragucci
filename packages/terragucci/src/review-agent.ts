@@ -54,13 +54,17 @@ import { poster, type Fetch } from "./forge";
 
 /** The plan note in the plan job's report, as `terragucci stage tf-plan` writes it (./report/store.ts). */
 export const PLAN_NOTE_FILE = "note.md";
+import { olderProductDefault, productDefault } from "@intentius/chant/product/defaults";
 import type { ReviewForge, ReviewedPull } from "./review";
 import type { RunArtifact, WorkflowRun } from "@intentius/chant/pr-forge-reads";
 import { productReviewMarker, productReviewNoteBody, productReviewPrompt, type ReviewWords } from "@intentius/chant/op/activities/review-product";
 import { answersOf, MAX_DIFF, quoted, REVIEW_COMMAND, REVIEW_MARKER_PREFIX, REVIEW_RISKS as RISKS, reviewResultMarker, riskOf, type ReviewAnswers, type ReviewQuestion, type ReviewRisk as Risk } from "@intentius/chant/op/activities/review-agent";
 
 /** Where the review instructions live on the default branch unless `review.instructions` names another file. */
-export const REVIEW_INSTRUCTIONS = ".terragucci/review.md";
+export const REVIEW_INSTRUCTIONS = productDefault<string>("config.review instructions", "terragucci")!;
+
+/** Where they lived before: read while the default branch has no {@link REVIEW_INSTRUCTIONS}. */
+export const OLDER_REVIEW_INSTRUCTIONS = olderProductDefault<string>("config.review instructions", "terragucci")!;
 
 export interface ReviewInput {
   command: string;
@@ -301,7 +305,7 @@ export function writeReviewPrompt(o: WritePromptOptions): WrittenPrompt {
   const { pr, head, base, title, body } = o.pull ?? subjectOfPullEvent(event);
   const defaultBranch = env.TG_DEFAULT_BRANCH || event?.repository?.default_branch;
   if (typeof defaultBranch !== "string" || !BRANCH.test(defaultBranch)) throw new ConfigError("review prompt needs the default branch: TG_DEFAULT_BRANCH, or repository.default_branch in the event");
-  const path = o.instructions.replace(/^\.\//, "");
+  let path = o.instructions.replace(/^\.\//, "");
   if (!path || path.startsWith("/") || path.split("/").some((s) => s === ".." || s === "") || !/^[A-Za-z0-9_.\/-]+$/.test(path)) {
     throw new ConfigError(`review.instructions must be a path inside the repository, such as ${REVIEW_INSTRUCTIONS}`);
   }
@@ -312,14 +316,22 @@ export function writeReviewPrompt(o: WritePromptOptions): WrittenPrompt {
     throw new ConfigError(`the checkout has no ${defaultRef}; the review job checks out with the whole history`);
   }
   // The instructions come from the default branch alone. A change that edits them changes nothing until it merges.
-  let instructions: string | undefined;
-  try {
-    instructions = git(["show", `${defaultRef}:${path}`]);
-  } catch {
-    instructions = undefined;
+  const show = (file: string): string | undefined => {
+    try {
+      return git(["show", `${defaultRef}:${file}`]);
+    } catch {
+      return undefined;
+    }
+  };
+  let instructions = show(path);
+  // The default path has moved: the file at the earlier one still counts where the new one is missing.
+  const files = path === REVIEW_INSTRUCTIONS ? [path, OLDER_REVIEW_INSTRUCTIONS] : [path];
+  if (instructions === undefined && files.length > 1) {
+    instructions = show(OLDER_REVIEW_INSTRUCTIONS);
+    if (instructions !== undefined) path = OLDER_REVIEW_INSTRUCTIONS;
   }
   const diff = git(["diff", "--no-color", "--no-ext-diff", "--no-textconv", `refs/remotes/origin/${base}...${head}`]);
-  const changed = git(["diff", "--name-only", "--no-renames", `refs/remotes/origin/${base}...${head}`, "--", path]).trim() !== "";
+  const changed = git(["diff", "--name-only", "--no-renames", `refs/remotes/origin/${base}...${head}`, "--", ...files]).trim() !== "";
   const read = (name: string): string | undefined => (existsSync(join(o.report, name)) ? readFileSync(join(o.report, name), "utf-8") : undefined);
   const noteFile = read(PLAN_NOTE_FILE);
   // The note without its markers: the model reads the note as a person does.

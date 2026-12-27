@@ -581,18 +581,15 @@ jobs:
           GITHUB_TOKEN: '${{ github.token }}'
           CHANT_COMMENT_JOBS: '{"preview":true,"skipForks":true,"applyOnMerge":true,"waves":{"op":"tf-apply","count":2},"noPlanFlags":true,"applyJobs":["apply-wave-1","apply-wave-2"]}'
         run: npx --no-install terragucci components pr-comment --forge github
-  ephemeral:
-    runs-on:
-      - self-hosted
-      - prod
+  ephemeral-plan:
+    runs-on: plan-runner
     container:
       image: img:1
-    if: github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.full_name == github.repository && github.event.action != 'closed'
     permissions:
-      contents: write
-      pull-requests: read
+      contents: read
     concurrency:
-      group: terragucci-ephemeral-${{ github.repository }}-${{ github.event.pull_request.number }}
+      group: terragucci-ephemeral-${{ github.repository }}-${{ github.event.pull_request.number }}-plan
       cancel-in-progress: false
     env:
       TF_VAR_db_password: '${{ secrets.TF_VAR_db_password }}'
@@ -600,19 +597,106 @@ jobs:
       TG_TOKEN: '${{ github.token }}'
       TG_PR: '${{ github.event.pull_request.number }}'
       TG_SHA: '${{ github.event.pull_request.head.sha }}'
-      TG_ACTION: '${{ github.event.action }}'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-      - name: Apply the pull request's copy of the ephemeral roots, or destroy it once it closes
+      - name: Plan the pull request's copy of the ephemeral roots
+        shell: bash
+        run: terragucci ephemeral up --plan-only --report .terragucci-ephemeral/plan.json --pr "$TG_PR" --head "$TG_SHA" --binary tofu
+      - name: Hand the plan's report on
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ephemeral-plan
+          path: .terragucci-ephemeral/plan.json
+          if-no-files-found: ignore
+  ephemeral-check:
+    runs-on:
+      - self-hosted
+      - linux
+    container:
+      image: img:1
+    needs: ephemeral-plan
+    permissions:
+      contents: read
+    outputs:
+      CHANT_PR_ENV_APPROVED: '${{ steps.check.outputs.CHANT_PR_ENV_APPROVED }}'
+    env:
+      TG_TOKEN: '${{ github.token }}'
+      TG_PR: '${{ github.event.pull_request.number }}'
+      TG_SHA: '${{ github.event.pull_request.head.sha }}'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - name: Get the plan's report
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ephemeral-plan
+          path: .terragucci-ephemeral
+      - id: check
+        name: Ask whether a person approved this head commit with this plan
         shell: bash
         run: |-
-          if [ "${TG_ACTION:-}" = closed ]; then
-            terragucci ephemeral down --pr "$TG_PR" --reason closed --binary tofu
-          else
-            terragucci ephemeral up --pr "$TG_PR" --head "$TG_SHA" --binary tofu
-          fi
+          set +e
+          terragucci ephemeral check --pr "$TG_PR" --head "$TG_SHA" --report .terragucci-ephemeral/plan.json --out terragucci-ephemeral-approved.env
+          code=$?
+          [ -f terragucci-ephemeral-approved.env ] && cat terragucci-ephemeral-approved.env >>"$GITHUB_OUTPUT"
+          exit "$code"
+  ephemeral:
+    runs-on:
+      - self-hosted
+      - prod
+    container:
+      image: img:1
+    permissions:
+      contents: write
+      pull-requests: read
+    concurrency:
+      group: terragucci-ephemeral-${{ github.repository }}-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    needs: ephemeral-check
+    if: needs.ephemeral-check.outputs.CHANT_PR_ENV_APPROVED == 'true'
+    env:
+      TF_VAR_db_password: '${{ secrets.TF_VAR_db_password }}'
+      TF_VAR_region: '${{ vars.TF_VAR_region }}'
+      TG_TOKEN: '${{ github.token }}'
+      TG_PR: '${{ github.event.pull_request.number }}'
+      TG_SHA: '${{ github.event.pull_request.head.sha }}'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - name: Apply the pull request's copy of the ephemeral roots
+        shell: bash
+        run: terragucci ephemeral up --pr "$TG_PR" --head "$TG_SHA" --binary tofu
+  ephemeral-down:
+    runs-on:
+      - self-hosted
+      - prod
+    container:
+      image: img:1
+    permissions:
+      contents: write
+      pull-requests: read
+    concurrency:
+      group: terragucci-ephemeral-${{ github.repository }}-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    if: github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.full_name == github.repository && github.event.action == 'closed'
+    env:
+      TF_VAR_db_password: '${{ secrets.TF_VAR_db_password }}'
+      TF_VAR_region: '${{ vars.TF_VAR_region }}'
+      TG_TOKEN: '${{ github.token }}'
+      TG_PR: '${{ github.event.pull_request.number }}'
+      TG_SHA: '${{ github.event.pull_request.head.sha }}'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - name: Destroy the pull request's copy of the ephemeral roots
+        shell: bash
+        run: terragucci ephemeral down --pr "$TG_PR" --reason closed --binary tofu
   apply-wave-1:
     runs-on:
       - self-hosted

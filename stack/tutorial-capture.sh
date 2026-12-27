@@ -689,7 +689,7 @@ step_drift() {
     done
     log "drift: the dispatched run ended '${status:-unknown}'"
     issue="$(api "$URL/api/v1/repos/$REPO/issues?state=open&type=issues&limit=50" \
-      | jq -r '[.[] | select((.body // "") | contains("<!-- terragucci:drift -->"))][0].number // empty')"
+      | jq -r '[.[] | select((.body // "") | contains("<!-- terragucci:drift envs/staging/orders -->"))][0].number // empty')"
     [ "$status" = success ] || refuse drift "the drift run ended '${status:-unknown}'"
     if [ -n "$issue" ]; then body_view drift issue "$REPO" "$issue"; else log "drift: no drift issue is open"; fi
   else

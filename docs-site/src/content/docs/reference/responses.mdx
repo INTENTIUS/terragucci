@@ -16,7 +16,7 @@ Every event has a default response that needs no model. No response runs a codin
 | plan finished | the grouped summary as the pull-request note | none |
 | wave refused | a root-by-root diff of the approved plan against the current one, naming the attributes that moved | `off` |
 | apply failed | triage from a table of known provider errors, each with its likely fix | `off` |
-| drift found | a pull request writing the live value where the root sets a literal, and import blocks for resources the state does not hold | `attribute`, which also names who changed each drifted attribute; `off` |
+| drift found | an issue for each root that drifted | `pull-request`, which also opens a pull request writing the live value where the root sets a literal, and import blocks for resources the state does not hold; `attribute`, which adds who changed each drifted attribute to both; `off`, the issue alone |
 | tip raised | one small pull request per tip: pin a provider from its lock file, add a lock file, add a canary | `off` |
 | format check failed | a `fmt` commit on the pull request's branch, on request | `off` |
 | module published | release notes from conventional commits | `off` |
@@ -30,7 +30,7 @@ Set a response per event under `respond` in `terragucci.yml`; a key you leave ou
 
 ```yaml
 respond:
-  drift: pull-request        # the default; attribute names who changed each attribute
+  drift: pull-request        # the issue, and a pull request with the live values
   apply-failed: triage       # the default
   plan: summary
 ```
@@ -40,7 +40,7 @@ respond:
 | `plan` | `summary` | `summary` |
 | `wave-refused` | `diff`, `summary`, `off` | `diff` |
 | `apply-failed` | `triage`, `off` | `triage` |
-| `drift` | `pull-request`, `attribute`, `off` | `pull-request` |
+| `drift` | `issue`, `pull-request`, `attribute`, `off` | `issue` |
 | `tips` | `pull-request`, `off` | `pull-request` |
 | `fmt` | `commit`, `off` | `commit` |
 | `publish` | `notes`, `off` | `notes` |
@@ -101,7 +101,7 @@ The table covers AWS provider errors and Terraform's state lock message; any oth
 
 ## Drift
 
-A refresh-only plan finds the drift (a full plan on a [choudoufu](/terragucci/concepts/glossary/#choudoufu) root under live resource markers), and the pull request writes the live value where the root's own resource block holds a literal. Merging it accepts the outside change, so read it first.
+A refresh-only plan finds the drift (a full plan on a [choudoufu](/terragucci/concepts/glossary/#choudoufu) root under live resource markers) and keeps an issue for each root that drifted. Under `pull-request` and `attribute` the drift job also runs `respond drift`, and its pull request writes the live value where the root's own resource block holds a literal. Merging it accepts the outside change, so read it first.
 
 Other changes are only reported:
 
@@ -136,7 +136,7 @@ With `respond.drift: attribute`, each drifted attribute goes through three steps
 | the `aws` CLI, version 2 | the generated drift job installs it against a pinned SHA-256 unless it is on the path; a pipeline you write installs it the same way |
 | `cloudtrail:LookupEvents` | on the job's role |
 | the region | `audit_region`, else the CLI's |
-| roots or Terragrunt units | `terragucci stage tf-drift` lists who changed each attribute in the drift issue, under its root or unit |
+| roots or Terragrunt units | `terragucci drift` lists who changed each attribute in the drift issue, under its root or unit |
 | `decide.token_env` | received on GitHub and Forgejo |
 
 If step 2 cannot run, it says so and step 3 follows.

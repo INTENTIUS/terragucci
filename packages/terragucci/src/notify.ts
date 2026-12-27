@@ -40,6 +40,8 @@ import { driftNotice as productDriftNotice } from "@intentius/chant/product/drif
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { OUTCOME_SCHEMA, waveGate, type WaveOutcome } from "./apply";
+import { notifyWaveLabel } from "@intentius/chant/ci-product-words";
+import { waveName } from "./chant-waves";
 import { productWords, TERRAGUCCI_WORDS } from "./ci-words";
 import { reportDrift } from "./report/drift";
 import type { Report } from "./report/schema";
@@ -153,8 +155,8 @@ const HEADLINE: Record<WaveEvent, string> = {
   failed: "failed",
 };
 
-/** What happened to the wave: the first line, after `terragucci: `. */
-const summary = (n: WaveNotice): string => `wave ${n.wave} of ${n.project} ${HEADLINE[n.event]}`;
+/** What happened to the wave: the first line, after `terragucci: `. The wave's label is the words' own (./ci-words.ts), as in chant's messages. */
+const summary = (n: WaveNotice): string => `${notifyWaveLabel(productWords(), { k: n.wave, name: waveName(n.wave), spec: TERRAGUCCI_WORDS.op })} in ${n.project} ${HEADLINE[n.event]}`;
 
 /** The first line of every message. */
 export function headline(n: WaveNotice): string {

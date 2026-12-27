@@ -24,6 +24,17 @@
  *       pr-<n> pr-env --plan <digest>`); once it
  *       applies, `_pr-envs/records.jsonl` on chant/lifecycle records the
  *       copy, its roots and their state keys, its commit and its expiry.
+ *       With `ephemeral.identity: plan-then-apply` (the default) the approval
+ *       names the head commit with the plans, and the pipeline runs three jobs:
+ *       `up --plan-only --report <file>` with the plan identity, `check`, and
+ *       `up` with the apply identity once `check` answered yes. With
+ *       `identity: apply` one job plans and applies, and the approval names the
+ *       plans alone.
+ *   terragucci ephemeral check --pr <n> --head <sha> --report <file> --out <file>
+ *       Between the two: reads the plan job's report as data, runs none of the
+ *       pull request's code and holds no cloud identity. It writes
+ *       `CHANT_PR_ENV_APPROVED=true` or `=false` to `--out`, and exits 3 while
+ *       nobody has approved that head with that plan.
  *   terragucci ephemeral down --pr <n> --reason closed|expired
  *       Destroys the live copy: each root's `plan -destroy`, then the apply of
  *       that plan, in reverse order, from the commit the copy was applied
@@ -68,12 +79,14 @@
  * live copies and their expiry, and the estate page shows them.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { waveSetDigest, type WaveMember } from "@intentius/chant/gated-waves";
 import { samePlanDigest } from "@intentius/chant/lifecycle/plan-digest";
+import { PR_ENV_APPROVED_VAR } from "@intentius/chant/ci-jobs";
 import {
+  prEnvCheck,
   prEnvDown,
   prEnvSweep,
   prEnvUp,
@@ -93,6 +106,7 @@ import { binaryEnv, runBinarySync } from "./binary-env";
 import {
   ConfigError,
   EPHEMERAL_TTL,
+  ephemeralIdentity,
   findConfig,
   loadConfig,
   resolveRepo,
@@ -615,6 +629,10 @@ export interface UpOptions extends EphemeralOptions {
   pr: number;
   /** The pull request's head. Default: the forge's pull request ref. */
   head?: string;
+  /** Plan, read the gate and stop: the plan job's half of `identity: plan-then-apply`. Nothing applies or is recorded. */
+  planOnly?: boolean;
+  /** Where the run's report is written as JSON, for {@link ephemeralCheck}. */
+  report?: string;
 }
 
 /**
@@ -668,12 +686,18 @@ export async function ephemeralUp(repo: string, options: UpOptions): Promise<num
       adapter,
       ports: p,
       actor: r.actor,
+      approval: ephemeralIdentity(r.settings.ephemeral) === "apply" ? "plan" : "head",
+      ...(options.planOnly ? { planOnly: true } : {}),
       ...(runUrl ? { runUrl } : {}),
       ...(options.now ? { now: () => new Date(options.now!) } : {}),
     });
+    if (options.report) {
+      mkdirSync(dirname(resolve(options.report)), { recursive: true });
+      writeFileSync(resolve(options.report), `${JSON.stringify(result.report, null, 2)}\n`);
+    }
     if (adapter.refused instanceof ConfigError || adapter.refused instanceof CopyRefusedError) throw adapter.refused instanceof ConfigError ? adapter.refused : new ConfigError(adapter.refused.message);
     if (adapter.refused) return EPHEMERAL_EXIT.failed;
-    report(r, label, result);
+    report(r, label, result, options.planOnly === true);
     if (result.record) await writeLive(repo, r, p, pr, options.now ?? new Date().toISOString());
     return result.exit;
   } finally {
@@ -682,14 +706,49 @@ export async function ephemeralUp(repo: string, options: UpOptions): Promise<num
   }
 }
 
+export interface CheckOptions extends EphemeralOptions {
+  pr: number;
+  /** The pull request's head, as the forge's event names it: a full commit sha. */
+  head: string;
+  /** The report `up --plan-only --report` wrote. */
+  report: string;
+  /** Where `CHANT_PR_ENV_APPROVED=true` or `=false` is written, for the apply job to start by. */
+  out: string;
+}
+
+/**
+ * Whether the apply job may take the apply identity and run: a person
+ * approved this head commit with this plan (chant's `prEnvCheck`). It runs
+ * none of the pull request's code. An empty plan starts no apply.
+ */
+export async function ephemeralCheck(repo: string, options: CheckOptions): Promise<number> {
+  const r = await ready(repo, options);
+  let handed: unknown;
+  try {
+    handed = JSON.parse(readFileSync(resolve(options.report), "utf-8"));
+  } catch {
+    handed = undefined;
+  }
+  const checked = await prEnvCheck({ pr: options.pr, head: options.head, report: handed, ports: await ports(repo, r, options, true) });
+  mkdirSync(dirname(resolve(options.out)), { recursive: true });
+  writeFileSync(resolve(options.out), `${PR_ENV_APPROVED_VAR}=${checked.approved}\n`);
+  r.log(`pull request ${options.pr}: ${checked.message}`);
+  return checked.exit;
+}
+
 /** What an up came to, in the job's log: the approve command while it waits. */
-function report(r: Ready, label: string, result: PrEnvRunResult): void {
+function report(r: Ready, label: string, result: PrEnvRunResult, planOnly = false): void {
   const { report: rep } = result;
   if (rep.status === "waiting" || rep.status === "changed") {
-    if (rep.status === "changed") r.log(`${label}: an approval stands for another digest, and its copy planned differently since, so nothing applied. Approve these plans with:`);
-    else r.log(`${label}: its copy waits for an approval of digest ${rep.digest}. Read its plans above, then approve them with:`);
-    r.log(`  ${ephemeralApproveCommand(rep.pr, rep.digest, r.sealed)}`);
-    r.log("Then run the pull request's ephemeral job again, or push to it.");
+    const digest = rep.approvalDigest ?? rep.digest;
+    if (rep.status === "changed") r.log(`${label}: an approval stands for another digest, and its copy ${rep.approvalDigest ? "is at another commit or planned" : "planned"} differently since, so nothing applied. Approve these plans with:`);
+    else r.log(`${label}: its copy waits for an approval of digest ${digest}. Read its plans above, then approve them with:`);
+    r.log(`  ${ephemeralApproveCommand(rep.pr, digest, r.sealed)}`);
+    r.log(planOnly ? "Then run the pull request's failed ephemeral-check job again." : "Then run the pull request's ephemeral job again, or push to it.");
+    return;
+  }
+  if (rep.status === "ready") {
+    r.log(`${label}: ${rep.approvedBy ? `its plans are approved by ${rep.approvedBy.join(", ")}` : "its plans change nothing, so there is nothing to apply"}`);
     return;
   }
   if (rep.status === "applied") r.log(`${label}: its copy applied; it expires ${rep.expiresAt}, and closing the pull request destroys it before then`);

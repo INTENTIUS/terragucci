@@ -6,6 +6,7 @@ import { parseYAML } from "@intentius/chant/yaml";
 import { livePrEnvironments, parsePrEnvRecords, type PrEnvRecord } from "@intentius/chant/components/pr-environment";
 import {
   EPHEMERAL_RECORDS,
+  ephemeralCheck,
   ephemeralDown,
   ephemeralLedger,
   ephemeralSweep,
@@ -16,7 +17,7 @@ import {
   updateList,
 } from "../src/ephemeral";
 import { validateConfig, type ForgeName } from "../src/config";
-import { EPHEMERAL_PLAN, renderPipeline } from "../src/render";
+import { renderPipeline } from "../src/render";
 import { ledgerEntries, PR_ENV_RECORDS_FILE } from "../src/report/audit";
 import { gateLedgerLinesFromLog } from "@intentius/chant/lifecycle/gate-audit";
 import { buildEstate, renderEstateHtml } from "../src/report/estate";
@@ -230,6 +231,51 @@ describe("a pull request's copy", () => {
     expect(done(s.origin)[0]).toMatchObject({ approvedBy: ["alice"], expiresAt: T(2 + 24 * 60) });
   });
 
+  it("plans in one job, checks in another and applies in a third, and the approval names the head commit with its plan", async () => {
+    const s = setup('ephemeral:\n  roots: ["preview/app"]\n');
+    const report = join(s.log, "..", "handed", "plan.json");
+    const answer = join(s.log, "..", "answer.env");
+    const plan = () => ephemeralUp(s.work, { ...opts(s), pr: 7, head: s.head, planOnly: true, report, now: T(0) });
+    const check = (head = s.head) => ephemeralCheck(s.work, { ...opts(s), pr: 7, head, report, out: answer });
+    // The plan job made its plan, so it passes; the check is what waits.
+    expect(await plan()).toBe(0);
+    expect(lines(s.log)).toEqual([]);
+    const handed = JSON.parse(readFileSync(report, "utf-8"));
+    expect(handed).toMatchObject({ status: "waiting", head: s.head });
+    const digest = digestOf(s);
+    expect(digest).toBe(handed.approvalDigest);
+    expect(digest).not.toBe(handed.digest);
+    expect(await check()).toBe(3);
+    expect(readFileSync(answer, "utf-8")).toBe("CHANT_PR_ENV_APPROVED=false\n");
+    expect(s.out.join("\n")).toContain("Then run the pull request's failed ephemeral-check job again.");
+    // An approval of the plan's digest alone does not count, nor one of this head for another.
+    approve(s, 7, handed.digest);
+    expect(await check()).toBe(3);
+    approve(s, 7, digest);
+    expect(await check("f".repeat(40))).toBe(3);
+    expect(await check()).toBe(0);
+    expect(readFileSync(answer, "utf-8")).toBe("CHANT_PR_ENV_APPROVED=true\n");
+    expect(done.bind(null, s.origin)).toThrow();
+    expect(await ephemeralUp(s.work, { ...opts(s), pr: 7, head: s.head, now: T(1) })).toBe(0);
+    expect(lines(s.log)).toEqual(["app-create"]);
+    expect(done(s.origin)[0]).toMatchObject({ approvedBy: ["alice"], planDigest: handed.digest });
+    // No report handed on: nothing is approved, and the check fails.
+    expect(await ephemeralCheck(s.work, { ...opts(s), pr: 7, head: s.head, report: `${report}.gone`, out: answer })).toBe(1);
+    expect(readFileSync(answer, "utf-8")).toBe("CHANT_PR_ENV_APPROVED=false\n");
+  });
+
+  it("identity: apply keeps the approval of the plan's digest alone, in one job", async () => {
+    const s = setup('ephemeral:\n  roots: ["preview/app"]\n  identity: apply\n');
+    const report = join(s.log, "..", "up.json");
+    expect(await ephemeralUp(s.work, { ...opts(s), pr: 7, head: s.head, report, now: T(0) })).toBe(3);
+    const handed = JSON.parse(readFileSync(report, "utf-8"));
+    expect(handed.approvalDigest).toBeUndefined();
+    expect(digestOf(s)).toBe(handed.digest);
+    approve(s, 7, handed.digest);
+    expect(await ephemeralUp(s.work, { ...opts(s), pr: 7, head: s.head, now: T(1) })).toBe(0);
+    expect(lines(s.log)).toEqual(["app-create"]);
+  });
+
   it("destroys a copy terragucci applied before chant ran the copies, from the records it kept then", async () => {
     const s = setup('gate: never\nephemeral:\n  roots: ["preview/app"]\n');
     const legacy = { version: 1, kind: "ephemeral-apply", op: "tf-ephemeral", gate: "pr-7", pr: 7, suffix: "pr-7", roots: [{ root: "preview/app", location: "s3://state/x/preview/app-pr-7.tfstate", result: "applied" }], planDigest: "d", by: "dev", timestamp: T(0), result: "applied", commit: s.head, expiresAt: T(60) };
@@ -364,6 +410,8 @@ describe("ephemeral in terragucci.yml", () => {
     expect(() => validateConfig({ ephemeral: { roots: ["a"], ttl: "2w" } }, "t")).toThrow("config.ephemeral.ttl must be a duration");
     expect(() => validateConfig({ ephemeral: { roots: ["a"], sweep: 2 } }, "t")).toThrow("config.ephemeral.sweep must be a whole number of minutes from 5 to 60");
     expect(() => validateConfig({ ephemeral: { roots: ["a"], workspace: "x" } }, "t")).toThrow("config.ephemeral.workspace is not a setting");
+    expect(validateConfig({ ephemeral: { roots: ["a"], identity: "apply" } }, "t")).toMatchObject({ ephemeral: { identity: "apply" } });
+    expect(() => validateConfig({ ephemeral: { roots: ["a"], identity: "plan" } }, "t")).toThrow("config.ephemeral.identity must be plan-then-apply or apply");
     // Every binary and repo shape takes it: a Terragrunt repo and synth alike.
     expect(validateConfig({ terragrunt: { version: "1.1.0" }, ephemeral: { roots: ["a"] } }, "t")).toMatchObject({ ephemeral: { roots: ["a"] } });
     expect(validateConfig({ synth: "npx cdktn synth", ephemeral: { roots: ["a"] } }, "t")).toMatchObject({ synth: "npx cdktn synth" });
@@ -376,8 +424,42 @@ describe("the ephemeral jobs", () => {
   const pipeline = (forge: ForgeName, extra: Record<string, unknown> = {}) =>
     renderPipeline({ forge, binary: "tofu", version: "1.13.1", image: "img:1", layers: tree, env: {}, ephemeral: { sweep: 15 }, ...extra } as never);
 
-  it.each(["github", "forgejo"] as const)("%s: the default branch's workflow applies a pull request's copy and destroys it on close, and a schedule sweeps", (forge) => {
-    const rendered = pipeline(forge, { oidc: { plan_role: "arn:aws:iam::1:role/p", apply_role: "arn:aws:iam::1:role/a" } });
+  const oidcRoles = { plan_role: "arn:aws:iam::1:role/p", apply_role: "arn:aws:iam::1:role/a" };
+  type J = { if?: string; needs?: string; permissions?: Record<string, string>; steps: { run?: string; uses?: string }[]; outputs?: Record<string, string>; "runs-on"?: unknown; tags?: unknown };
+  const runOf = (j: J): string => j.steps.map((x) => x.run ?? "").join("\n");
+
+  it.each(["github", "forgejo"] as const)("%s: a pull request's copy is planned with the plan role, checked with none, and applied with the apply role only once the check says it is approved", (forge) => {
+    const jobs = body(pipeline(forge, { oidc: oidcRoles }).content).jobs as Record<string, J>;
+    const here = "github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.full_name == github.repository";
+    const plan = jobs["ephemeral-plan"]!;
+    expect(plan.if).toBe(`${here} && github.event.action != 'closed'`);
+    // Forgejo has no per-job token scopes, so its jobs carry id-token alone.
+    const allowed = (p: Record<string, string>): unknown => (forge === "github" ? p : p["id-token"] ? { "id-token": "write" } : undefined);
+    expect(plan.permissions).toEqual(allowed({ contents: "read", "id-token": "write" }));
+    expect(runOf(plan)).toContain("role/p");
+    expect(runOf(plan)).not.toContain("role/a");
+    expect(runOf(plan)).toContain('terragucci ephemeral up --plan-only --report .terragucci-ephemeral/plan.json --pr "$TG_PR" --head "$TG_SHA"');
+    const check = jobs["ephemeral-check"]!;
+    expect(check.needs).toBe("ephemeral-plan");
+    expect(check.permissions).toEqual(allowed({ contents: "read" }));
+    expect(runOf(check)).not.toMatch(/role\//);
+    expect(check.outputs).toEqual({ CHANT_PR_ENV_APPROVED: "${{ steps.check.outputs.CHANT_PR_ENV_APPROVED }}" });
+    const up = jobs.ephemeral!;
+    expect(up.needs).toBe("ephemeral-check");
+    expect(up.if).toBe("needs.ephemeral-check.outputs.CHANT_PR_ENV_APPROVED == 'true'");
+    expect(up.permissions).toEqual(allowed({ contents: "write", "pull-requests": "read", "id-token": "write" }));
+    expect(runOf(up)).toContain("role/a");
+    expect(runOf(up)).not.toContain("role/p");
+    expect(runOf(up)).not.toContain("ephemeral down");
+    const down = jobs["ephemeral-down"]!;
+    expect(down.if).toBe(`${here} && github.event.action == 'closed'`);
+    expect(down.needs).toBeUndefined();
+    expect(runOf(down)).toContain('terragucci ephemeral down --pr "$TG_PR" --reason closed');
+    expect(runOf(down)).toContain("role/a");
+  });
+
+  it.each(["github", "forgejo"] as const)("%s, identity: apply: the default branch's workflow applies a pull request's copy and destroys it on close in one job, and a schedule sweeps", (forge) => {
+    const rendered = pipeline(forge, { ephemeral: { sweep: 15, identity: "apply" }, oidc: oidcRoles });
     const doc = body(rendered.content);
     expect(doc.on.pull_request_target.types).toEqual(["opened", "reopened", "synchronize", "closed"]);
     const job = doc.jobs.ephemeral;
@@ -396,6 +478,7 @@ describe("the ephemeral jobs", () => {
     const sw = body(sweep.content);
     expect(sw.on.schedule).toEqual([{ cron: "*/15 * * * *" }]);
     expect(sw.jobs.sweep.steps.map((x: { run?: string }) => x.run ?? "").join("\n")).toContain("terragucci ephemeral sweep");
+    expect(Object.keys(doc.jobs).filter((n) => n.startsWith("ephemeral"))).toEqual(["ephemeral"]);
     // The push's jobs do not run on the pull request's events.
     for (const [name, j] of Object.entries(doc.jobs as Record<string, { if?: string; needs?: unknown }>)) {
       if (name === "ephemeral") continue;
@@ -414,30 +497,34 @@ describe("the ephemeral jobs", () => {
     expect(driftOp(out, "gitlab")!.job.rules[0].if).toContain('$TERRAGUCCI_SCHEDULE != "ephemeral"');
   });
 
-  it("up's identity and runner are inputs: apply's unless the pipeline is given others, and a destroy keeps the apply identity", () => {
-    const oidc = { plan_role: "arn:aws:iam::1:role/p", apply_role: "arn:aws:iam::1:role/a" };
-    const runner = { plan: "ci", apply: "prod" };
-    for (const forge of ["github", "forgejo", "gitlab"] as const) {
-      const jobs = (ephemeral: Record<string, unknown>) => {
-        const doc = body(pipeline(forge, { oidc, runner, ephemeral: { sweep: 15, ...ephemeral } }).content);
-        const job = (doc.jobs ?? doc).ephemeral;
-        return { at: job["runs-on"] ?? job.tags, run: (job.steps?.map((x: { run?: string }) => x.run ?? "") ?? job.script).join("\n") as string };
-      };
-      const at = (label: string) => (forge === "gitlab" ? [label] : label);
-      const today = jobs({});
-      expect(today, forge).toEqual(jobs({ plan: EPHEMERAL_PLAN }));
-      expect(today.at).toEqual(at("prod"));
-      expect(today.run).not.toContain("role/p");
+  it("GitLab plans with the plan role, checks with none, and the apply job stops before its login unless the check answered yes", () => {
+    const doc = body(pipeline("gitlab", { oidc: oidcRoles }).content);
+    const text = (name: string): string => (doc[name].script as string[]).join("\n");
+    expect(text("ephemeral-plan")).toContain("role/p");
+    expect(text("ephemeral-plan")).not.toContain("role/a");
+    expect(doc["ephemeral-plan"].id_tokens).toBeDefined();
+    expect(doc["ephemeral-plan"].artifacts).toEqual({ when: "always", paths: [".terragucci-ephemeral/"] });
+    expect(doc["ephemeral-check"].needs).toEqual(["ephemeral-plan"]);
+    expect(doc["ephemeral-check"].id_tokens).toBeUndefined();
+    expect(text("ephemeral-check")).not.toMatch(/role\//);
+    expect(doc["ephemeral-check"].artifacts).toEqual({ reports: { dotenv: "terragucci-ephemeral-approved.env" } });
+    expect(doc.ephemeral.needs).toEqual(["ephemeral-check"]);
+    const up = text("ephemeral");
+    expect(up.indexOf("no approved plan to apply")).toBeGreaterThan(-1);
+    expect(up.indexOf("no approved plan to apply")).toBeLessThan(up.indexOf("role/a"));
+    // identity: apply keeps the one job.
+    const one = body(pipeline("gitlab", { oidc: oidcRoles, ephemeral: { sweep: 15, identity: "apply" } }).content);
+    expect(Object.keys(one).filter((n) => n.startsWith("ephemeral"))).toEqual(["ephemeral", "ephemeral-sweep"]);
+    expect(one.ephemeral.script.join("\n")).not.toContain("no approved plan");
+  });
 
-      const planned = jobs({ plan: { identity: "plan", runner: "plan" } });
-      expect(planned.at).toEqual(at("ci"));
-      const [down, up] = forge === "gitlab" ? ["", planned.run] : planned.run.split("\nelse\n");
-      expect(up).toContain("role/p");
-      expect(up).not.toContain("role/a");
-      if (forge !== "gitlab") {
-        expect(down).toContain("role/a");
-        expect(down).not.toContain("role/p");
-      }
+  it("the plan runs on the plan stage's runner, and the jobs that apply on the apply stage's", () => {
+    const runner = { default: "any", plan: "ci", apply: "prod" };
+    for (const forge of ["github", "forgejo", "gitlab"] as const) {
+      const doc = body(pipeline(forge, { oidc: oidcRoles, runner }).content);
+      const at = (name: string): unknown => { const j = (doc.jobs ?? doc)[name]; return j["runs-on"] ?? j.tags[0]; };
+      expect([at("ephemeral-plan"), at("ephemeral-check"), at("ephemeral")], forge).toEqual(["ci", "any", "prod"]);
+      if (forge !== "gitlab") expect(at("ephemeral-down")).toBe("prod");
     }
   });
 

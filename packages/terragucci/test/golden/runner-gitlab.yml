@@ -409,6 +409,64 @@ comments:
   tags:
     - docker
 
+ephemeral-plan:
+  stage: apply
+  image:
+    name: img:1
+  variables:
+    TF_IN_AUTOMATION: '1'
+    TF_INPUT: '0'
+    TG_TOKEN: '$GITLAB_TOKEN'
+    TG_SHA: '$CI_COMMIT_SHA'
+    TG_BRANCH: '$CI_DEFAULT_BRANCH'
+    TG_PR: '$CI_MERGE_REQUEST_IID'
+    GIT_DEPTH: '0'
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_PROJECT_PATH == $CI_PROJECT_PATH'
+  resource_group: terragucci-ephemeral-plan-$CI_MERGE_REQUEST_IID
+  script:
+    - |-
+      bash <<'EPHEMERAL' || exit $?
+      git remote set-url origin "${CI_SERVER_PROTOCOL}://oauth2:${TG_TOKEN}@${CI_SERVER_FQDN}/${CI_PROJECT_PATH}.git"
+      git fetch -q origin "+refs/heads/${CI_DEFAULT_BRANCH}:refs/remotes/origin/${CI_DEFAULT_BRANCH}"
+      terragucci ephemeral up --plan-only --report .terragucci-ephemeral/plan.json --pr "$CI_MERGE_REQUEST_IID" --head "${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}" --base "origin/${CI_DEFAULT_BRANCH}" --binary tofu
+      EPHEMERAL
+  artifacts:
+    when: always
+    paths:
+      - .terragucci-ephemeral/
+  tags:
+    - docker
+
+ephemeral-check:
+  stage: apply
+  image:
+    name: img:1
+  variables:
+    TF_IN_AUTOMATION: '1'
+    TF_INPUT: '0'
+    TG_TOKEN: '$GITLAB_TOKEN'
+    TG_SHA: '$CI_COMMIT_SHA'
+    TG_BRANCH: '$CI_DEFAULT_BRANCH'
+    TG_PR: '$CI_MERGE_REQUEST_IID'
+    GIT_DEPTH: '0'
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_PROJECT_PATH == $CI_PROJECT_PATH'
+  needs:
+    - ephemeral-plan
+  script:
+    - |-
+      bash <<'EPHEMERAL' || exit $?
+      git remote set-url origin "${CI_SERVER_PROTOCOL}://oauth2:${TG_TOKEN}@${CI_SERVER_FQDN}/${CI_PROJECT_PATH}.git"
+      git fetch -q origin "+refs/heads/${CI_DEFAULT_BRANCH}:refs/remotes/origin/${CI_DEFAULT_BRANCH}"
+      terragucci ephemeral check --pr "$CI_MERGE_REQUEST_IID" --head "${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}" --base "origin/${CI_DEFAULT_BRANCH}" --report .terragucci-ephemeral/plan.json --out terragucci-ephemeral-approved.env
+      EPHEMERAL
+  artifacts:
+    reports:
+      dotenv: terragucci-ephemeral-approved.env
+  tags:
+    - docker
+
 ephemeral:
   stage: apply
   image:
@@ -423,10 +481,13 @@ ephemeral:
     GIT_DEPTH: '0'
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_PROJECT_PATH == $CI_PROJECT_PATH'
+  needs:
+    - ephemeral-check
   resource_group: terragucci-ephemeral-$CI_MERGE_REQUEST_IID
   script:
     - |-
       bash <<'EPHEMERAL' || exit $?
+      if [ "${CHANT_PR_ENV_APPROVED:-}" != true ]; then echo "no approved plan to apply"; exit 0; fi
       git remote set-url origin "${CI_SERVER_PROTOCOL}://oauth2:${TG_TOKEN}@${CI_SERVER_FQDN}/${CI_PROJECT_PATH}.git"
       git fetch -q origin "+refs/heads/${CI_DEFAULT_BRANCH}:refs/remotes/origin/${CI_DEFAULT_BRANCH}"
       terragucci ephemeral up --pr "$CI_MERGE_REQUEST_IID" --head "${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}" --base "origin/${CI_DEFAULT_BRANCH}" --binary tofu

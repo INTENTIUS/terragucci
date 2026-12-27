@@ -7,7 +7,7 @@
 import { appliedState as chantAppliedState, rolloutForge, type CommitCheck, type RolloutForge } from "@intentius/chant/rollout";
 import type { Fetch, ForgeTarget } from "../forge";
 import { productWords } from "../ci-words";
-import { DRIFT_MARKER } from "../report/drift";
+import { openDriftIssues } from "../report/drift";
 import { mayRun, teamReads, type CommentAllow, type TeamReads } from "../comment-allow";
 
 export type { CommitCheck, ListedPullRequest, RolloutForge, SoakSkip, WavePullRequest } from "@intentius/chant/rollout";
@@ -20,10 +20,9 @@ export type { CommitCheck, ListedPullRequest, RolloutForge, SoakSkip, WavePullRe
  */
 export function fetchForge(fetch: Fetch, t: ForgeTarget, o: { allow?: CommentAllow; teams?: TeamReads; env?: NodeJS.ProcessEnv } = {}): RolloutForge {
   const teams = o.teams ?? teamReads({ kind: t.kind, apiBase: t.apiBase, token: (o.env ?? process.env).TG_TEAM_TOKEN || t.token, ...(t.tokenHeader ? { tokenHeader: t.tokenHeader } : {}) }, fetch);
-  return rolloutForge(t, {
+  const forge = rolloutForge(t, {
     fetch,
     words: productWords(),
-    driftMarker: DRIFT_MARKER,
     log: (line) => console.error(`terragucci: ${line.replace("is not counted", "not counted")}`),
     ...(o.allow
       ? {
@@ -35,6 +34,14 @@ export function fetchForge(fetch: Fetch, t: ForgeTarget, o: { allow?: CommentAll
         }
       : {}),
   });
+  return {
+    ...forge,
+    // Each drifted root has an issue of its own, and a soak's drift check holds on any that names one of its roots, so it reads them all.
+    async openDriftIssue() {
+      const open = await openDriftIssues(t, fetch);
+      return open.length > 0 ? { url: open.map((i) => i.url).join(", "), body: open.map((i) => i.body).join("\n") } : undefined;
+    },
+  };
 }
 
 /** Whether a root has applied on a merge commit: its `apply/<root>` check, the `terragucci/apply` status, or every apply job. */

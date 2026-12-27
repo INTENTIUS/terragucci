@@ -344,7 +344,8 @@ describe("apply groups: the shared-subject tip", () => {
     const forgejo = await check(write(tmp(), { ...roots, "terragucci.yml": "forge: forgejo\nenvironments:\n  prod: { roots: [\"envs/prod/**\"] }\n  dev: { roots: [\"envs/dev/**\"] }\n" }));
     expect(forgejo.code).toBe(0);
     expect(JSON.parse(forgejo.out).results.tips).toEqual([{ rule: SHARED_SUBJECT_TIP, message: expect.stringContaining("Forgejo has no deployment environments") }]);
-    expect(JSON.parse(forgejo.out).results.warnings).toBeUndefined();
+    // Two environments: the wave order's notice is a warning, and the tip is not among them.
+    expect(JSON.parse(forgejo.out).results.warnings).toEqual([expect.stringContaining("init orders the waves by environment")]);
     const github = await check(write(tmp(), { ...roots, "terragucci.yml": "forge: github\nenvironments:\n  prod: { roots: [\"envs/prod/**\"] }\n" }));
     expect(JSON.parse(github.out).results.tips).toBeUndefined();
   });

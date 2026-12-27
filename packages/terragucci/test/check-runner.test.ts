@@ -79,7 +79,7 @@ describe("the rendered jobs", () => {
   it.each(FORGES)("%s: every job that applies checks its runner first, and no other job does", (forge) => {
     const jobs = everyJob(forge, { runner: REQUIRED, ephemeral: { sweep: 30 }, drift: "0 6 * * *", resume: 10, waveJobs: 2 });
     const with_ = Object.entries(jobs).filter(([, j]) => checked(j)).map(([n]) => n).sort();
-    const own = forge === "gitlab" ? ["ephemeral", "ephemeral-sweep"] : ["action/action", "ephemeral", "ephemeral/sweep", "resume/action"];
+    const own = forge === "gitlab" ? ["ephemeral", "ephemeral-sweep"] : ["action/action", "ephemeral", "ephemeral-down", "ephemeral/sweep", "resume/action"];
     expect(with_).toEqual([...own, "apply-wave-1", "apply-wave-2", "apply-wave-2-share-1", "apply-wave-2-share-2"].sort());
     // Every job that names the apply role is among them, and each runs where runner.apply says.
     for (const [name, job] of Object.entries(jobs)) {

@@ -894,14 +894,14 @@ gitlab_claim_drift/issue() {
     [ -n "$url" ] || { log "$queue is not in floci"; rc=1; }
   fi
   [ $rc = 1 ] || sid="$(gl_schedule "$project" drift)" || rc=1
-  drift_issues() { glapi "$(gl_p "$project")/issues?state=$1&per_page=100" | jq -c '[.[] | select((.description // "") | contains("<!-- terragucci:drift -->"))]'; }
+  drift_issues() { glapi "$(gl_p "$project")/issues?state=$1&per_page=100" | jq -c '[.[] | select((.description // "") | contains("<!-- terragucci:drift "))]'; }
   attrs() { gl_sqs SetQueueAttributes "{\"QueueUrl\":\"$url\",\"Attributes\":{\"VisibilityTimeout\":\"$1\",\"MessageRetentionPeriod\":\"$2\"}}" >/dev/null; }
   drift_run() { # what the job must say
     gl_play "$project" "$sid" || return 1
     job="$(gl_job drift)"
     [ "$PIPE_STATUS" = success ] || { log "the drift pipeline ended $PIPE_STATUS"; return 1; }
     gl_trace "$project" "$job" | grep -E '^drift issue ' | sed 's/^/  /' >&2 || true
-    gl_trace "$project" "$job" | grep -q "^drift issue $1: " || { log "the drift job did not say the issue was $1"; return 1; }
+    gl_trace "$project" "$job" | grep -q "^drift issue $1 for app: " || { log "the drift job did not say the issue was $1"; return 1; }
   }
   if [ $rc = 0 ]; then
     attrs 45 345600

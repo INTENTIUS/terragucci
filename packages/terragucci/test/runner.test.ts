@@ -105,7 +105,7 @@ describe("pass", () => {
       const jobs = jobsOf(out.content);
       const holders = Object.entries(jobs).filter(([, j]) => j.env?.TF_VAR_db_password).map(([n]) => n).sort();
       // chant's comment job applies nothing (it re-runs the wave jobs), so it gets none.
-      expect(holders).toEqual(["apply-wave-1", "apply-wave-2", "ephemeral", "plan", "replan"]);
+      expect(holders).toEqual(["apply-wave-1", "apply-wave-2", "ephemeral", "ephemeral-down", "ephemeral-plan", "plan", "replan"]);
       // The drift job is chant's drift Op (chant issue 4622), whose job gets them as the spec's variables.
       const drift = (out.extra ?? []).find((f) => f.path === `.${forge}/workflows/terragucci-drift.yml`)!;
       expect(jobsOf(drift.content)["terragucci-drift"].env.TF_VAR_db_password).toBe("${{ secrets.TF_VAR_db_password }}");

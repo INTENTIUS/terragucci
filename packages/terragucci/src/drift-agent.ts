@@ -41,6 +41,8 @@ export interface DriftIssueFile {
   action: "opened" | "updated" | "closed" | "left-open" | "none";
   number?: number;
   url?: string;
+  /** Each root's issue the run kept; `action`, `number` and `url` above are the first one it opened, else the first it kept. */
+  issues?: { root?: string; action: "opened" | "updated" | "closed" | "left-open"; number: number; url: string }[];
 }
 
 /**

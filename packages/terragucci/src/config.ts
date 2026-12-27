@@ -19,6 +19,7 @@ import { parseYAMLDocument } from "@intentius/chant/yaml";
 import { changeRiskProblems, type ChangeRiskQuestion } from "@intentius/chant/change-risk";
 import { productConfigProblems } from "@intentius/chant/ci-product";
 import { pipelineFromConfig, type PipelineEnvironmentConfig, type StageHookConfig } from "@intentius/chant/pipeline";
+import { productApprovalSource, productDefault } from "@intentius/chant/product/defaults";
 import { type BucketRef } from "@intentius/chant/object-store";
 import { parseReportsBucket } from "./report/object-store";
 import { checkGenerate, combineGenerate, type GenerateSettings } from "./generate-config";
@@ -46,7 +47,7 @@ export function normalizeGate(v: unknown): Gate | undefined {
 }
 /**
  * What counts as the approval of a waiting wave (`approval:`). `ledger` (the
- * default): any `chant approve` of the wave's set digest on chant/lifecycle,
+ * default without `approval_rules`): any `chant approve` of the wave's set digest on chant/lifecycle,
  * signed or not. `pr-review`: also the merged pull request's approving review
  * of its head (on GitLab, an approval after its latest push), when the plans
  * have not moved since (./review.ts). `sealed`: only one sealed with a key the signers file at base
@@ -74,6 +75,17 @@ export interface ApprovalSettings {
 export function approvalModeOf(v: Approval | ApprovalSettings | undefined): Approval | undefined {
   if (typeof v === "string") return v;
   return v && typeof v === "object" && typeof v.mode === "string" ? v.mode : undefined;
+}
+
+/**
+ * The mode of a config whose `approval` is unset: chant's default, the pull
+ * request's review where `approval_rules` has a rule, else the ledger. A
+ * Prow flow has no review to read, so there it is the ledger's either way,
+ * and so it is for `approval` as a map with no `mode`, which was written
+ * against the ledger.
+ */
+export function defaultApprovalOf(c: Pick<ProjectSettings, "approval" | "approval_rules" | "runtime">): "ledger" | "pr-review" {
+  return productApprovalSource(c.approval === undefined && c.runtime !== "prow" && Array.isArray(c.approval_rules) ? c.approval_rules : undefined);
 }
 
 /** Whether an `approval:` value refuses unsigned ledger approvals. */
@@ -104,8 +116,8 @@ export const APPROVAL_RULE_KEYS = ["roots", "count", "roles", "not_author", "pro
  * One `approval_rules` entry, judged as chant's `approvals.quorum` rule (../approval.ts quorumOf): a wave with a root a glob
  * of `roots` matches waits for `count` distinct approvers of its set digest
  * (default 1), each holding one of `roles` in `.chant/trust.json` at base when
- * `roles` is set, and with `not_author` at least one who is not the change's
- * author. Read at base, like `approval:`.
+ * `roles` is set, and at least one who is not the change's author unless
+ * `not_author` is false. Read at base, like `approval:`.
  */
 export interface ApprovalRuleSettings {
   roots: string[];
@@ -486,15 +498,16 @@ export interface AtmosSettings {
 
 /**
  * Pipeline events and the responses each takes. The first mode is the
- * default and needs no model. `drift: attribute` also names who changed each drifted attribute (a known-writes
- * table, then the audit log, then a typed decision when `decide:` is set).
+ * default and needs no model. The drift issue is kept under every `drift` response: `issue` is that alone, `pull-request`
+ * also opens the pull request that codifies the drift, and `attribute` does both and names who changed each drifted
+ * attribute (a known-writes table, then the audit log, then a typed decision when `decide:` is set).
  */
 export const RESPONSES = {
   plan: ["summary"],
   /** summary: chant's note on a refused wave carries a model's summary above the diff, with `agent.wave-refused`'s settings. */
   "wave-refused": ["diff", "summary", "off"],
   "apply-failed": ["triage", "off"],
-  drift: ["pull-request", "attribute", "off"],
+  drift: ["issue", "pull-request", "attribute", "off"],
   tips: ["pull-request", "off"],
   fmt: ["commit", "off"],
   publish: ["notes", "off"],
@@ -994,7 +1007,7 @@ export const AGENT_TASK_MAX = 4000;
 export const AGENT_DRIFT_KEYS = AGENT_COMMENT_KEYS;
 
 /** Why `agent.drift` and `respond.drift: pull-request` do not go together. */
-export const AGENT_DRIFT_RESPOND = "agent.drift opens the drift pull request itself, so the codified one would be a second; set respond.drift to attribute or off";
+export const AGENT_DRIFT_RESPOND = "agent.drift opens the drift pull request itself, so the codified one would be a second; set respond.drift to issue, attribute or off";
 
 /**
  * `review`: a model reviews each pull request's intent against its plan
@@ -1008,7 +1021,7 @@ export interface ReviewSettings {
   command?: string;
   /** The secret holding the model's API key, mapped into the review command's step alone. Default `ANTHROPIC_API_KEY`. */
   key_secret?: string;
-  /** The instructions file, read from the default branch. Default `.terragucci/review.md`. */
+  /** The instructions file, read from the default branch. Default `.chant/review.md`, then `.terragucci/review.md`. */
   instructions?: string;
   /** Minutes before the review job is stopped. Default 10. */
   timeout?: number;
@@ -1479,7 +1492,21 @@ export interface EphemeralSettings {
   ttl?: string;
   /** Minutes between the sweep's runs, which destroy the copies whose TTL passed or whose pull request closed. 5 to 60; default 30. */
   sweep?: number;
+  /**
+   * When a job takes the apply identity. `plan-then-apply` (the default): one
+   * job plans the head with the plan identity, one asks whether a person
+   * approved that head commit with that plan, and the apply job starts only
+   * then. `apply`: one job plans and applies with the apply identity, and an
+   * approval names the plan's digest alone.
+   */
+  identity?: EphemeralIdentity;
 }
+
+/** `ephemeral.identity`'s values, as chant's pull request environments take them. */
+export const EPHEMERAL_IDENTITIES = ["plan-then-apply", "apply"] as const;
+export type EphemeralIdentity = (typeof EPHEMERAL_IDENTITIES)[number];
+/** `ephemeral.identity`, or chant's default for it. */
+export const ephemeralIdentity = (e: { identity?: EphemeralIdentity } | undefined): EphemeralIdentity => e?.identity ?? productDefault<EphemeralIdentity>("credential.ephemeral", "terragucci")!;
 
 /** `ephemeral.ttl` when unset. */
 export const EPHEMERAL_TTL = "24h";
@@ -1506,6 +1533,9 @@ export interface TerragucciConfig extends ProjectSettings {
 export function responseTo(settings: ProjectSettings, event: RespondEvent): string {
   return settings.respond?.[event] ?? RESPONSES[event][0];
 }
+
+/** Whether the drift job also opens the drift pull request: `respond.drift: pull-request`, or `attribute`, which adds who changed each attribute. */
+export const opensDriftPr = (settings: Pick<ProjectSettings, "respond">): boolean => ["pull-request", "attribute"].includes(responseTo(settings, "drift"));
 
 /** One runner: a label, every label of a list, or a GitHub runner group with any labels its runners must also carry. */
 export type RunnerSpec = string | string[] | { group: string; labels?: string[] };
@@ -1959,7 +1989,7 @@ function checkSettings(s: unknown, where: string, problems: string[]): void {
       else if (!Array.isArray(globs) || globs.length === 0 || !globs.every((g) => typeof g === "string" && g.trim() !== "" && !/[\s,;=']/.test(g))) problems.push(`${where}.labels.${label} must be a list of root globs, such as ["envs/prod/**"]`);
     }
   }
-  if (s.approval_rules !== undefined) checkApprovalRules(s.approval_rules, `${where}.approval_rules`, problems, mode, isObject(s.apply) && s.apply.point !== undefined);
+  if (s.approval_rules !== undefined) checkApprovalRules(s.approval_rules, `${where}.approval_rules`, problems, mode ?? defaultApprovalOf(s as ProjectSettings), isObject(s.apply) && s.apply.point !== undefined);
   if (s.forge === "gitlab") problems.push(...gitlabPrApplyProblems(s, where));
   oneOf(s.locks, LOCKS, `${where}.locks`, problems);
   if (s.forge === "gitlab" && s.locks === "plan") problems.push(`${where}.locks: ${NO_GITLAB_PLAN_LOCKS}`);
@@ -2720,7 +2750,7 @@ export function ownJobsProblems(v: unknown, where: string): string[] {
   return problems;
 }
 
-export const EPHEMERAL_KEYS = ["roots", "ttl", "sweep"];
+export const EPHEMERAL_KEYS = ["roots", "ttl", "sweep", "identity"];
 
 function checkEphemeral(e: unknown, where: string, problems: string[], s: Record<string, unknown>): void {
   if (!isObject(e)) {
@@ -2733,6 +2763,7 @@ function checkEphemeral(e: unknown, where: string, problems: string[], s: Record
   }
   if (e.ttl !== undefined && !(typeof e.ttl === "string" && ttlMs(e.ttl) !== undefined)) problems.push(`${where}.ttl must be a duration in minutes, hours or days, such as 30m, 24h or 3d`);
   if (e.sweep !== undefined && !(Number.isInteger(e.sweep) && (e.sweep as number) >= 5 && (e.sweep as number) <= 60)) problems.push(`${where}.sweep must be a whole number of minutes from 5 to 60`);
+  if (e.identity !== undefined && !(EPHEMERAL_IDENTITIES as readonly unknown[]).includes(e.identity)) problems.push(`${where}.identity must be ${EPHEMERAL_IDENTITIES.join(" or ")}`);
   if (s.forge === "gitlab" && isObject(s.gitlab) && s.gitlab.token === "protected") problems.push(`${where}: ${EPHEMERAL_NOT_PROTECTED}`);
 }
 
@@ -2827,7 +2858,8 @@ function checkApprovalRules(v: unknown, where: string, problems: string[], mode:
     if (r.proven !== undefined && typeof r.proven !== "boolean") problems.push(`${at}.proven must be true or false`);
     nameProblem(r, at);
     if (r.proven === true && !proves) problems.push(`${at}.proven: ${LEDGER_PROVES_NOBODY}`);
-    if (r.count === undefined && r.roles === undefined && r.not_author !== true && r.proven !== true) problems.push(`${at} asks for nothing more than one approval; give count, roles or not_author: true`);
+    // A rule leaves out the author unless it says otherwise, so only one that lets the author count can ask for nothing.
+    if (r.count === undefined && r.roles === undefined && r.not_author === false && r.proven !== true) problems.push(`${at} asks for nothing more than one approval; give count or roles, or drop not_author: false`);
     if (!proves && (r.roles !== undefined || r.not_author === true)) problems.push(`${at}: ${LEDGER_PROVES_NOBODY}`);
   };
   v.forEach((r, i) => check(r, `${where}[${i}]`, 0));
@@ -3088,7 +3120,7 @@ function checkReview(r: unknown, where: string, problems: string[]): void {
   if (r.instructions !== undefined) {
     const p = typeof r.instructions === "string" ? r.instructions.replace(/^\.\//, "") : "";
     if (!p || p.startsWith("/") || p.split("/").some((x) => x === ".." || x === "") || !/^[A-Za-z0-9_.\/-]+$/.test(p)) {
-      problems.push(`${where}.instructions must be a file path inside the repository, such as .terragucci/review.md`);
+      problems.push(`${where}.instructions must be a file path inside the repository, such as .chant/review.md`);
     }
   }
   if (r.timeout !== undefined && !(Number.isInteger(r.timeout) && (r.timeout as number) >= 1)) problems.push(`${where}.timeout must be a whole number of 1 or more`);

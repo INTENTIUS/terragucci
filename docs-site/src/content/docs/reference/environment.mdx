@@ -274,7 +274,7 @@ identity:
 | Key | Jobs whose AWS token carries it |
 |---|---|
 | `plan` | `plan`, `replan` |
-| `apply` | the apply waves and their share and group jobs (an environment's `oidc.audience` replaces it for its group's jobs), `confirm`, `ephemeral` and the ephemeral sweep. A wave split into a job per identity decides in a job that carries the plan audience |
+| `apply` | the apply waves and their share and group jobs (an environment's `oidc.audience` replaces it for its group's jobs), `confirm`, `ephemeral`, `ephemeral-down` and the ephemeral sweep. `ephemeral-plan` carries the plan audience, and so does the deciding job of a wave split into a job per identity. A wave split into a job per identity decides in a job that carries the plan audience |
 | `drift` | `drift` |
 
 A stage the map leaves out keeps `sts.amazonaws.com`. `config check` refuses any other key and an empty audience.
@@ -426,7 +426,8 @@ Internal; a value set in `env:` is overwritten.
 | `TG_REF` | a checkout step of terragucci's own jobs: a ref to fetch in place of the run's commit |
 | `PLAN_RESULT`, `PR_NUMBER`, `HEAD_SHA`, `BASE_SHA`, `CHANT_PLAN_ARGUMENT` | chant's `plan`, `replan`, `plan-note` and `replan-note` jobs: the plan job's result, the pull request, its head and base, and a re-plan's root, which the plan verb reads as `TG_PR`, `TG_SHA`, `TG_BASE` and `TG_ROOT` |
 | `TERRAGUCCI_EPHEMERAL_SUFFIX` | Terragrunt repos, the `ephemeral` job, while it prepares a unit: `-pr-<n>`, which a unit's `remote_state` key reads; empty in every other job |
-| `TG_ACTION` | the `ephemeral` job on GitHub and Forgejo: the pull request event's action; `closed` destroys the pull request's [ephemeral environment](/terragucci/guides/ephemeral-environments/) |
+| `TG_ACTION` | the `ephemeral` job on GitHub and Forgejo under `ephemeral.identity: apply`: the pull request event's action; `closed` destroys the pull request's [ephemeral environment](/terragucci/guides/ephemeral-environments/) |
+| `CHANT_PR_ENV_APPROVED` | the `ephemeral-check` job's answer, `true` or `false`; the `ephemeral` job applies on `true` |
 | `TG_ATLANTIS_COMMENTS` | every job, `1`, with `atlantis_comments: true`: the comment commands read `atlantis plan` and `atlantis apply` |
 | `TG_TEAM_TOKEN` | the jobs that check `comment_allow`'s teams (the `pr-lock` job, the action workflow's decide step and the rollout job on GitHub and Forgejo, from the secret of that name; the comments job on GitLab, from a CI/CD variable): a token that can read team members, used in place of `TG_TOKEN` for that read alone; see [Limit comments to a team](/terragucci/guides/re-plan-from-a-comment/#limit-comments-to-a-team) |
 | `CHANT_NO_FORGE_TOKEN` | a step that runs a pull request's code, once its shell has started again without the forge token variables |

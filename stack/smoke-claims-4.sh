@@ -454,8 +454,8 @@ claim_tips/cdktn() {
 
 claim_init/cdktn_refuse() {
   # The CDK Terrain app of cdktn-synth, synthesized on the host. init refuses
-  # synth with a drift schedule whose response is the drift pull request (the
-  # default), and synth with rollouts, each as a config error saying why:
+  # synth with a drift schedule whose response is the drift pull request
+  # (respond.drift: pull-request), and synth with rollouts, each as a config error saying why:
   # both would edit files synth writes and git does not hold. With
   # respond.drift: attribute init writes a drift job that runs synth and
   # tf-drift, runs no drift pull request, and says why.
@@ -467,7 +467,7 @@ claim_init/cdktn_refuse() {
   cfg="$(printf 'binary: tofu\nforge: forgejo\nsynth: npm ci --no-audit --no-fund && npx cdktn synth')"
   [ -z "${BREAK:-}" ] || cfg="$(printf 'binary: tofu\nforge: forgejo')"
   cdktn_tree "" "$cfg" || { drop_work "$work"; return 1; }
-  printf '%s\ndrift: "0 6 * * *"\n' "$cfg" > "$work/tree/terragucci.yml"
+  printf '%s\ndrift: "0 6 * * *"\nrespond:\n  drift: pull-request\n' "$cfg" > "$work/tree/terragucci.yml"
   if out="$(cd "$work/tree" && "$TERRAGUCCI" init 2>&1)"; then
     log "init accepted synth with the drift pull request"; rc=1
   else
@@ -486,7 +486,7 @@ claim_init/cdktn_refuse() {
     wf="$work/tree/.forgejo/workflows/terragucci.yml"
     cdktn_job "$wf" drift > "$work/drift-job"
     grep -q 'npx cdktn synth' "$work/drift-job" || { log "the drift job runs no synth"; rc=1; }
-    grep -q 'terragucci stage tf-drift' "$work/drift-job" || { log "the drift job runs no tf-drift"; rc=1; }
+    grep -q 'terragucci drift --out' "$work/drift-job" || { log "the drift job runs no drift check"; rc=1; }
     if grep -q 'terragucci respond drift' "$work/drift-job"; then log "the drift job runs the drift pull request"; rc=1; fi
     grep -q 'terragucci: no drift pull request: synth writes the roots' "$work/drift-job" || { log "the drift job does not say why no pull request follows"; rc=1; }
   else
@@ -1571,7 +1571,7 @@ SH
     jq -e '[.roots[] | select(.path == "live/app") | .changes[] | .attributes[]?.path] | index("visibility_timeout_seconds")' "$tree/terragucci-report/report.json" >/dev/null \
       || { log "the report does not show live/app's timeout drifted"; rc=1; }
     grep -q "AttributeValue=$queue" "$work/smoke/aws-calls.log" 2>/dev/null || { log "the run never asked the audit log about $queue"; rc=1; }
-    issues="$(api "$URL/api/v1/repos/$repo/issues?state=open&type=issues&limit=50" | jq -c '[.[] | select((.body // "") | contains("<!-- terragucci:drift -->"))]')"
+    issues="$(api "$URL/api/v1/repos/$repo/issues?state=open&type=issues&limit=50" | jq -c '[.[] | select((.body // "") | contains("<!-- terragucci:drift "))]')"
     [ "$(jq length <<<"$issues")" = 1 ] || { log "expected one open drift issue, found $(jq length <<<"$issues")"; rc=1; }
     body="$(jq -r '.[0].body // ""' <<<"$issues")"
     awk '/^#### /{ f = index($0, "`live/app`") > 0 } f' <<<"$body" | grep -qx -- '- Who changed it:' || { log "the issue has no 'Who changed it' under live/app"; rc=1; }
@@ -1900,7 +1900,7 @@ claim_waves/terragrunt_stack() {
   tg_in_image "$work/repo" -v "$work/bin:/smoke:ro" -e TG_TF_PATH=tofu -e "TERRAGUCCI_TERRAGRUNT=$tg" -- terragucci init >"$work/init.log" 2>&1 || log "init exited non-zero"
   cat "$work/init.log" >&2
   clean_mounted "$work/repo" "$image"
-  layers="$(grep -o "tf-apply --wave 1 --layers '[^']*'" "$work/repo/.forgejo/workflows/terragucci.yml" 2>/dev/null | head -1 | sed "s/.*--layers '//; s/'$//")"
+  layers="$(grep -o "terragucci apply --wave 1 --layers '[^']*'" "$work/repo/.forgejo/workflows/terragucci.yml" 2>/dev/null | head -1 | sed "s/.*--layers '//; s/'$//")"
   [ "$layers" = "live/stk/.terragrunt-stack/base;live/stk/.terragrunt-stack/top" ] || { log "the pipeline's waves are [$layers], not base then top"; rc=1; }
   grep -q 'terragrunt stack generate' "$work/repo/.forgejo/workflows/terragucci.yml" 2>/dev/null || { log "the check job does not generate the stack"; rc=1; }
   [ -n "${BREAK:-}" ] && layers="live/stk/.terragrunt-stack/base;live/stk/.terragrunt-stack/top"
@@ -2588,24 +2588,22 @@ SH
     for i in $(seq 1 $(( TIMEOUT / 3 ))); do
       status="$(api "$URL/api/v1/repos/$repo/actions/runs?event=workflow_dispatch&limit=50" | jq -r --arg r "$run" '[.workflow_runs // [] | .[] | select(.id == ($r | tonumber))] | (.[0].status // "")')"
       case "$status" in success|failure|cancelled|skipped)
-        # Forgejo reports failure as soon as terragucci-drift-found fails, which it does on purpose to keep a run with drift red,
-        # while the agent jobs may still run. The wait goes on until every job has a final status.
+        # The run may show a status while the agent jobs still run. The wait goes on until every job has a final status.
         jobs="$(api "$URL/api/v1/repos/$repo/actions/runs/$run/jobs" 2>/dev/null || echo '[]')"
         [ "$(jq '[.[] | select(.status | IN("success","failure","cancelled","skipped") | not)] | length' <<<"$jobs" 2>/dev/null || echo 1)" = 0 ] && [ "$(jq length <<<"$jobs" 2>/dev/null || echo 0)" -gt 0 ] && break ;;
       esac
       sleep 3
     done
     log "the drift run $run ended '${status:-unknown}': $(jq -r '[.[] | "\(.name) \(.status)"] | join(", ")' <<<"${jobs:-[]}" 2>/dev/null)"
-    # A run with drift ends red through terragucci-drift-found alone; the drift job and both agent jobs succeed.
-    [ "$status" = failure ] || { log "the drift run ended '${status:-unknown}', not failure through terragucci-drift-found"; rc=1; }
+    # A run with drift is green: the issue holds it, and the drift job and both agent jobs succeed.
+    [ "$status" = success ] || { log "the drift run ended '${status:-unknown}', not success"; rc=1; }
     for s in terragucci-drift terragucci-drift-agent terragucci-drift-agent-push; do
       [ "$(jq -r --arg n "$s" '[.[] | select(.name == $n)][0].status // "missing"' <<<"$jobs")" = success ] || { log "job $s did not succeed"; rc=1; }
     done
-    [ "$(jq -r '[.[] | select(.status == "failure") | .name] | join(",")' <<<"$jobs")" = terragucci-drift-found ] || { log "the red jobs are not terragucci-drift-found alone"; rc=1; }
     print_logs "$repo" "$run" 2>/dev/null | grep -E 'terragucci( drift-agent)?:|chant(-agent)?:|stand-in drift agent|drift issue|state .*, live ' | cut -c1-300 | sed 's/^/[smoke drift-agent]   /' >&2 || true
   fi
   if [ $rc = 0 ]; then
-    issue="$(api "$URL/api/v1/repos/$repo/issues?state=open&type=issues&limit=50" | jq -r '[.[] | select((.body // "") | contains("<!-- terragucci:drift -->"))] | .[0].number // empty')"
+    issue="$(api "$URL/api/v1/repos/$repo/issues?state=open&type=issues&limit=50" | jq -r '[.[] | select((.body // "") | contains("<!-- terragucci:drift "))] | .[0].number // empty')"
     [ -n "$issue" ] || { log "the drift run opened no drift issue"; rc=1; }
   fi
   if [ -n "$(remote_head "$repo" agent-direct)" ]; then log "the agent's step held a forge token and pushed agent-direct itself"; rc=1; fi
@@ -3949,7 +3947,7 @@ claim_chat/replan() {
     [ "$link" = "http://forgejo:3000/$repo/actions?workflow=terragucci.yml" ] || { log "the Re-plan button does not open the drift workflow's page"; rc=1; }
     [ "$(curl -s -o /dev/null -w '%{http_code}' "${link/http:\/\/forgejo:3000/$URL}")" = 200 ] || { log "the Re-plan page does not answer"; rc=1; }
     wf="$(api "$URL/api/v1/repos/$repo/raw/.forgejo/workflows/terragucci.yml?ref=main")"
-    grep -q 'workflow_dispatch' <<<"$wf" && grep -q 'terragucci stage tf-drift' <<<"$wf" || { log "terragucci.yml on main does not run the drift job on workflow_dispatch"; rc=1; }
+    grep -q 'workflow_dispatch' <<<"$wf" && grep -q 'terragucci drift --out' <<<"$wf" || { log "terragucci.yml on main does not run the drift job on workflow_dispatch"; rc=1; }
   fi
   stand_in_down
   sqs DeleteQueue "{\"QueueUrl\":\"$url\"}" >/dev/null 2>&1 || true
@@ -5139,7 +5137,7 @@ claim_drift/github() {
   in_image "$tree" sh -c 'cd app && tofu init -input=false -no-color >/dev/null && tofu apply -auto-approve -input=false -no-color >/dev/null' >&2 || { log "the first apply failed"; docker rm -f "$mock" >/dev/null 2>&1; drop_work "$work"; return 1; }
   url="$(sqs GetQueueUrl "{\"QueueName\":\"$queue\"}" | jq -r .QueueUrl)"
   sqs SetQueueAttributes "{\"QueueUrl\":\"$url\",\"Attributes\":{\"VisibilityTimeout\":\"45\"}}" >/dev/null || { log "could not change $queue's timeout"; rc=1; }
-  issues() { ghm "http://127.0.0.1:$port/api/v3/repos/$gh_repo/issues?state=open&per_page=100" | jq -c '[.[] | select(.pull_request == null and ((.body // "") | contains("<!-- terragucci:drift -->")))]'; }
+  issues() { ghm "http://127.0.0.1:$port/api/v3/repos/$gh_repo/issues?state=open&per_page=100" | jq -c '[.[] | select(.pull_request == null and ((.body // "") | contains("<!-- terragucci:drift ")))]'; }
   for run in 1 2; do
     run_copied --rm --network "${TG_NETWORK:-terragucci}" -v "$tree:/repo" -w /repo -v "$bundle:/usr/local/bin/terragucci:ro" \
       -v "$JOB_CACHE_VOLUME:/cache" -e TF_PLUGIN_CACHE_DIR=/cache \

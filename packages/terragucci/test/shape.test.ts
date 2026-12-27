@@ -110,8 +110,10 @@ describe("detectShape", () => {
 });
 
 describe("refusals: config check and init give the same one", () => {
-  it("an Atmos repo with a drift schedule: the drift pull request, the default, is refused in Atmos's words at config check and init", async () => {
-    const repo = write(tmp(), { ...ATMOS_REPO, "terragucci.yml": 'forge: forgejo\nbinary: tofu\ndrift: "0 6 * * *"\n' });
+  it("an Atmos repo with a drift schedule: the drift pull request is refused in Atmos's words at config check and init, and the default issue is not", async () => {
+    const byDefault = write(tmp(), { ...ATMOS_REPO, "terragucci.yml": 'forge: forgejo\nbinary: tofu\ndrift: "0 6 * * *"\n' });
+    expect((await configCheck(byDefault)).code).toBe(0);
+    const repo = write(tmp(), { ...ATMOS_REPO, "terragucci.yml": 'forge: forgejo\nbinary: tofu\ndrift: "0 6 * * *"\nrespond:\n  drift: pull-request\n' });
     const checked = await configCheck(repo);
     expect(checked.code).toBe(USAGE);
     expect(checked.problems).toEqual([`config.respond.drift: ${ATMOS_DRIFT_PR}`]);
@@ -138,7 +140,7 @@ describe("refusals: config check and init give the same one", () => {
   });
 
   it("a synth repo keeps its own words", async () => {
-    const repo = write(tmp(), { "terragucci.yml": 'forge: forgejo\nsynth: "true"\ndrift: "0 6 * * *"\n' });
+    const repo = write(tmp(), { "terragucci.yml": 'forge: forgejo\nsynth: "true"\ndrift: "0 6 * * *"\nrespond:\n  drift: pull-request\n' });
     expect((await configCheck(repo)).problems).toEqual([`config.respond.drift: ${SYNTH_DRIFT_PR}`]);
   });
 

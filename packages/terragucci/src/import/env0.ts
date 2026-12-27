@@ -171,7 +171,7 @@ export function convertEnv0(input: Env0Input, o: PlatformOptions = {}): Omit<Pla
       } else if (k === "requires_approval_default" || k === "continuous_deployment_default" || k === "run_pull_request_plan_default" || k === "vcs_pr_comments_enabled_default") {
         notePlatformOnly(notes, at, "env zero", "a default for new environments; each environment's own setting is read");
       } else if (k === "auto_drift_remediation") {
-        if (v !== "DISABLED") b.note("unmapped", at, "Drift", "a drift run never applies; respond.drift opens a pull request for it");
+        if (v !== "DISABLED") b.note("unmapped", at, "Drift", "a drift run never applies; respond.drift: pull-request opens a pull request for it");
       } else if (k === "force_remote_backend") {
         if (v === true) b.note("unmapped", at, "Managed state", "the project's environments keep their state in env zero");
       } else notePlatformOnly(notes, at, "env zero");
@@ -268,7 +268,7 @@ export function convertEnv0(input: Env0Input, o: PlatformOptions = {}): Omit<Pla
     if (cron) b.drift.push({ cron, key: `${addressOf(d)}.cron`, unit: envs.find((e) => e.res && addressOf(e.res) === env)?.id ?? addressOf(d) });
     else b.note("unmapped", `${addressOf(d)}.cron`, "Drift", "it is not a plain cron schedule");
     const rem = d.body.attrs.auto_drift_remediation;
-    if (rem !== undefined && rem !== "DISABLED") b.note("unmapped", `${addressOf(d)}.auto_drift_remediation`, "Drift", "a drift run never applies; respond.drift opens a pull request for it");
+    if (rem !== undefined && rem !== "DISABLED") b.note("unmapped", `${addressOf(d)}.auto_drift_remediation`, "Drift", "a drift run never applies; respond.drift: pull-request opens a pull request for it");
   }
 
   // Custom flows.

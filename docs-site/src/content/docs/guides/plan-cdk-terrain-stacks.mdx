@@ -152,7 +152,7 @@ The stacks' files are the app's output. Git does not hold them and the next synt
 | Feature | With `synth` |
 |---|---|
 | Tips | the canary tip, which edits `terragucci.yml`; the job log says the provider pin and lock file tips are left out |
-| `respond.drift: pull-request`, the default, with a `drift` schedule | a config error: set `respond.drift` to `attribute` or `off` |
+| `respond.drift: pull-request` with a `drift` schedule | a config error: set `respond.drift` to `attribute`, or leave it at its default, `issue` |
 | `respond.drift: attribute` | `tf-drift` names who changed each attribute in the drift issue; no pull request follows, and the drift job's log says why |
 | `rollouts`, or `terragucci rollout` in the repo | a config error: move the pin in the app |
 | [`generate`](/terragucci/guides/generate-root-files/#with-synth) | a config error naming the backend constructs: set the backend, providers and `required_version` in the app |

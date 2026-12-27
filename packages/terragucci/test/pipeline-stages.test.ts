@@ -116,18 +116,18 @@ describe("the pipeline declaration", () => {
 
   it("asks for one approval when a top-level rule gives no count, and spells a stage's risk rules in chant's words", () => {
     const d = pipelineDeclaration({ ...base, risk: { approve_above: 0.7 }, approval: "sealed", approval_rules: [{ roots: ["envs/prod/**"], roles: ["sre"] }], environments: { ...base.environments, staging: { roots: ["envs/staging/**"], risk: { approve_above: 0.4, approval_rules: [{ count: 1, not_author: true }] } } } }, LAYERS)!;
-    expect(d.stages[0]!.gate?.quorum).toEqual([{ targets: ["envs/prod/**"], count: 1, roles: ["sre"] }]);
+    expect(d.stages[0]!.gate?.quorum).toEqual([{ targets: ["envs/prod/**"], count: 1, roles: ["sre"], notAuthor: true }]);
     expect(d.stages[1]!.gate?.holds?.risk).toEqual({ approveAbove: 0.4, quorum: [{ count: 1, notAuthor: true }] });
   });
 
   it("writes rule roots as chant's targets", () => {
     const d = pipelineDeclaration({ ...base, approval: "sealed", approval_rules: [{ roots: ["envs/prod/**"], count: 2, proven: true }] }, LAYERS)!;
-    expect(d.stages[0]!.gate?.quorum).toEqual([{ targets: ["envs/prod/**"], count: 2, proven: true }]);
+    expect(d.stages[0]!.gate?.quorum).toEqual([{ targets: ["envs/prod/**"], count: 2, notAuthor: true, proven: true }]);
   });
 
   it("writes approval_rules groups as chant's", () => {
     const d = pipelineDeclaration({ ...base, approval: "sealed", approval_rules: [{ name: "fast-path", any: [{ roots: ["envs/prod/**"], count: 2 }, { roots: ["envs/prod/**"], roles: ["sre"] }] }] }, LAYERS)!;
-    expect(d.stages[0]!.gate?.quorum).toEqual([{ name: "fast-path", any: [{ targets: ["envs/prod/**"], count: 2 }, { targets: ["envs/prod/**"], count: 1, roles: ["sre"] }] }]);
+    expect(d.stages[0]!.gate?.quorum).toEqual([{ name: "fast-path", any: [{ targets: ["envs/prod/**"], count: 2, notAuthor: true }, { targets: ["envs/prod/**"], count: 1, roles: ["sre"], notAuthor: true }] }]);
   });
 
   it("refuses an environment of promotion with no roots in the waves", () => {

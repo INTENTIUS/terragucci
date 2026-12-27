@@ -87,7 +87,7 @@ A message in your channel each time an apply job stops at a wave or the drift jo
    <Tabs syncKey="chat">
      <TabItem label="Slack">
    ```text
-   terragucci: wave 2 of github.com/acme/infra waits for an approval
+   terragucci: wave 2 (wave-2) of tf-apply in github.com/acme/infra waits for an approval
    Roots: envs/prod/app, envs/prod/db
    Digest: jcs1-sha256:9f2c...
    Approve: terragucci approve wave-2 --plan jcs1-sha256:9f2c...
@@ -146,7 +146,7 @@ The generic webhook gets no event for them either.
 With [`approval: pr-review`](/terragucci/guides/approve-a-wave/#approve-by-review-approval-pr-review), a waiting wave's message opens with a link to the pull request's review page when an approving review of its head would approve the wave. The approval is still a person's own review on the forge, and it binds the plans the pull request's note recorded. The chat app holds no key and approves nothing.
 
 ```text
-terragucci: wave 2 of github.com/acme/infra waits for an approval
+terragucci: wave 2 (wave-2) of tf-apply in github.com/acme/infra waits for an approval
 Review and approve: pull request 12, then run the wave again
 Roots: envs/prod/app, envs/prod/db
 Digest: jcs1-sha256:9f2c...

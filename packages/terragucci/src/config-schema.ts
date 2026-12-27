@@ -65,6 +65,7 @@ import {
   DURATION,
   ENVIRONMENT_NAME,
   FORGE_ENVIRONMENT_NAME,
+  EPHEMERAL_IDENTITIES,
   EPHEMERAL_KEYS,
   FORGES,
   GATE_NAMES,
@@ -434,7 +435,7 @@ const approvalRule = map(APPROVAL_RULE_KEYS, {
   roots: { type: "array", minItems: 1, items: glob, description: "Root globs: a wave with a root one matches takes the rule." },
   count: { ...whole(1), description: "How many distinct people approve the wave's set digest. Default 1." },
   roles: { type: "array", minItems: 1, items: pat(TRUST_ROLE), description: "Each approver counted holds one of these roles in .chant/trust.json at base." },
-  not_author: { ...bool, description: "At least one approver counted is not the change's author." },
+  not_author: { ...bool, description: "At least one approver counted is not the change's author. Default true; false lets the author count." },
   proven: { ...bool, description: "Only approvers a seal or a review proves count toward count." },
   name: { ...pat(RULE_NAME), description: "The rule's name, shown in its progress line, the plan note and the pending fact." },
 } satisfies Record<(typeof APPROVAL_RULE_KEYS)[number], JsonSchema>, { required: ["roots"] });
@@ -504,6 +505,7 @@ const ephemeral = map(EPHEMERAL_KEYS as (keyof EphemeralSettings)[], {
   roots: { type: "array", minItems: 1, items: glob },
   ttl: { type: "string", pattern: "^[1-9]\\d*[mhd]$" },
   sweep: whole(5, 60),
+  identity: enumOf([...EPHEMERAL_IDENTITIES]),
 } satisfies Record<keyof EphemeralSettings, JsonSchema>, { required: ["roots"] });
 
 const environmentOidc = map(["plan_role", "apply_role", "audience", "gcp", "azure"], {

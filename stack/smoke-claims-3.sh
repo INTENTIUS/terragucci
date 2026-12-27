@@ -512,7 +512,7 @@ claim_drift/choudoufu() {
   queue="tgs-drift-$(date +%s)-$$"
   inner="http://${USER}:${TOKEN}@forgejo:3000/$repo.git"
   host="${URL/#http:\/\//http://${USER}:${TOKEN}@}/$repo.git"
-  open_issues() { api "$URL/api/v1/repos/$repo/issues?state=open&type=issues&limit=50" | jq -c '[.[] | select((.body // "") | contains("<!-- terragucci:drift -->"))]'; }
+  open_issues() { api "$URL/api/v1/repos/$repo/issues?state=open&type=issues&limit=50" | jq -c '[.[] | select((.body // "") | contains("<!-- terragucci:drift "))]'; }
   cdf_visibility() { # seconds
     url="$(sqs GetQueueUrl "{\"QueueName\":\"$queue\"}" | jq -r '.QueueUrl // empty')"
     [ -n "$url" ] && sqs SetQueueAttributes "{\"QueueUrl\":\"$url\",\"Attributes\":{\"VisibilityTimeout\":\"$1\"}}" >/dev/null
@@ -2641,7 +2641,7 @@ claim_drift/close() {
   curl -fsS -o /dev/null -X PUT "$FLOCI/shop-terraform-state" || true
   in_image "$work/tree" sh -c 'cd app && tofu init -input=false -no-color >/dev/null && tofu apply -auto-approve -input=false -no-color >/dev/null' >&2 || { log "the apply failed"; return 1; }
   clean_mounted "$work/tree"
-  drift_issues() { api "$URL/api/v1/repos/$repo/issues?state=$1&type=issues&limit=50" | jq -c '[.[] | select((.body // "") | contains("<!-- terragucci:drift -->"))]'; }
+  drift_issues() { api "$URL/api/v1/repos/$repo/issues?state=$1&type=issues&limit=50" | jq -c '[.[] | select((.body // "") | contains("<!-- terragucci:drift "))]'; }
   drift_stage() {
     in_image "$work/tree" env "GITHUB_REPOSITORY=$repo" GITHUB_SERVER_URL=http://forgejo:3000 GITHUB_API_URL=http://forgejo:3000/api/v1 "TG_TOKEN=$TOKEN" \
       terragucci stage tf-drift --forge forgejo --report-url "http://forgejo:3000/$repo/actions" >&2

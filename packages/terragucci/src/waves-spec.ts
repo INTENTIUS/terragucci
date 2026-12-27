@@ -45,7 +45,7 @@ import { join } from "node:path";
 import type { OpWave, OpWaveCostHold, OpWaveHook, OpWaveHolds, OpWavesSpec } from "@intentius/chant/op";
 import type { GateQuorumNode } from "@intentius/chant/gate-decision";
 import { atmosStateReads as terraformAtmosReads } from "@intentius/chant-lexicon-terraform/state-reads";
-import { approvalRule, rulesNeedProof } from "./approval";
+import { approvalRule } from "./approval";
 import { atmosEdges } from "./atmos";
 import { WAVES_APPROVALS, WAVES_OP, WAVES_SPEC, waveCallArgv, wavesSpecText } from "./chant-waves";
 import { isComposeTarget, stepWavesWithRun, type Composition } from "./compose";
@@ -151,7 +151,7 @@ export async function wavesSpecReach(repo: string, o: WavesSpecAtOptions): Promi
   const rule = await approvalRule(repo, { at: sha, ...(o.config ? { config: o.config } : {}) });
   if (rule.point && rule.mode !== "ledger") throw new ConfigError(`apply.point is set at base and approval is ${rule.mode}; a wave gate that asks a decision point takes its quorum from the point, so set approval to ledger or drop apply.point`);
   if (rule.point && rule.approvalRules) throw new ConfigError("apply.point and approval_rules are both set at base; a wave gate that asks a decision point takes its deciders and quorum from the point, so drop one of them");
-  if (rule.mode === "ledger" && rulesNeedProof(rule.approvalRules)) throw new ConfigError(`approval_rules at base names roles or not_author, and approval is ledger (${rule.source}): ${LEDGER_PROVES_NOBODY}`);
+  if (rule.mode === "ledger" && rule.rulesNeedProof) throw new ConfigError(`approval_rules at base names roles or not_author, and approval is ledger (${rule.source}): ${LEDGER_PROVES_NOBODY}`);
   // allow_unattended at base: chant's gate is never, and terragucci's after-plan hook holds a wave its gate would hold.
   const unattended = rule.policyOutcomes?.includes("allow_unattended") === true;
 

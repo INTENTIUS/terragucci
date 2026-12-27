@@ -36,8 +36,8 @@ import { approvalRule, declaredGates, rulesReport } from "../approval";
 import { labelFilter } from "../plan-labels";
 import { trustRolesAt, type GateQuorumNode } from "@intentius/chant/gate-decision";
 import { decideOverride, OVERRIDE_LEDGER, overrideRule, overridersFor } from "../override";
-import { agentLoginWarning, approvalModeOf, CONFIG_NAMES, ConfigError, DEFAULT_DEPENDENTS, findConfig, loadConfig, resolveProject, resolveRepo, responseTo, sourceProxiesOf, type ForgeName, type PolicySettings, type ProjectSettings } from "../config";
-import { anyRootGate, environmentOf, GATE_ORDER, topGate, waveGate as rootsGate } from "../environments";
+import { agentLoginWarning, approvalModeOf, CONFIG_NAMES, ConfigError, DEFAULT_DEPENDENTS, defaultApprovalOf, findConfig, loadConfig, resolveProject, resolveRepo, responseTo, sourceProxiesOf, type ForgeName, type PolicySettings, type ProjectSettings } from "../config";
+import { anyRootGate, environmentOf, environmentWaves, GATE_ORDER, topGate, waveGate as rootsGate } from "../environments";
 import { readLiveSetup } from "../live-setup";
 import { estateOutputReads, liveRoots, resolvedEstate } from "@intentius/chant-lexicon-terraform/live-roots";
 import { applyLayers, detectBinary, explicitOrder, findRoots, globMatch, remoteStateReads, rootDependencies, rootOrder, unaddressedStates, type WavesAfter } from "../detect";
@@ -48,7 +48,7 @@ import { pendingEstateMigrations, pendingWhy, type PendingEstateRoot } from "../
 import { coneArgs, coneLogLine, coneRoot, readPlanCone } from "../cone";
 import { plannedOutputs, plannedReadLine, unknownUpstreams, wavesOf } from "../planned-outputs";
 import { describeBinary, RootBinaries, type Installer } from "../pins";
-import { discoverUnits, refineWaves, unitWaves, walkUnits } from "../terragrunt";
+import { discoverUnits, refineWaves, unitEdges, unitWaves, walkUnits } from "../terragrunt";
 import { detectShape, fullDriftPlans, plansOnPlannedEstates, type Shape } from "../shape";
 import { generateStacks, unitStack } from "../tg-stacks";
 import { dirOf, groupUnits, planWaveGroups, UnitBinaries, type PlanWave, type UnitGroup, type UnitTools } from "../unit-pins";
@@ -70,7 +70,7 @@ import { driftOf, type Drifted } from "../respond/drift";
 import { terraformDriftPlan, terraformLivePlanDrift } from "@intentius/chant-lexicon-terraform/drift-rows";
 import { checkDriftSchedule } from "./overdue";
 import { DRIFT_ISSUE_FILE } from "../drift-agent";
-import { DRIFT_MARKER, driftCount, driftNames, renderDriftIssue, reportDrift, trackDrift, type DriftIssueResult } from "./drift";
+import { driftCount, driftNames, openDriftIssues, renderDriftIssue, reportDrift, trackDrift, type DriftIssueResult } from "./drift";
 import { redactPlan } from "./redact";
 import { scrubPlanText } from "./plan-text";
 import { checkPlans, configAtBase, governingPolicy, type PolicyCost, type PolicyOptions, type PolicyRunContext, type TrustedOptions } from "./policy";
@@ -934,7 +934,7 @@ export async function runStage(stage: string, repo: string, options: StageOption
   // waves.after orders plain roots (and a synth's); the other shapes refuse it and keep their own order.
   const after = shape.after;
   const explicit = explicitOrder(after, all);
-  const full = options.layers ?? applyLayers(repo, all, after);
+  const full = options.layers ?? environmentWaves(applyLayers(repo, all, after), rootOrder(repo, all, after), settings).layers;
   const layers = full
     .map((l) => (options.root ? l.filter((r) => globMatch(options.root!, r)) : l))
     .filter((l) => l.length > 0);
@@ -995,7 +995,7 @@ export async function runStage(stage: string, repo: string, options: StageOption
   const planner = plannerForBinary(binary);
   // A pull request's plan under choudoufu takes -cone=<base> (../cone.ts). Not under approval: pr-review with the apply
   // after merge: the review binds this plan's digest to the merge commit's plan, which is full, and a cone's never equals it.
-  const coneBase = base && !(approvalModeOf(settings.approval) === "pr-review" && settings.apply?.when !== "pull-request") ? base : undefined;
+  const coneBase = base && !((approvalModeOf(settings.approval) ?? defaultApprovalOf(settings)) === "pr-review" && settings.apply?.when !== "pull-request") ? base : undefined;
   // Each root's binary: the job's, or the version the root pins, installed once per version.
   const binaries = new RootBinaries(repo, binary, settings.version, env, options.installer);
   const started = new Date().toISOString();
@@ -1609,7 +1609,7 @@ async function runTerragruntStage(
     const stacks = await shape.prepareRoots({ binary, ...tool });
     if (stacks.length) log(`generated the units of ${stacks.length} explicit stack${stacks.length === 1 ? "" : "s"}: ${stacks.join(", ")}`);
   }
-  let waves = options.layers ?? unitWaves(units!, canary);
+  let waves = options.layers ?? environmentWaves(unitWaves(units!, canary), unitEdges(units!), settings, canary).layers;
   // The pipeline's waves split by the edges terragrunt find gives now, as the apply jobs split them.
   if (options.layers && discovered) waves = refineWaves(waves, units!);
   // The waves as the apply jobs number them, whatever this run selects of them.
@@ -2272,16 +2272,16 @@ async function finish(
       const reader = token ? undefined : jobForgeTarget({ forge: options.forge, tokenEnv: "TG_TOKEN" }, env, { tokenOptional: true });
       if (reader && reportDrift(report).drifted.length > 0) {
         try {
-          const open = await forgeClient(reader,options.forgeFetch ?? (globalThis.fetch)).findIssue(DRIFT_MARKER, { match: "anywhere" });
-          if (open?.created) observer.drift = { since: open.created };
+          const since = (await openDriftIssues(supportedTarget(reader), options.forgeFetch ?? (globalThis.fetch))).flatMap((i) => i.created ?? []).sort()[0];
+          if (since) observer.drift = { since };
         } catch (e) {
           if (!(e instanceof ForgeApiError) && !(e instanceof TypeError)) throw e;
         }
       }
     } else {
       try {
-        issue = await trackDrift(forgeClient(target,options.forgeFetch ?? (globalThis.fetch)), report, issueOptions);
-        if (issue.action !== "none") log(`drift issue ${issue.action}: ${issue.issue.url}`);
+        issue = await trackDrift(supportedTarget(target), options.forgeFetch ?? (globalThis.fetch), report, issueOptions);
+        if (issue.action !== "none") for (const i of issue.issues) log(`drift issue ${i.action}${i.root !== undefined ? ` for ${i.root}` : ""}: ${i.issue.url}`);
       } catch (e) {
         if (!(e instanceof ForgeApiError) && !(e instanceof TypeError)) throw e;
         issue = { action: "none", error: e.message };
@@ -2292,12 +2292,15 @@ async function finish(
   observer.pins = modulePins(inputs);
   if (drift) {
     // What happened to the issue, for the jobs after this one (agent.drift runs when this run opened it).
-    const kept = issue && "issue" in issue ? { action: issue.action, number: issue.issue.number, url: issue.issue.url } : { action: "none" as const };
+    const kept = issue && "issue" in issue
+      ? { action: issue.action, number: issue.issue.number, url: issue.issue.url, issues: issue.issues.map((i) => ({ ...(i.root !== undefined ? { root: i.root } : {}), action: i.action, number: i.issue.number, url: i.issue.url })) }
+      : { action: "none" as const };
     writeFileSync(join(dir, DRIFT_ISSUE_FILE), JSON.stringify(kept) + "\n");
   }
-  if (drift && issue && "issue" in issue && issue.action !== "closed") {
-    // A newly opened issue was opened by this run, so its drift starts now.
-    observer.drift = { since: issue.action === "opened" ? report.run.finished : (issue.issue.created ?? report.run.finished) };
+  if (drift && issue && "issue" in issue && issue.issues.some((i) => i.action !== "closed")) {
+    // The open drift starts with its oldest issue. One this run opened starts now, unless it takes over from the repository's one issue, closed here.
+    const since = issue.issues.flatMap((i) => (i.action === "opened" ? report.run.finished : i.action !== "closed" || i.root === undefined ? (i.issue.created ?? report.run.finished) : [])).sort()[0]!;
+    observer.drift = { since };
   }
   await observer.finish(report, env, log, options.otlpFetch);
   return { report, dir, ...(uploaded ? { uploaded } : {}), ...(issue ? { issue } : {}), drifted: drift ? reportDrift(report).drifted : [], failed: report.roots.some((r) => r.status === "failed" && !r.terragrunt?.provisional) || issue?.error !== undefined };

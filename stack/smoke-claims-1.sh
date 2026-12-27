@@ -2444,14 +2444,15 @@ claim_report/highlight() {
 claim_drift/tofu() {
   # Staging orders' jobs queue is deleted from floci, outside Terraform. A
   # drift run, with an unapplied code change waiting on main, must report that
-  # root and that queue and nothing else, and keep exactly one open issue that
-  # names them. Run again it updates the issue instead of opening a second.
+  # root and that queue and nothing else, and keep exactly one open issue for
+  # the root, which names them. Run again it updates that issue instead of
+  # opening a second.
   # Once the example is applied again, a run finds none and closes the issue.
   # floci keeps no tags or object metadata, so a refresh-only plan shows tags
   # (and an S3 object's metadata) drifted on every root, applied or not. That is
   # the emulator, not the reading: the claim holds the deletes exact and every
   # other drifted attribute to that known set. Because tag drift never clears
-  # here, the close is shown on a scratch root that has no resources.
+  # here, the close is shown with the same root emptied of its resources.
   # BREAK: the queue is not deleted, so there is no drift to name.
   # Under choudoufu the example's roots are under live resource markers: each
   # plans in full, since choudoufu refuses a refresh-only plan there, and the
@@ -2462,7 +2463,8 @@ claim_drift/tofu() {
   local work rc=0 dir issues n body root="envs/staging/orders" queue="$EX_SHOP-staging-orders-jobs"
   [ -z "${SMOKE_AWS:-}" ] || queue="$SMOKE_AWS_PREFIX-$queue"
   work="$(mktemp -d "${TMPDIR:-/tmp}/terragucci-smoke.XXXXXX")"; track_work "$work"
-  open_issues() { api "$URL/api/v1/repos/$USER/$EX_REPO/issues?state=open&type=issues&limit=50" | jq -c '[.[] | select((.body // "") | contains("<!-- terragucci:drift -->"))]'; }
+  # Each root has an issue of its own, and floci's tags drift on every root, so the claim reads this root's.
+  open_issues() { api "$URL/api/v1/repos/$USER/$EX_REPO/issues?state=open&type=issues&limit=50" | jq -c --arg m "<!-- terragucci:drift ${1:-$root} -->" '[.[] | select((.body // "") | contains($m))]'; }
   drift_run() { # dir -> the run's report in $1/terragucci-report; the stage keeps the issue
     mkdir -p "$1"
     local REPORT_STAGE=tf-drift
@@ -2524,9 +2526,9 @@ claim_drift/tofu() {
     drift_run "$work/run3" || { log "the third drift run failed"; return 1; }
     [ "$(jq '[.roots[].changes[] | select(.action == "delete")] | length' "$work/run3/terragucci-report/report.json")" = 0 ] \
       || { log "a deleted object remains after the example was applied again"; return 1; }
-    # A run that finds no drift closes the issue. The scratch root has no resources, so none can drift.
-    mkdir -p "$work/clean/envs/empty"
-    printf 'terraform {\n  backend "local" {}\n}\n' > "$work/clean/envs/empty/main.tf"
+    # A run that finds no drift in the root closes its issue. Here the root has no resources, so none can drift.
+    mkdir -p "$work/clean/$root"
+    printf 'terraform {\n  backend "local" {}\n}\n' > "$work/clean/$root/main.tf"
     REPORT_TREE="$work/clean" drift_run "$work/run4" || { log "the clean drift run failed"; return 1; }
     [ "$(jq '[.roots[].changes[]] | length' "$work/run4/terragucci-report/report.json")" = 0 ] || { log "the clean run reports drift"; return 1; }
     [ "$(open_issues | jq length)" = 0 ] || { log "the drift issue is still open with no drift"; return 1; }
@@ -5161,7 +5163,7 @@ YAML
   fi
   (cd "$tree" && "$TERRAGUCCI" init >/dev/null) || { log "init failed on the imported terragucci.yml"; return 1; }
   wf="$tree/.forgejo/workflows/terragucci.yml"
-  layers="$(grep -o "terragucci stage tf-plan --out terragucci-report --binary [a-z]* --layers '[^']*'" "$wf" | head -1 | sed -E "s/.*--layers '([^']*)'/\1/")"
+  layers="$(grep -o "terragucci plan --out terragucci-report --binary [a-z]* --layers '[^']*'" "$wf" | head -1 | sed -E "s/.*--layers '([^']*)'/\1/")"
   [ -n "$layers" ] || { log "the pipeline has no plan step with --layers"; return 1; }
   log "the pipeline's plan step: --layers $layers"
   local -a REPORT_ARGS=(--layers "$layers")

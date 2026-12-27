@@ -99,10 +99,11 @@ describe("apply.runtime in the pipeline", () => {
   it("starts a machine per environment, in its forge environment", async () => {
     const { pipeline, job } = await rendered("github", IDENTITY + ENVIRONMENTS + FLY);
     expect(pipeline).not.toContain(APPLY);
-    for (const name of ["dev", "prod"]) {
-      expect(job(`apply-wave-1-${name}`)).toContain(`--on fly --profile prod --group ${name}`);
-      expect(job(`apply-wave-1-${name}`)).toContain(`environment:\n      name: ${name}`);
-      expect(job(`apply-wave-1-${name}`)).not.toMatch(TAKES_IDENTITY);
+    // The waves go by environment: dev's is the first, prod's the second.
+    for (const [name, wave] of [["dev", 1], ["prod", 2]] as const) {
+      expect(job(`apply-wave-${wave}-${name}`)).toContain(`--on fly --profile prod --group ${name}`);
+      expect(job(`apply-wave-${wave}-${name}`)).toContain(`environment:\n      name: ${name}`);
+      expect(job(`apply-wave-${wave}-${name}`)).not.toMatch(TAKES_IDENTITY);
     }
   });
 
@@ -191,7 +192,7 @@ describe("the machine's identity", () => {
     const c = await ids(dir);
     // The names chant gives the machines of the spec the jobs run, over the origin a GitHub job checks out.
     const spec = JSON.parse(readFileSync(join(dir, WAVES_SPEC), "utf-8")) as OpWavesSpec;
-    const machines = opWaveMachines({ ...spec, waves: [{ ...spec.waves[0]!, jobs: [{ name: "dev", runs: ["envs/dev/net"] }, { name: "prod", runs: ["envs/prod/net"] }] }] }, "https://github.com/acme/infra");
+    const machines = opWaveMachines({ ...spec, waves: [{ ...spec.waves[0]!, jobs: [{ name: "dev", runs: ["envs/dev/net"] }] }, { ...spec.waves[1]!, jobs: [{ name: "prod", runs: ["envs/prod/net"] }] }] }, "https://github.com/acme/infra");
     expect(c.environments.map((e) => e.stages.apply!.token.subject)).toEqual(machines.map((m) => `acme:acme-apply:${m.machine}`));
     const apply = c.environments[1]!.stages.apply!;
     expect(apply.token.issuer).toBe("https://oidc.fly.io/acme");
@@ -201,7 +202,7 @@ describe("the machine's identity", () => {
         Condition: { StringEquals: { "oidc.fly.io/acme:aud": "sts.amazonaws.com", "oidc.fly.io/acme:sub": `acme:acme-apply:${machines[1]!.machine}` } },
       }),
     ]);
-    expect(describeIdentities(c)).toContain(`(wave 1 prod): sub acme:acme-apply:${machines[1]!.machine}`);
+    expect(describeIdentities(c)).toContain(`(wave 2 prod): sub acme:acme-apply:${machines[1]!.machine}`);
     // forge check compares the apply role's trust with the machine, and the plan role's with the forge's jobs.
     const jobs = forgeCheckContract(c, resolveRepo(await loadConfig(join(dir, "terragucci.yml")))).jobs;
     expect(jobs.filter((j) => j.identity === "apply").map((j) => [j.token.subject, j.aws?.roles])).toEqual(machines.map((m) => [`acme:acme-apply:${m.machine}`, [APPLY]]));
@@ -376,7 +377,7 @@ describe("a promote's waves on a machine", () => {
 
   it("names each environment's profile on a merge's jobs too", async () => {
     const { job, pipeline } = await rendered("github", `${RELEASED}${PROFILES.replace("apply:\n", "apply:\n  when: merge\n")}`);
-    for (const env of ["dev", "prod"]) expect(job(`apply-wave-1-${env}`)).toContain(`--on fly --profile machine-${env} --group ${env}`);
+    for (const [env, wave] of [["dev", 1], ["prod", 2]] as const) expect(job(`apply-wave-${wave}-${env}`)).toContain(`--on fly --profile machine-${env} --group ${env}`);
     expect(pipeline).not.toContain(":role/apply");
   });
 

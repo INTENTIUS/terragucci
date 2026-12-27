@@ -67,6 +67,8 @@ Run `npx terragucci <command>` from a repo's root; a generated pipeline calls th
 | `profiles` | internal: prints the local stack profiles a config needs, `aws` and each project's forge |
 | `install` | fetches a release of OpenTofu, Terraform, Terragrunt, Atmos, [choudoufu](/terragucci/concepts/glossary/#choudoufu) or Infracost, verified against its checksums |
 
+Some commands and flags answer to an earlier spelling too. Those run the same, and print the name to use on standard error.
+
 ## init
 
 ```bash
@@ -203,7 +205,7 @@ terragucci control list
 
 The other commands keep the control repo's projects as entries on its `chant/lifecycle`, in place of `projects:` and `defaults:` in `terragucci.yml`. `put` writes one project's settings, or the defaults, from a YAML or JSON file or from standard input with `-`. `import` writes the entries of a whole config file. Each write is a local commit, so push it with `git push origin chant/lifecycle`.
 
-The earlier spellings `control records put`, `control records defaults`, `control records import`, `control records retire` and `control records list` still run, and print the name to use on standard error.
+Accepted as well: each of these after `control records`, such as `control records put`.
 
 ### control reconcile
 
@@ -283,7 +285,7 @@ terragucci apply --wave <n> --layers <a,b;c> [--canary <globs>] [--binary <b>]
     [--groups <group>=<globs>[;...] [--group <name>]] [--on-held wait|refuse] [--stand-down] [--after <dir>]
 ```
 
-`plan` alone prints each root's counts and writes no files. With `--out`, or any other flag of the report's, it plans the roots the change reaches and writes the report. The earlier spellings `stage tf-plan`, `stage tf-apply` and `stage tf-drift` still run, and print the name to use on standard error.
+`plan` alone prints each root's counts and writes no files. With `--out`, or any other flag of the report's, it plans the roots the change reaches and writes the report. Accepted as well: `stage tf-plan`, `stage tf-apply` and `stage tf-drift`.
 
 | Flag | Environment | Meaning |
 |---|---|---|
@@ -328,7 +330,7 @@ Both `plan --out` and `drift` write the report even when a root refuses to plan.
 terragucci release publish [--dry-run] [--config <file>]
 ```
 
-Publishes the modules the repository holds, and the catalog that lists them. The earlier spelling `terragucci publish` still runs, and prints the name to use on standard error. `--dry-run` lists what would be published and pushes nothing. A git tag that exists with the same content is unchanged and exits 0.
+Publishes the modules the repository holds, and the catalog that lists them. Accepted as well: `terragucci publish`. `--dry-run` lists what would be published and pushes nothing. A git tag that exists with the same content is unchanged and exits 0.
 
 ## verify-release
 
@@ -516,7 +518,7 @@ The `review` and `review-note` jobs of the generated review workflow run the two
 
 | Command | Does |
 |---|---|
-| `review prompt` | reads the pull request from the event file (on a `workflow_run` event, the one pull request of the run's head, with its title, description and base from the API); fetches the plan job's report from the pipeline's run of the head into `--report`, on a `pull_request_target` event waiting up to 30 minutes for the plan job; reads the diff of the base and head from git, and the plan note and policy results from the report; reads the instructions (`--instructions`, default `.terragucci/review.md`) from `origin/<default branch>` with `git show`, never from the checkout; writes the prompt to `/tmp/terragucci-review/prompt.md`, the pull request, head and base to `/tmp/terragucci-review/out/reviewed.json`, and unpacks the default branch's files into `/tmp/terragucci-review/work` |
+| `review prompt` | reads the pull request from the event file (on a `workflow_run` event, the one pull request of the run's head, with its title, description and base from the API); fetches the plan job's report from the pipeline's run of the head into `--report`, on a `pull_request_target` event waiting up to 30 minutes for the plan job; reads the diff of the base and head from git, and the plan note and policy results from the report; reads the instructions (`--instructions`, default `.chant/review.md`, then `.terragucci/review.md`) from `origin/<default branch>` with `git show`, never from the checkout; writes the prompt to `/tmp/terragucci-review/prompt.md`, the pull request, head and base to `/tmp/terragucci-review/out/reviewed.json`, and unpacks the default branch's files into `/tmp/terragucci-review/work` |
 | `review post` | reads the review and its command's exit code from `--dir` and posts them as one note on the pull request `TG_PR` names, with the head `TG_SHA` names; edits the note the pipeline posted before |
 
 `review prompt` needs `TG_TOKEN`, a token that reads the repository's runs and artifacts. Exit 2 means the event names no pull request, a `workflow_run` event was not started by a `pull_request` run or names no one pull request of its head, or the checkout has no default branch ref. `review post` always exits 0 and says why when the forge refuses the note.
@@ -1136,7 +1138,8 @@ An approval names one lock. If that lock was released some other way and a new o
 ## ephemeral
 
 ```bash
-terragucci ephemeral up --pr <n> [--head <sha>] [--base <ref>] [--binary <b>] [--config <file>]
+terragucci ephemeral up --pr <n> [--head <sha>] [--plan-only] [--report <file>] [--base <ref>] [--binary <b>] [--config <file>]
+terragucci ephemeral check --pr <n> --head <sha> --report <file> --out <file> [--base <ref>] [--config <file>]
 terragucci ephemeral down --pr <n> --reason closed|expired [--base <ref>] [--binary <b>] [--config <file>]
 terragucci ephemeral sweep [--base <ref>] [--binary <b>] [--config <file>]
 ```
@@ -1145,7 +1148,8 @@ The generated pipeline runs it for [`ephemeral`](/terragucci/reference/config/#e
 
 | Subcommand | What it does |
 |---|---|
-| `up` | inits each root the globs match at `--head` with `-backend-config` naming its key with `-pr-<n>` added, and plans it. A plan that changes something waits at gate `pr-env` of op `pr-<n>` for an approval of the set digest, printing `terragucci approve ephemeral <n> --plan <digest>` and exiting 3. Once approved, or with nothing to change, it applies and appends the copy, each root's state key, its expiry and who approved it to `_pr-envs/records.jsonl` |
+| `up` | inits each root the globs match at `--head` with `-backend-config` naming its key with `-pr-<n>` added, and plans it. A plan that changes something waits at gate `pr-env` of op `pr-<n>` for an approval, printing `terragucci approve ephemeral <n> --plan <digest>` and exiting 3. The digest names the head commit with the plan, or the plan alone under `identity: apply`. Once approved, or with nothing to change, it applies and appends the copy, each root's state key, its expiry and who approved it to `_pr-envs/records.jsonl`. `--plan-only` plans, prints the command and exits 0; `--report` writes the result as JSON |
+| `check` | reads the report of `up --plan-only` and writes `CHANT_PR_ENV_APPROVED=true` or `=false` to `--out`; it exits 3 until a person has approved that head with that plan, and 0 when the plan changes nothing |
 | `down` | plans the destroy of each root of the live copy and applies it, in reverse order, from the commit the copy applied, and appends the destroy with `--reason` and how many roots it destroyed; with no live copy it does nothing |
 | `sweep` | destroys each live copy whose TTL passed (`expired`), and each whose pull request the forge says is closed or merged (`closed`), reading it with `TG_TOKEN` |
 

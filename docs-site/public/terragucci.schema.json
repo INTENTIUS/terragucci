@@ -2491,6 +2491,7 @@
         },
         "drift": {
           "enum": [
+            "issue",
             "pull-request",
             "attribute",
             "off"
@@ -3052,6 +3053,12 @@
           "type": "integer",
           "minimum": 5,
           "maximum": 60
+        },
+        "identity": {
+          "enum": [
+            "plan-then-apply",
+            "apply"
+          ]
         }
       },
       "additionalProperties": false,
@@ -6313,6 +6320,7 @@
             },
             "drift": {
               "enum": [
+                "issue",
                 "pull-request",
                 "attribute",
                 "off"
@@ -6874,6 +6882,12 @@
               "type": "integer",
               "minimum": 5,
               "maximum": 60
+            },
+            "identity": {
+              "enum": [
+                "plan-then-apply",
+                "apply"
+              ]
             }
           },
           "additionalProperties": false,
@@ -8184,7 +8198,7 @@
             },
             "not_author": {
               "type": "boolean",
-              "description": "At least one approver counted is not the change's author."
+              "description": "At least one approver counted is not the change's author. Default true; false lets the author count."
             },
             "proven": {
               "type": "boolean",

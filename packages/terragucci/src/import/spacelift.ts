@@ -251,7 +251,7 @@ export function convertSpacelift(doc: Record<string, unknown>, resources: HclRes
     const crons = stringList(d.body.attrs.schedule);
     if (!crons?.length) b.note("unmapped", `${key}.schedule`, "Drift", "it is not a list of cron schedules");
     else for (const cron of crons) b.drift.push({ cron, key: crons.length > 1 ? `${key}.schedule: ${cron}` : `${key}.schedule`, unit: st?.id ?? key });
-    if (d.body.attrs.reconcile === true) b.note("unmapped", `${key}.reconcile`, "Drift", "a drift run never applies; respond.drift opens a pull request for it");
+    if (d.body.attrs.reconcile === true) b.note("unmapped", `${key}.reconcile`, "Drift", "a drift run never applies; respond.drift: pull-request opens a pull request for it");
     const tz = literalString(d.body.attrs.timezone);
     if (tz && tz !== "UTC") b.note("unmapped", `${key}.timezone`, "Drift", `the cron runs in UTC, not ${tz}`);
   }

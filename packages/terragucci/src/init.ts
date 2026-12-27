@@ -25,9 +25,11 @@ import { allowTeams, chantCommentAllow } from "./comment-allow";
 import { SIGNERS_PATH } from "./seal";
 import { applyWhenOf,
   approvalModeOf,
+  defaultApprovalOf,
   ConfigError,
   COST_KEY_SECRET,
   EPHEMERAL_SWEEP,
+  ephemeralIdentity,
   FORGE_ENVIRONMENT_NOT_FORGEJO,
   PROMOTION_PLAIN_ROOTS,
   normalizeGate,
@@ -349,7 +351,7 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
   // The approval mode: the config's key, then --approval; a declaration that already seals its gates keeps them sealed.
   const declPath = join(repo, "chant.workspace.json");
   const declared = declaredGates(existsSync(declPath) ? readFileSync(declPath, "utf-8") : undefined) > 0;
-  const detectedApproval: Approval = declared ? "sealed" : "ledger";
+  const detectedApproval: Approval = declared ? "sealed" : defaultApprovalOf(settings);
   const configured = approvalModeOf(settings.approval);
   const approval: { value: Approval; explicit: boolean } = configured
     ? { value: configured, explicit: true }
@@ -545,7 +547,7 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
     ...(settings.locks === "plan" ? { locksPlan: true } : {}),
     ...(settings.apply?.branches && Object.keys(settings.apply.branches).length > 0 ? { applyBranches: settings.apply.branches } : {}),
     ...(settings.own_jobs !== undefined ? { ownJobs: ownJobs(repo, settings.own_jobs) } : {}),
-    ...(settings.ephemeral ? { ephemeral: { sweep: settings.ephemeral.sweep ?? EPHEMERAL_SWEEP } } : {}),
+    ...(settings.ephemeral ? { ephemeral: { sweep: settings.ephemeral.sweep ?? EPHEMERAL_SWEEP, identity: ephemeralIdentity(settings.ephemeral) } } : {}),
     ...(settings.runner !== undefined ? { runner: settings.runner } : {}),
     ...(settings.pass !== undefined ? { pass: settings.pass } : {}),
   });

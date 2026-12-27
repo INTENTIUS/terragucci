@@ -73,7 +73,7 @@
  *   terragucci action --resume [--dry-run] [--out <file>]   (run each action whose approval now stands, as the person who asked; run by the resume job)
  *   terragucci migrate revert <migration>   (write the migration that puts back the states an applied migration wrote)
  *   terragucci unlock-state <root> [--binary <b>] [--config <file>] [--actor <name>]   (release a state lock no live run holds, once its approval stands; see unlock.ts)
- *   terragucci ephemeral up|down|sweep [--pr <n>] [--head <sha>] [--reason closed|expired] [--base <ref>]   (a pull request's copy of the ephemeral roots; see ephemeral.ts)
+ *   terragucci ephemeral up|check|down|sweep [--pr <n>] [--head <sha>] [--reason closed|expired] [--base <ref>]   (a pull request's copy of the ephemeral roots; see ephemeral.ts)
  *   terragucci state export <root> [--version <id>] [--out <file>] [--actor <name>]   (ask for one version of a root's state, and once someone else approved it, download it to this machine)
  *   terragucci override <root> --rule <id> [--rule <id>] --reason <text> [--sign [<key>]] [--actor <name>] [--dry-run]   (override a policy denial of one plan, recorded on chant/lifecycle)
  *   terragucci respond <event> [--mode dry-run|apply] [event flags]
@@ -153,6 +153,7 @@ import { decidePlanLock, reached } from "./comment-apply";
 import { pushAgentChange, writePrompt } from "./agent-comment";
 import { checkCostLimit, recordOutcome, recordPushOutcome, AGENT_FEATURES, type AgentFeature, type AgentRunRecord } from "./agent-record";
 import { detectForge as detectPrForge } from "@intentius/chant/pr-forge";
+import { movedDefaults } from "./moved-defaults";
 import { artifactBytes, defaultBranchQuestions, fetchPlanReport, postReview, reviewSubject, writeReviewPrompt, REVIEW_INSTRUCTIONS } from "./review-agent";
 import { addressWarnings, detectForge, findRoots, modulesLeftOut, type WavesAfter } from "./detect";
 import { rootConfigOf, rootsInputProblems } from "./root-config";
@@ -217,7 +218,7 @@ import { describeQuery, describeTable, isSql, query, readTable, SQL_DEPRECATED }
 import { driftStarter, pushDriftChange, showDrift, writeDriftPrompt } from "./drift-agent";
 import { parseImport } from "./respond/drift";
 import { unlockState } from "./unlock";
-import { ephemeralDown, ephemeralSweep, ephemeralUp } from "./ephemeral";
+import { ephemeralCheck, ephemeralDown, ephemeralSweep, ephemeralUp } from "./ephemeral";
 import { publishTarget, repoRoot, view, viewProject, viewReports, viewSource } from "./view";
 
 const USAGE = `usage:
@@ -307,7 +308,8 @@ const USAGE = `usage:
   terragucci unlock-state <root> [--binary <b>] [--config <file>] [--actor <name>]
   terragucci action <root> <address> [--json] [--actor <name>] [--binary <b>] [--config <file>]   run one Terraform action block under a gated request (exit 3 while it waits)
   terragucci action --decide --layers <a,b;c> --out <file> [--forge forgejo] | --from <file> [--forge forgejo] | --resume [--dry-run] [--out <file>]   (run by the generated action workflow and resume job)
-  terragucci ephemeral up --pr <n> [--head <sha>] [--base <ref>] [--binary <b>] [--config <file>]   (run by the generated pipeline)
+  terragucci ephemeral up --pr <n> [--head <sha>] [--plan-only] [--report <file>] [--base <ref>] [--binary <b>] [--config <file>]   (run by the generated pipeline)
+  terragucci ephemeral check --pr <n> --head <sha> --report <file> --out <file> [--base <ref>] [--config <file>]
   terragucci ephemeral down --pr <n> --reason closed|expired [--base <ref>] [--binary <b>] [--config <file>]
   terragucci ephemeral sweep [--base <ref>] [--binary <b>] [--config <file>]
   terragucci state export <root> [--version <id>] [--out <file>] [--actor <name>]
@@ -381,7 +383,7 @@ function parse(argv: string[]): { cmd: string; flags: Record<string, string | tr
       const k = eq < 0 ? a.slice(2) : a.slice(2, eq);
       const v = eq < 0 ? undefined : a.slice(eq + 1);
       if (v !== undefined) flags[k] = v;
-      else if (rest[i + 1] !== undefined && !rest[i + 1].startsWith("--") && !["force", "dry-run", "json", "terragrunt", "rest", "again", "poll", "no-cost", "check", "approval-status", "review", "stand-down", "publish", "no-open", "propose", "no-hook", "units", "self-hosted", "no-roots", "require-clouds", "pre-commit", "decide", "resume", "allow-skip", "checkout-release", "urgent", "apply"].includes(k)) flags[k] = rest[++i];
+      else if (rest[i + 1] !== undefined && !rest[i + 1].startsWith("--") && !["force", "dry-run", "json", "terragrunt", "rest", "again", "poll", "no-cost", "check", "approval-status", "review", "stand-down", "publish", "no-open", "propose", "no-hook", "units", "self-hosted", "no-roots", "require-clouds", "pre-commit", "decide", "resume", "allow-skip", "checkout-release", "urgent", "apply", "plan-only"].includes(k)) flags[k] = rest[++i];
       else flags[k] = true;
       if (typeof flags[k] === "string") (repeated[k] ??= []).push(flags[k] as string);
     } else args.push(a);
@@ -1290,9 +1292,16 @@ export async function main(typed: string[]): Promise<number> {
         const sub = args[0];
         const common = { ...(str(flags, "binary") ? { binary: str(flags, "binary") } : {}), ...(str(flags, "config") ? { config: str(flags, "config") } : {}), ...(str(flags, "base") ? { base: str(flags, "base") } : {}), ...(str(flags, "actor") ? { actor: str(flags, "actor") } : {}), log: (l: string) => console.log(`terragucci ephemeral: ${l}`) };
         if (sub === "sweep") return await ephemeralSweep(cwd, common);
-        if (sub !== "up" && sub !== "down") throw new ConfigError("ephemeral takes up, down or sweep");
+        if (sub !== "up" && sub !== "check" && sub !== "down") throw new ConfigError("ephemeral takes up, check, down or sweep");
         const pr = wholeFlag("pr", str(flags, "pr") ?? "");
-        if (sub === "up") return await ephemeralUp(cwd, { ...common, pr, ...(str(flags, "head") ? { head: str(flags, "head") } : {}) });
+        const head = str(flags, "head");
+        const report = str(flags, "report");
+        if (sub === "up") return await ephemeralUp(cwd, { ...common, pr, ...(head ? { head } : {}), ...(flags["plan-only"] ? { planOnly: true } : {}), ...(report ? { report } : {}) });
+        if (sub === "check") {
+          const out = str(flags, "out");
+          if (!head || !report || !out) throw new ConfigError("ephemeral check takes --head <sha>, --report <file> and --out <file>");
+          return await ephemeralCheck(cwd, { ...common, pr, head, report, out });
+        }
         const reason = str(flags, "reason");
         if (reason !== "closed" && reason !== "expired") throw new ConfigError("ephemeral down takes --reason closed or --reason expired");
         return await ephemeralDown(cwd, { ...common, pr, reason });
@@ -1800,6 +1809,8 @@ export async function main(typed: string[]): Promise<number> {
           }
           // Each earlier spelling of a key in chant's vocabulary, named with its key.
           for (const w of configWarnings(config)) if (!warnings.includes(w)) warnings.push(w);
+          // Each default that moved for this repository's config, with the setting that keeps the one before.
+          for (const n of movedDefaults(repoDir, config)) if (!warnings.includes(n)) warnings.push(n);
           // agent.token_env without agent.login: the agent's account can approve a change (./involved.ts).
           for (const agent of [config.agent, ...Object.values(config.projects ?? {}).map((p) => (p as { agent?: typeof config.agent }).agent)]) {
             const w = agentLoginWarning(agent);

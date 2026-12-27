@@ -1471,7 +1471,11 @@ describe("the drift stage", () => {
   });
 
   it("github: drift writes its issue and its pull request, and takes the read-only role", () => {
-    const op = driftOp(withDrift("github", OIDC), "github")!;
+    // Left out, respond.drift is issue: the run reads the repository and writes issues alone.
+    const issue = driftOp(withDrift("github", OIDC), "github")!.text;
+    for (const scope of ["contents: write", "pull-requests: write"]) expect(issue).not.toContain(scope);
+    expect(issue).toContain("issues: write");
+    const op = driftOp(renderPipeline({ forge: "github", binary: "tofu", version: "1.13.1", image: "img:1", layers, env: {}, oidc: OIDC, drift: "0 6 * * *", respond: { drift: "pull-request" } }), "github")!;
     // chant's Op workflow asks for the scopes: the drift issue and pull request, and the OIDC token.
     for (const scope of ["contents: write", "issues: write", "pull-requests: write", "id-token: write"]) expect(op.text).toContain(scope);
     const run = op.script;
@@ -1673,8 +1677,9 @@ describe("respond steps", () => {
   };
 
   // apply-failed and wave-refused are the waves spec's respond, which chant's wave runner calls.
-  it.each(FORGES)("%s: drift and fmt run by default", (forge) => {
-    const text = withRespond(forge);
+  it.each(FORGES)("%s: fmt runs by default, and drift with respond.drift: pull-request", (forge) => {
+    expect(withRespond(forge)).not.toContain("terragucci respond drift --mode apply");
+    const text = withRespond(forge, { drift: "pull-request" });
     expect(text).toContain("terragucci respond drift --mode apply");
     // fmt is chant's commit job (chant#4749): it runs terragucci fmt after a check that found formatting.
     expect(text).toContain("terragucci commit prepare");

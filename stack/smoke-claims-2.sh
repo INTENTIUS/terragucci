@@ -1142,7 +1142,7 @@ cat <<'JSON'
 JSON
 SH
   chmod +x "$work/smoke/aws"
-  open_issues() { api "$URL/api/v1/repos/$repo/issues?state=open&type=issues&limit=50" | jq -c '[.[] | select((.body // "") | contains("<!-- terragucci:drift -->"))]'; }
+  open_issues() { api "$URL/api/v1/repos/$repo/issues?state=open&type=issues&limit=50" | jq -c '[.[] | select((.body // "") | contains("<!-- terragucci:drift "))]'; }
   run_copied --rm --network "${TG_NETWORK:-terragucci}" -v "$tree:/repo" -w /repo -v "$bundle:/usr/local/bin/terragucci:ro" \
     -v "$work/smoke:/smoke" -v "$work/smoke/aws:/usr/local/bin/aws:ro" \
     -v "$JOB_CACHE_VOLUME:/cache" -e TF_PLUGIN_CACHE_DIR=/cache \
@@ -3911,9 +3911,8 @@ claim_check/terramate() {
 }
 
 claim_init/atmos_refuse() {
-  # The fixture with a drift schedule and no respond.drift. config check and
-  # init each refuse the drift pull request, the default response, as a config
-  # error worded for Atmos (the value belongs in the stack's vars or the
+  # The fixture with a drift schedule and respond.drift: pull-request. config
+  # check and init each refuse the drift pull request as a config error worded for Atmos (the value belongs in the stack's vars or the
   # component), never about synth; with respond.drift: attribute init writes
   # the drift job. With the instances written, respond tips proposes lock files
   # for the two components git holds, not the four written instances, and a
@@ -3933,7 +3932,7 @@ claim_init/atmos_refuse() {
   fi
   mkdir -p "$work/tree"
   cp -R "$HERE/fixtures/atmos-two-stacks/." "$work/tree/"
-  printf 'url: https://forge.test/acme/infra\ndrift: "0 6 * * *"\n' >> "$work/tree/terragucci.yml"
+  printf 'url: https://forge.test/acme/infra\ndrift: "0 6 * * *"\nrespond:\n  drift: pull-request\n' >> "$work/tree/terragucci.yml"
   git -C "$work/tree" init -q -b main
   if out="$(cd "$work/tree" && "$TERRAGUCCI" config check 2>&1)"; then
     log "config check passed the drift pull request in an Atmos repo"; rc=1
@@ -3946,9 +3945,12 @@ claim_init/atmos_refuse() {
   else
     grep -q "respond.drift: .*stack's vars or the component" <<<"$out" || { log "init did not refuse it in Atmos's words: $out"; rc=1; }
   fi
-  printf 'respond:\n  drift: attribute\n' >> "$work/tree/terragucci.yml"
+  # The last line is respond.drift: written again as attribute.
+  sed '$d' "$work/tree/terragucci.yml" > "$work/attribute.yml"
+  printf '  drift: attribute\n' >> "$work/attribute.yml"
+  cp "$work/attribute.yml" "$work/tree/terragucci.yml"
   (cd "$work/tree" && "$TERRAGUCCI" init >/dev/null) || { log "init refused respond.drift: attribute"; rc=1; }
-  grep -q "tf-drift" "$work/tree/.forgejo/workflows/terragucci.yml" 2>/dev/null || { log "the pipeline has no drift job"; rc=1; }
+  grep -q "terragucci drift --out" "$work/tree/.forgejo/workflows/terragucci.yml" 2>/dev/null || { log "the pipeline has no drift job"; rc=1; }
   git -C "$work/tree" add -A && git -C "$work/tree" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m fixture
   (cd "$work/tree" && "$TERRAGUCCI" atmos write >/dev/null) || { log "atmos write failed"; rc=1; }
   tips="$(cd "$work/tree" && "$TERRAGUCCI" respond tips --binary tofu 2>&1)" || { log "respond tips failed: $tips"; rc=1; }

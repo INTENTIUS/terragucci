@@ -47,7 +47,7 @@ export const SYNTH_NOT_TERRAGRUNT = "synth is for roots a command writes, such a
  * app's TypeScript), which terragucci does not edit.
  */
 export const SYNTH_DRIFT_PR_SHORT = "synth writes the roots, so a live value belongs in the app that writes them, which terragucci does not edit";
-export const SYNTH_DRIFT_PR = "the drift pull request writes each live value into a root's own files, and with synth the command writes those files and git does not hold them, so the value belongs in the app that writes them, which terragucci does not edit; set respond.drift to attribute, which names who changed each value in the drift issue, or to off";
+export const SYNTH_DRIFT_PR = "the drift pull request writes each live value into a root's own files, and with synth the command writes those files and git does not hold them, so the value belongs in the app that writes them, which terragucci does not edit; set respond.drift to attribute, which names who changed each value in the drift issue, or to issue";
 export const SYNTH_ROLLOUTS = "a rollout moves a pin in each root's files or its lock file, and with synth the command writes those files and git does not hold them, so the pin is in the app that writes them; move it there, and leave rollouts unset";
 
 /**
@@ -59,14 +59,14 @@ export const SYNTH_GENERATE = "with synth the roots are written by the synth com
 
 /** An Atmos instance's directory is written by `terragucci atmos write` from its component and its stack, so git holds neither the copy nor anything written into it. */
 export const ATMOS_DRIFT_PR_SHORT = "an Atmos instance is written from its component and its stack, so a live value belongs in the stack's vars or the component, which terragucci does not edit";
-export const ATMOS_DRIFT_PR = "the drift pull request writes each live value into a root's own files, and an Atmos instance's files are copies terragucci atmos write makes of its component, with its vars from the stack, so the value belongs in the stack's vars or the component, which terragucci does not edit; set respond.drift to attribute, which names who changed each value in the drift issue, or to off";
+export const ATMOS_DRIFT_PR = "the drift pull request writes each live value into a root's own files, and an Atmos instance's files are copies terragucci atmos write makes of its component, with its vars from the stack, so the value belongs in the stack's vars or the component, which terragucci does not edit; set respond.drift to attribute, which names who changed each value in the drift issue, or to issue";
 export const ATMOS_ROLLOUTS = "a rollout moves a pin wave by wave, and an Atmos instance runs its component's files, which every instance of the component shares across stacks and waves, so no wave can move a pin alone; leave rollouts unset and move the pin in the component";
 export const ATMOS_GENERATE = "Atmos writes each instance's backend and provider override from the stack's backend and providers settings, and a file generate wrote would declare a second backend beside it; set them in the stack YAML and leave generate unset";
 export const ATMOS_EPHEMERAL = "ephemeral gives each copy a state key of its own by rewriting a root's backend key, and an Atmos instance's state is named by its stack's backend and its workspace, which terragucci atmos write sets; leave ephemeral unset";
 /** A Terramate repo's stacks are committed, and the code Terramate generates in them is owned by its .tm.hcl files. */
 export const ROOTS_NOT_TERRAMATE = "a Terramate repo's roots are the stacks terramate list names, so remove roots and leave a stack out with a .tmskip file in its directory";
 export const SYNTH_NOT_TERRAMATE = "synth is for roots a command writes; a Terramate repo commits its generated code, and its jobs check it with terragucci terramate generate, so remove synth";
-export const TERRAMATE_DRIFT_PR = "the drift pull request writes each live value into a stack's files, and terramate generate owns the generated ones, so the value belongs in the stack's .tm.hcl or its own Terraform; set respond.drift to attribute, which names who changed each value in the drift issue, or to off";
+export const TERRAMATE_DRIFT_PR = "the drift pull request writes each live value into a stack's files, and terramate generate owns the generated ones, so the value belongs in the stack's .tm.hcl or its own Terraform; set respond.drift to attribute, which names who changed each value in the drift issue, or to issue";
 export const TERRAMATE_ROLLOUTS = "a rollout moves a pin in each root's files, and in a Terramate repo the pin is usually in code terramate generate writes from a .tm.hcl, which terragucci does not edit; leave rollouts unset and move the pin there";
 export const TERRAMATE_GENERATE = "terramate generate writes each stack's generated code, its backend and providers among it, and a file terragucci generate wrote would declare a second backend beside it; set them in a generate_hcl block and leave generate unset";
 /** A unit an explicit stack generates: `terragrunt stack generate` writes its files, so git holds none of them. */
@@ -123,7 +123,7 @@ export function wants(s: ProjectSettings, feature: Feature): boolean {
     case "generate":
       return s.generate !== undefined;
     case "drift-pr":
-      return Boolean(s.drift) && (s.respond?.drift ?? "pull-request") === "pull-request";
+      return Boolean(s.drift) && s.respond?.drift === "pull-request";
     case "rollouts":
       return Boolean(s.rollouts) && (s.respond?.rollout ?? "next-wave") !== "off";
     case "oidc-roles":

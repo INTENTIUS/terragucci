@@ -16,6 +16,8 @@ A shared module change goes out in batches, each after the last; a batch waits o
 
 The roots in `waves.canary` go first, then one dependency layer per wave, so no root in a wave reads another in it. The report's wave 3 is the gate `wave-3`.
 
+With two or more `environments`, one environment's waves finish before the next one's start. `promotion` gives the order when it is set. Otherwise dev is first and prod last, and staging comes right after dev. Roots in no environment start the run. When a root reads from a later environment it moves there, and `init` says so.
+
 A root's dependencies are the roots whose state it reads through `terraform_remote_state`, matched by the address each backend names in its block or in a `-backend-config` file `TF_CLI_ARGS_init` passes ([state addresses](/terragucci/guides/track-cross-state-edges/#state-addresses)). For plain roots that read nothing of each other, [`waves.after`](/terragucci/reference/config/#root-order) gives the order instead:
 
 ```yaml
@@ -265,7 +267,7 @@ The gate is one of several holds. Each binds exactly what was reviewed, a digest
 | A wave a policy rule holds | `hold` in `policy.outcomes`, with `engine: opa` | the wave's set digest | as for the gate, whatever `gate` says | [Holding or releasing a wave](/terragucci/reference/policy/#holding-or-releasing-a-wave) |
 | A root the policy denies | `policy`, with `policy.override` naming who may let one through | the root's plan digest and the rules that denied it | `terragucci override` by someone `policy.override` lists for that root and those rules | [Overriding a denial](/terragucci/reference/policy/#overriding-a-denial) |
 | A state migration | a file in `migrations/` | the migration's digest: the file and each state's version before the move | `terragucci approve <name>` from a checkout; a pull request review never counts | [Move resources between roots](/terragucci/guides/move-resources-between-roots/) |
-| A pull request's ephemeral environment | `ephemeral.roots`, for any plan that changes something, whatever `gate` says | the environment's plan digest, at gate `pr-env` of op `pr-<n>` | `terragucci approve ephemeral <n>` | [Ephemeral environments](/terragucci/guides/ephemeral-environments/#the-gate) |
+| A pull request's ephemeral environment | `ephemeral.roots`, for any plan that changes something, whatever `gate` says | the head commit with the environment's plan, at gate `pr-env` of op `pr-<n>` | `terragucci approve ephemeral <n>` | [Ephemeral environments](/terragucci/guides/ephemeral-environments/#the-gate) |
 | A state export | always | the request's digest: the root and the state version | `terragucci approve export` by someone other than the requester | [Export a state version](/terragucci/guides/export-a-state-version/) |
 | A state lock a killed job left | always | the lock's ID | `terragucci approve unlock` | [Release a state lock](/terragucci/guides/release-a-state-lock/) |
 | A wave whose gate asks a decision point | `apply.point` | the wave's set digest, as the point's question | an answer from the point's deciders that meets its quorum | [A gate that asks a decision point](/terragucci/guides/approve-a-wave/#a-gate-that-asks-a-decision-point) |

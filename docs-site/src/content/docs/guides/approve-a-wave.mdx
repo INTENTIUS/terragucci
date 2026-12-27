@@ -88,7 +88,6 @@ approval_rules:
   - roots: ["envs/prod/**"]
     count: 2
     roles: [platform]
-    not_author: true
   - roots: ["envs/staging/**"]
     roles: [platform, app-leads]
 ```
@@ -98,7 +97,9 @@ approval_rules:
 | `roots` | root globs; a wave with a root one matches takes the rule |
 | `count` | how many distinct people approve the wave's digest, 1 when unset |
 | `roles` | each approver counted holds one of these roles in `.chant/trust.json` at base |
-| `not_author` | at least one approver counted is proven not to be the change's author |
+| `not_author` | `true` when unset: at least one approver counted is proven not to be the change's author. `false` lets the author's approval meet the rule |
+
+With `approval_rules` set and `approval` left out, the mode is [`pr-review`](#approve-by-review-approval-pr-review): the pull request's review is the approval, and it proves its reviewer. A Prow flow has no review to read and keeps `ledger`.
 
 A wave takes every rule a root of it matches and applies once each is met by approvals of its set digest. A root no rule matches needs what the approval mode needs. The rules decide who approves a wave its gate holds: a wave its gate lets through applies as before. An approval of another digest counts toward nothing, and once a wave applies, every approval of its digest it counted is spent.
 
@@ -108,7 +109,7 @@ Roles come from `roles` in `.chant/trust.json` at base, which maps a role to the
 { "schema": 1, "signers": ".chant/allowed_signers", "roles": { "platform": ["github:alice", "github:carol"] } }
 ```
 
-An approval counts toward `roles`, and as one by someone who is not the author, only when it proves who made it: under `sealed`, a seal that verifies against the signers file at base; under `pr-review`, a reviewer of the merged pull request, or a sealed `terragucci approve`. A role an approver names for themselves never counts. Under `ledger` nothing proves an approval's name, so `terragucci config check` refuses `roles` and `not_author` there and asks for `sealed` or `pr-review`, and refuses `approval_rules` beside `apply.point`, whose decision point has its own deciders and quorum. The rules, the roles and the signers are read at base, so a pull request that edits them is decided by the default branch's.
+An approval counts toward `roles`, and as one by someone who is not the author, only when it proves who made it: under `sealed`, a seal that verifies against the signers file at base; under `pr-review`, a reviewer of the merged pull request, or a sealed `terragucci approve`. A role an approver names for themselves never counts. Under `ledger` nothing proves an approval's name, so `terragucci config check` refuses `roles` and `not_author: true` there and asks for `sealed` or `pr-review`. A rule under `ledger` that leaves `not_author` out waits for a signed approval; `not_author: false` counts any. `config check` also refuses `approval_rules` beside `apply.point`, whose decision point has its own deciders and quorum. The rules, the roles and the signers are read at base, so a pull request that edits them is decided by the default branch's.
 
 An approval by someone behind the change never counts ([Eligible approvers](#eligible-approvers)), so `not_author` holds once one approval counted proves its approver.
 

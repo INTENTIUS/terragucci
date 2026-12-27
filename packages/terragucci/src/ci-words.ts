@@ -39,10 +39,10 @@ export const TERRAGUCCI_WORDS = {
   approval: "per-wave" as const,
   adoptMarkers: ["<!-- terragucci:waves -->"],
   bin: "npx --no-install terragucci",
-  // chant#4610: the source and header prefix terragucci's webhooks have always carried, and its wave label.
+  // chant#4610: the source and header prefix terragucci's webhooks have always carried. The wave label is every product's.
   notify: {
     source: "terragucci",
-    wave: "wave {k}",
+    wave: "wave {k} ({name}) of {spec}",
     headers: "x-terragucci",
     // chant#4818: the labels of the Slack and Teams messages, and the drift notice's Re-plan button.
     message: {
