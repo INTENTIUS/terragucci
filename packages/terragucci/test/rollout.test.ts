@@ -145,6 +145,17 @@ describe("rollout of a module pin in one repo", () => {
     expect(forge.prs.size).toBe(1);
   });
 
+  it("tips a repository whose one root is its top directory, and none with tips: false", async () => {
+    const reg = "app.terraform.io/acme/network/aws";
+    const files = { "main.tf": backend("a.tfstate") + `module "n" {\n  source  = "${reg}"\n  version = "~> 1.3"\n}\n` };
+    for (const [config, rules] of [["binary: tofu\n", ["rollout-floating-pin"]], ["binary: tofu\ntips: false\n", []]] as const) {
+      const { repo, bare } = checkout(write(tmp(), { ...files, "terragucci.yml": config }));
+      const r = await rollout(repo, { kind: "module", name: reg, to: "1.4.0", forge: () => new MemoryForge(bare) });
+      expect(r.roots.map((s) => [s.root, s.state])).toEqual([[".", "refused"]]);
+      expect(r.tips.map((t) => t.rule)).toEqual(rules);
+    }
+  });
+
   it("refuses a floating range and a pin set from a variable, and the report tips each", async () => {
     const reg = "app.terraform.io/acme/network/aws";
     const { repo, bare } = checkout(

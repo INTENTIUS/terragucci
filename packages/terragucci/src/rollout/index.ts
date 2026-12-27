@@ -314,25 +314,24 @@ async function dependenciesOf(project: Project, all: string[], using: string[], 
 
 // ── tips ─────────────────────────────────────────────────────────────────────
 
-function tipFor(r: RootStatus, to: string): Tip | undefined {
-  if (r.state !== "refused" || !r.reason) return undefined;
-  const base = { project: r.project, root: r.root };
-  if (/^cannot adopt:/.test(r.reason)) {
-    return { ...base, rule: "rollout-adopt", message: `${r.root}: ${r.reason}. Change the call by hand so that its source is a plain relative path, or leave the root out with --root, and a later run moves it.` };
+/** The tip for a root chant's rollout refused, by why: chant asks for one per refused root (`engine.tip`). */
+function tipFor(root: string, reason: string, to: string): { rule: string; message: string } {
+  if (/^cannot adopt:/.test(reason)) {
+    return { rule: "rollout-adopt", message: `${root}: ${reason}. Change the call by hand so that its source is a plain relative path, or leave the root out with --root, and a later run moves it.` };
   }
-  if (/is a constraint/.test(r.reason)) {
-    return { ...base, rule: "rollout-floating-pin", message: `${r.root}: ${r.reason}. Pin one version, such as version = "${to}", so a rollout can move it and the diff shows which roots it moves.` };
+  if (/is a constraint/.test(reason)) {
+    return { rule: "rollout-floating-pin", message: `${root}: ${reason}. Pin one version, such as version = "${to}", so a rollout can move it and the diff shows which roots it moves.` };
   }
-  if (/is an expression/.test(r.reason)) {
-    return { ...base, rule: "rollout-literal-pin", message: `${r.root}: ${r.reason}. Write the pin as a literal: a pin set from a variable or local cannot be read from the diff, so a rollout cannot tell which roots it moves.` };
+  if (/is an expression/.test(reason)) {
+    return { rule: "rollout-literal-pin", message: `${root}: ${reason}. Write the pin as a literal: a pin set from a variable or local cannot be read from the diff, so a rollout cannot tell which roots it moves.` };
   }
-  if (/no \.terraform\.lock\.hcl/.test(r.reason)) {
-    return { ...base, rule: "rollout-lock-file", message: `${r.root}: ${r.reason}. Commit ${LOCK_FILE} so a provider bump is a reviewed change.` };
+  if (/no \.terraform\.lock\.hcl/.test(reason)) {
+    return { rule: "rollout-lock-file", message: `${root}: ${reason}. Commit ${LOCK_FILE} so a provider bump is a reviewed change.` };
   }
-  if (/more than one version/.test(r.reason)) {
-    return { ...base, rule: "rollout-one-pin", message: `${r.root}: ${r.reason}. Pin every call of the module at one version.` };
+  if (/more than one version/.test(reason)) {
+    return { rule: "rollout-one-pin", message: `${root}: ${reason}. Pin every call of the module at one version.` };
   }
-  return { ...base, rule: "rollout-pin", message: `${r.root}: ${r.reason}. Pin it to one version (a ?ref=, ?tag= or version) so a rollout can move it.` };
+  return { rule: "rollout-pin", message: `${root}: ${reason}. Pin it to one version (a ?ref=, ?tag= or version) so a rollout can move it.` };
 }
 
 // ── the run ──────────────────────────────────────────────────────────────────
@@ -452,7 +451,7 @@ async function run(repo: string, config: TerragucciConfig, projects: Project[], 
     to,
     ...(from !== undefined ? { from } : {}),
     mode: options.mode,
-    engine: { ...engine, find: async (dir, root) => uses.get(at(dir, root))! },
+    engine: { ...engine, find: async (dir, root) => uses.get(at(dir, root))!, tip: tipFor },
     projects: walkable,
     aliases: rolloutNames(kind, name, aliases),
     ...(options.only ? { only: options.only } : {}),
@@ -468,7 +467,7 @@ async function run(repo: string, config: TerragucciConfig, projects: Project[], 
   return told(walked, { kind, discovered: target.from, tmpl, notes, refused: (key) => refusedOf.get(key) !== undefined, settings: (key) => byKey.get(key)?.settings, provider: kind === "provider" && !isRange(from) });
 }
 
-/** chant's result with what terragucci adds: the template and its apps, the soak's fields, the lock files of a dry run, and the tips. */
+/** chant's result with what terragucci adds: the template and its apps, the soak's fields, the lock files of a dry run, and no tip for a project with `tips: false`. */
 function told(walked: ChantRolloutResult, o: { kind: RolloutKind; discovered: string | undefined; tmpl: TemplateContext | undefined; notes: string[]; refused(project: string): boolean; settings(project: string): ResolvedSettings | undefined; provider: boolean }): RolloutResult {
   const { tmpl } = o;
   const moving = (p: RolloutPartStatus) => p.roots.filter((r) => walked.roots.some((s) => s.project === p.project && s.root === r && s.state === "from"));
@@ -489,8 +488,7 @@ function told(walked: ChantRolloutResult, o: { kind: RolloutKind; discovered: st
       ...(soak ? { soak: soakStatus(soak) } : {}),
     })),
     roots: walked.roots.map((r) => ({ ...r, ...(tmpl && !o.refused(r.project) ? { app: appOf(tmpl, r.root) } : {}) })),
-    // A project refused whole is listed with why, and there is no pin to tip about.
-    tips: walked.roots.flatMap((r) => (o.refused(r.project) || o.settings(r.project)?.tips === false ? [] : (tipFor(r, walked.to) ?? []))),
+    tips: walked.tips.filter((t) => o.settings(t.project)?.tips !== false),
   };
 }
 

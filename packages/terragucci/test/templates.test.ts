@@ -178,6 +178,21 @@ describe("terragucci request", () => {
     expect(entries[0]).toMatchObject({ kind: "request", who: "alice", what: "orders", result: "opened", detail: { template: "acme/bucket/aws", version: "1.2.0", app: "orders", via: "cli", pull_request: 7 } });
   });
 
+  it("keeps the request's line in the file terragucci audit reads, from a workspace member too", async () => {
+    const bare = bareFrom(write(tmp(), {
+      "chant.workspace.json": JSON.stringify({ name: "acme", schema: 1, members: [{ name: "infra", dir: "infra", kind: "other", because: "test" }] }),
+      "infra/terragucci.yml": CONFIG,
+      "infra/registry/catalog/index.json": CATALOG,
+    }));
+    const dir = tmp();
+    git(dir, "clone", "-q", bare, ".");
+    vi.stubGlobal("fetch", fakeForge().fetch);
+    vi.stubEnv("FORGE_TOKEN", "t");
+    const { code, err } = await run(join(dir, "infra"), "request", "acme/bucket/aws", "--name", "orders", "--input", "bucket_name=x");
+    expect(code, err).toBe(0);
+    expect(git(bare, "ls-tree", "-r", "--name-only", "chant/lifecycle").split("\n").filter((f) => f.endsWith("template-requests.jsonl"))).toEqual([REQUESTS_FILE]);
+  });
+
   it.each([
     ["not-active", ["--version", "1.1.0", "--input", "bucket_name=x"]],
     ["unsigned", ["--version", "1.0.0", "--input", "bucket_name=x"]],
