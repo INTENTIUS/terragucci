@@ -784,7 +784,7 @@ It also adds a PreToolUse hook to `.claude/settings.local.json`, which Claude Co
 | refused from a directory that holds a root | Terragrunt's `run --all`, `run-all` and `stack run` with any of the above |
 | run | everything else, such as `init`, `validate`, `fmt`, `plan`, `show` and `state list` |
 
-Outside the roots, the wrappers run every command. The hook applies the same rule to the agent's Bash commands, following `cd` and `sh -c`, and refuses `terragucci approve`, `override`, `stage tf-apply`, `unlock-state`, `pr-merge`, `promote`, `rollback` and `--mode apply` anywhere in the repo. A refusal exits non-zero (3 from a wrapper, 2 from the hook) with a message that names `propose` on `terragucci mcp --propose`. Run it again after the roots change. The guard does not stop an agent that runs a binary another way; [the threat model](/terragucci/reference/threat-model/#trust) says what does.
+Outside the roots, the wrappers run every command. The hook applies the same rule to the agent's Bash commands, following `cd` and `sh -c`, and refuses `terragucci approve`, `override`, `stage tf-apply`, `unlock-state`, `pr-merge`, `promote`, `rollback`, `--mode apply` and `rollout --apply` anywhere in the repo. A refusal exits non-zero (3 from a wrapper, 2 from the hook) with a message that names `propose` on `terragucci mcp --propose`. Run it again after the roots change. The guard does not stop an agent that runs a binary another way; [the threat model](/terragucci/reference/threat-model/#trust) says what does.
 
 ## view
 

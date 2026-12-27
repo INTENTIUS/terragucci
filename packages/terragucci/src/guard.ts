@@ -18,8 +18,9 @@
  *   reads, which refuses the same commands in the agent's Bash tool, and the
  *   terragucci commands that approve, apply, deploy, override or merge
  *   anywhere (`stage tf-apply`, `approve`, `override`, `unlock-state`,
- *   `pr-merge`, `promote`, `rollback`, `--mode apply`). The file is listed in `.git/info/exclude` unless git
- *   already ignores it.
+ *   `pr-merge`, `promote`, `rollback`, `--mode apply`, and `--apply`, the
+ *   flag `rollout` writes with). The file is listed in `.git/info/exclude`
+ *   unless git already ignores it.
  *
  * Each refusal names `propose` on `terragucci mcp --propose` as the way to get
  * the change applied: a pull request, planned by the pipeline, approved by a
@@ -31,6 +32,7 @@
  * bound to the plan digest. The roots are written into the script when the
  * guard is written, so it is written again after the roots change.
  */
+import { readFileSync, writeFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { installAgentGuard, type AgentGuardEngine, type AgentGuardSpec } from "@intentius/chant/agent-guard";
 import { ConfigError, type ResolvedSettings } from "./config";
@@ -82,6 +84,23 @@ export function guardRoots(repo: string, settings: ResolvedSettings): string[] {
   return shape.kind === "terragrunt" ? walkUnits(repo, settings.terragrunt?.exclude).map((u) => u.path) : findRoots(repo, settings.roots);
 }
 
+/** The line of chant's guard script the hook's check goes through. */
+const CHECK = "export const checkCommand = guard.checkCommand;";
+
+/**
+ * chant's rules name a flag with the value it is refused with, and `--apply`
+ * has none. The script reads it as `--mode=apply`, which the rules refuse, and
+ * the refusal names the flag as the agent typed it. Throws when chant's script
+ * has no such line, so a guard is never written without the rule.
+ */
+export function refusesApplyFlag(script: string): string {
+  if (!script.includes(CHECK)) throw new ConfigError("terragucci guard: the guard's script has no line to add the --apply rule to, so no guard was written that lets rollout --apply through");
+  return script.replace(CHECK, () => `export const checkCommand = (text, cwd) => {
+  const v = guard.checkCommand(text, cwd) ?? guard.checkCommand(text.replace(/(^|\\s)(["']?)--apply(?:=[^\\s;&|()"'\`]*)?(?![\\w-])/g, "$1$2--mode=apply"), cwd);
+  return v && !/--mode[= ]apply/.test(text) ? { ...v, message: v.message.replace("--mode apply", "--apply") } : v;
+};`);
+}
+
 export interface GuardOptions {
   /** The checkout's top directory. */
   repo: string;
@@ -119,6 +138,7 @@ export function writeGuard(o: GuardOptions): GuardResult {
     ...(o.noHook ? { noHook: true } : {}),
     fail: (m) => new ConfigError(m),
   });
+  writeFileSync(r.script, refusesApplyFlag(readFileSync(r.script, "utf-8")));
   return { dir: resolve(r.script, ".."), bin: r.bin, script: r.script, roots, ...(r.hook ? { hook: r.hook } : {}), path: r.path };
 }
 

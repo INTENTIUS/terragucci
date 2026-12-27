@@ -83,10 +83,11 @@ const SUPPORT: Readonly<Record<string, Support>> = {
   ),
 
   ...configSupport("terragucci"),
-  ...supported("config.image.base", "config.apply runtime", "config.control token", "config.identity roles", "config.audit log", "config.review agent", "config.review instructions", "config.lookup"),
+  ...supported("config.image.base", "config.control token", "config.identity roles", "config.audit log", "config.review agent", "config.review instructions", "config.lookup"),
   ...supported("config.promote.approval", "config.release.first", "config.environments.<name>.targets.<member>"),
   ...supported("config.cost.format", "config.cost.currency"),
   ...supported("config.labels.<label>"),
+  ...supported("config.rollouts.repositories", "config.rollouts.canary"),
   ...supported("config.apply.merge_method"),
   ...gap(CAPABILITIES, "config.risk.questions"),
   ...supported("config.approval_rules.<rule>.all", "config.approval_rules.<rule>.any", "config.telemetry.endpoint"),

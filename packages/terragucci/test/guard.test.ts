@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { resolveRepo } from "../src/config";
 import { CLAUDE_SETTINGS_LOCAL as CLAUDE_SETTINGS, withAgentGuardHook } from "@intentius/chant/agent-guard";
-import { GUARD_BINARIES, writeGuard } from "../src/guard";
+import { GUARD_BINARIES, refusesApplyFlag, writeGuard } from "../src/guard";
 import { backend, git, tmp, write } from "./helpers";
 
 /** A repo with two pipeline roots and a directory that is not one, and the guard written into it with stand-ins for the real binaries. */
@@ -123,6 +123,21 @@ describe("terragucci guard: the hook", () => {
       expect(r.status, command).toBe(2);
       expect(r.stderr).toContain("propose");
     }
+  });
+
+  it("refuses rollout --apply as it refuses --mode apply, and lets the dry run through", () => {
+    const { repo, hook } = guarded();
+    for (const command of ["terragucci rollout net --apply", "npx terragucci rollout net 1.4.0 --apply --from 1.3.0", "terragucci rollout --apply net", "terragucci rollout net --apply=true", "bash -c 'terragucci rollout net --apply'", "terragucci rollout net '--apply'", "terragucci rollout net --apply;ls"]) {
+      const r = hook(command);
+      expect(r.status, command).toBe(2);
+      expect(r.stderr).toContain("terragucci guard: terragucci rollout --apply is refused");
+    }
+    for (const command of ["terragucci rollout net --mode apply", "terragucci rollout net --mode=apply", "terragucci respond rollout --mode apply"]) {
+      expect(hook(command).stderr, command).toContain("--mode apply is refused");
+    }
+    for (const command of ["terragucci rollout net 1.4.0", "terragucci rollout net --mode dry-run", "git apply x.patch", "echo --apply", "other --apply"]) expect(hook(command).status, command).toBe(0);
+    // A script with no place for the rule is refused, never written without it.
+    expect(() => refusesApplyFlag("export const other = 1;")).toThrow(/--apply rule/);
   });
 
   it("lets plans, reads and everything outside the repo's roots through", () => {
