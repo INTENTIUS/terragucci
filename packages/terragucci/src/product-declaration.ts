@@ -25,19 +25,19 @@ import { agentCommentInput } from "./agent-comment";
 import { quorumOf } from "./approval";
 import { TERRAGUCCI_WORDS } from "./ci-words";
 import { main } from "./cli";
-import { applyWhenOf, BUILT_IN, EPHEMERAL_TTL, LOCKS, RESPONSES, responseTo, type ForgeName, type RespondEvent } from "./config";
+import { CHANT_EXIT } from "@intentius/chant/exit-codes";
+import { applyWhenOf, BUILT_IN, defaultApprovalOf, EPHEMERAL_TTL, LOCKS, RESPONSES, responseTo, type ForgeName, type RespondEvent } from "./config";
 import { configSchema } from "./config-schema";
 import { envelope } from "./envelope";
-import { GUARD_SPEC } from "./guard";
+import { CHANT_DRIFT_EXIT } from "./render-chant-drift";
 import { reviewInput } from "./review-agent";
 import { templatesSettings } from "./templates";
 
 const SRC = dirname(fileURLToPath(import.meta.url));
 const ISSUE = (n: number): string => `INTENTIUS/terragucci#${n}`;
 const gap = (n: number, ...ids: string[]): Record<string, Support> => Object.fromEntries(ids.map((id) => [id, { gap: ISSUE(n) }]));
-/** The capabilities terragucci has yet to take, and the shared names. */
+/** The capabilities terragucci has yet to take. */
 const CAPABILITIES = 1604;
-const NAMES = 1605;
 
 /** terragucci's words with the comment commands a terragucci pipeline answers: `action` too. */
 const WORDS = { ...TERRAGUCCI_WORDS, commands: { ...TERRAGUCCI_WORDS.commands, action: "action" as const } };
@@ -63,6 +63,8 @@ const SUPPORT: Readonly<Record<string, Support>> = {
     "command.mcp", "command.mcp --propose",
     "command.plan", "command.apply", "command.apply --wave", "command.drift", "command.write ci",
     "command.import", "command.state export", "command.state export --out", "command.state unlock", "command.query", "command.audit", "command.guard",
+    // chant's id for `guard install`, whose suffix is empty.
+    "command.",
   ),
   ...supported(
     "command.check", "command.check --base", "command.notify relay", "command.control init", "command.control init --forge",
@@ -83,7 +85,7 @@ const SUPPORT: Readonly<Record<string, Support>> = {
   ),
 
   ...configSupport("terragucci"),
-  ...supported("config.image.base", "config.control token", "config.identity roles", "config.audit log", "config.review agent", "config.review instructions", "config.lookup"),
+  ...supported("config.image.base", "config.identity roles", "config.review instructions", "config.lookup"),
   ...supported("config.promote.approval", "config.release.first", "config.environments.<name>.targets.<member>"),
   ...supported("config.cost.format", "config.cost.currency"),
   ...supported("config.labels.<label>", "stage.promote on a runtime"),
@@ -91,6 +93,8 @@ const SUPPORT: Readonly<Record<string, Support>> = {
   ...supported("config.apply.merge_method"),
   ...supported("config.risk.questions"),
   ...supported("config.approval_rules.<rule>.all", "config.approval_rules.<rule>.any", "config.telemetry.endpoint"),
+  // A merge's waves each wait for their own plan's approval; one approval of the pull request covers them under promote.approval alone.
+  ...gap(CAPABILITIES, "config.apply.approval"),
   "config.locks.grain": { refused: "a Terraform state locks as a whole, so one lock covers a root" },
   "config.forges": { refused: "one repository has one forge, which `forge` names or the origin remote settles" },
 
@@ -171,6 +175,12 @@ const POSTS: ReadonlyArray<readonly [RegExp, CiProductStage]> = [
 /** The cloud identity a job's block names. */
 const identityOf = (block: string): JobIdentity => (block.includes(APPLY_ROLE) ? "apply" : block.includes(PLAN_ROLE) ? "plan" : "none");
 
+/** What a pull request's copy is made with: `plan-then-apply` when one job plans it with the plan identity, another with none reads the approval, and the job that applies it waits for that one. */
+function ephemeralHeld(held: (name: RegExp) => JobIdentity | undefined): JobIdentity | undefined {
+  const up = held(/^ephemeral$/);
+  return up === "apply" && held(/^ephemeral-plan$/) === "plan" && held(/^ephemeral-check$/) === "none" ? "plan-then-apply" : up;
+}
+
 /** A job's block with the scripts it runs from `.chant/`: the drift job logs in inside one. */
 const withScripts = (block: string, files: Record<string, string>): string =>
   [block, ...Object.entries(files).filter(([f]) => f.endsWith(".sh") && block.includes(f)).map(([, text]) => text)].join("\n");
@@ -192,7 +202,7 @@ async function render(forge: ForgeName, scenario: ProductScenario): Promise<Rend
     const block = [...jobs].find(([job]) => name.test(job))?.[1];
     return block === undefined ? undefined : identityOf(block);
   };
-  const credentials = { plan: held(/^plan$/), "plan-note": held(/^plan-note$/), apply: held(!scenario.host ? /^apply-wave-1$/ : scenario.applyMode === "release" ? /^promote-.*-share-1$/ : /^apply-wave-1-share-1$/), drift: held(/drift/), ephemeral: held(/^ephemeral$/) };
+  const credentials = { plan: held(/^plan$/), "plan-note": held(/^plan-note$/), apply: held(!scenario.host ? /^apply-wave-1$/ : scenario.applyMode === "release" ? /^promote-.*-share-1$/ : /^apply-wave-1-share-1$/), drift: held(/drift/), ephemeral: ephemeralHeld(held) };
   return {
     jobs: [...jobs.keys()],
     statuses: POSTS.filter(([line]) => line.test(all)).map(([, stage]) => productStatusContext(words, stage)),
@@ -212,7 +222,7 @@ export const declaration: ProductDeclaration = {
   configSchema: configSchema(),
   defaults: (config) => ({
     gate: BUILT_IN.gate,
-    approval: "ledger",
+    approval: defaultApprovalOf(config),
     "approval_rules.<rule>.count": RULE.count,
     "approval_rules.<rule>.not_author": RULE.notAuthor ?? false,
     // Release where `promotion` orders the environments, else the merge.
@@ -230,16 +240,16 @@ export const declaration: ProductDeclaration = {
     "templates.apps": templatesSettings({}).apps,
     "templates.require": templatesSettings({}).require,
     // Choices no key sets.
-    "stage.approval source with rules": "ledger",
-    "stage.drift issue per": "repository",
-    "stage.wave order": "dependency",
+    "stage.approval source with rules": defaultApprovalOf({ approval_rules: [{ roots: ["*"] }] }),
+    "stage.drift issue per": "target",
+    "stage.wave order": "environment",
     "command.query": "table",
     "command.audit": "writes",
     "config.review instructions": REVIEW.instructions,
     "config.lookup": "directory",
-    "artifact.agent guard": ".claude/settings.local.json",
-    "exit.drift": 0,
-    "exit.guard": GUARD_SPEC.rules.wrapperExit,
+    "artifact.agent guard": ".claude/settings.json",
+    "exit.drift": CHANT_DRIFT_EXIT,
+    "exit.guard": CHANT_EXIT.failed,
     "json.status of 0": envelope("config check", 0, {}).status,
   }),
   // promote.approval selects another than its default, per-wave. A merge's approval is per-wave too, which the words carry (./ci-words.ts `approval`).

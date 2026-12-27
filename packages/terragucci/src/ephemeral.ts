@@ -84,7 +84,6 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { waveSetDigest, type WaveMember } from "@intentius/chant/gated-waves";
 import { samePlanDigest } from "@intentius/chant/lifecycle/plan-digest";
-import { PR_ENV_APPROVED_VAR } from "@intentius/chant/ci-jobs";
 import {
   prEnvCheck,
   prEnvDown,
@@ -105,6 +104,7 @@ import { approvalRule } from "./approval";
 import { binaryEnv, runBinarySync } from "./binary-env";
 import {
   ConfigError,
+  EPHEMERAL_APPROVED_VAR,
   EPHEMERAL_TTL,
   ephemeralIdentity,
   findConfig,
@@ -731,7 +731,7 @@ export async function ephemeralCheck(repo: string, options: CheckOptions): Promi
   }
   const checked = await prEnvCheck({ pr: options.pr, head: options.head, report: handed, ports: await ports(repo, r, options, true) });
   mkdirSync(dirname(resolve(options.out)), { recursive: true });
-  writeFileSync(resolve(options.out), `${PR_ENV_APPROVED_VAR}=${checked.approved}\n`);
+  writeFileSync(resolve(options.out), `${EPHEMERAL_APPROVED_VAR}=${checked.approved}\n`);
   r.log(`pull request ${options.pr}: ${checked.message}`);
   return checked.exit;
 }

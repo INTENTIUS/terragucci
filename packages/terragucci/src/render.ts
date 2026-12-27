@@ -202,7 +202,7 @@ export function deferDeepSkips(entities: Map<string, unknown>): void {
 }
 import { ATMOS_WRITE } from "./atmos";
 import { ATMOS_DRIFT_PR, ATMOS_DRIFT_PR_SHORT, ATMOS_ROLLOUTS } from "./refusals";
-import { AGENT_LOGIN, APPLY_REQUIRES, BRANCHES_NOT_PR_APPLY, COMMENTS_GITLAB_ONLY, SYNTH_DRIFT_PR, SYNTH_DRIFT_PR_SHORT, SYNTH_ROLLOUTS, WAVE_JOBS_NOT_PR_APPLY, PR_APPLY_NEEDS_ON_GITLAB, NEEDS_COMMENTS_ON_GITLAB, NO_GITLAB_PLAN_LOCKS, ENVIRONMENTS_PR_APPLY, ENVIRONMENTS_RESUME, ENVIRONMENTS_EPHEMERAL, opensDriftPr, responseTo, type ApplyMerge, type ApplyMergeMethod, type ApplyRequire, type ApplyWhen, type Approval, type Binary, type ForgeName, type Gate, type GitLabToken, type OidcSettings, type RespondEvent, type RolePair, AGENT_DRIFT_RESPOND, EPHEMERAL_NOT_PROTECTED, ephemeralIdentity, type EphemeralIdentity, passProblems, checksRunnerStart, requiresStartedRunner, runnerByStage, runnerProblems, type PassSettings, type RunnerSettings, type RunnerSpec, type RunnerStage, type AudienceStage } from "./config";
+import { AGENT_LOGIN, APPLY_REQUIRES, BRANCHES_NOT_PR_APPLY, COMMENTS_GITLAB_ONLY, SYNTH_DRIFT_PR, SYNTH_DRIFT_PR_SHORT, SYNTH_ROLLOUTS, WAVE_JOBS_NOT_PR_APPLY, PR_APPLY_NEEDS_ON_GITLAB, NEEDS_COMMENTS_ON_GITLAB, NO_GITLAB_PLAN_LOCKS, ENVIRONMENTS_PR_APPLY, ENVIRONMENTS_RESUME, ENVIRONMENTS_EPHEMERAL, opensDriftPr, responseTo, type ApplyMerge, type ApplyMergeMethod, type ApplyRequire, type ApplyWhen, type Approval, type Binary, type ForgeName, type Gate, type GitLabToken, type OidcSettings, type RespondEvent, type RolePair, AGENT_DRIFT_RESPOND, EPHEMERAL_APPROVED_VAR, EPHEMERAL_NOT_PROTECTED, ephemeralIdentity, type EphemeralIdentity, passProblems, checksRunnerStart, requiresStartedRunner, runnerByStage, runnerProblems, type PassSettings, type RunnerSettings, type RunnerSpec, type RunnerStage, type AudienceStage } from "./config";
 import { DEFAULT_TOKEN_ENV } from "./forge";
 import { profileFor, RUNTIME_REFUSALS, runtimeVariables, waveRuntime, type ApplyRuntimeSettings } from "./apply-runtime";
 import type { ResolvedControl } from "./control-repo";
@@ -245,7 +245,6 @@ import {
   type TerragruntPipelineInput,
 } from "./render-terragrunt";
 import { CHECKOUT, downloadArtifact, tagComments, uploadArtifact } from "./action-pins";
-import { PR_ENV_APPROVED_VAR } from "@intentius/chant/ci-jobs";
 import { resolveCommitSpec } from "@intentius/chant/ci-commit";
 import { ciToolInstallLine } from "@intentius/chant/ci-image";
 import { githubCommitJobs } from "@intentius/chant-lexicon-github/components/commit-jobs";
@@ -630,7 +629,7 @@ export function gitlabEphemeralScript(oidc: OidcSettings | undefined, binary: Bi
   const at = `--pr "$CI_MERGE_REQUEST_IID" --head "\${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}" --base "origin/\${CI_DEFAULT_BRANCH}"`;
   const identity = step === "plan" ? "plan" : "apply";
   return [
-    ...(approved ? [`if [ "\${${PR_ENV_APPROVED_VAR}:-}" != true ]; then echo "no approved plan to apply"; exit 0; fi`] : []),
+    ...(approved ? [`if [ "\${${EPHEMERAL_APPROVED_VAR}:-}" != true ]; then echo "no approved plan to apply"; exit 0; fi`] : []),
     gitlabPushRemote,
     'git fetch -q origin "+refs/heads/${CI_DEFAULT_BRANCH}:refs/remotes/origin/${CI_DEFAULT_BRANCH}"',
     ...(step === "check"
@@ -2398,7 +2397,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
         ...onRunner,
         needs: EPHEMERAL_PLAN_JOB,
         permissions: { contents: "read" },
-        outputs: { [PR_ENV_APPROVED_VAR]: `\${{ steps.check.outputs.${PR_ENV_APPROVED_VAR} }}` },
+        outputs: { [EPHEMERAL_APPROVED_VAR]: `\${{ steps.check.outputs.${EPHEMERAL_APPROVED_VAR} }}` },
         env: copyEnv,
         steps: [
           new Step({ uses: CHECKOUT, with: { "fetch-depth": 0 } }),
@@ -2409,7 +2408,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
       entities.set("ephemeral", new Job({
         ...applying,
         needs: EPHEMERAL_CHECK_JOB,
-        if: `needs.${EPHEMERAL_CHECK_JOB}.outputs.${PR_ENV_APPROVED_VAR} == 'true'`,
+        if: `needs.${EPHEMERAL_CHECK_JOB}.outputs.${EPHEMERAL_APPROVED_VAR} == 'true'`,
         env: { ...passed, ...copyEnv, ...headersEnv },
         steps: steps(new Step({ name: "Apply the pull request's copy of the ephemeral roots", shell: "bash", run: ephemeralStep("up", forge, oidc, binary, ephemeralPrelude) }), false, true),
       }));
