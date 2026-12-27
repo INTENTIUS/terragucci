@@ -1,9 +1,9 @@
 ---
 title: The CLI's JSON output
-description: The envelope that init, control, plan, stage, rollout, respond, config check, config identities, forge check, query, modules, templates and request print with --json, the exit codes behind it, and the outcome stage tf-apply writes.
+description: The envelope that init, control, plan, drift, rollout, respond, config check, config identities, forge check, query, modules, templates and request print with --json, the exit codes behind it, and the outcome apply writes.
 prompt: |
   Read https://intentius.io/terragucci/reference/cli-json/.
-  Write a script that runs `npx terragucci plan --json` and branches on the envelope's `exit` and `status` and on `results.roots`, printing each failed root's summary.
+  Write a script that runs `npx terragucci plan --json` and branches on the envelope's `exitCode` and `status` and on `results.roots`, printing each failed root's summary.
   Read only. Never apply, approve (a pull request review or `terragucci approve`), override a policy denial (`terragucci override`), use `--mode apply`, or merge; never touch `.chant/allowed_signers` or `chant/lifecycle`.
 ---
 
@@ -15,7 +15,9 @@ With `--json`, these commands print only one JSON object on stdout.
 {
   "schema": 1,
   "command": "init",
+  "ok": true,
   "exit": 0,
+  "exitCode": 0,
   "status": "ok",
   "results": {}
 }
@@ -24,13 +26,15 @@ With `--json`, these commands print only one JSON object on stdout.
 | Field | Holds |
 |---|---|
 | `schema` | The envelope version. It changes only when a field is removed or changes meaning; new fields can appear without a bump. |
-| `command` | `init`, `control init`, `control put`, `control import`, `control retire`, `control list`, `control reconcile`, `plan`, `stage`, `rollout`, `respond`, `config check`, `config identities`, `forge check`, `query`, `modules`, `templates` or `request`. |
-| `exit` | The process exit code. A usage or config error exits 1. |
+| `command` | `init`, `control init`, `control put`, `control import`, `control retire`, `control list`, `control reconcile`, `plan`, `drift`, `rollout`, `respond`, `config check`, `config identities`, `forge check`, `query`, `modules`, `templates` or `request`. |
+| `ok` | `true` when the command exited 0. |
+| `exitCode` | The process exit code. A usage or config error exits 1. |
+| `exit` | The same number, under its earlier name. |
 | `status` | The exit code's name: `ok` for 0, `failed` for 1, `drift` for 2, `waiting` for 3, `moved` for 4, `held` for 5, `superseded` for 6, `denied` for 7, `declined` for 8, `misplaced` for 9. |
 | `results` | What the command found or did, as below. `null` when the command could not run. |
 | `error` | Present when `results` is `null`: why it could not run. |
 
-`--json` leaves the [exit codes](/terragucci/reference/cli/#exit-codes) as they are, code 9 (`check-job` refused) included; `check-job` takes no `--json`. `stage tf-apply` refuses `--json` and writes [its outcome](#the-apply-outcome) to a file instead, so no envelope carries code 4.
+`--json` leaves the [exit codes](/terragucci/reference/cli/#exit-codes) as they are, code 9 (`check-job` refused) included; `check-job` takes no `--json`. `apply` refuses `--json` and writes [its outcome](#the-apply-outcome) to a file instead, so no envelope carries code 4.
 
 ## init
 
@@ -81,21 +85,21 @@ The exit code is 1 when any project failed.
 | `ok` | whether it planned |
 | `summary` | the plan's `Plan:` or `No changes.` line, or the failure |
 
-## stage
+## plan --out and drift
 
 | `results` field | Holds |
 |---|---|
-| `stage` | the stage that ran |
+| `stage` | the report's stage: `tf-plan` for `plan`, `tf-drift` for `drift` |
 | `change_set` | the set digest |
 | `files` | the report files |
 | `uploaded` | the bucket copy; `null` without `reports.bucket` |
-| `issue` | `tf-drift` only: `action` (`opened`, `updated`, `closed`, `left-open` or `none`), `issue` and `error` |
+| `issue` | `drift` only: `action` (`opened`, `updated`, `closed`, `left-open` or `none`), `issue` and `error` |
 
-A root that refused to plan exits 1.
+A root that refused to plan exits 1. `drift` exits 2 when a root drifted.
 
 ## The apply outcome
 
-On every exit but a usage error, `stage tf-apply` writes its wave's outcome to the file `TG_OUTCOME_JSON` names. With `--rest` the file holds the last wave that ran. `terragucci notify` reads the file. The generated wave jobs run [`run wave`](/terragucci/reference/cli/#run-wave) and do not set the variable. A waiting wave's file carries the `terragucci approve` command that approves it and where its gate's record lives on [`chant/lifecycle`](/terragucci/concepts/glossary/#chantlifecycle).
+On every exit but a usage error, `apply` writes its wave's outcome to the file `TG_OUTCOME_JSON` names. With `--rest` the file holds the last wave that ran. `terragucci notify` reads the file. The generated wave jobs run [`run wave`](/terragucci/reference/cli/#run-wave) and do not set the variable. A waiting wave's file carries the `terragucci approve` command that approves it and where its gate's record lives on [`chant/lifecycle`](/terragucci/concepts/glossary/#chantlifecycle).
 
 ```json
 {

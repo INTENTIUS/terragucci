@@ -1,7 +1,9 @@
 {
   "schema": 1,
   "command": "control reconcile",
+  "ok": true,
   "exit": 0,
+  "exitCode": 0,
   "status": "ok",
   "results": {
     "mode": "dry-run",

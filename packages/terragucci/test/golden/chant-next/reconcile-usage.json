@@ -1,7 +1,9 @@
 {
   "schema": 1,
   "command": "control reconcile",
+  "ok": false,
   "exit": 1,
+  "exitCode": 1,
   "status": "failed",
   "results": null,
   "error": "control reconcile needs --config <file>"

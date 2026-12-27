@@ -1,7 +1,9 @@
 {
   "schema": 1,
   "command": "config check",
+  "ok": false,
   "exit": 1,
+  "exitCode": 1,
   "status": "failed",
   "results": {
     "file": "terragucci.yml",

@@ -249,5 +249,7 @@ describe("exit codes", () => {
   it("the envelope names each code as chant does, with 0 as ok", () => {
     for (const code of Object.values(CHANT_EXIT)) expect(envelope("plan", code, {}).status).toBe(code === 0 ? "ok" : chantExitName(code));
     expect(envelope("plan", 2, {}).status).toBe("drift");
+    // The code is `exitCode`, and `exit` as before.
+    expect(envelope("plan", 3, {})).toEqual({ schema: 1, command: "plan", ok: false, exit: 3, exitCode: 3, status: "waiting", results: {} });
   });
 });

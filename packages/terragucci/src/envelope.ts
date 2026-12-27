@@ -5,10 +5,10 @@
  * `schema` changes only when a field is removed or changes meaning.
  */
 import { CHANT_EXIT, type ChantExitName } from "@intentius/chant/exit-codes";
-import { envelope as chantEnvelope, type ENVELOPE_SCHEMA, type EnvelopeNames, type EnvelopeStatus } from "@intentius/chant/product/envelope";
+import { envelope as chantEnvelope, PRODUCT_ENVELOPE_NAMES, type ENVELOPE_SCHEMA, type EnvelopeNames, type EnvelopeStatus } from "@intentius/chant/product/envelope";
 
-/** How terragucci spells chant's envelope. */
-const NAMES = { schema: true, status: "ok", exit: "exit", ok: false, results: "nested" } as const satisfies EnvelopeNames;
+/** The envelope every product on chant prints, with terragucci's earlier `exit` kept beside `exitCode`. */
+const NAMES: EnvelopeNames = { ...PRODUCT_ENVELOPE_NAMES, exit: "both" };
 
 /** The commands that take `--json`. */
 export const ENVELOPE_COMMANDS = ["init", "control", "plan", "drift", "config", "forge", "rollout", "respond", "query", "modules", "templates", "request"];
@@ -38,7 +38,11 @@ export const EXIT_HELP = `Exit codes: ${Object.entries(CHANT_EXIT)
 export interface Envelope {
   schema: typeof ENVELOPE_SCHEMA;
   command: string;
+  /** Whether the command exited 0. */
+  ok: boolean;
   /** The process exit code, from chant's table (`CHANT_EXIT`); a usage or config error is 1. */
+  exitCode: number;
+  /** `exitCode` under the name it had first. */
   exit: number;
   status: ExitClass;
   /** The command's result; null when it could not run. */
