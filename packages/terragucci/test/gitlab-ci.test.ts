@@ -2,7 +2,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseYAML } from "@intentius/chant/yaml";
+import { WAVES_SPEC } from "../src/chant-waves";
 import { gitlabCi } from "../src/gitlab-ci";
+import { wavesSpecAt } from "../src/waves-spec";
 import { init } from "../src/init";
 import { MARKER, renderPipeline } from "../src/render";
 import { git, twoRootRepo, write } from "./helpers";
@@ -90,6 +92,17 @@ describe("init on GitLab", () => {
     expect(readFileSync(join(dir, ".gitlab-ci.yml"), "utf-8")).toBe(`include:\n${ENTRY}\n\n${own}`);
     expect(readFileSync(join(dir, ".gitlab/terragucci.yml"), "utf-8").startsWith(MARKER)).toBe(true);
     expect((await init(dir, { binary: "tofu" })).files.map((f) => f.status)).toEqual(["unchanged", "unchanged", "unchanged", "unchanged", "unchanged"]);
+  });
+
+  it("writes the waves' spec, so a merge's wave jobs find their waves at base", async () => {
+    const dir = gitlabRepo();
+    const r = await init(dir, { binary: "tofu" });
+    expect(r.files.map((f) => f.path.slice(dir.length + 1))).toContain(WAVES_SPEC);
+    git(dir, "add", ".");
+    git(dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "init");
+    const spec = await wavesSpecAt(dir, { at: "HEAD", env: {} });
+    expect(spec?.waves.map((w) => w.runs?.map((x) => x.target))).toEqual([["network"], ["app"]]);
+    expect(readFileSync(join(dir, ".gitlab/terragucci.yml"), "utf-8")).toContain(`terragucci run wave --spec ${WAVES_SPEC} --wave 1 --render-spec`);
   });
 
   it("moves a pipeline terragucci wrote into .gitlab-ci.yml before into the included file", async () => {
