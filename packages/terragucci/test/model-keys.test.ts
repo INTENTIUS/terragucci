@@ -173,6 +173,8 @@ const STARTER = "apply-wave-1-share-1";
 /** The jobs that run the default branch's code alone. */
 const DEFAULT_BRANCH = [...RUNS_NONE, ...RUNS_MERGED, "check-report", "replan-note", "apply-comment", "sweep-record", "terragucci-drift-agent", "terragucci-drift-agent-push"];
 
+/** GitLab: the variables the merge job and the push jobs write with, which every job of a project that left them unscoped has. */
+const PUSH_TOKENS = ["MERGE_TOKEN", "AGENT_TOKEN", "TERRAGUCCI_COMMIT_TOKEN"];
 const FORGE_TOKEN = /\$\{\{[^}]*(github\.token|secrets\.(GITHUB_TOKEN|AGENT_TOKEN|MERGE_TOKEN|TERRAGUCCI_COMMIT_TOKEN))/;
 const tokensIn = (env: Record<string, unknown> | undefined): string[] => Object.entries(env ?? {}).filter(([k, v]) => k === "CHANT_GIT_TOKEN" || (FORGE_TOKEN_VARS as readonly string[]).includes(k) || FORGE_TOKEN.test(String(v))).map(([k]) => k);
 const needsOf = (job: AnyJob): string[] => [job.needs ?? []].flat().map((n) => (typeof n === "string" ? n : n.job));
@@ -209,7 +211,7 @@ describe.each(["github", "forgejo", "gitlab"] as const)("apply before merge on %
         const lines = linesOf(job.script);
         const code = lines.findIndex((l) => known.code.test(l));
         expect(code, `${name} runs ${known.code}`).toBeGreaterThan(0);
-        for (const v of [...FORGE_TOKEN_VARS, "MERGE_TOKEN", ...KEYS.filter((k) => k !== known.own), ...(onRuntime ? ["FLY_API_TOKEN"] : [])]) expect(lines.slice(0, code).some((l) => drops(l, v)), `${name} drops ${v}`).toBe(true);
+        for (const v of [...FORGE_TOKEN_VARS, ...PUSH_TOKENS, ...KEYS.filter((k) => k !== known.own), ...(onRuntime ? ["FLY_API_TOKEN"] : [])]) expect(lines.slice(0, code).some((l) => drops(l, v)), `${name} drops ${v}`).toBe(true);
         expect(tokensIn(job.variables), name).toEqual([]);
         continue;
       }
@@ -229,6 +231,13 @@ describe.each(["github", "forgejo", "gitlab"] as const)("apply before merge on %
       for (const key of [...KEYS, "DRIFT_KEY"]) expect(JSON.stringify([job, env]).includes(`secrets.${key}`), `${name} ${key}`).toBe(key === known.own);
     }
 
+    // Each token stays with the job that writes with it.
+    if (forge === "gitlab") {
+      for (const [name, token] of [["comments", "MERGE_TOKEN"],["terragucci-agent-push", "AGENT_TOKEN"], ["terragucci-commit-push", "TERRAGUCCI_COMMIT_TOKEN"]] as const) {
+        expect(JSON.stringify(named(name)), name).toContain(`$${token}`);
+        expect(linesOf(named(name).script).some((l) => drops(l, token)), name).toBe(false);
+      }
+    }
     if (!onRuntime) return;
     // No job of the forge holds the apply role: the machine's profile does.
     expect(jobs.filter(({ job }) => JSON.stringify(job).includes(APPLY_ROLE)).map((j) => j.name)).toEqual([]);
@@ -241,7 +250,7 @@ describe.each(["github", "forgejo", "gitlab"] as const)("apply before merge on %
     if (forge === "gitlab") {
       expect(tokensIn(starter.variables)).toEqual([]);
       const start = lines.findIndex((l) => /terragucci run wave/.test(l));
-      for (const v of [...FORGE_TOKEN_VARS, "MERGE_TOKEN", ...KEYS]) expect(lines.slice(0, start).some((l) => drops(l, v)), v).toBe(true);
+      for (const v of [...FORGE_TOKEN_VARS, ...PUSH_TOKENS, ...KEYS]) expect(lines.slice(0, start).some((l) => drops(l, v)), v).toBe(true);
       expect(lines.slice(0, start).some((l) => drops(l, "FLY_API_TOKEN"))).toBe(false);
       return;
     }

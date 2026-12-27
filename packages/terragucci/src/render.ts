@@ -217,7 +217,7 @@ import { RECHECK_SCHEDULE, RELEASE_PATHS, type ReleaseJobs, type ReleaseStageJob
 import { driftWatch } from "./report/overdue";
 import type { AgentCommentInput, AgentScheduleInput, AgentTriggerInput } from "./agent-comment";
 import { GITLAB_AGENT_PR_VAR } from "@intentius/chant/ci-agent";
-import { COMMIT_PATHS, commitCommentFiles } from "./render-commit";
+import { COMMIT_PATHS, COMMIT_TOKEN, commitCommentFiles } from "./render-commit";
 import { chantAgentFiles, CHANT_AGENT_PATHS } from "./render-chant-agent";
 import { chantFactsFiles, waveAgentFacts } from "./render-chant-agent-triggers";
 import { CHANT_DRIFT_EXIT, chantDriftExitLines, chantDriftFiles, CHANT_DRIFT_GITLAB_STAGE, CHANT_DRIFT_PATHS } from "./render-chant-drift";
@@ -1766,6 +1766,8 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
   const planLogin = needsToken && !planTradeSpec ? loginSpec(oidc, "plan", "terragucci-plan") : undefined;
   // GitLab hands every job the project's variables, those that start a machine among them: the jobs that run a change's code drop them.
   const startSecrets = forge === "gitlab" ? (applyRuntime?.secrets ?? []) : [];
+  // The tokens the merge and the push jobs write with. Each is scoped to its job's environment, and dropped for a project that left it unscoped.
+  const pushTokens = forge === "gitlab" && prApply ? [input.applyMergeTokenEnv, input.agentComment?.tokenSecret, input.commitComment ? COMMIT_TOKEN : undefined].filter((v): v is string => v !== undefined) : [];
   const wavesInput: WavesInput = {
     forge,
     image,
@@ -1812,6 +1814,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
           },
         }
       : {}),
+    ...(pushTokens.length > 0 ? { pushTokens } : {}),
     ...(input.synth ? { synth: synthScript(input.synth) } : {}),
     variables: forge === "gitlab" ? definedEnv({ ...jobEnv, ...headersEnv, ...glCostEnv }) : definedEnv({ ...passed, ...headersEnv, ...costEnv }),
     ...(forge === "gitlab" && tokenEnv && tokenEnv !== "GITLAB_TOKEN" ? { pipelineVariables: { CHANT_FORGE_TOKEN: `$${tokenEnv}` } } : {}),
@@ -1872,8 +1875,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
   const planEnvName = input.planEnv ?? PLAN_ENV;
   const modelKeys = gitlabModelKeys(input);
   // The variables the jobs that run a merge request's code drop. The waves take the model keys alone: their applying job starts the machine.
-  // The merge token is scoped to the merge environment, and dropped for a project that left it unscoped.
-  const codeDrops = [...new Set([...modelKeys, ...startSecrets, ...(forge === "gitlab" && prApply && input.applyMergeTokenEnv ? [input.applyMergeTokenEnv] : [])])];
+  const codeDrops = [...new Set([...modelKeys, ...startSecrets, ...pushTokens])];
   const planInput: PlanJobsInput = {
     forge,
     image,

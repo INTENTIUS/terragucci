@@ -177,6 +177,8 @@ export interface WavesInput {
    * command in place of `prelude`. `drop`: on GitLab, the variables the job unsets first, which start a machine.
    */
   beforeMergePlan?: { trade?: CloudTradeSpec; azureLogin?: CloudLoginSpec; prelude: string[]; drop?: string[] };
+  /** GitLab, before a merge: the merge and push jobs' tokens, which the jobs that run the change's code unset first. */
+  pushTokens?: string[];
   /** The installs and the Terragrunt cache: each wave job's steps before its command. */
   setup: OpSetupStep[];
   /** Shell lines in the command's own step, before the command (Terragrunt's cache exports and unit roles). */
@@ -496,7 +498,7 @@ export function gitlabWaves(input: WavesInput & { forge: "gitlab"; tokenEnv?: st
   const spec = wavesShape(input);
   const bm = input.beforeMerge;
   // Before merge the split plan and applying jobs drop chant's token names; a project token by another name and the merge token go too.
-  const tokenUnset = bm ? [input.tokenEnv, bm.tokenSecret].filter((v): v is string => v !== undefined && v !== "GITLAB_TOKEN") : [];
+  const tokenUnset = bm ? [input.tokenEnv, bm.tokenSecret, ...(input.pushTokens ?? [])].filter((v): v is string => v !== undefined && v !== "GITLAB_TOKEN") : [];
   const common = commonOptions(input, spec, pipeline, tokenUnset);
   // The check runs in the check stage, before the apply stage's waves, so the release cut counts it as on GitHub.
   const gen = withOwnRunJobs(input.releaseCut, (command) => generateGitlabOpWavesPipeline(spec, {
