@@ -182,7 +182,8 @@ describe.each(FORGES)("the workflows on %s", (forge) => {
     const jobs = parse(r.read(RELEASE_PATHS.gitlab.promote)) as Record<string, { rules?: { if?: string }[] }>;
     const scheduled = Object.entries(jobs).flatMap(([name, job]) => (job?.rules ?? []).flatMap((x) => (x.if?.includes('$CI_PIPELINE_SOURCE == "schedule"') ? [[name, x.if] as const] : [])));
     expect(scheduled.map(([name]) => name)).toContain("recheck-prod");
-    for (const [name, rule] of scheduled) expect(rule, name).toContain(`&& $${SCHEDULE_VAR} != "comments"`);
+    // chant's rule takes a schedule that sets no TERRAGUCCI_SCHEDULE at all, so none of terragucci's named schedules starts one.
+    for (const [name, rule] of scheduled) expect(rule, name).toContain(`&& $${SCHEDULE_VAR} == null`);
     // The comments job itself answers that schedule alone.
     const comments = (parse(r.workflow) as Record<string, { rules: { if: string }[] }>).comments!;
     expect(comments.rules.map((x) => x.if)).toEqual([`$CI_PIPELINE_SOURCE == "schedule" && $${SCHEDULE_VAR} == "comments"`]);

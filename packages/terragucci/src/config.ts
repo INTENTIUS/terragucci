@@ -3446,7 +3446,6 @@ export function mergeOnlySettings(s: ProjectSettings): MergeOnly[] {
   const no = (key: string, why: string): void => void out.push({ at: `config.${key}`, why, move: `drop ${key}` });
   if (s.apply?.branches && Object.keys(s.apply.branches).length > 0) no("apply.branches", "a push to a named branch applies its roots");
   if (s.apply?.resume !== undefined) no("apply.resume", "the resume job applies a waiting wave of a merge");
-  if (s.apply?.runtime !== undefined) no("apply.runtime", "the machines it starts apply the waves of a merge");
   if ((s.waves?.jobs ?? 1) > 1) no("waves.jobs", "a wide wave of a merge applies in several jobs");
   if (s.control !== undefined) no("control", "the control repo is told once the waves of a merge applied");
   if (s.agent?.["apply-failed"]) no("agent.apply-failed", "the agent reads the failed applies the waves of a merge record");

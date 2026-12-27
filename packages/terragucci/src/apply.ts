@@ -2224,7 +2224,38 @@ function waveJobHook(s: StepContext, work: string): import("@intentius/chant/op"
     hookExec: s.chant.spawnExecAsync,
     runHooks: [report, stepRunHooks(s)],
     hooks: servedHooks(repo, options, ctx, jobOf),
+    onEnd: ({ wave, result }) => {
+      if (result?.hosted) hostedFacts(s, jobOf(wave).w, result);
+    },
   };
+}
+
+/**
+ * What a job that started a machine reports (`apply.runtime`), from the run
+ * record chant took from it: how each root ended, and the runtime's run id
+ * in the log. The machine planned the roots and writes the report with their
+ * plans, so this one has none and stays with the job.
+ */
+function hostedFacts(s: StepContext, w: WaveRun, result: import("@intentius/chant/op").RunOpWaveResult): void {
+  const { options, ctx } = s;
+  const hosted = result.hosted!;
+  const targets = [...new Set([...Object.keys(result.targets ?? {}), ...result.applied, ...result.failed, ...result.moved])].sort();
+  console.log(`the wave ran on ${hosted.runtime} as ${hosted.runId} (${hosted.state})${hosted.problem ? `: ${hosted.problem}` : ""}`);
+  if (targets.length === 0) return;
+  w.hosted = hosted.runtime;
+  w.settings ??= s.settings;
+  w.started ??= new Date().toISOString();
+  w.share = ctx.part ?? options.share ?? w.share;
+  w.outcomes = targets.map((root) => {
+    if (result.applied.includes(root)) return { root, outcome: "applied" as const };
+    const moved = result.moved.includes(root);
+    const error = moved ? "its plan moved since the wave was decided" : (firstError(result.targets?.[root]?.error ?? "") || `it did not apply in run ${hosted.runId} on ${hosted.runtime}`);
+    return { root, outcome: "failed" as const, error };
+  });
+  w.planned = [];
+  w.roots = targets;
+  w.applied = new Set(result.applied);
+  if (result.failed.length > 0) w.failed = [...result.failed];
 }
 
 /**
@@ -2495,6 +2526,8 @@ export interface WaveRun {
   recordVersions?: Map<string, Map<string, ReportRecordVersions>>;
   /** A wave split across jobs that decided and left the applies to its shares: its report stays with the job, and the shares' go to the bucket. */
   decided?: boolean;
+  /** `apply.runtime`: the runtime whose machine applied the wave, and whose own report goes to the bucket. */
+  hosted?: string;
   /** The share of a wave split across jobs this job applies. */
   share?: number;
   /** The roots whose `onFailure: "approve"` hook failed, which hold the wave at its gate. */
@@ -2740,6 +2773,12 @@ async function writeWaveReport(repo: string, options: ApplyWaveOptions, w: Requi
   w.observer.endPhase(reporting);
   const uploading = settings.reports?.bucket ? w.observer.phase("upload", { "terragucci.reports.bucket": settings.reports.bucket }) : undefined;
   let uploadProblem: string | undefined;
+  if (w.hosted) {
+    // This job holds no identity that writes to the bucket, and the machine sends the report with the plans it applied, and the run view's row.
+    if (settings.reports?.bucket) console.log(`wave ${wave}: this job's report stays with the job; the machine on ${w.hosted} sends its own to ${settings.reports.bucket}`);
+    w.observer.endPhase(uploading, {});
+    return w.observer.finish(report, env, (l) => console.log(l));
+  }
   if (settings.reports?.bucket && w.decided) {
     console.log(`wave ${wave}: the report stays with the job; the reports of its shares, which apply, go to ${settings.reports.bucket}`);
   } else if (settings.reports?.bucket) {

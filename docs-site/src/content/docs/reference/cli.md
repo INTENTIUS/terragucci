@@ -1049,6 +1049,8 @@ An environment whose gate is not `never` stops once, at its stage's gate, before
 
 With [`apply.when: release`](/terragucci/reference/config/#apply-from-a-release), the default with `promotion`, a promote runs the environment's waves, and each wave under a gate waits for an approval of its own plans after the stage's gate. `--to` takes the first environment too. The waves plan the files checked out, so the promote runs on the release's commit: pass `--checkout-release`, as the generated `promote-<env>` and `recheck-<env>` jobs do, or run `git checkout release/<label>` first. From any other commit it exits 1. In a repo whose roots a [`synth`](/terragucci/reference/config/) command writes, `--checkout-release` also runs that command on the release's commit before the waves, so the plans read the roots the release describes. The scheduled recheck does the same.
 
+With [`apply.runtime`](/terragucci/reference/config/#apply-on-a-runtime), the waves of a promote or a rollback apply on the machines the generated `terragucci-promote` workflow starts. Start that workflow with the environment and the release; on a command line, `promote` exits 1 and names it. `--dry-run` works from anywhere.
+
 Exit 3 means a wave nobody approved waits. Exit 4 means a wave's plan moved since its approval: the message names the approved digest and the new one, and `terragucci approve release <env>` approves the new plan.
 
 ## migrate

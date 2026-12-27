@@ -15,7 +15,7 @@ import { CHANT_CONFIG, chantConfigObject, chantConfigText, chantConfigWrittenByT
 import { applyRuntimeNeeds, applyRuntimeOf, applyRuntimeRepoProblems, runtimeNotes, waveRuntime } from "./apply-runtime";
 import { foldPipelineSource, PIPELINE_FILE } from "@intentius/chant/pipeline";
 import { delivery, deliveryChange, NO_PROMOTION_NOTE } from "./delivery";
-import { RELEASE_PATHS, releaseFiles } from "./render-release";
+import { RECHECK_SCHEDULE, RELEASE_PATHS, releaseFiles } from "./render-release";
 import { environmentSetsOf, pipelineTextFromSpec, pipelineWrittenByTerragucci } from "./pipeline";
 import { PROMOTION_COMPONENTS, promotionComponentsText, promotionComponentsWrittenByTerragucci, promotionPlan } from "./promotion";
 import { waveCallArgv, wavesSpecText, wavesStepSpec } from "./chant-waves";
@@ -741,6 +741,9 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
   }
   if (settings.drift && forgeChoice.value === "gitlab") {
     notes.push(`drift is set: add a pipeline schedule with the cron ${settings.drift} under CI/CD > Schedules, and give ${settings.token_env ?? "GITLAB_TOKEN"} the api scope so the drift issue can be kept`);
+  }
+  if (applyRuntime && applyWhen === "release" && settings.recheck && forgeChoice.value === "gitlab") {
+    notes.push(`recheck is set: add a pipeline schedule with the cron ${settings.recheck.schedule} and the variable TERRAGUCCI_SCHEDULE set to ${RECHECK_SCHEDULE} under CI/CD > Schedules, so the recheck jobs promote a release once its soak ends`);
   }
   if (rollouts && forgeChoice.value === "gitlab") {
     notes.push(`rollouts is set: add a pipeline schedule with the cron ${rollouts} and the variable TERRAGUCCI_SCHEDULE set to rollouts under CI/CD > Schedules, and give ${settings.token_env ?? "GITLAB_TOKEN"} the api and write_repository scopes so the rollout job can push a wave's branch and open its merge request`);

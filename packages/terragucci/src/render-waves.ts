@@ -167,6 +167,8 @@ export interface WavesInput {
    * which the deciding job plans with; an applying job trades `cloud` alone, and gets `variables` beside its own.
    */
   runtime?: { name: string; profile?: string; cloud?: CloudTradeSpec; variables?: Record<string, string> };
+  /** With `runtime` and a profile per environment: a group's profile. */
+  groupProfile?: (g: ApplyGroup) => string | undefined;
   /** oidc.azure: the login in the command's step, and the job's token. */
   azureLogin?: CloudLoginSpec;
   /** The installs and the Terragrunt cache: each wave job's steps before its command. */
@@ -234,9 +236,11 @@ export function wavesShape(input: WavesInput): OpWavesSpec {
           const n = input.shares(i) > 1 ? Math.min(input.shares(i), mine.length) : 1;
           // On a runtime the machine's profile holds the apply identity, so a group's job names none.
           const cloud = input.runtime ? undefined : input.groupTrade?.(g);
+          const profile = input.runtime ? input.groupProfile?.(g) : undefined;
           return {
             name: g.name,
             runs: mine,
+            ...(profile !== undefined ? { profile } : {}),
             ...(n > 1 ? { shares: n } : {}),
             ...(g.runner !== undefined ? { runner: g.runner } : {}),
             // Forgejo refuses a group's forge environment (init says so first).

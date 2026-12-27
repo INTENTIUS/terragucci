@@ -17,12 +17,19 @@
  * the commit the release was cut from (./release-run.ts). Where a command
  * writes the roots (`synth`), the line carries it as `--after-checkout`, so
  * the waves plan the roots it writes on that commit.
+ *
+ * With `apply.runtime` a promote is several jobs. The environment's promote
+ * job decides whether the release may enter, each wave has a job that plans
+ * it and settles its gate and a job that starts the machine applying it, and
+ * `promote-<env>-finish` records how it ended. The jobs that decide take the
+ * plan identities, and no job takes the apply identities.
  */
 import type { PipelineSpec } from "@intentius/chant/pipeline";
 import { generatePipeline } from "@intentius/chant/pipeline/generate";
 import type { CloudTradeSpec } from "@intentius/chant/ci-identity";
 import type { EnvironmentSets } from "@intentius/chant/components";
 import type { LexiconPlugin } from "@intentius/chant/lexicon";
+import type { OpWavesSpec } from "@intentius/chant/op";
 import { generateGithubPipelinePromote } from "@intentius/chant-lexicon-github/components/generate-pipeline-promote";
 import { generateGithubPipelineReleaseCut } from "@intentius/chant-lexicon-github/components/generate-pipeline-release-cut";
 import { generateGitlabPipelinePromote } from "@intentius/chant-lexicon-gitlab/components/generate-pipeline-promote";
@@ -42,6 +49,8 @@ export const RELEASE_PATHS: Record<ForgeName, { release: string; promote: string
 
 /** GitLab: the schedule that reads merge request notes (render.ts `SCHEDULE_VAR`), whose pipelines start no recheck. */
 const NOTE_SCHEDULE = { variable: "TERRAGUCCI_SCHEDULE", value: "comments" };
+/** GitLab, with `apply.runtime`: the value of that variable on the one schedule that starts the rechecks. */
+export const RECHECK_SCHEDULE = "recheck";
 
 /** What one environment's promote job carries beside chant's own lines. */
 export interface ReleaseStageJob {
@@ -57,6 +66,13 @@ export interface ReleaseStageJob {
   setup: string[];
   /** The promote step's variables. */
   variables: Record<string, string>;
+  /**
+   * `apply.runtime`: the environment's waves apply on a machine. `cloud` is
+   * then the plan identities', for the jobs that decide, and a job that
+   * starts a machine holds these alone: the role that starts one, when there
+   * is one, and the start secrets.
+   */
+  start?: { cloud?: CloudTradeSpec; variables: Record<string, string> };
 }
 
 /** What the pipeline hands these workflows. */
@@ -82,6 +98,19 @@ export function afterCheckout(synth: string): string {
   const lines = synth.trim().split(/\r?\n/);
   if (lines.length === 1) return lines[0]!;
   return `bash -e -c "$(printf '%s\\n' ${lines.map((l) => `'${l.replaceAll("'", "'\\''")}'`).join(" ")})"`;
+}
+
+/** A stage's waves with what their jobs hold: a deciding job the plan identities, an applying job the runtime's start credentials. */
+function onMachines(spec: OpWavesSpec, own: ReleaseStageJob): OpWavesSpec {
+  const { cloud: starts, variables } = own.start!;
+  return {
+    ...spec,
+    waves: spec.waves.map((w) => ({
+      ...w,
+      ...(own.cloud ? { cloud: own.cloud } : {}),
+      ...(w.runtime ? { runtime: { ...w.runtime, ...(starts ? { cloud: starts } : {}), ...(Object.keys(variables).length > 0 ? { variables } : {}) } } : {}),
+    })),
+  };
 }
 
 type PromoteInput = Parameters<typeof generateGithubPipelinePromote>[0];
@@ -112,11 +141,13 @@ export async function releaseFiles(forge: ForgeName, spec: PipelineSpec, jobs: R
             variables: { ...own.variables, ...(s.variables ?? {}) },
             ...(own.runner !== undefined ? { runner: own.runner } : {}),
             setup: [...own.setup, ...(s.setup ?? [])],
+            ...(s.waves && own.start ? { waves: { ...s.waves, spec: onMachines(s.waves.spec, own) } } : {}),
           };
         }),
       }),
     generatePipelineReleaseCut: (input: CutInput) => CUTS[forge](input),
   } as unknown as LexiconPlugin;
+  const hosted = Object.values(jobs.stages).some((s) => s.start !== undefined);
   const made = await generatePipeline(
     { ...spec, defaults: { ...spec.defaults, defaultBranch: true, ...(jobs.runner !== undefined ? { runner: jobs.runner } : {}) } },
     forge,
@@ -124,11 +155,13 @@ export async function releaseFiles(forge: ForgeName, spec: PipelineSpec, jobs: R
       bin: "terragucci",
       words: TERRAGUCCI_WORDS,
       image: jobs.image,
-      ...(jobs.synth ? { promoteAfterCheckout: afterCheckout(jobs.synth) } : {}),
+      // On a runtime the machine runs the line too, with the shell the pipeline's other jobs run synth in.
+      ...(jobs.synth ? { promoteAfterCheckout: afterCheckout(jobs.synth), ...(hosted ? { promoteAfterCheckoutShell: "bash" as const } : {}) } : {}),
       ...(o.environmentSets ? { environmentSets: o.environmentSets } : {}),
       ...(jobs.relayKeyEnv ? { agentFacts: { relayKeyEnv: jobs.relayKeyEnv, triggers: ["verify-failed"] } } : {}),
       // GitLab: the cut runs in the merge's own pipeline, whose check it counts as the commit's.
       ...(forge === "gitlab" ? { releaseCut: { ownRunJobs: ["check"] }, noteSchedule: NOTE_SCHEDULE } : {}),
+      ...(forge === "gitlab" && hosted ? { recheckSchedule: { variable: NOTE_SCHEDULE.variable, value: RECHECK_SCHEDULE } } : {}),
     },
     plugin,
   );

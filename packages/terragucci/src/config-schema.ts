@@ -261,12 +261,12 @@ const apply = map(APPLY_KEYS as (keyof ApplySettings)[], {
     ...map([...APPLY_RUNTIME_KEYS, "name"], {
       on: enumOf(APPLY_RUNTIMES),
       name: { ...enumOf(APPLY_RUNTIMES), description: "The earlier spelling of on, still read." },
-      profile: pat(RUNTIME_PROFILE),
+      profile: { anyOf: [pat(RUNTIME_PROFILE), { type: "object", minProperties: 1, additionalProperties: pat(RUNTIME_PROFILE) }] },
       secrets: { type: "array", minItems: 1, uniqueItems: true, items: secret },
       role: { type: "string", pattern: "^arn:aws[\\w-]*:iam::\\d{12}:role/\\S+$" },
       issuer: pat(RUNTIME_ISSUER),
     } satisfies Record<keyof ApplyRuntimeSettings | "name", JsonSchema>, { anyOf: [{ required: ["on"] }, { required: ["name"] }] }),
-    description: "The machine a merge's waves apply on: a chant op runtime (fly, k8s or aws), its profile in chant.config.ts, the secrets that start a machine, with aws the role that starts a build, and with fly and k8s the issuer of the machine's token.",
+    description: "The machine the waves apply on: a chant op runtime (fly, k8s or aws), its profile in chant.config.ts or a map from each environment to one, the secrets that start a machine, with aws the role that starts a build, and with fly and k8s the issuer of the machine's token.",
   },
 } satisfies Record<keyof ApplySettings, JsonSchema>);
 

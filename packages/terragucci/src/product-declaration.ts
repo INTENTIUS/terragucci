@@ -86,7 +86,7 @@ const SUPPORT: Readonly<Record<string, Support>> = {
   ...supported("config.image.base", "config.control token", "config.identity roles", "config.audit log", "config.review agent", "config.review instructions", "config.lookup"),
   ...supported("config.promote.approval", "config.release.first", "config.environments.<name>.targets.<member>"),
   ...supported("config.cost.format", "config.cost.currency"),
-  ...supported("config.labels.<label>"),
+  ...supported("config.labels.<label>", "stage.promote on a runtime"),
   ...supported("config.rollouts.repositories", "config.rollouts.canary"),
   ...supported("config.apply.merge_method"),
   ...gap(CAPABILITIES, "config.risk.questions"),
@@ -192,7 +192,7 @@ async function render(forge: ForgeName, scenario: ProductScenario): Promise<Rend
     const block = [...jobs].find(([job]) => name.test(job))?.[1];
     return block === undefined ? undefined : identityOf(block);
   };
-  const credentials = { plan: held(/^plan$/), "plan-note": held(/^plan-note$/), apply: held(scenario.host ? /^apply-wave-1-share-1$/ : /^apply-wave-1$/), drift: held(/drift/), ephemeral: held(/^ephemeral$/) };
+  const credentials = { plan: held(/^plan$/), "plan-note": held(/^plan-note$/), apply: held(!scenario.host ? /^apply-wave-1$/ : scenario.applyMode === "release" ? /^promote-.*-share-1$/ : /^apply-wave-1-share-1$/), drift: held(/drift/), ephemeral: held(/^ephemeral$/) };
   return {
     jobs: [...jobs.keys()],
     statuses: POSTS.filter(([line]) => line.test(all)).map(([, stage]) => productStatusContext(words, stage)),

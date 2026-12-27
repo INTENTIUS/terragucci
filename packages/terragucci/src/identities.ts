@@ -56,14 +56,16 @@ import { dirname, join } from "node:path";
 import { opWaveMachines } from "@intentius/chant/cli/handlers/wave-host";
 import type { OpWavesSpec } from "@intentius/chant/op";
 import { shareCount } from "./apply";
-import { applyRuntimeOf, runtimeIdentity, runtimeProfile, waveRuntime, type ApplyRuntimeSettings, type RuntimeMachine } from "./apply-runtime";
+import { stageRunSpec } from "@intentius/chant/pipeline";
+import { applyRuntimeOf, profileFor, runtimeIdentity, runtimeProfile, waveRuntime, type ApplyRuntimeSettings, type RuntimeMachine } from "./apply-runtime";
 import { atmosInstances, describeStacks } from "./atmos";
 import { CHANT_CONFIG, chantConfigObject } from "./chant-config";
 import { WAVES_SPEC } from "./chant-waves";
 import { globMatch, findRoots } from "./detect";
+import { committedPipeline } from "./pipeline";
 import { remoteRepository } from "./remote";
 import { settingsForRoot, withEnvironmentRoles, type RootSettings } from "./environments";
-import { ConfigError, COST_KEY_SECRET, FORGES, forgeFromHost, loadConfig, parseProjectKey, resolveProject, resolveRepo, type EnvironmentSettings, type ForgeName, type OidcSettings, type ProjectSettings, type RolePair, type RunnerSettings, type RunnerSpec } from "./config";
+import { applyWhenOf, ConfigError, COST_KEY_SECRET, FORGES, forgeFromHost, loadConfig, parseProjectKey, resolveProject, resolveRepo, type EnvironmentSettings, type ForgeName, type OidcSettings, type ProjectSettings, type RolePair, type RunnerSettings, type RunnerSpec } from "./config";
 import { AZURE_AUDIENCE, gcpAudience, runnerOf, stageAudience } from "./render";
 import { applyGroups, cloudDeclaration, environmentApplyRunner, rootIdentity } from "./cloud-identity";
 import { CLOUDS, type Cloud, type CloudIdentityDeclaration } from "@intentius/chant/ci-identity";
@@ -450,7 +452,9 @@ function stageOf(stage: IdentityStage, forge: ForgeName, repository: Repository,
   const folded = withEnvironmentRoles(settings.oidc, settings.environments);
   const decl = cloudDeclaration(settings);
   // An environment's apply jobs run in its forge environment (./cloud-identity.ts), when the waves apply by group; Forgejo has none.
-  const forgeEnvironment = stage === "apply" && grouped && forge !== "forgejo" ? (own.forge_environment ?? null) : null;
+  // Every job of a promote runs in it, so on a runtime the jobs that decide a promote's waves present its subject too.
+  const inEnvironment = stage === "apply" || (stage === "decide" && applyRuntimeOf(settings) !== undefined && applyWhenOf(settings) === "release");
+  const forgeEnvironment = inEnvironment && grouped && forge !== "forgejo" ? (own.forge_environment ?? null) : null;
   const token = tokenOf(forge, repository, stage, forgeEnvironment);
   const idStage = identityStage(stage);
 
@@ -511,11 +515,17 @@ const cloneUrl = (forge: ForgeName, settings: ProjectSettings, r: Repository): s
 /**
  * The machine of each applying job, with its job group: chant's own names
  * (opWaveMachines) over the waves `terragucci init` committed, with the job
- * groups and shares the pipeline has. One `<machine>` stands for them when the
- * waves or the repository are not known.
+ * groups and shares the pipeline has. With `apply.when: release` they are the
+ * machines of `environment`'s promote, over its stage of `.chant/pipeline.ts`.
+ * One `<machine>` stands for them when the waves or the repository are not known.
  */
-function runtimeMachines(runtime: ApplyRuntimeSettings, settings: ProjectSettings, forge: ForgeName, repository: Repository, repoDir: string | undefined, repoUrl: string | undefined): Omit<RuntimeMachine, "subject">[] {
+function runtimeMachines(runtime: ApplyRuntimeSettings, settings: ProjectSettings, forge: ForgeName, repository: Repository, repoDir: string | undefined, repoUrl: string | undefined, environment: string | undefined): Omit<RuntimeMachine, "subject">[] {
   const unknown = [{ wave: 1, name: "<machine>" }];
+  if (applyWhenOf(settings) === "release") {
+    const pipeline = repoDir === undefined ? undefined : committedPipeline(repoDir);
+    if (!pipeline || environment === undefined || !pipeline.stages.some((s) => s.name === environment) || (repoUrl === undefined && repository.path.includes("<"))) return unknown;
+    return opWaveMachines(stageRunSpec(pipeline, environment), repoUrl ?? cloneUrl(forge, settings, repository)).map((m) => ({ wave: m.wave, ...(m.share !== undefined ? { share: m.share } : {}), name: m.machine }));
+  }
   const file = repoDir === undefined ? undefined : join(repoDir, WAVES_SPEC);
   if (file === undefined || !existsSync(file) || (repoUrl === undefined && repository.path.includes("<"))) return unknown;
   const spec = JSON.parse(readFileSync(file, "utf-8")) as OpWavesSpec;
@@ -556,9 +566,9 @@ function tokensOf(st: StageIdentities): Token[] {
 }
 
 /** The apply stage of an entry whose waves apply on a runtime: the machine's identity in place of the forge job's. */
-function onRuntime(st: StageIdentities, runtime: ApplyRuntimeSettings, profile: Record<string, unknown> | undefined, machines: readonly Omit<RuntimeMachine, "subject">[], startAudience: string): void {
+function onRuntime(st: StageIdentities, runtime: ApplyRuntimeSettings, environment: string | undefined, profile: Record<string, unknown> | undefined, machines: readonly Omit<RuntimeMachine, "subject">[], startAudience: string): void {
   const id = runtimeIdentity(runtime, profile, machines);
-  st.runtime = { name: runtime.on, profile: runtime.profile ?? null, machines: id.machines, project: id.project };
+  st.runtime = { name: runtime.on, profile: profileFor(runtime, environment) ?? null, machines: id.machines, project: id.project };
   if (id.issuer === null) {
     // CodeBuild's service role trusts codebuild.amazonaws.com. The forge's token is traded for the role that starts the build, when one is named.
     st.aws = runtime.role ? { role: runtime.role, root_roles: {}, audience: startAudience, trusts: ["apply"], assume_role_policy: "" } : null;
@@ -611,9 +621,7 @@ export function identities(settings: ProjectSettings & { drift?: string | false 
   // apply.runtime: the machines of every wave, whose names the committed waves and chant.config.ts settle.
   const runtime = settings.apply?.when === "pull-request" ? undefined : applyRuntimeOf(settings);
   const configFile = runtime && opts.repoDir !== undefined ? join(opts.repoDir, CHANT_CONFIG) : undefined;
-  const profile = runtime && configFile !== undefined && existsSync(configFile) ? runtimeProfile(runtime, chantConfigObject(readFileSync(configFile, "utf-8"))?.[runtime.on]) : undefined;
-  const profileRepo = [profile?.repo, (profile?.run as { repo?: unknown } | undefined)?.repo].find((v): v is string => typeof v === "string");
-  const machines = runtime ? runtimeMachines(runtime, settings, forge, repository, opts.repoDir, profileRepo) : [];
+  const profiles = runtime && configFile !== undefined && existsSync(configFile) ? chantConfigObject(readFileSync(configFile, "utf-8"))?.[runtime.on] : undefined;
   const groupOf = (name: string | undefined): Set<string> => new Set((settings.environments && roots ? applyGroups(settings, roots) ?? [] : []).filter((g) => g.environment === name).map((g) => g.name));
   const inEnv = (r: string, name: string): boolean => (settings.environments![name]!.roots ?? []).some((g) => globMatch(g, r));
   const entries: EnvironmentIdentities[] = names.map((name) => {
@@ -630,7 +638,10 @@ export function identities(settings: ProjectSettings & { drift?: string | false 
     const stages = Object.fromEntries(IDENTITY_STAGES.map((s) => [s, stageOf(s, forge, repository, settings, env, mine, grouped)])) as Record<IdentityStage, StageIdentities | null>;
     if (runtime && stages.apply) {
       const mineOf = groupOf(env);
-      onRuntime(stages.apply, runtime, profile, machines.filter((m) => m.group === undefined || mineOf.has(m.group)), stageAudience(settings.oidc, "apply"));
+      const profile = runtimeProfile(runtime, profiles, env);
+      const profileRepo = [profile?.repo, (profile?.run as { repo?: unknown } | undefined)?.repo].find((v): v is string => typeof v === "string");
+      const machines = runtimeMachines(runtime, settings, forge, repository, opts.repoDir, profileRepo, env);
+      onRuntime(stages.apply, runtime, env, profile, machines.filter((m) => m.group === undefined || mineOf.has(m.group)), stageAudience(settings.oidc, "apply"));
       // On a runtime every wave has a deciding job, whether or not it applies by group.
       stages.decide ??= stageOf("decide", forge, repository, settings, env, mine, true);
     }

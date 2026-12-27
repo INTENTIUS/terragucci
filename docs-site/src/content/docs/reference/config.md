@@ -411,17 +411,39 @@ apply:
     issuer: https://oidc.fly.io/acme
 ```
 
-With `apply.runtime`, each applying job of a merge starts a machine in your own account, and the machine applies with the identity of its profile. No job of the forge takes an apply identity. Unset, the waves apply in the forge's jobs. [Apply on a machine of your own](/terragucci/guides/apply-on-your-own-machine/) has the steps and the settings it does not go with.
+With `apply.runtime`, each applying job of a merge or of a [promote](#apply-from-a-release) starts a machine in your own account, and the machine applies with the identity of its profile. No job of the forge takes an apply identity. Unset, the waves apply in the forge's jobs. [Apply on a machine of your own](/terragucci/guides/apply-on-your-own-machine/) has the steps and the settings it does not go with.
 
 | Key | Default | Meaning |
 |---|---|---|
 | `on` | required | `fly` (a Fly machine), `k8s` (a Kubernetes job) or `aws` (a CodeBuild build). `name` is the earlier spelling, still read |
-| `profile` | the runtime's `defaultProfile` | the profile in `chant.config.ts`, under the key `on` gives: the machine's image, place and identity |
+| `profile` | the runtime's `defaultProfile` | the profile in `chant.config.ts`, under the key `on` gives: the machine's image, place and identity. A map of environment to profile, such as `{ dev: apply-dev, prod: apply-prod }`, gives each environment's roots a machine with an identity of its own; it names every environment, and environments with different identities take different profiles |
 | `secrets` | none | the CI secrets the applying jobs alone get to start a machine, each under its own name, such as `FLY_API_TOKEN`. On GitLab every job has the variables already, so scope the variable to the applying jobs' environment |
 | `role` | none | with `aws`: the role the applying jobs take to start the build |
 | `issuer` | none | with `fly` and `k8s`: the issuer of the machine's token, `https://oidc.fly.io/<organization>` or the cluster's. `config identities` and `forge check` read it; without it they cannot settle the subject |
 
 Each run starts a machine of its own and ends it with the run, so `runner.apply.require: ephemeral` is accepted beside `apply.runtime` on a forge's hosted runners, with no provisioner. The applying jobs then run no `check-runner`; on runners of your own they keep it.
+
+With `apply.when: release`, a promote of `prod` runs these jobs on every forge:
+
+| Job | Work | Holds |
+|---|---|---|
+| `promote-prod`, `recheck-prod` | checks the release, its soaks and the stage's gate | the environment's plan identity |
+| `promote-prod-wave-<n>-wave-<n>-decide` | plans the wave on the release's commit and settles its gate | the environment's plan identity |
+| `promote-prod-wave-<n>-wave-<n>-share-1` | starts the machine and waits for it | the start secret, or the `aws` start role |
+| `promote-prod-finish` | records the environment's release | the forge's job token |
+
+All but the last run in the environment's forge environment, so the plan identity's trust accepts that environment's subject; `config identities` prints it. The machine runs `synth` on the release's commit before it plans. On GitLab, give the pipeline schedule of [`recheck`](/terragucci/reference/config/) the variable `TERRAGUCCI_SCHEDULE` set to `recheck`.
+
+`config check` and `init` take `apply.runtime` with these settings, and refuse it with the ones in the last column:
+
+| Setting | With a machine | Refused |
+|---|---|---|
+| `apply.when` | `merge`, `release` | `pull-request`, which applies in the forge's own jobs |
+| Roots | plain roots, committed as they are applied | Terragrunt, Atmos and Terramate, whose units a command lists |
+| `synth` | with `apply.when: release` | on a merge, where the machine applies the committed roots |
+| Identities | one for every root, or one per environment with a map under `profile` | `identity.roles` by glob, and `identity.azure`, which signs in inside each job |
+| `apply.resume` | on GitLab | on GitHub and Forgejo, where the resume job applies in the forge |
+| Elsewhere | | `ephemeral`, `runtime: prow` and files in `migrations/`, which each apply in a job of the forge |
 
 ## Plan by label
 

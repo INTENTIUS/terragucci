@@ -258,8 +258,20 @@
               "description": "The earlier spelling of on, still read."
             },
             "profile": {
-              "type": "string",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+                },
+                {
+                  "type": "object",
+                  "minProperties": 1,
+                  "additionalProperties": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+                  }
+                }
+              ]
             },
             "secrets": {
               "type": "array",
@@ -292,7 +304,7 @@
               ]
             }
           ],
-          "description": "The machine a merge's waves apply on: a chant op runtime (fly, k8s or aws), its profile in chant.config.ts, the secrets that start a machine, with aws the role that starts a build, and with fly and k8s the issuer of the machine's token."
+          "description": "The machine the waves apply on: a chant op runtime (fly, k8s or aws), its profile in chant.config.ts or a map from each environment to one, the secrets that start a machine, with aws the role that starts a build, and with fly and k8s the issuer of the machine's token."
         }
       },
       "additionalProperties": false,
@@ -4297,8 +4309,20 @@
                   "description": "The earlier spelling of on, still read."
                 },
                 "profile": {
-                  "type": "string",
-                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+                    },
+                    {
+                      "type": "object",
+                      "minProperties": 1,
+                      "additionalProperties": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+                      }
+                    }
+                  ]
                 },
                 "secrets": {
                   "type": "array",
@@ -4331,7 +4355,7 @@
                   ]
                 }
               ],
-              "description": "The machine a merge's waves apply on: a chant op runtime (fly, k8s or aws), its profile in chant.config.ts, the secrets that start a machine, with aws the role that starts a build, and with fly and k8s the issuer of the machine's token."
+              "description": "The machine the waves apply on: a chant op runtime (fly, k8s or aws), its profile in chant.config.ts or a map from each environment to one, the secrets that start a machine, with aws the role that starts a build, and with fly and k8s the issuer of the machine's token."
             }
           },
           "additionalProperties": false,

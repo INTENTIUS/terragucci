@@ -86,6 +86,7 @@ import type { ApprovalGroupConfig } from "@intentius/chant/product/api";
 import type { OpWavesSpec } from "@intentius/chant/product/api";
 import type { OpWaveHolds, OpWaveHook, OpWaveHooks } from "@intentius/chant/op";
 import { environmentSetsProblems, type EnvironmentSet, type EnvironmentSets } from "@intentius/chant/components";
+import { applyRuntimeOf, waveRuntime } from "./apply-runtime";
 import { globMatch } from "./detect";
 import { WAVES_APPROVALS, WAVES_OP, WAVES_SPEC, waveName } from "./chant-waves";
 import { approveAbove, costHold, costHoldEnv } from "./cost";
@@ -154,8 +155,10 @@ export function rootsOutsidePromotion(map: ReleaseTargets, roots: readonly strin
  * under, as the record of a promote by components does. On the merge path
  * the later stages deploy by component already and the runs name none.
  */
-function stageWaves(promotion: readonly string[], layers: readonly string[][], settings: Pick<ProjectSettings, "environments" | "waves">, released: boolean): Record<string, PipelineWave[]> {
+function stageWaves(promotion: readonly string[], layers: readonly string[][], settings: Pick<ProjectSettings, "environments" | "waves" | "apply">, released: boolean): Record<string, PipelineWave[]> {
   const canary = settings.waves?.canary ?? [];
+  // apply.runtime: each wave of a promote names the runtime its applying jobs start a machine on, with the environment's profile.
+  const runtime = released ? applyRuntimeOf(settings) : undefined;
   const map = rootTargets(promotion, layers.flat(), settings);
   if (map.problems.length) throw new ConfigError(`promotion: ${map.problems.join("; ")}`, map.problems);
   const at = releaseTargetRun(map);
@@ -174,7 +177,7 @@ function stageWaves(promotion: readonly string[], layers: readonly string[][], s
     empty: "drop",
     name: waveName,
     sort: true,
-    wave: () => ({}),
+    wave: (_wave, _runs, stage) => (runtime ? { runtime: waveRuntime(runtime, stage) } : {}),
     ...(canary.length > 0 ? { canary: (root: string) => canary.some((g) => globMatch(g, root)) } : {}),
   });
 }

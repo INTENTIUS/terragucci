@@ -15,6 +15,12 @@ import { main } from "../src/cli";
 import { ConfigError, loadConfig, resolveRepo } from "../src/config";
 import { configIdentities, describeIdentities, forgeCheckContract, runtimeRows } from "../src/identities";
 import { init } from "../src/init";
+import { stageRunSpec } from "@intentius/chant/pipeline";
+import { parseYAML } from "@intentius/chant/yaml";
+import { committedPipeline } from "../src/pipeline";
+import { runRelease } from "../src/release-run";
+import { CHANT_DRIFT_PATHS } from "../src/render-chant-drift";
+import { RELEASE_PATHS } from "../src/render-release";
 import { runWave } from "../src/run-wave";
 import { wavesSpecAt } from "../src/waves-spec";
 import { git, tmp, write } from "./helpers";
@@ -135,7 +141,7 @@ describe("apply.runtime's refusals", () => {
     ["an issuer on aws", "apply:\n  runtime:\n    on: aws\n    issuer: https://example.com\n", "presents no token"],
     ["an apply before the merge", "apply:\n  when: pull-request\n  runtime:\n    on: fly\n", "an open pull request applies in the forge's own jobs"],
     ["resume on GitHub", "forge: github\napply:\n  resume: 5\n  runtime:\n    on: fly\n", "leave apply.resume unset"],
-    ["roles by root", `identity:\n  plan_role: ${PLAN}\n  apply_role: ${APPLY}\n  roles:\n    "prod/*":\n      plan_role: ${PLAN}\n      apply_role: ${APPLY}\napply:\n  runtime:\n    on: fly\n`, "one runtime profile"],
+    ["roles by root", `identity:\n  plan_role: ${PLAN}\n  apply_role: ${APPLY}\n  roles:\n    "prod/*":\n      plan_role: ${PLAN}\n      apply_role: ${APPLY}\napply:\n  runtime:\n    on: fly\n`, "give each a profile under apply.runtime.profile"],
     ["a start token every plan job reads", "pass:\n  secrets: [FLY_API_TOKEN]\napply:\n  runtime:\n    on: fly\n    secrets: [FLY_API_TOKEN]\n", "gives every plan job the token"],
   ];
   for (const [name, config, why] of cases) it(`refuses ${name}`, async () => expect(await problemsOf(config)).toContain(why));
@@ -321,10 +327,125 @@ describe("a wave on a machine, end to end on chant's fake host", () => {
   }, 180_000);
 });
 
+describe("a promote's waves on a machine", () => {
+  const role = (env: string, stage: string) => `arn:aws:iam::${env === "dev" ? "333333333333" : "222222222222"}:role/${stage}-${env}`;
+  const own = (env: string) => `  ${env}:\n    roots: ["envs/${env}/*"]\n    oidc: { plan_role: "${role(env, "plan")}", apply_role: "${role(env, "apply")}" }\n`;
+  const RELEASED = `${IDENTITY}environments:\n${own("dev")}${own("prod")}promotion: [dev, prod]\n`;
+  const PROFILES = "apply:\n  runtime:\n    on: fly\n    profile: { dev: machine-dev, prod: machine-prod }\n    secrets: [FLY_API_TOKEN]\n";
+  const jobsOf = (dir: string, forge: Forge): Record<string, string> => {
+    const doc = parseYAML(readFileSync(join(dir, RELEASE_PATHS[forge].promote), "utf-8")) as Record<string, unknown>;
+    return Object.fromEntries(Object.entries((forge === "gitlab" ? doc : doc.jobs) as Record<string, unknown>).map(([n, j]) => [n, JSON.stringify(j)]));
+  };
+  const holds = (job: string) => [...new Set([...job.matchAll(/role\/[a-z-]+|FLY_API_TOKEN|CHANT_GIT_TOKEN/g)].map(String))].sort();
+
+  it.each(["github", "gitlab", "forgejo"] as const)("decides with the environment's plan identity and starts the machine with its own profile on %s", async (forge) => {
+    const { dir } = await rendered(forge, RELEASED + PROFILES);
+    const jobs = jobsOf(dir, forge);
+    for (const env of ["dev", "prod"]) {
+      const chain = [`promote-${env}`, `promote-${env}-wave-1-wave-1-decide`, `promote-${env}-wave-1-wave-1-share-1`, `promote-${env}-finish`];
+      expect(Object.keys(jobs)).toEqual(expect.arrayContaining(chain));
+      const [decide, plan, share, finish] = chain.map((n) => jobs[n]!) as [string, string, string, string];
+      expect(decide).toContain("--checkout-release --decide");
+      expect(holds(decide)).toEqual([`role/plan-${env}`]);
+      expect(holds(plan)).toEqual([`role/plan-${env}`]);
+      expect(share).toContain(`--on fly --profile machine-${env} --share 1 --promotion`);
+      expect(holds(share)).toEqual(forge === "gitlab" ? ["CHANT_GIT_TOKEN"] : ["CHANT_GIT_TOKEN", "FLY_API_TOKEN"]);
+      expect(share).not.toMatch(/"id-token"|"id_tokens"/);
+      expect(finish).toContain(`components promote --to ${env} --finish`);
+      expect(holds(finish)).toEqual([]);
+    }
+    expect(Object.values(jobs).join("\n")).not.toContain(":role/apply");
+    const spec = committedPipeline(dir)!;
+    expect(spec.stages.map((s) => s.waves.map((w) => w.runtime))).toEqual([[{ name: "fly", profile: "machine-dev" }], [{ name: "fly", profile: "machine-prod" }]]);
+    // The components file names the job that applies each root, as the workflow does.
+    const components = readFileSync(join(dir, "terragucci.components.json"), "utf-8");
+    expect(components).toContain("promote-prod-wave-1-wave-1-share-1");
+  });
+
+  it("takes synth, which the machine runs with bash on the release's commit", async () => {
+    const { dir } = await rendered("github", `${RELEASED}synth: node write.mjs\n${PROFILES}`);
+    expect(jobsOf(dir, "github")["promote-prod"]).toContain("--after-checkout 'node write.mjs' --after-checkout-shell bash --decide");
+  });
+
+  it("gives GitLab's rechecks a schedule of their own, which drift sits out", async () => {
+    const { dir, result, pipeline } = await rendered("gitlab", `${RELEASED}${PROFILES}drift: "0 6 * * *"\nrecheck: { schedule: "*/15 * * * *" }\n`);
+    expect(jobsOf(dir, "gitlab")["recheck-prod"]).toContain('$TERRAGUCCI_SCHEDULE == \\"recheck\\"');
+    expect(result.notes.join("\n")).toContain("the cron */15 * * * * and the variable TERRAGUCCI_SCHEDULE set to recheck");
+    expect(pipeline + readFileSync(join(dir, CHANT_DRIFT_PATHS.gitlab), "utf-8")).toContain('$TERRAGUCCI_SCHEDULE != "recheck"');
+  });
+
+  it("names each environment's profile on a merge's jobs too", async () => {
+    const { job, pipeline } = await rendered("github", `${RELEASED}${PROFILES.replace("apply:\n", "apply:\n  when: merge\n")}`);
+    for (const env of ["dev", "prod"]) expect(job(`apply-wave-1-${env}`)).toContain(`--on fly --profile machine-${env} --group ${env}`);
+    expect(pipeline).not.toContain(":role/apply");
+  });
+
+  it("needs a profile for each environment with an identity of its own, and never shares one between two", async () => {
+    const problems = (profile: string) => problemsOf(`${RELEASED}apply:\n  runtime:\n    on: fly\n${profile}`);
+    expect(await problems("    profile: one\n")).toContain("map each environment to a profile");
+    expect(await problems("    profile: { dev: one, prod: one }\n")).toContain("their identities differ");
+    expect(await problems("    profile: { dev: one }\n")).toContain("names no profile for environments.prod");
+    expect(await problems("    profile: { dev: one, prod: two, qa: three }\n")).toContain("names qa, which is not one of environments");
+    expect(await problems("    profile: {}\n")).toContain("map each environment to one");
+    expect(await problems("    profile: { dev: one, prod: two }\n")).toBe("");
+  });
+
+  it("prints the machines of each environment's promote, and the environment the deciding jobs run in", async () => {
+    const settings = { profiles: Object.fromEntries(["dev", "prod"].map((e) => [`machine-${e}`, { app: `acme-${e}`, region: "iad", image: "i", identity: { aws: { roleArn: role(e, "apply") } } }])) };
+    const { dir } = await rendered("github", RELEASED + PROFILES.replace("    secrets", "    issuer: https://oidc.fly.io/acme\n    secrets"), { profiles: { name: "fly", settings } });
+    const c = await configIdentities(join(dir, "terragucci.yml"), "terragucci.yml", { repo: "acme/infra" });
+    const spec = committedPipeline(dir)!;
+    for (const [i, env] of ["dev", "prod"].entries()) {
+      const { apply, decide } = c.environments[i]!.stages;
+      const [m] = opWaveMachines(stageRunSpec(spec, env), "https://github.com/acme/infra");
+      expect(apply!.token.subject).toBe(`acme:acme-${env}:${m!.machine}`);
+      expect(apply!.runtime).toMatchObject({ profile: `machine-${env}` });
+      expect(apply!.aws!.role).toBe(role(env, "apply"));
+      expect(decide!.token.subject).toBe(`repo:acme/infra:environment:${env}`);
+    }
+  });
+
+  const committed = async () => {
+    const r = await rendered("github", RELEASED + PROFILES);
+    git(r.dir, "add", ".");
+    git(r.dir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "infra");
+    const head = git(r.dir, "rev-parse", "HEAD").trim();
+    return { ...r, head };
+  };
+
+  it("runs a wave of the promotion file with the stage's waves at its base, and reports how the machine's run ended", async () => {
+    const { dir, head } = await committed();
+    write(dir, { "promotion.json": JSON.stringify({ version: 1, pipeline: "tf-apply", stage: "prod", base: head, release: { digest: "sha256:1", commit: head }, waves: [{ wave: 1, name: "wave-1" }], checkout: { move: true } }) });
+    const lines: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((l: unknown) => void lines.push(String(l)));
+    const argv = ["--spec", ".chant/op-waves/tf-apply-prod.spec.json", "--wave", "1", "--on", "fly", "--share", "1", "--promotion", "promotion.json"];
+    const code = await runWave(dir, argv, {
+      env: { PATH: process.env.PATH },
+      chant: async (given, hook) => {
+        expect(given).toEqual(argv);
+        await hook!.onEnd!({ spec: stageRunSpec(committedPipeline(dir)!, "prod"), wave: 1, job: "share", share: 1, result: { exitCode: 1, applied: ["envs/prod/net"], failed: ["envs/prod/db"], moved: [], hooks: [], targets: { "envs/prod/db": { startedAt: "2026-01-01T00:00:00Z", durationMs: 1, error: "Error: denied" } }, hosted: { runtime: "fly", runId: "run-1", state: "failed" } } as never });
+        return 1;
+      },
+    });
+    expect(code).toBe(1);
+    expect(lines.join("\n")).toContain("the wave ran on fly as run-1 (failed)");
+    const report = JSON.parse(readFileSync(join(dir, "terragucci-report/report.json"), "utf-8")) as { roots: unknown[]; waves: { roots: string[]; state: string; outcomes: unknown[] }[] };
+    expect(report.roots).toEqual([]);
+    expect(report.waves[0]).toMatchObject({ state: "failed", outcomes: [{ root: "envs/prod/db", outcome: "failed", error: "Error: denied" }, { root: "envs/prod/net", outcome: "applied" }] });
+  });
+
+  it("refuses a promote that would apply here, since this process holds no apply identity", async () => {
+    const { dir, head } = await committed();
+    const pipeline = { base: head, spec: committedPipeline(dir)! };
+    await expect(runRelease(dir, ["components", "promote", "--to", "prod", "--release", "1.0.0"], pipeline)).rejects.toThrow("prod's waves apply on machines the terragucci-promote workflow starts");
+    await expect(runRelease(dir, ["components", "rollback", "prod", "--to", "1.0.0"], pipeline)).rejects.toThrow("start it with prod and 1.0.0");
+  });
+});
+
 it.each([
-  ["the roots come from a command", { "terragrunt.hcl": "", "live/a/terragrunt.hcl": "include \"root\" {\n  path = find_in_parent_folders()\n}\n", "terragucci.yml": "forge: github\napply:\n  runtime:\n    on: fly\n" }, "apply.runtime takes plain roots"],
+  ["the roots come from a command", { "terragrunt.hcl": "", "live/a/terragrunt.hcl": "include \"root\" {\n  path = find_in_parent_folders()\n}\n", "terragucci.yml": "forge: github\napply:\n  runtime:\n    on: fly\n" }, "which are plain roots"],
+  ["synth writes the roots of a merge", { "a/main.tf": "terraform {}\n", "terragucci.yml": "forge: github\nsynth: node write.mjs\napply:\n  runtime:\n    on: fly\n" }, "set apply.when to release"],
   ["the repo has state migrations", { "a/main.tf": "terraform {}\n", "migrations/001.yml": "moves: []\n", "terragucci.yml": "forge: github\napply:\n  runtime:\n    on: fly\n" }, "a state migration runs in the wave's deciding job"],
-  ["a release applies", { "dev/main.tf": "terraform {}\n", "prod/main.tf": "terraform {}\n", "terragucci.yml": "forge: github\npromotion: [dev, prod]\nenvironments:\n  dev:\n    roots: [dev]\n  prod:\n    roots: [prod]\napply:\n  when: release\n  runtime:\n    on: fly\n" }, "apply.runtime"],
 ])("config check refuses it where %s", async (_name, files, why) => {
   const dir = tmp("tg-runtime-check-");
   write(dir, files as unknown as Record<string, string>);

@@ -18,6 +18,11 @@
  * checkout of another commit keeps the roots already on disk. There the flag
  * goes with `--after-checkout <command>`, which chant runs on the release's
  * commit before the waves, in a recheck as in a promote.
+ *
+ * With `apply.runtime` the environment's waves apply on machines, so a
+ * promote is the workflow's jobs: `--decide` here, `terragucci run wave
+ * --promotion` for each wave (./run-wave.ts), then `--finish`. A line with
+ * neither flag is refused, since this process holds no apply identity.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -58,9 +63,8 @@ async function rootsWrittenBy(repo: string): Promise<string | undefined> {
   return detectShape(repo, resolveRepo(path ? await loadConfig(resolve(path)) : {})).prepare;
 }
 
-/** Put the checkout on the commit `file` names, for the wave reports read the roots' files. Gives back what returns it. */
-function onCommitOf(repo: string, file: string): (() => void) | undefined {
-  const commit = existsSync(file) ? readFileSync(file, "utf-8").trim() : "";
+/** Put the checkout on `commit`, a release's, for the wave reports read the roots' files. Gives back what returns it. */
+export function onReleaseCommit(repo: string, commit: string): (() => void) | undefined {
   const head = commitOf(repo, "HEAD");
   if (!commit || !head || commit === head) return undefined;
   const branch = git(repo, "symbolic-ref", "--short", "-q", "HEAD").stdout.trim();
@@ -94,8 +98,13 @@ export async function runRelease(repo: string, given: readonly string[], pipelin
   const stage = pipeline.spec.stages.find((s) => s.name === env);
   // Every gate the promote stops at is approved by the same line.
   const words = { ...TERRAGUCCI_WORDS, approve: `terragucci approve release ${env} {sign}` };
-  if (!env || !stage || argv.includes("--dry-run")) return runChantInProcess(argv, words);
+  // The job that finishes a promotion whose waves applied on machines reads how they ended and plans nothing.
+  if (!env || !stage || argv.includes("--dry-run") || argv.includes("--finish")) return runChantInProcess(argv, words);
   const release = flag(argv, "--release");
+  const machine = stage.waves.find((w) => w.runtime !== undefined)?.runtime?.name;
+  if (machine !== undefined && !argv.includes("--decide")) {
+    throw new ConfigError(`apply.runtime is ${machine}, so ${env}'s waves apply on machines the terragucci-promote ${existsSync(join(repo, ".gitlab")) ? "pipeline" : "workflow"} starts, and nothing was applied here; start it with ${env} and ${release ?? "the release"}${rollback && stage.pauseAfterRollback === true ? `, then pause the environment with terragucci stage pause ${env}` : ""}`);
+  }
   const moves = argv.includes(MOVE);
   // Git holds no root a command writes, so chant writes the release's own before the waves. The generated jobs name the command; a person's line need not.
   const writer = moves && !argv.includes(AFTER) ? await rootsWrittenBy(repo) : undefined;
@@ -111,7 +120,7 @@ export async function runRelease(repo: string, given: readonly string[], pipelin
   try {
     code = await runWaveJob(repo, { wave: 1, spec: waves, base: pipeline.base }, async (hook) => {
       const ran = await runChantInProcess(argv, words, hook ? { wave: hook } : {});
-      if (moves) back = onCommitOf(repo, commitFile);
+      if (moves) back = onReleaseCommit(repo, existsSync(commitFile) ? readFileSync(commitFile, "utf-8").trim() : "");
       return ran;
     });
   } finally {
