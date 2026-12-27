@@ -2176,6 +2176,7 @@ function checkSettings(s: unknown, where: string, problems: string[]): void {
     }
   }
   if (s.oidc !== undefined) checkOidc(s.oidc, `${where}.oidc`, problems);
+  if (isObject(s.apply) && s.apply.when === "pull-request") problems.push(...beforeMergePlanProblems(s.oidc).map((p) => `${where}.apply.when: ${p}`));
   // A repo's own file holds whole environments; a control repo's defaults and projects may each hold part of one, merged by name (resolveProject).
   if (s.environments !== undefined) checkEnvironments(s.environments, `${where}.environments`, problems, s);
   if (where === "config" && isObject(s.environments)) problems.push(...environmentNeeds(s as ProjectSettings, where));
@@ -3300,6 +3301,24 @@ function checkTerragrunt(t: unknown, where: string, problems: string[]): void {
       }
     }
   }
+}
+
+/**
+ * Why `apply.when: pull-request` refuses an apply identity with no plan
+ * identity beside it, a line per cloud. Each wave's plan job runs the pull
+ * request's code before anyone approved it, so it never takes the apply one.
+ */
+export function beforeMergePlanProblems(oidc: unknown): string[] {
+  if (!isObject(oidc)) return [];
+  const set = (v: unknown): boolean => typeof v === "string" && v !== "";
+  const pairs: Array<[cloud: string, plan: unknown, apply: unknown]> = [
+    ["aws", oidc.plan_role, oidc.apply_role],
+    ["gcp", isObject(oidc.gcp) ? oidc.gcp.plan_service_account : undefined, isObject(oidc.gcp) ? oidc.gcp.apply_service_account : undefined],
+    ["azure", isObject(oidc.azure) ? oidc.azure.plan_client_id : undefined, isObject(oidc.azure) ? oidc.azure.apply_client_id : undefined],
+  ];
+  return pairs
+    .filter(([, plan, apply]) => set(apply) && !set(plan))
+    .map(([cloud]) => `an apply before merge plans with the plan identity, and identity.plan.${cloud} names none; set identity.plan.${cloud} to a read-only identity (the apply identity serves an approved plan)`);
 }
 
 /** The GCP Workload Identity Federation provider's resource name. */
