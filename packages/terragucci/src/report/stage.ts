@@ -172,6 +172,8 @@ export interface StageResult {
   dir: string;
   uploaded?: Uploaded;
   failed: boolean;
+  /** The roots a drift run found drifted; empty for a plan. */
+  drifted: string[];
   /** tf-drift: what happened to the drift issue. */
   issue?: DriftIssueResult & { error?: string };
 }
@@ -2298,6 +2300,6 @@ async function finish(
     observer.drift = { since: issue.action === "opened" ? report.run.finished : (issue.issue.created ?? report.run.finished) };
   }
   await observer.finish(report, env, log, options.otlpFetch);
-  return { report, dir, ...(uploaded ? { uploaded } : {}), ...(issue ? { issue } : {}), failed: report.roots.some((r) => r.status === "failed" && !r.terragrunt?.provisional) || issue?.error !== undefined };
+  return { report, dir, ...(uploaded ? { uploaded } : {}), ...(issue ? { issue } : {}), drifted: drift ? reportDrift(report).drifted : [], failed: report.roots.some((r) => r.status === "failed" && !r.terragrunt?.provisional) || issue?.error !== undefined };
 }
 

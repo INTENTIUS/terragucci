@@ -162,6 +162,8 @@ describe("the Prow jobs", () => {
     expect(d.extra_refs).toEqual([{ org: "acme", repo: "infra", base_ref: "main", workdir: true }]);
     expect(script(d)).toContain("terragucci drift --out");
     expect(script(d)).not.toContain("GITHUB_RUN_ID");
+    // Drift found is exit 2; Prow is red on any code but 0, so the job says it and passes.
+    expect(script(d).trimEnd().split("\n").slice(-2)).toEqual(['if [ "$rc" -eq 2 ]; then echo "terragucci: drift found and reported"; rc=0; fi', 'exit "$rc"']);
     expect(jobsOf(renderProwJobs(input()).content).periodics).toBeUndefined();
   });
 

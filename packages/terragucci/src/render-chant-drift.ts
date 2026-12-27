@@ -28,10 +28,11 @@
  *                                          root by hand
  *
  * The Op runs every root in one job, as before, since the repo keeps one
- * drift issue. With agent.drift the script exits with chant's `drift` code
- * (2) when the run opened the drift issue; without it, the run stays green
- * on drift as terragucci's own job did. The drift agent's runs go on the
- * ledger under op `terragucci-drift`.
+ * drift issue. The script exits with chant's `drift` code (2) when the run
+ * found drift, and the job reports it and stays green (chant's `driftExit`,
+ * `reported` under a product's words). With agent.drift that code starts the
+ * agent, so only the run that opened a drift issue exits with it. The drift
+ * agent's runs go on the ledger under op `terragucci-drift`.
  *
  * On GitLab the Op's job carries the drift stage's id_tokens, a Terragrunt
  * repo's cache and terragucci's schedule rule (`gitlab` on the spec, chant
@@ -63,9 +64,9 @@ export const CHANT_DRIFT_GITLAB_STAGE = "drift";
 /** chant's `drift` exit code (chant#4553), which starts the drift agent's jobs. */
 export const CHANT_DRIFT_EXIT = CHANT_EXIT.drift;
 
-/** The script's last lines on chant's Op: exit `drift` when this run opened the drift issue (DRIFT_ISSUE_JS's `agent=1`). */
+/** With agent.drift: the `drift` code stays when this run opened a drift issue (DRIFT_ISSUE_JS's `agent=1`), and is 0 for drift an earlier run opened one for. */
 export function chantDriftExitLines(issueJs: string, issueFile: string): string[] {
-  return [`if [ "$rc" -eq 0 ] && node -e '${issueJs}' ${issueFile} | grep -qx 'agent=1'; then rc=${CHANT_DRIFT_EXIT}; fi`];
+  return [`if [ "$rc" -eq ${CHANT_DRIFT_EXIT} ] && ! node -e '${issueJs}' ${issueFile} | grep -qx 'agent=1'; then echo "terragucci: drift found and reported; its issue was open before this run"; rc=0; fi`];
 }
 
 /** One root's Op name: `terragucci-drift-<root>`, the root's path in kebab case. */

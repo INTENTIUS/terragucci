@@ -45,7 +45,8 @@ describe("terragucci guard: the wrappers", () => {
     const root = join(repo, "envs/prod/app");
     for (const args of [["apply"], ["destroy"], ["apply", "-auto-approve"], ["plan", "-auto-approve"], ["import", "aws_s3_bucket.b", "b"], ["state", "rm", "aws_s3_bucket.b"], ["state", "mv", "a", "b"], ["state", "push", "x.tfstate"]]) {
       const r = run("tofu", args, root);
-      expect(r.status, args.join(" ")).not.toBe(0);
+      // exit.guard: a refused command is a command that failed; 3 is a run that waits for an approval.
+      expect(r.status, args.join(" ")).toBe(1);
       expect(r.stderr).toContain("terragucci guard: tofu");
       expect(r.stderr).toContain("in envs/prod/app, a root of this repo's pipeline");
       expect(r.stderr).toContain("the propose tool of terragucci mcp --propose");

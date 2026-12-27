@@ -74,7 +74,6 @@ export const GUARD_SPEC: AgentGuardSpec = {
       commands: [["apply"], ["stage", "tf-apply"], ["approve"], ["override"], ["unlock-state"], ["pr-merge"], ["promote"], ["rollback"]],
       flagValues: [["--mode", "apply"]],
     },
-    wrapperExit: 3,
   },
 };
 

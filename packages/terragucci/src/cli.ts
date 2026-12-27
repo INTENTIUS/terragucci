@@ -121,6 +121,7 @@ import { printWavesSpec } from "./waves-spec";
 import { actorOf } from "@intentius/chant/actor";
 import { planFile, writePlannedFiles } from "@intentius/chant/planned-files";
 import { productAliases, rewriteProductArgv, type ProductNameAlias } from "@intentius/chant/product/contract";
+import { productDefault } from "@intentius/chant/product/defaults";
 import { productWords, TERRAGUCCI_WORDS } from "./ci-words";
 import { environmentRootProblems, withEnvironmentRoles } from "./environments";
 import { secretRootProblems } from "./root-secrets";
@@ -712,7 +713,8 @@ export async function main(typed: string[]): Promise<number> {
             ? { reports: { bucket: str(flags, "bucket")!, ...(str(flags, "bucket-endpoint") ? { endpoint: str(flags, "bucket-endpoint") } : {}), ...(str(flags, "bucket-prefix") ? { prefix: str(flags, "bucket-prefix") } : {}), ...(str(flags, "bucket-url") ? { url: str(flags, "bucket-url") } : {}) } }
             : {}),
         }, json ? () => {} : console.error);
-        let code = result.failed ? 1 : 0;
+        // Drift found is chant's `drift` code; a root that could not be read is a failure whatever the rest found.
+        let code: number = result.failed ? CHANT_EXIT.failed : result.drifted.length > 0 ? productDefault<number>("exit.drift", "terragucci")! : CHANT_EXIT.done;
         // A pull request's plan proves each state migration it carries, read only (./migrate.ts).
         if (cmd === "plan") {
           const migrations = await runMigrations(cwd, { binary: str(flags, "binary") ?? result.report.run.binary ?? "tofu", planOnly: true, log: json ? console.error : console.log });

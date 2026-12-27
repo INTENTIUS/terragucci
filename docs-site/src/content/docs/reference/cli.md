@@ -797,7 +797,7 @@ It also adds a PreToolUse hook to `.claude/settings.local.json`, which Claude Co
 | refused from a directory that holds a root | Terragrunt's `run --all`, `run-all` and `stack run` with any of the above |
 | run | everything else, such as `init`, `validate`, `fmt`, `plan`, `show` and `state list` |
 
-Outside the roots, the wrappers run every command. The hook applies the same rule to the agent's Bash commands, following `cd` and `sh -c`, and refuses `terragucci approve`, `override`, `stage tf-apply`, `unlock-state`, `pr-merge`, `promote`, `rollback`, `--mode apply` and `rollout --apply` anywhere in the repo. A refusal exits non-zero (3 from a wrapper, 2 from the hook) with a message that names `propose` on `terragucci mcp --propose`. Run it again after the roots change. The guard does not stop an agent that runs a binary another way; [the threat model](/terragucci/reference/threat-model/#trust) says what does.
+Outside the roots, the wrappers run every command. The hook applies the same rule to the agent's Bash commands, following `cd` and `sh -c`, and refuses `terragucci approve`, `override`, `stage tf-apply`, `unlock-state`, `pr-merge`, `promote`, `rollback`, `--mode apply` and `rollout --apply` anywhere in the repo. A refusal exits non-zero (1 from a wrapper, 2 from the hook) with a message that names `propose` on `terragucci mcp --propose`. Run it again after the roots change. The guard does not stop an agent that runs a binary another way; [the threat model](/terragucci/reference/threat-model/#trust) says what does.
 
 ## view
 
@@ -1261,6 +1261,7 @@ The codes are the same with or without `--json`, and they are chant's: a pipelin
 |---|---|
 | 0 | done |
 | 1 | one or more projects or roots failed, or a usage or config error |
+| 2 | `drift`: a root drifted. The generated drift job reports it and stays green |
 | 3 | waiting on an approval, or on a rollout's pull request |
 | 4 | a wave's plans changed after an approval or a policy override no run applied, so `stage tf-apply` applied nothing; or a share's plans changed after its wave decided, and the roots that moved were not applied |
 | 5 | `stage tf-apply --on-held refuse`: another run's apply holds a resource the wave changes; `unlock-state`: a run that may hold the lock is alive, so nothing was asked or released |
@@ -1275,8 +1276,9 @@ The codes are the same with or without `--json`, and they are chant's: a pipelin
 | `control init`, `control put`, `control import`, `control retire`, `control list` | written or printed | settings that do not check, a project named by no key, or a file terragucci did not write | | |
 | `control reconcile` | done | a project failed | | |
 | `generate` | written, or with `--check` every generated file matches | with `--check`, a generated file out of line; a file it did not write is in the way, or a root's own files declare what it would write | | |
-| `plan`, `stage tf-plan`, `stage tf-drift` | done | a root refused to plan | | |
-| `stage tf-apply` | wave applied, or with `--shares` decided for its shares | a root failed, or the policy denied one; `--json`, or a share with no decision file | waits for an approval | plans changed after an approval or a policy override no run applied, or after a share's wave decided |
+| `plan` | done | a root refused to plan | | |
+| `drift` | no drift; 2 when a root drifted | a root refused to plan | | |
+| `apply` | wave applied, or with `--shares` decided for its shares | a root failed, or the policy denied one; `--json`, or a share with no decision file | waits for an approval | plans changed after an approval or a policy override no run applied, or after a share's wave decided |
 | `publish` | done | OCI tag exists already; git tag exists with different content | | |
 | `rollout` | complete | stopped | waiting | |
 | `request` | pull request opened or already open, or with `--dry-run` its files listed | a refusal, or a chant without template requests | | |

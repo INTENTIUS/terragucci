@@ -1523,7 +1523,7 @@ tg_queue_apply() { # tree
 tg_queue_drift() { # tree, repo, respond|"", docker run args...
   local tree="$1" repo="$2" then="$3"; shift 3
   local cmd="terragucci stage tf-drift --terragrunt --binary tofu --forge forgejo --report-url http://forgejo:3000/$repo/actions"
-  [ "$then" = respond ] && cmd="$cmd; rc=\$?; if [ \"\$rc\" -eq 0 ]; then terragucci respond drift --mode apply --binary tofu || true; fi; exit \"\$rc\""
+  [ "$then" = respond ] && cmd="$cmd; rc=\$?; if [ \"\$rc\" -eq 2 ]; then rc=0; fi; if [ \"\$rc\" -eq 0 ]; then terragucci respond drift --mode apply --binary tofu || true; fi; exit \"\$rc\""
   tg_in_image "$tree" -e TG_TF_PATH=tofu -e "GITHUB_REPOSITORY=$repo" -e GITHUB_SERVER_URL=http://forgejo:3000 -e GITHUB_API_URL=http://forgejo:3000/api/v1 -e "TG_TOKEN=$TOKEN" "$@" -- sh -c "$cmd" >&2
 }
 
@@ -3934,7 +3934,7 @@ claim_chat/replan() {
   # The drift job's script, as init wrote it, with the job's environment.
   in_image "$work/tree" env "GITHUB_REPOSITORY=$repo" GITHUB_SERVER_URL=http://forgejo:3000 GITHUB_API_URL=http://forgejo:3000/api/v1 GITHUB_RUN_ID=1 GITEA_ACTIONS=true \
     "TG_TOKEN=$TOKEN" "TERRAGUCCI_SLACK_WEBHOOK=http://$name:8790/slack" \
-    sh -c 'terragucci stage tf-drift --forge forgejo --report-url "http://forgejo:3000/$GITHUB_REPOSITORY/actions"; rc=$?; terragucci notify drift --report terragucci-report || true; exit $rc' >&2 || { log "the drift run failed"; rc=1; }
+    sh -c 'terragucci stage tf-drift --forge forgejo --report-url "http://forgejo:3000/$GITHUB_REPOSITORY/actions"; rc=$?; terragucci notify drift --report terragucci-report || true; [ "$rc" -ne 2 ] || rc=0; exit $rc' >&2 || { log "the drift run failed"; rc=1; }
   clean_mounted "$work/tree"
   if [ $rc = 0 ]; then
     reqs="$(curl -fsS "$STANDIN_CTL/_requests" || echo '[]')"

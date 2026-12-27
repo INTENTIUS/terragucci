@@ -5,7 +5,8 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { main } from "../src/cli";
 import { jobForgeTarget } from "@intentius/chant/forge-flags";
 import { forgeClient } from "@intentius/chant/pr-forge";
 import type { Fetch } from "../src/forge";
@@ -102,6 +103,24 @@ describe("terragucci stage tf-drift", () => {
     const issue = readFileSync(join(result.dir, "issue.md"), "utf-8");
     expect(issue).toContain("`envs/app`");
     expect(issue).toContain("`visibility_timeout_seconds`");
+  });
+
+  it("exits 2 when a root drifted, 0 when none did, and 1 when one could not be read", { timeout: 60_000 }, async () => {
+    const cwd = process.cwd();
+    const quiet = [vi.spyOn(console, "log").mockImplementation(() => {}), vi.spyOn(console, "error").mockImplementation(() => {})];
+    const exits: number[] = [];
+    try {
+      const unread = repoWith({ orders: drifted, search: clean });
+      writeFileSync(join(unread, "envs/search/plan.json"), "not json");
+      for (const repo of [repoWith({ orders: drifted, search: clean }), repoWith({ orders: clean }), unread]) {
+        process.chdir(repo);
+        exits.push(await main(["drift", "--binary", fakeTofu(tmp())]));
+      }
+    } finally {
+      process.chdir(cwd);
+      for (const q of quiet) q.mockRestore();
+    }
+    expect(exits).toEqual([2, 0, 1]);
   });
 
   it("plans refresh-only, names the root and the queue, and ignores the code change on main", { timeout: 60_000 }, async () => {

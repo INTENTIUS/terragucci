@@ -106,7 +106,7 @@ describe("the drift agent's prompt", () => {
     const script = driftScript("tofu", [["app"]], "forgejo", undefined, {}, undefined, false, "chant");
     const lines = script.split("\n");
     const show = lines.findIndex((l) => l.includes("terragucci drift-agent show --report terragucci-report"));
-    expect(show).toBeGreaterThan(lines.findIndex((l) => l.includes("rc=2")));
+    expect(show).toBeGreaterThan(lines.findIndex((l) => l.includes("rc=0; fi")));
     expect(show).toBeLessThan(lines.indexOf('exit "$rc"'));
     const bin = write(tmp(), { terragucci: '#!/bin/sh\necho "shown: $*"\n' });
     execFileSync("chmod", ["+x", join(bin, "terragucci")]);
@@ -282,8 +282,8 @@ describe("the drift agent's jobs", () => {
     expect(out.content).not.toContain("drift-agent-push:");
     const spec = JSON.parse(out.extra!.find((f) => f.path === ".chant/ops/terragucci-drift.spec.json")!.content);
     expect(spec.ops[0].agent).toMatchObject({ on: "drift", maxTurns: 12, timeout: 20 });
-    // The run exits with chant's drift code when it opened the issue, which starts the agent's jobs.
-    expect(out.extra!.find((f) => f.path === ".chant/ops/terragucci-drift.sh")!.content).toContain("rc=2");
+    // The run keeps chant's drift code when it opened the issue, which starts the agent's jobs, and ends 0 otherwise.
+    expect(out.extra!.find((f) => f.path === ".chant/ops/terragucci-drift.sh")!.content).toContain("rc=0; fi");
   });
 
   it("is refused on GitLab, without a drift schedule, and beside the codified drift pull request", () => {

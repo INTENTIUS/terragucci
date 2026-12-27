@@ -553,7 +553,7 @@ claim_drift/choudoufu() {
   # 1. The change is drift: the report and one issue name the root and the attribute.
   cdf_drift_run "$work/run1.log"
   log "tf-drift exited $code: $(grep -E '^estate:' "$work/run1.log" | tail -1)"
-  [ "$code" = 0 ] || { log "tf-drift exited $code, not 0"; tail -15 "$work/run1.log" >&2; rc=1; }
+  [ "$code" = 2 ] || { log "tf-drift exited $code, not 2 for the drift it found"; tail -15 "$work/run1.log" >&2; rc=1; }
   local rep="$work/tree/terragucci-report/report.json"
   if [ $rc = 0 ]; then
     [ -f "$rep" ] || { log "no report"; rc=1; }
@@ -2645,7 +2645,10 @@ claim_drift/close() {
   drift_stage() {
     in_image "$work/tree" env "GITHUB_REPOSITORY=$repo" GITHUB_SERVER_URL=http://forgejo:3000 GITHUB_API_URL=http://forgejo:3000/api/v1 "TG_TOKEN=$TOKEN" \
       terragucci stage tf-drift --forge forgejo --report-url "http://forgejo:3000/$repo/actions" >&2
+    local code=$?
     clean_mounted "$work/tree"
+    # 2 is drift found.
+    [ "$code" = 0 ] || [ "$code" = 2 ]
   }
   queue_timeout() { sqs SetQueueAttributes "{\"QueueUrl\":\"$url\",\"Attributes\":{\"VisibilityTimeout\":\"$1\"}}" >/dev/null; }
   url="$(sqs GetQueueUrl "{\"QueueName\":\"$queue\"}" | jq -r '.QueueUrl // empty')"

@@ -1481,10 +1481,10 @@ describe("the drift stage", () => {
 
   describe("in the step's own shell", () => {
     const fake = (code: number) => fakeBin("#!/usr/bin/env bash\nexit 0\n", {
-      terragucci: `#!/usr/bin/env bash\necho "$*" >> "$LOG"\n[ "$1" = stage ] && exit ${code}\nexit 0\n`,
+      terragucci: `#!/usr/bin/env bash\necho "$*" >> "$LOG"\n[ "$1" = drift ] && exit ${code}\nexit 0\n`,
     });
 
-    it.each([0, 1])("a sweep that ends %i ends the job with it, and only a clean sweep runs the drift response", async (code) => {
+    it.each([0, 1, 2])("a sweep that ends %i ends the script with it, and only one that read every root runs the drift response", async (code) => {
       const { dir, env } = fake(code);
       const log = join(dir, "terragucci.log");
       const script = driftScript("tofu", layers, "github", undefined, {}, {});
@@ -1493,7 +1493,25 @@ describe("the drift stage", () => {
       expect(r.status, r.out).toBe(code);
       const calls = readFileSync(log, "utf-8").trim().split("\n");
       expect(calls[0]).toMatch(/^drift --out /);
-      expect(calls.some((c) => c.startsWith("respond drift"))).toBe(code === 0);
+      expect(calls.some((c) => c.startsWith("respond drift"))).toBe(code !== 1);
+    });
+
+    // exit.drift is 2: the drift job reports it and stays green on each forge, and a failed read stays red.
+    it.each(["github", "forgejo"] as const)("%s: the drift job passes with a notice on 2, and fails on 1", async (forge) => {
+      for (const [code, status] of [[2, 0], [1, 1], [0, 0]] as const) {
+        const { dir, env } = fake(code);
+        const op = driftOp(withDrift(forge), forge)!;
+        mkdirSync(join(dir, ".chant/ops"), { recursive: true });
+        writeFileSync(join(dir, ".chant/ops/terragucci-drift.sh"), op.script);
+        const step = (op.job.steps as { run?: string }[]).find((s) => s.run?.includes("bash .chant/ops/terragucci-drift.sh"))!.run!;
+        const r = await runStep(`cd ${dir}\n${step}`, { ...env, LOG: join(dir, "terragucci.log"), TG_TOKEN: "t", GITHUB_OUTPUT: join(dir, "out"), GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: "acme/infra", GITHUB_RUN_ID: "1" });
+        expect(r.status, `${code}: ${r.out}`).toBe(status);
+        expect(r.out.includes("drift found and reported"), String(code)).toBe(code === 2);
+      }
+    });
+
+    it("gitlab: the drift job may exit 2, and no other code", () => {
+      expect(driftOp(withDrift("gitlab"), "gitlab")!.job.allow_failure).toEqual({ exit_codes: [2] });
     });
   });
 

@@ -112,7 +112,7 @@ drift:
 |---|---|
 | Plans | each root with `-refresh-only`, so merged but unapplied code is not drift; a Terragrunt repo runs one refresh-only `terragrunt run --all` per wave. A choudoufu root under live resource markers plans in full, and what its plan would change is the drift ([Live roots](/terragucci/guides/turn-on-drift-checks/#live-roots)) |
 | Identity | with `oidc`, the plan job's read-only role; it never applies |
-| Fails | when a root cannot be refreshed; drift alone does not fail it |
+| Fails | when a root cannot be refreshed. The command exits 2 when it finds drift, and the job reports it and stays green |
 | Report | stage `tf-drift` ([the report](/terragucci/reference/report/)), kept as an artifact |
 | Issue | at most one open per project, titled `terragucci: drift found`, below |
 | By hand | `npx terragucci stage tf-drift`; with no forge token it writes the report and `issue.md` only, and `--forge` tells GitHub from Forgejo |

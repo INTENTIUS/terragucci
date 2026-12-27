@@ -1289,10 +1289,10 @@ export function driftScript(binary: Binary, layers: string[][], forge: ForgeName
     ...(report.synth ? [synthScript(report.synth)] : []),
     ...loginInline(forge, login),
     ...(report.terragrunt ? [report.terragrunt.prelude] : []),
+    // The command exits 2 when it finds drift. chant's drift Op reports that code and leaves the job green.
     `terragucci drift ${args.join(" ")}`,
-    ...(pullRequest || notify || agent ? ["rc=$?"] : []),
-    // With agent.drift, the step's outputs say whether this run opened the drift issue, and which; the drift-agent jobs run when it did.
-    // On chant's drift Op (terragucci#1305) the run exits with chant's drift code instead, which starts chant's agent jobs.
+    "rc=$?",
+    // With agent.drift the drift code starts chant's agent jobs, so only the run that opened a drift issue keeps it.
     ...(agent === "chant" ? chantDriftExitLines(DRIFT_ISSUE_JS, `${REPORT_DIR}/${DRIFT_ISSUE_FILE}`) : []),
     // chant's agent job reads this run's output into the agent's prompt; the stage says only how many resources drifted, so list what drifted, state against live (terragucci#1517).
     ...(agent === "chant" ? [`if [ "$rc" -eq ${CHANT_DRIFT_EXIT} ]; then terragucci drift-agent show --report ${REPORT_DIR} || true; fi`] : []),
@@ -1300,8 +1300,8 @@ export function driftScript(binary: Binary, layers: string[][], forge: ForgeName
     // With notify, drift goes to Slack and Teams with a Re-plan button; a webhook that fails never fails the job.
     ...(notify ? [`terragucci notify drift --report ${REPORT_DIR} || true`] : []),
     // The drift pull request: a person reviews and merges it, or closes it.
-    ...(pullRequest ? [...respondSetup(forge, pullRequest.tokenEnv), `if [ "$rc" -eq 0 ]; then terragucci respond drift --mode apply --binary ${binary} || true; fi`] : []),
-    ...(pullRequest || notify || agent ? ['exit "$rc"'] : []),
+    ...(pullRequest ? [...respondSetup(forge, pullRequest.tokenEnv), `if [ "$rc" -eq 0 ] || [ "$rc" -eq ${CHANT_DRIFT_EXIT} ]; then terragucci respond drift --mode apply --binary ${binary} || true; fi`] : []),
+    'exit "$rc"',
   ].join("\n");
 }
 
