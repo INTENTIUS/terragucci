@@ -80,7 +80,7 @@
  *   terragucci override <root> --rule <id> [--rule <id>] --reason <text> [--sign [<key>]] [--actor <name>] [--dry-run]   (override a policy denial of one plan, recorded on chant/lifecycle)
  *   terragucci respond <event> [--mode dry-run|apply] [event flags]
  *   terragucci comment --layers <a,b;c> --out <file> [--forge forgejo] [--agent off|on]   (read a `/terragucci plan [root]` comment; run by the generated pipeline)
- *   terragucci comment --forge gitlab --poll --layers <a,b;c> [--when merge|pull-request] [--requires <list>|none] [--waves <n>] [--agent on] [--review]   (answer the `/terragucci` merge request notes since the last polls; run by the comments schedule's job)
+ *   terragucci comment --forge gitlab --poll --layers <a,b;c> [--when merge|pull-request] [--requires <list>|none] [--waves <n>] [--agent on] [--review] [--commit]  (answer the `/terragucci` merge request notes since the last polls; run by the comments schedule's job)
  *   terragucci comment --agent run --out <file> --prompt <file> [--policy-dir <dir>] [--forge forgejo|gitlab]   (read a `/terragucci agent <ask>` comment)
  *   terragucci comment --agent push --change <dir> [--policy-dir <dir>] [--forge gitlab]   (push the agent's change to the pull request's head branch)
  *   terragucci pr-lock --layers <a,b;c> [--forge github|forgejo] [--when merge|pull-request] [--terragrunt]   (locks: plan: lock the roots a pull request's head reaches, or release them; run by the generated pipeline)
@@ -126,7 +126,7 @@ import { planFile, writePlannedFiles } from "@intentius/chant/planned-files";
 import { productAliases, rewriteProductArgv, type ProductNameAlias } from "@intentius/chant/product/contract";
 import { productDefault } from "@intentius/chant/product/defaults";
 import { parseProductQuery, type ProductQuery } from "@intentius/chant/product/query";
-import { productWords, TERRAGUCCI_WORDS } from "./ci-words";
+import { commitWords, productWords, TERRAGUCCI_WORDS } from "./ci-words";
 import { environmentRootProblems, withEnvironmentRoles } from "./environments";
 import { secretRootProblems } from "./root-secrets";
 import { applyGroups } from "./cloud-identity";
@@ -276,7 +276,7 @@ const USAGE = `usage:
   terragucci config identities [--env <name>] [--config <file>] [--project <host/path>] [--forge github|gitlab|forgejo] [--repo <owner/name>] [--default-branch <branch>] [--owner-id <id>] [--repo-id <id>] [--no-roots]   (per environment and stage: roots, runner, forge environment, cloud identities, the OIDC subject and audience each job presents, and the trust each cloud needs)
   terragucci forge check [--config <file>] [--project <host/path>] [--forge github|gitlab|forgejo] [--repo <owner/name>] [--default-branch <branch>] [--owner-id <id>] [--repo-id <id>] [--no-roots] [--require-clouds]   (compare that contract with the live forge environments, runners, protections and cloud trusts, read-only; exit 1 on a mismatch)
   terragucci comment --layers <a,b;c> --out <file> [--forge github|forgejo] [--agent off|on]
-  terragucci comment --forge gitlab --poll --layers <a,b;c> [--when merge|pull-request] [--requires <list>|none] [--waves <n>] [--agent on] [--review]
+  terragucci comment --forge gitlab --poll --layers <a,b;c> [--when merge|pull-request] [--requires <list>|none] [--waves <n>] [--agent on] [--review] [--commit]
   terragucci comment --agent run --out <file> --prompt <file> [--policy-dir <dir>] [--forge github|forgejo|gitlab]
   terragucci comment --agent push --change <dir> [--policy-dir <dir>] [--forge github|forgejo|gitlab]
   terragucci approval-status [--forge github|forgejo] [--report <dir>] [--agent-login <login>]
@@ -392,7 +392,7 @@ function parse(argv: string[]): { cmd: string; flags: Record<string, string | tr
       const k = eq < 0 ? a.slice(2) : a.slice(2, eq);
       const v = eq < 0 ? undefined : a.slice(eq + 1);
       if (v !== undefined) flags[k] = v;
-      else if (rest[i + 1] !== undefined && !rest[i + 1].startsWith("--") && !["force", "dry-run", "json", "terragrunt", "rest", "again", "poll", "no-cost", "check", "approval-status", "review", "stand-down", "publish", "no-open", "propose", "no-hook", "units", "self-hosted", "no-roots", "require-clouds", "pre-commit", "decide", "resume", "allow-skip", "checkout-release", "urgent", "apply", "plan-only"].includes(k)) flags[k] = rest[++i];
+      else if (rest[i + 1] !== undefined && !rest[i + 1].startsWith("--") && !["force", "dry-run", "json", "terragrunt", "rest", "again", "poll", "no-cost", "check", "approval-status", "review", "commit", "stand-down", "publish", "no-open", "propose", "no-hook", "units", "self-hosted", "no-roots", "require-clouds", "pre-commit", "decide", "resume", "allow-skip", "checkout-release", "urgent", "apply", "plan-only"].includes(k)) flags[k] = rest[++i];
       else flags[k] = true;
       if (typeof flags[k] === "string") (repeated[k] ??= []).push(flags[k] as string);
     } else args.push(a);
@@ -1200,7 +1200,7 @@ async function run(argv: string[]): Promise<number> {
           if (agent !== "off" && agent !== "on" && agent !== "chant") throw new ConfigError("comment --forge gitlab --poll's --agent is off, on or chant");
           const waves = str(flags, "waves") !== undefined ? wholeFlag("waves", str(flags, "waves")!) : undefined;
           const allow = await commentAllowAt(cwd);
-          const poll = await pollGitLabComments({ layers: parseLayers(layers), ...(allow ? { allow } : {}), ...(waves !== undefined ? { waves } : {}), when, ...(requires ? { requires } : {}), ...(agent === "on" ? { agent: true } : agent === "chant" ? { agent: "chant" as const } : {}), ...(flags.review === true ? { review: true } : {}) });
+          const poll = await pollGitLabComments({ layers: parseLayers(layers), ...(allow ? { allow } : {}), ...(waves !== undefined ? { waves } : {}), when, ...(requires ? { requires } : {}), ...(agent === "on" ? { agent: true } : agent === "chant" ? { agent: "chant" as const } : {}), ...(flags.review === true ? { review: true } : {}), ...(flags.commit === true ? { commit: true } : {}) });
           for (const r of poll.reviews ?? []) console.log(`terragucci comment: !${r.mr} review: ${r.reason}`);
           for (const n of poll.outcomes) console.log(`terragucci comment: !${n.mr} note ${n.note}: ${n.ran ? "" : "nothing run: "}${n.reason}`);
           if (poll.outcomes.length === 0 && !poll.fail) console.log("terragucci comment: no new /terragucci notes");
@@ -1590,7 +1590,7 @@ async function run(argv: string[]): Promise<number> {
         // chant's commit job (chant#4722, #4749): its jobs run `terragucci commit prepare|run|land`, which chant answers in terragucci's words.
         const sub = args[0];
         if (sub !== "prepare" && sub !== "run" && sub !== "land") throw new ConfigError("commit is prepare, run or land, the steps of chant's commit job");
-        return runChantInProcess(["commit", ...argv.slice(argv.indexOf("commit") + 1)], TERRAGUCCI_WORDS);
+        return runChantInProcess(["commit", ...argv.slice(argv.indexOf("commit") + 1)], commitWords());
       }
       case "ci": {
         const rest = argv.slice(argv.indexOf("ci") + 1);

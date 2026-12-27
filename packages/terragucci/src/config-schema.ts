@@ -853,8 +853,8 @@ function settings(top: boolean): Record<keyof ProjectSettings | (typeof VOCABULA
     },
     atlantis_comments: { ...bool, description: "Read atlantis plan and atlantis apply comments as terragucci's." },
     respond: {
-      ...map(Object.keys(RESPONSES), each(Object.keys(RESPONSES), (event) => enumOf(RESPONSES[event as keyof typeof RESPONSES]))),
-      description: "The response to each pipeline event.",
+      ...map([...Object.keys(RESPONSES), "commit"], { ...each(Object.keys(RESPONSES), (event) => enumOf(RESPONSES[event as keyof typeof RESPONSES])), commit: { ...bool, description: "Answer /terragucci fmt on a pull request with a commit of what the formatter changes. comment_allow.commit limits who may ask. fmt is the response to a push whose check found formatting." } }),
+      description: "The response to each pipeline event, and commit, the comment that commits formatting.",
     },
     agent: {
       ...map(AGENT_KEYS, {

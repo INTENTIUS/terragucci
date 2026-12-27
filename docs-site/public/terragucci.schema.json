@@ -2468,6 +2468,14 @@
             "pattern": "^([A-Za-z0-9_][A-Za-z0-9_.@-]{0,99}|team:[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}(/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99})+)$"
           }
         },
+        "commit": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^([A-Za-z0-9_][A-Za-z0-9_.@-]{0,99}|team:[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}(/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99})+)$"
+          }
+        },
         "action": {
           "type": "array",
           "minItems": 1,
@@ -2563,10 +2571,14 @@
             "off",
             "check"
           ]
+        },
+        "commit": {
+          "type": "boolean",
+          "description": "Answer /terragucci fmt on a pull request with a commit of what the formatter changes. comment_allow.commit limits who may ask. fmt is the response to a push whose check found formatting."
         }
       },
       "additionalProperties": false,
-      "description": "The response to each pipeline event."
+      "description": "The response to each pipeline event, and commit, the comment that commits formatting."
     },
     "agent": {
       "type": "object",
@@ -6323,6 +6335,14 @@
                 "pattern": "^([A-Za-z0-9_][A-Za-z0-9_.@-]{0,99}|team:[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}(/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99})+)$"
               }
             },
+            "commit": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "pattern": "^([A-Za-z0-9_][A-Za-z0-9_.@-]{0,99}|team:[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}(/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99})+)$"
+              }
+            },
             "action": {
               "type": "array",
               "minItems": 1,
@@ -6418,10 +6438,14 @@
                 "off",
                 "check"
               ]
+            },
+            "commit": {
+              "type": "boolean",
+              "description": "Answer /terragucci fmt on a pull request with a commit of what the formatter changes. comment_allow.commit limits who may ask. fmt is the response to a push whose check found formatting."
             }
           },
           "additionalProperties": false,
-          "description": "The response to each pipeline event."
+          "description": "The response to each pipeline event, and commit, the comment that commits formatting."
         },
         "agent": {
           "type": "object",

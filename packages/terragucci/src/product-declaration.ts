@@ -23,7 +23,7 @@ import { supported, type JobIdentity, type ProductCliResult, type ProductDeclara
 import { configSupport } from "@intentius/chant/product/conformance";
 import { agentCommentInput } from "./agent-comment";
 import { quorumOf } from "./approval";
-import { TERRAGUCCI_WORDS } from "./ci-words";
+import { commitWords, TERRAGUCCI_WORDS } from "./ci-words";
 import { main } from "./cli";
 import { CHANT_EXIT } from "@intentius/chant/exit-codes";
 import { applyWhenOf, BUILT_IN, defaultApprovalOf, EPHEMERAL_TTL, LOCKS, RESPONSES, responseTo, type ForgeName, type RespondEvent } from "./config";
@@ -39,8 +39,8 @@ const gap = (n: number, ...ids: string[]): Record<string, Support> => Object.fro
 /** The capabilities terragucci has yet to take. */
 const CAPABILITIES = 1604;
 
-/** terragucci's words with the comment commands a terragucci pipeline answers: `action` too. */
-const WORDS = { ...TERRAGUCCI_WORDS, commands: { ...TERRAGUCCI_WORDS.commands, action: "action" as const } };
+/** terragucci's words with the comment commands a terragucci pipeline answers: `action`, and `fmt` under respond.commit, too. */
+const WORDS = { ...TERRAGUCCI_WORDS, commands: { ...commitWords().commands, action: "action" as const } };
 
 const SUPPORT: Readonly<Record<string, Support>> = {
   ...supported(
@@ -100,10 +100,9 @@ const SUPPORT: Readonly<Record<string, Support>> = {
 
   ...supported(
     "verb.noun", "verb.approve line", "verb.override line", "verb.reject line",
-    "verb.comment plan", "verb.comment apply", "verb.comment lock", "verb.comment unlock", "verb.comment agent", "verb.comment action", "verb.wave label",
+    "verb.comment plan", "verb.comment apply", "verb.comment lock", "verb.comment unlock", "verb.comment agent", "verb.comment action", "verb.comment commit", "verb.wave label",
   ),
   "verb.comment reject": { supported: true, except: { gitlab: "a merge request note is answered with the `terragucci reject` line, which records the rejection from a checkout" } },
-  ...gap(CAPABILITIES, "verb.comment commit"),
 
   ...supported("forge.github", "forge.gitlab", "forge.forgejo"),
   ...supported("artifact.github workflow", "artifact.forgejo workflow", "artifact.gitlab pipeline", "artifact.stage graph", "artifact.agent guard"),
@@ -233,6 +232,7 @@ export const declaration: ProductDeclaration = {
     "locks.when": LOCKS[0],
     "policy.engine": "conftest",
     ...Object.fromEntries((Object.keys(RESPONSES) as RespondEvent[]).map((e) => [`respond.${e}`, responseTo({}, e)])),
+    "respond.commit": false,
     "ephemeral.ttl": EPHEMERAL_TTL,
     "review.key_secret": REVIEW.keySecret,
     "review.timeout": REVIEW.timeout,

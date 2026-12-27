@@ -495,7 +495,7 @@ terragucci respond rollout [--mode dry-run|apply]
 terragucci comment --layers <a,b;c> --out <file> [--forge github|forgejo] [--agent off|on]
 terragucci comment --agent run --out <file> --prompt <file> [--policy-dir <dir>] [--forge github|forgejo]
 terragucci comment --agent push --change <dir> [--policy-dir <dir>]
-terragucci comment --forge gitlab --poll --layers <a,b;c> [--when merge|pull-request] [--requires <list>|none] [--waves <n>]
+terragucci comment --forge gitlab --poll --layers <a,b;c> [--when merge|pull-request] [--requires <list>|none] [--waves <n>] [--commit]
 ```
 
 Reads the pull request comment in the event file (`GITHUB_EVENT_PATH`) and writes a decision to `--out`: plan, or stop with a reason. A refused command is answered on the pull request. `--forge github` (the default) asks the API for the commenter's permission and `--forge forgejo` reads it from the event. The generated `replan` job is chant's and decides with chant's re-plan step, not this command; see [Re-plan a pull request from a comment](/terragucci/guides/re-plan-from-a-comment/). `/terragucci apply` is read by `apply-comment`, chant's comment job. Each `--agent` mode runs in its own job.
@@ -522,6 +522,9 @@ On GitLab, `--forge gitlab --poll` reads no event file; the generated `comments`
 | `/terragucci apply` | the merge request merged into the default branch from this project; no later commit there has an apply of its own; no `wave-<n>` | retries the merge commit's first apply job that did not succeed; its gate decides again |
 | `/terragucci apply [wave-<n>]`, with `--when pull-request` | the merge request is open, from this project, into the default branch; then chant's decision checks `--requires` (all four by default), `terragucci/plan` and the pipeline files at the head | chant's decision takes the locks of what the merge request reaches and records the decision on `chant/lifecycle`; then the poll starts the waves' pipeline on the default branch with `TG_MERGE_TOKEN` and the variables `CHANT_BEFORE_MERGE_PR`, `CHANT_BEFORE_MERGE_HEAD` and `CHANT_BEFORE_MERGE_DIGEST` |
 | `/terragucci lock`, `unlock`, `agent` | | replies that the verb does not run here; with `--when pull-request`, that `/terragucci apply` takes the locks |
+| `/terragucci fmt`, with `--commit` | the note is unedited, and the merge request is open, from this project, into the default branch | starts the commit's pipeline on the default branch with the variables `CHANT_COMMIT_PR`, `CHANT_COMMIT_NOTE` and `CHANT_COMMIT` |
+
+`init` writes `--commit` under [`respond.commit: true`](/terragucci/reference/responses/#formatting-on-a-comment).
 
 [The generated pipeline](/terragucci/reference/pipeline/#the-agent-comment) lists the guarded paths, and [When a comment runs nothing](/terragucci/reference/pipeline/#ignored-comments) lists the checks every comment passes before a job uses a credential.
 

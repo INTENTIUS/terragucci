@@ -10,7 +10,7 @@
  *
  * chant reads these through `@intentius/chant/ci-product`.
  */
-import { assertProductWords, CI_PRODUCT_COMMANDS, productStatusContext, type CiProductWords } from "@intentius/chant/ci-product-words";
+import { assertProductWords, CI_PRODUCT_COMMANDS, productStatusContext, type CiProductCommand, type CiProductWords } from "@intentius/chant/ci-product-words";
 
 /** ./comment.ts ATLANTIS_COMMENTS_ENV, written out so comment.ts can import this file without a cycle. */
 const ATLANTIS_COMMENTS_ENV = "TG_ATLANTIS_COMMENTS";
@@ -57,11 +57,30 @@ export const TERRAGUCCI_WORDS = {
   },
 };
 
+/** The word `respond.commit: true` answers: `/terragucci fmt` (./render-commit.ts). */
+export const COMMIT_WORD = "fmt";
+
+/**
+ * TERRAGUCCI_WORDS plus {@link COMMIT_WORD}, for the commit comment's own
+ * jobs and for the GitLab poll that starts them. TERRAGUCCI_WORDS leaves it
+ * out, since chant refuses a word no job of the pipeline answers.
+ */
+export function commitWords() {
+  const commands: Record<string, CiProductCommand> = { ...TERRAGUCCI_WORDS.commands, [COMMIT_WORD]: "commit" };
+  return { ...TERRAGUCCI_WORDS, commands };
+}
+
 let checked: CiProductWords | undefined;
 
 /** TERRAGUCCI_WORDS with every slot filled, as chant's `assertProductWords` checks them. */
 export function productWords(): CiProductWords {
   return (checked ??= assertProductWords(TERRAGUCCI_WORDS));
+}
+
+/** The words the GitLab poll reads notes with when `respond.commit` is on: `action` and `fmt` beside TERRAGUCCI_WORDS. */
+export function commitProductWords(): CiProductWords {
+  const words = commitWords();
+  return assertProductWords({ ...words, commands: { ...words.commands, action: "action" } });
 }
 
 let withAction: CiProductWords | null | undefined;

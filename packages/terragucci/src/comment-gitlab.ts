@@ -60,7 +60,7 @@
  */
 import { EDITED_NOTE, gitlabPipelines, memoryNoteLog, noteCommandMarker, noteEdited, NOTE_COMMANDS_WINDOW_MINUTES, pollNoteCommands, type GitlabPipelines, type NoteCommand, type NoteLog, type NoteOutcome, type NoteRun } from "@intentius/chant/ci-note-commands";
 import type { ForgeReads } from "@intentius/chant/pr-forge-reads";
-import { commentProductWords, productWords } from "./ci-words";
+import { commentProductWords, commitProductWords, productWords } from "./ci-words";
 import { allowRoot, parseComment, parseOptions, SHA } from "./comment";
 import { WAVES_OP } from "./chant-waves";
 import { ConfigError, type ApplyRequire, type ApplyWhen } from "./config";
@@ -110,6 +110,8 @@ export interface GitLabPollOptions {
   agent?: boolean | "chant";
   /** `review.agent`: start the review of each open merge request's head once its plan ended. */
   review?: boolean;
+  /** `respond.commit`: a `/terragucci fmt` note starts chant's commit jobs (./render-commit.ts). */
+  commit?: boolean;
   /** `comment_allow`, read from the default branch's terragucci.yml: who may run each command beyond Developer (./comment-allow.ts). */
   allow?: CommentAllow;
   /** Team (group) membership, for `allow`'s teams. Default: GitLab's API with the job's token. */
@@ -158,7 +160,7 @@ export async function pollGitLabComments(o: GitLabPollOptions): Promise<GitLabPo
     reads,
     forge,
     pipelines: pipelinesWith(env, env.TG_TOKEN, doFetch),
-    words: commentProductWords() ?? productWords(),
+    words: o.commit ? commitProductWords() : (commentProductWords() ?? productWords()),
     base,
     log,
     now,
@@ -240,6 +242,17 @@ async function answer(ask: Ask, c: NoteCommand): Promise<NoteRun> {
   const iid = mr.number;
   const reply = (text: string): NoteRun => ({ kind: "reply", text });
   const broke = (reason: string): NoteRun => ({ kind: "fail", reason });
+
+  // respond.commit: `/terragucci fmt` is chant's command whole (`chantNoteRuns`), in a pipeline of the default branch.
+  if (c.parsed.kind === "commit") {
+    if (noteEdited(note)) return reply(EDITED_NOTE);
+    const may = await mayRun(ask.allow, "commit", note.author ?? "", ask.teams);
+    if (!may.ok) return may.fail ? broke(may.reason) : reply(may.reason);
+    if (mr.sameRepo && mr.head === base) return reply(`!${iid}'s source branch is the default branch, and a comment never commits there`);
+    const { chantNoteRuns } = await import("@intentius/chant/ci-note-commands");
+    const run = await chantNoteRuns({ commits: [c.parsed.word] })(c);
+    return run.kind === "pipeline" ? { ...run, with: defaultPipelines(ask.env, ask.fetch) } : run;
+  }
 
   // terragucci's grammar, on top of chant's: the atlantis forms, the plan's flags and the action's roots.
   const parsed = parseComment(note.body, parseOptions(ask.env));

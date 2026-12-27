@@ -217,13 +217,14 @@ import { RECHECK_SCHEDULE, RELEASE_PATHS, type ReleaseJobs, type ReleaseStageJob
 import { driftWatch } from "./report/overdue";
 import type { AgentCommentInput, AgentScheduleInput, AgentTriggerInput } from "./agent-comment";
 import { GITLAB_AGENT_PR_VAR } from "@intentius/chant/ci-agent";
+import { COMMIT_PATHS, commitCommentFiles } from "./render-commit";
 import { chantAgentFiles, CHANT_AGENT_PATHS } from "./render-chant-agent";
 import { chantFactsFiles, waveAgentFacts } from "./render-chant-agent-triggers";
 import { CHANT_DRIFT_EXIT, chantDriftExitLines, chantDriftFiles, CHANT_DRIFT_GITLAB_STAGE, CHANT_DRIFT_PATHS } from "./render-chant-drift";
 import { DRIFT_ISSUE_FILE, DRIFT_ISSUE_JS } from "./drift-agent";
 import { ATLANTIS_COMMENTS_ENV } from "./comment";
 import { commentLine, productPipelineJobs, type CiProductCommand, type WaveSummarySpec } from "@intentius/chant/ci-product";
-import { TERRAGUCCI_WORDS } from "./ci-words";
+import { COMMIT_WORD, TERRAGUCCI_WORDS } from "./ci-words";
 import { waveName, WAVES_OP, WAVES_SPEC, waveCallArgv, wavesSpec } from "./chant-waves";
 import { gitlabReviewScript, reviewWorkflow } from "./render-review";
 import { GL_REVIEW_ARTIFACT, REVIEW_JOB, REVIEW_MR_VAR } from "./gitlab-agent";
@@ -245,7 +246,7 @@ import {
   type TerragruntPipelineInput,
 } from "./render-terragrunt";
 import { CHECKOUT, downloadArtifact, tagComments, uploadArtifact } from "./action-pins";
-import { resolveCommitSpec } from "@intentius/chant/ci-commit";
+import { GITLAB_COMMIT_PR_VAR, resolveCommitSpec } from "@intentius/chant/ci-commit";
 import { ciToolInstallLine } from "@intentius/chant/ci-image";
 import { githubCommitJobs } from "@intentius/chant-lexicon-github/components/commit-jobs";
 import { gitlabCommitJobs } from "@intentius/chant-lexicon-gitlab/components/commit-jobs";
@@ -405,6 +406,8 @@ export interface PipelineInput {
   agentLogin?: string;
   /** The response to each event, from `respond:`; the jobs call `terragucci respond` for each one that is not off. */
   respond?: Partial<Record<RespondEvent, string>>;
+  /** `respond.commit: true`: `/terragucci fmt` gets chant's commit jobs, in a workflow of their own (./render-commit.ts). */
+  commitComment?: boolean;
   /** `agent.wave-refused` under `respond.wave-refused: summary`: chant's `waveSummary`, which the wave jobs carry as `CHANT_WAVE_SUMMARY_*`. */
   waveSummary?: WaveSummarySpec;
   /** `policy:` is set in this checkout. The check job clones with full history either way: check-policy reads the base's policy key, which a pull request may have deleted. */
@@ -1265,11 +1268,11 @@ export const MERGE_ENVIRONMENT = "terragucci-merge";
  * itself: no plan, no apply and no cloud credentials. The plan notes are
  * chant's plan-note job's, in the plan notes pipeline.
  */
-export function commentsScript(layers: string[][], prApply?: { requires?: ApplyRequire[]; waves?: number }, start: { agent?: boolean | "chant"; review?: boolean } = {}): string {
+export function commentsScript(layers: string[][], prApply?: { requires?: ApplyRequire[]; waves?: number }, start: { agent?: boolean | "chant"; review?: boolean; commit?: boolean } = {}): string {
   const requires = prApply?.requires && !APPLY_REQUIRES.every((r) => prApply.requires!.includes(r)) ? ` --requires ${prApply.requires.length ? prApply.requires.join(",") : "none"}` : "";
   // Before merge the decision names the waves by number, so the poll is told how many there are (the canary wave counts).
   const waves = prApply?.waves !== undefined && prApply.waves !== layers.length ? ` --waves ${prApply.waves}` : "";
-  return `terragucci comment --forge gitlab --poll --layers ${sh(layers.map((l) => l.join(",")).join(";"))}${prApply ? ` --when pull-request${requires}${waves}` : ""}${start.agent === "chant" ? " --agent chant" : start.agent ? " --agent on" : ""}${start.review ? " --review" : ""}`;
+  return `terragucci comment --forge gitlab --poll --layers ${sh(layers.map((l) => l.join(",")).join(";"))}${prApply ? ` --when pull-request${requires}${waves}` : ""}${start.agent === "chant" ? " --agent chant" : start.agent ? " --agent on" : ""}${start.review ? " --review" : ""}${start.commit ? " --commit" : ""}`;
 }
 
 /**
@@ -1842,6 +1845,12 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
   // agent.comment is chant's agent job (chant#4616), in a workflow of its own.
   const chantAgent = input.agentComment && !(forge === "gitlab" && !input.comments) ? chantAgentFiles(forge, image, input.agentComment, MARKER, input.commentAllow, tokenEnv) : undefined;
   if (input.agentComment && !(forge === "gitlab" && !input.comments) && !chantAgent) throw new RenderError("agent.comment: chant's agent job wrote no jobs for this pipeline");
+  // respond.commit is chant's commit jobs, in a workflow of their own too.
+  if (input.commitComment && forge === "gitlab" && !input.comments) throw new RenderError(`respond.commit: ${NEEDS_COMMENTS_ON_GITLAB.commit}`);
+  const commitRunner = runnerOf(input.runner, undefined);
+  const commitFiles = input.commitComment
+    ? commitCommentFiles({ forge, image, binary, terragrunt: Boolean(tg), marker: MARKER, ...(commitRunner !== undefined ? { runner: commitRunner } : {}), ...(installStep ? { install: installStep } : {}), ...(input.commentAllow ? { allow: input.commentAllow } : {}), ...(tokenEnv ? { tokenEnv } : {}) })
+    : [];
   if (forge === "gitlab") {
     if (input.agentComment && !input.comments) throw new RenderError(`agent.comment: ${NEEDS_COMMENTS_ON_GITLAB.agent}`);
     if (input.agentDrift) throw new RenderError("agent.drift runs on GitHub and Forgejo; leave agent.drift unset on GitLab");
@@ -1875,7 +1884,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
     // The agent's and the review's pipelines, which the comments job starts on the default branch, run only their own jobs,
     // as one a person or a form starts for a request or a rollout does,
     // and the plan notes pipeline, started by its schedule or by hand, runs chant's plan-note job alone.
-    const others = [PLAN_NOTES_VAR, ...(input.agentComment ? [GITLAB_AGENT_PR_VAR] : []), ...(input.review ? [REVIEW_MR_VAR] : []), ...(input.templates ? [DELIVERY_START_VARS.request] : []), ...(rollouts ? [DELIVERY_START_VARS.rollout] : [])];
+    const others = [PLAN_NOTES_VAR, ...(input.agentComment ? [GITLAB_AGENT_PR_VAR] : []), ...(input.commitComment ? [GITLAB_COMMIT_PR_VAR] : []), ...(input.review ? [REVIEW_MR_VAR] : []), ...(input.templates ? [DELIVERY_START_VARS.request] : []), ...(rollouts ? [DELIVERY_START_VARS.rollout] : [])];
     // Before merge chant's waves run in a pipeline of the default branch started with the decided head (CHANT_BEFORE_MERGE_HEAD).
     const startedBy = [...others, ...(prApply ? [BEFORE_MERGE_HEAD_ENV] : [])];
     const notMrApply = startedBy.map((v) => ` && $${v} == null`).join("");
@@ -2058,7 +2067,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
         rules: [new Rule({ if: `$CI_PIPELINE_SOURCE == "schedule" && $${SCHEDULE_VAR} == "comments"` })],
         resource_group: "terragucci-comments",
         ...(prApply ? mergeEnvironment : {}),
-        script: [bash("COMMENTS", [...(prApply ? [gitlabPushRemote] : []), commentsScript(layers, prApply ? { ...(input.applyRequires ? { requires: input.applyRequires } : {}), waves: cut.length } : undefined, { agent: chantAgent ? "chant" : false, review: Boolean(input.review) })].join("\n"))],
+        script: [bash("COMMENTS", [...(prApply ? [gitlabPushRemote] : []), commentsScript(layers, prApply ? { ...(input.applyRequires ? { requires: input.applyRequires } : {}), waves: cut.length } : undefined, { agent: chantAgent ? "chant" : false, review: Boolean(input.review), commit: input.commitComment === true })].join("\n"))],
       }));
     }
     if (input.review) {
@@ -2133,10 +2142,10 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
       return `${emitYAMLEntry("stages", [...GL_DEFAULT_STAGES.before, ...ours, ...GL_DEFAULT_STAGES.after])}\n`;
     });
     // The agent's jobs on chant's job are in a file of their own, included here; they share the comments stage.
-    const included = [...(chantAgent ? [CHANT_AGENT_PATHS.gitlab] : []), ...(glDrift ? [CHANT_DRIFT_PATHS.gitlab] : []), ...delivery.map((f) => f.path), ...(release ? [...(input.releaseCut ? [RELEASE_PATHS.gitlab.release] : []), RELEASE_PATHS.gitlab.promote] : [])];
+    const included = [...(chantAgent ? [CHANT_AGENT_PATHS.gitlab] : []), ...(input.commitComment ? [COMMIT_PATHS.gitlab] : []), ...(glDrift ? [CHANT_DRIFT_PATHS.gitlab] : []), ...delivery.map((f) => f.path), ...(release ? [...(input.releaseCut ? [RELEASE_PATHS.gitlab.release] : []), RELEASE_PATHS.gitlab.promote] : [])];
     const agentInclude = included.length ? `include:\n${included.map((f) => `  - local: ${f}\n`).join("")}` : "";
     // The waves' spec, which every wave job reads at base: without it committed a merge has nothing to run and exits 1.
-    const glExtra = [...(input.wavesSpec ? [{ path: WAVES_SPEC, content: input.wavesSpec }] : []), ...(chantAgent ? chantAgent.files : []), ...(glDrift ?? []), ...delivery];
+    const glExtra = [...(input.wavesSpec ? [{ path: WAVES_SPEC, content: input.wavesSpec }] : []), ...(chantAgent ? chantAgent.files : []), ...commitFiles, ...(glDrift ?? []), ...delivery];
     const glNeeds = new Map(glWaves.jobs.map(([n, j]) => [n, needsOf(j.needs)]));
     const glApplyJobs = applyJobs.map((j) => ({ name: j.name, needs: glNeeds.get(j.name) ?? [], wave: j.wave, applies: j.applies }));
     return { path: PIPELINE_PATHS.gitlab, content: header(image, input.imageFromConfig) + agentInclude + out + ownJobsYAML(input.ownJobs, [...jobs.keys()], forge), applyJobs: glApplyJobs, ...(glExtra.length ? { extra: glExtra } : {}), ...(release ? { release: release.jobs } : {}) };
@@ -2287,6 +2296,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
     ...(rejects ? [REJECT_COMMENT] : []),
     ...(locksPlan || prApply ? [comment.lock, comment.unlock] : []),
     ...(input.agentComment ? [`${comment.prefix} agent`] : []),
+    ...(input.commitComment ? [`${comment.prefix} ${COMMIT_WORD}`] : []),
     ...(actionFlow ? [ACTION_COMMENT.trimEnd()] : []),
   ];
   const planJobs = githubPlanJobs({ ...planInput, others, noteSteps: planNoteLines(forge, { prReview, ...(agentLogin ? { agentLogin } : {}) }) }).map(([name, job]): [string, Declarable] => {
@@ -2517,6 +2527,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
   const extra: { path: string; content: string }[] = [];
   if (input.wavesSpec) extra.push({ path: WAVES_SPEC, content: input.wavesSpec });
   if (chantAgent) extra.push(...chantAgent.files);
+  extra.push(...commitFiles);
   if (chantDrift) extra.push(...chantDrift);
   // agent.alert, agent.apply-failed, agent.verify-failed and agent.schedule: chant's agent jobs, each in a workflow of its own.
   for (const [kind, on] of [["alert", input.agentAlert], ["apply-failed", input.agentApplyFailed], ["verify-failed", input.agentVerifyFailed], ["schedule", input.agentSchedule]] as const) {

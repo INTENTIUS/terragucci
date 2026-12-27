@@ -118,6 +118,8 @@ What reads a root's state where it is (the version an apply records, `state expo
 | `notify.webhook_key` | none, required with `notify.webhook` | the key that signs the event; the wave jobs get the secret under its own name |
 | `notify.relay_key` | none, required with `notify.relay` | the key the relay's buttons are signed with; the wave jobs get the secret under its own name, and the relay holds the same key as `CHANT_RELAY_KEY` |
 
+[`respond.commit: true`](/terragucci/reference/responses/#formatting-on-a-comment) reads one fixed name, `TERRAGUCCI_COMMIT_TOKEN`: the token the `terragucci-commit-push` job pushes a formatting commit and replies with.
+
 The waves spec's `notify` names these secrets as `terragucci.yml` gives them, and chant maps each one into the wave jobs under that name. `notify.relay` is a name rather than a secret; the wave jobs read it from the spec as `notify.relayName`.
 
 [`terragucci notify`](/terragucci/reference/cli/#notify) run by hand or in a job of your own reads these instead. Of the generated jobs, only the drift job sets any of them.

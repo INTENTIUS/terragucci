@@ -518,6 +518,14 @@ export const RESPONSES = {
   description: ["off", "check"],
 } as const;
 export type RespondEvent = keyof typeof RESPONSES;
+
+/**
+ * `respond:`. Beside the events' responses, `commit: true` answers
+ * `/terragucci fmt` on a pull request with a commit of what the formatter
+ * changes (./render-commit.ts). `respond.fmt` is the response to a push whose
+ * check found formatting, and is on without a comment.
+ */
+export type RespondSettings = Partial<Record<RespondEvent, string>> & { commit?: boolean };
 export const AGENT_VIA = ["forge"] as const;
 
 /** The services `decide:` can name; each speaks the Jev request and response shape. */
@@ -1237,7 +1245,7 @@ export interface ProjectSettings {
    */
   comment_allow?: CommentAllow;
   /** The response to each pipeline event; see RESPONSES. */
-  respond?: Partial<Record<RespondEvent, string>>;
+  respond?: RespondSettings;
   /**
    * The agent integration behind `agent.comment` and `agent.drift`. Its token
    * can comment, push a branch and open a pull request; the agent itself never
@@ -2053,7 +2061,7 @@ function checkSettings(s: unknown, where: string, problems: string[]): void {
   if (s.atlantis_comments !== undefined && typeof s.atlantis_comments !== "boolean") problems.push(`${where}.atlantis_comments must be true or false`);
   if (s.comment_allow !== undefined) {
     const own = commentAllowProblems(s.comment_allow, `${where}.comment_allow`);
-    problems.push(...own, ...(own.length === 0 ? commentAllowForgeProblems(s.comment_allow as CommentAllow, s as { forge?: string; locks?: unknown; promotion?: unknown; apply?: { when?: unknown } },`${where}.comment_allow`) : []));
+    problems.push(...own, ...(own.length === 0 ? commentAllowForgeProblems(s.comment_allow as CommentAllow, s as Parameters<typeof commentAllowForgeProblems>[1], `${where}.comment_allow`) : []));
   }
   if (s.synth !== undefined && !(typeof s.synth === "string" && s.synth.trim() !== "")) {
     problems.push(`${where}.synth must be the command that writes the roots, such as npx cdktn synth`);
@@ -2189,8 +2197,10 @@ function checkSettings(s: unknown, where: string, problems: string[]): void {
     else {
       for (const [event, mode] of Object.entries(s.respond)) {
         const modes = (RESPONSES as Record<string, readonly string[]>)[event];
-        if (event === "question") problems.push(`${where}.respond.question is not supported; remove it`);
-        else if (!modes) problems.push(`${where}.respond.${event} is not an event (events: ${Object.keys(RESPONSES).join(", ")})`);
+        if (event === "commit") {
+          if (typeof mode !== "boolean") problems.push(`${where}.respond.commit must be true or false; the response to a push whose check found formatting is respond.fmt`);
+        } else if (event === "question") problems.push(`${where}.respond.question is not supported; remove it`);
+        else if (!modes) problems.push(`${where}.respond.${event} is not an event (events: ${Object.keys(RESPONSES).join(", ")}, and commit)`);
         else if (mode === "agent") problems.push(`${where}.respond.${event}: agent is not supported; remove it, and ${event} takes its default response, ${modes[0]}`);
         else oneOf(mode, modes, `${where}.respond.${event}`, problems);
       }
@@ -2684,6 +2694,7 @@ export const PR_APPLY_NEEDS_ON_GITLAB = {
  */
 export const NEEDS_COMMENTS_ON_GITLAB = {
   agent: "agent.comment on GitLab needs comments: <cron>: a merge request note starts no pipeline, so the comments schedule's job reads `/terragucci agent` and starts the agent's pipeline on the default branch",
+  commit: "respond.commit on GitLab needs comments: <cron>: a merge request note starts no pipeline, so the comments schedule's job reads `/terragucci fmt` and starts the commit's pipeline on the default branch",
   review: "review on GitLab needs comments: <cron>: a merge request's own pipeline runs the merge request's own pipeline file, so the comments schedule's job starts each review in a pipeline of the default branch",
 };
 
@@ -2693,6 +2704,7 @@ export function gitlabPrApplyProblems(s: Record<string, unknown>, where: string)
   const reviewOn = isObject(s.review) && s.review.agent === true;
   const token = [
     ...(agentOn && !s.comments ? [`${where}.agent.comment: ${NEEDS_COMMENTS_ON_GITLAB.agent}`] : []),
+    ...(isObject(s.respond) && s.respond.commit === true && !s.comments ? [`${where}.respond.commit: ${NEEDS_COMMENTS_ON_GITLAB.commit}`] : []),
     ...(reviewOn && !s.comments ? [`${where}.review: ${NEEDS_COMMENTS_ON_GITLAB.review}`] : []),
   ];
   const a = s.apply;

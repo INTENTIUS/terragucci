@@ -31,6 +31,7 @@
 import { COMMENT_ALLOW_COMMANDS as CHANT_COMMANDS, COMMENT_ALLOW_FLOOR, decideCommentAllow, TeamReadError } from "@intentius/chant/ci-product";
 import { forgejoReads, githubReads } from "@intentius/chant/pr-forge-reads";
 import { dependencies } from "../package.json";
+import { COMMIT_WORD } from "./ci-words";
 import type { ForgeName } from "./config";
 import type { Fetch } from "./forge";
 
@@ -112,18 +113,19 @@ export function commentAllowProblems(v: unknown, where: string): string[] {
  * alone, so a list for them would look like a limit and be none, and `config check` refuses it. `chant` is the
  * release terragucci is built on.
  */
-export function commentAllowForgeProblems(allow: CommentAllow, s: { forge?: string; locks?: unknown; promotion?: unknown; apply?: { when?: unknown } }, where: string, chant: string = CHANT_PIN): string[] {
+export function commentAllowForgeProblems(allow: CommentAllow, s: { forge?: string; locks?: unknown; promotion?: unknown; apply?: { when?: unknown }; respond?: unknown }, where: string, chant: string = CHANT_PIN): string[] {
+  const commitOff = allow.commit !== undefined && (s.respond as { commit?: unknown } | undefined)?.commit !== true ? [`${where}.commit is not read here: it limits \`/terragucci fmt\`, which respond.commit: true turns on`] : [];
   const noReject = allow.reject === undefined ? [] : s.forge === "gitlab" ? ["a merge request note records no rejection; it is answered with the `terragucci reject` line"] : s.promotion === undefined ? ["a comment turns down the release a stage of promotion waits on, and promotion is not set"] : [];
   const reject = noReject.map((why) => `${where}.reject is not read here: ${why}`);
-  if (s.forge === "gitlab") return reject;
+  if (s.forge === "gitlab") return [...reject, ...commitOff];
   const carries = chantCarriesCommentAllow(chant);
-  const own = new Set<string>(["action", "skip-soak", ...(reject.length > 0 || carries ? ["reject"] : [])]);
+  const own = new Set<string>(["action", "skip-soak", ...(commitOff.length > 0 || carries ? ["commit"] : []), ...(reject.length > 0 || carries ? ["reject"] : [])]);
   if (s.locks === "plan" && s.apply?.when !== "pull-request") {
     own.add("lock");
     own.add("unlock");
   }
   if (carries) for (const k of ["plan", "apply", "agent", "default", ...(s.apply?.when === "pull-request" ? ["lock", "unlock"] : [])]) own.add(k);
-  const out: string[] = [...reject];
+  const out: string[] = [...reject, ...commitOff];
   for (const k of Object.keys(allow)) {
     if (own.has(k)) continue;
     const older = `chant ${chant} here checks write access alone for it, and chant ${COMMENT_ALLOW_CHANT_FLOOR} and later limit it`;
@@ -149,7 +151,7 @@ export function commentAllowForgeProblems(allow: CommentAllow, s: { forge?: stri
  */
 export function chantCommentAllow(allow: CommentAllow | undefined, s: { forge?: string; apply?: { when?: unknown } }, chant: string = CHANT_PIN): { allow: Record<string, string[]>; tokenSecret?: string } | undefined {
   if (!allow || s.forge === "gitlab" || !chantCarriesCommentAllow(chant)) return undefined;
-  const keys: Array<AllowCommand | "default"> = ["plan", "apply", "agent", "reject", "default", ...(s.apply?.when === "pull-request" ? (["lock", "unlock"] as const) : [])];
+  const keys: Array<AllowCommand | "default"> = ["plan", "apply", "agent", "reject", "commit", "default", ...(s.apply?.when === "pull-request" ? (["lock", "unlock"] as const) : [])];
   const picked = Object.fromEntries(keys.filter((k) => allow[k] !== undefined).map((k) => [k, [...allow[k]!]]));
   if (Object.keys(picked).length === 0) return undefined;
   return { allow: picked, ...(allowTeams(picked).length > 0 ? { tokenSecret: TEAM_TOKEN_ENV } : {}) };
@@ -187,7 +189,7 @@ export async function mayRun(allow: CommentAllow | undefined, command: AllowComm
   }));
   const d = await decideCommentAllow({ default: list }, "plan", user, teamMember && { teamMember });
   if (d.ok === true) return d;
-  if (d.fail !== true) return { ok: false, reason: `${user} may not run \`/terragucci ${command}\` here: it is limited to ${list.map((e) => `\`${e}\``).join(", ")} (comment_allow in terragucci.yml on the default branch)` };
+  if (d.fail !== true) return { ok: false, reason: `${user} may not run \`/terragucci ${command === "commit" ? COMMIT_WORD : command}\` here: it is limited to ${list.map((e) => `\`${e}\``).join(", ")} (comment_allow in terragucci.yml on the default branch)` };
   if (!teams) return { ok: false, fail: true, reason: `could not read team membership, so nothing runs: no forge reads for ${user}'s teams were given` };
   return { ok: false, fail: true, reason: `could not read team membership for ${user}, so nothing runs (${unreadable}). ${token} must hold a token that can read the team's members` };
 }

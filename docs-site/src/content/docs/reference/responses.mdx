@@ -47,6 +47,9 @@ respond:
 | `rollout` | `next-wave`, `off` | `next-wave` |
 | `version-bump` | `suggest`, `off` | `off` |
 | `description` | `off`, `check` | `off` |
+| `commit` | `true`, `false` | `false` |
+
+`commit` is a comment rather than an event: `true` turns on [`/terragucci fmt`](#formatting-on-a-comment).
 
 ## Commands
 
@@ -180,6 +183,45 @@ Under [`synth`](/terragucci/guides/plan-cdk-terrain-stacks/#stack-edits) the tip
 `fmt` is [chant](/terragucci/concepts/glossary/#chant)'s commit job ([chant#4749](https://github.com/INTENTIUS/chant/issues/4749)). When the check finds formatting it exits 3, and the commit job runs `terragucci fmt` on the pull request's head, which runs the binary's `fmt -recursive .` and, in a Terragrunt repo, `terragrunt hcl fmt`. chant commits the change and pushes it to the pull request's branch. It may change only `.tf`, `.tofu`, `.tfvars` and `.hcl` files, never CI or chant's files, and it pushes at most three formatting commits to one pull request. It does nothing on a head whose plan is already approved, or on a branch with no open pull request. The check job holds no token that pushes. On GitHub and Forgejo the push uses the job's own token. On GitLab it uses `GITLAB_TOKEN`, or `token_env`. Run `terragucci fmt` to format a checkout by hand.
 
 Release notes cover the commits that touched a module between its last two tags, breaking changes first.
+
+### Formatting on a comment
+
+With `respond.commit: true`, `/terragucci fmt` on a pull request runs `terragucci fmt` on its head and commits the change to its branch:
+
+```yaml
+respond:
+  commit: true
+comment_allow:
+  commit: ["team:acme/engineering"]   # optional: who may ask, beyond write access
+```
+
+`respond.fmt` and `respond.commit` run the same command over the same files. A head one of them formatted leaves the other nothing to commit. Set either, both or neither:
+
+| | `respond.fmt: commit` | `respond.commit: true` |
+|---|---|---|
+| Starts on | a push whose format check failed | the comment `/terragucci fmt` |
+| Default | on | off |
+| Who may start it | whoever pushes the branch | a commenter with write access, on `comment_allow.commit` when it is set |
+| Pushes with, on GitHub and Forgejo | the job's own token | the secret `TERRAGUCCI_COMMIT_TOKEN` |
+| Pushes with, on GitLab | `GITLAB_TOKEN`, or `token_env` | the variable `TERRAGUCCI_COMMIT_TOKEN` |
+| The new commit's check and plan, on GitHub and Forgejo | start with the next push or `/terragucci plan` | start at once |
+| Jobs | `fmt` and `fmt-push`, in the pipeline | `terragucci-commit` and `terragucci-commit-push`, in a workflow of their own |
+| Commits to one pull request | three at most | three at most, counted apart |
+
+`terragucci init` writes the workflow, and takes it out when the setting goes. The jobs run from the default branch's copy and hold no cloud identity:
+
+| Job | GitHub | Forgejo | GitLab |
+|---|---|---|---|
+| `terragucci-commit`, which runs the command | `contents: read`, `pull-requests: read` | the job's token, which the command never sees | the project token, dropped before the command runs |
+| `terragucci-commit-push`, which runs no code of the pull request | `contents: read`, and `TERRAGUCCI_COMMIT_TOKEN` for the push and the reply | `TERRAGUCCI_COMMIT_TOKEN` | `TERRAGUCCI_COMMIT_TOKEN`, in the environment `terragucci-commit-push` |
+
+| Forge | `TERRAGUCCI_COMMIT_TOKEN` |
+|---|---|
+| GitHub | a secret holding a fine-grained token or an app's token with Contents and Pull requests write on this repo alone |
+| Forgejo | a secret holding a token that may push a branch and comment in this repo |
+| GitLab | a protected, masked CI/CD variable limited to the environment `terragucci-commit-push`, holding a project access token with `api` and `write_repository`; `comments` must be set, since the comments job reads the note and starts the commit's pipeline on the default branch |
+
+A pull request from a fork, an edited GitLab note, and a head whose plan is already approved get no commit.
 
 ### Version bump
 

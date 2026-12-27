@@ -24,6 +24,7 @@ import { declaredGates } from "./approval";
 import { allowTeams, chantCommentAllow } from "./comment-allow";
 import { SIGNERS_PATH } from "./seal";
 import { applyWhenOf,
+  type RespondSettings,
   approvalModeOf,
   defaultApprovalOf,
   ConfigError,
@@ -89,6 +90,7 @@ import type { ChantCheckHooks } from "./chant-next";
 import * as checkHooksLib from "@intentius/chant/components/check-hooks";
 import { CI_CHECK_HOOK_FLOOR } from "@intentius/chant/components/check-hooks";
 import { CHANT_AGENT_PATHS } from "./render-chant-agent";
+import { COMMIT_PATHS, COMMIT_TOKEN } from "./render-commit";
 import { CHANT_DRIFT_PATHS } from "./render-chant-drift";
 import { declarationFile, namesCheckHooks, PRE_COMMIT_CONFIG, withoutPreCommitHook, withPreCommitHook } from "./pre-commit";
 import { applyGroups } from "./cloud-identity";
@@ -208,6 +210,9 @@ export interface RootVersion {
 }
 
 /** `own_jobs`: the map itself, or the map the repo's YAML file at that path holds. */
+/** `respond:` without `commit`, which is a comment and no event. */
+const eventResponses = ({ commit: _commit, ...events }: RespondSettings): Omit<RespondSettings, "commit"> => events;
+
 /**
  * chant's `waveSummary` from `agent.wave-refused`, under `respond.wave-refused:
  * summary` only: chant's refused-wave note then runs the model with these
@@ -532,7 +537,8 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
     ...(approvalModeOf(options.settings?.approval) ? { approval: approvalModeOf(options.settings?.approval) } : {}),
     ...(approval.value === "pr-review" ? { prReview: true } : {}),
     ...(settings.agent?.login ? { agentLogin: settings.agent.login } : {}),
-    ...(settings.respond ? { respond: settings.respond } : {}),
+    ...(settings.respond ? { respond: eventResponses(settings.respond) } : {}),
+    ...(settings.respond?.commit ? { commitComment: true } : {}),
     ...(waveSummaryOf(settings) ? { waveSummary: waveSummaryOf(settings) } : {}),
     ...(settings.policy ? { policy: true } : {}),
     ...(agentCommentInput(settings) ? { agentComment: agentCommentInput(settings) } : {}),
@@ -568,13 +574,14 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
   const ephemeralRel = forgeChoice.value === "gitlab" ? undefined : EPHEMERAL_PATHS[forgeChoice.value];
   const resumeRel = forgeChoice.value === "gitlab" ? undefined : RESUME_PATHS[forgeChoice.value];
   const agentRel = CHANT_AGENT_PATHS[forgeChoice.value];
+  const commitRel = COMMIT_PATHS[forgeChoice.value];
   const driftRel = CHANT_DRIFT_PATHS[forgeChoice.value];
   const releaseRels = Object.values(RELEASE_PATHS[forgeChoice.value]);
   const files: PlannedFile[] = [planFile(pipelinePath, pipeline.content), ...(leftWorkflow ? [leftWorkflow] : [])];
   for (const f of pipeline.extra ?? []) {
     const path = join(repo, f.path);
     // The rollout, review, ephemeral and resume workflows, like the pipeline, overwrite only a file terragucci wrote.
-    if ((f.path === rolloutRel || f.path === requestRel || f.path === reviewRel || f.path === ephemeralRel || f.path === resumeRel || f.path === agentRel || f.path === driftRel) && existsSync(path) && !options.force && !readFileSync(path, "utf-8").startsWith(MARKER)) throw new ConfigError(`${f.path} exists and terragucci did not write it; move it aside or pass --force`);
+    if ((f.path === rolloutRel || f.path === requestRel || f.path === reviewRel || f.path === ephemeralRel || f.path === resumeRel || f.path === agentRel || f.path === commitRel || f.path === driftRel) && existsSync(path) && !options.force && !readFileSync(path, "utf-8").startsWith(MARKER)) throw new ConfigError(`${f.path} exists and terragucci did not write it; move it aside or pass --force`);
     files.push(planFile(path, f.content));
   }
   // chant.config.ts: every root as a terraform.roots entry, so chant's step names it (terragucci#1303). A file terragucci did not write stays.
@@ -636,7 +643,7 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
   if (!options.settings) {
     const stale = staleGeneratedFiles({
       root: repo,
-      files: [rolloutRel, requestRel, reviewRel, ephemeralRel, resumeRel, agentRel, driftRel, ...releaseRels].filter((r): r is string => r !== undefined),
+      files: [rolloutRel, requestRel, reviewRel, ephemeralRel, resumeRel, agentRel, commitRel, driftRel, ...releaseRels].filter((r): r is string => r !== undefined),
       header: (text) => text.startsWith(MARKER),
       rendered: [...(pipeline.extra ?? []).map((f) => f.path), ...files.map((f) => relative(repo, f.path))],
     });
@@ -766,6 +773,11 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
     notes.push(`rollouts.repositories is set: ${rolloutToken ? `give ${rolloutToken}` : forgeChoice.value === "gitlab" ? "give GITLAB_TOKEN" : "the job's own token reaches this repository alone, so set rollouts.token_env to a secret holding one that has"} the right to push a branch and open pull requests in ${elsewhere.map((r) => r.path).join(", ")}`);
   }
   if (settings.rollouts && !rollouts) notes.push("rollouts is set and respond.rollout is off, so no rollout job is written");
+  if (settings.respond?.commit) {
+    notes.push(`respond.commit is set: give this repo a ${COMMIT_TOKEN} secret, ${forgeChoice.value === "gitlab"
+      ? "a protected, masked CI/CD variable limited to the environment terragucci-commit-push, holding a project access token with write_repository and api"
+      : forgeChoice.value === "forgejo" ? "a token that may push to a branch and comment in this repo" : "a fine-grained token or app token with Contents and Pull requests write on this repo alone"}; the commit /terragucci fmt pushes with it starts the new head's checks and plan`);
+  }
   if (settings.templates && forgeChoice.value === "gitlab") notes.push(`templates is set: a pipeline of the default branch started with CHANT_REQUEST_TEMPLATE and CHANT_REQUEST_NAME runs the request job; give ${deliverySettings(settings, "templates").token_env ?? "GITLAB_TOKEN"} the api and write_repository scopes so it can push the app's branch and open its merge request`);
   if (settings.comments && forgeChoice.value === "gitlab") {
     notes.push(`comments is set: add a pipeline schedule with the cron ${settings.comments} and the variable TERRAGUCCI_SCHEDULE set to comments under CI/CD > Schedules, and give ${settings.token_env ?? "GITLAB_TOKEN"} the api scope and the Developer role so the comments job can answer notes and start pipelines`);
