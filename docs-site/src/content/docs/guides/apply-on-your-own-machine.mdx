@@ -56,7 +56,7 @@ Each applying job starts one machine and waits for it. The machine ends with the
    image: registry.example.com/terragucci-fly:1
    apply:
      runtime:
-       name: fly
+       on: fly
        profile: prod
        secrets: [FLY_API_TOKEN]
        issuer: https://oidc.fly.io/acme

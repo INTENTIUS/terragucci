@@ -608,7 +608,7 @@ describe("publish job", () => {
     renderPipeline({ forge, binary: "tofu", version: "1.13.1", image: "img:1", layers, env: {}, publish: true }).content;
 
   it.each(FORGES)("%s: no publish job unless modules.publish is set", (forge) => {
-    expect(render(forge)).not.toContain("terragucci publish");
+    expect(render(forge)).not.toContain("terragucci release publish");
     expect(render(forge)).not.toContain("TERRAGUCCI_REGISTRY");
   });
 
@@ -620,7 +620,7 @@ describe("publish job", () => {
     expect(jobs.publish.env.TERRAGUCCI_REGISTRY_USER).toContain("secrets.TERRAGUCCI_REGISTRY_USER");
     expect(jobs.publish.env.TERRAGUCCI_REGISTRY_INSECURE).toContain("secrets.TERRAGUCCI_REGISTRY_INSECURE");
     expect(jobs.publish.steps[0].with["fetch-depth"]).toBe(0);
-    expect(jobs.publish.steps.at(-1).run).toContain("terragucci publish");
+    expect(jobs.publish.steps.at(-1).run).toContain("terragucci release publish");
     for (const name of ["check", "plan", "apply-wave-1", "apply-wave-2"]) expect(JSON.stringify(jobs[name])).not.toContain("REGISTRY");
   });
 
@@ -665,8 +665,8 @@ describe("publish job", () => {
     expect(doc.publish.needs).toEqual(["apply-done"]);
     expect(doc.publish.rules[0].if).toContain("CI_DEFAULT_BRANCH");
     expect(doc.publish.variables.GIT_DEPTH).toBe("0");
-    expect(doc.publish.script.join("\n")).toContain("terragucci publish");
-    expect(JSON.stringify(doc["apply-wave-2"])).not.toContain("terragucci publish");
+    expect(doc.publish.script.join("\n")).toContain("terragucci release publish");
+    expect(JSON.stringify(doc["apply-wave-2"])).not.toContain("terragucci release publish");
     expect(doc.publish.script.join("\n")).not.toContain("install cosign");
     const attested = body(renderPipeline({ forge: "gitlab", binary: "tofu", version: "1.13.1", image: "img:1", layers, env: {}, publish: true, attest: true }).content);
     expect(attested.publish.script[0]).toContain('dir="$(terragucci install cosign 2.6.5)"');
@@ -1379,7 +1379,7 @@ describe("the rollout job", () => {
     });
     expect(doc.jobs.rollout.env).toMatchObject({ TG_MODULE: "${{ github.event.inputs.module }}", TG_VERSION: "${{ github.event.inputs.version }}" });
     const run = doc.jobs.rollout.steps.map((s: any) => s.run).filter(Boolean).join("\n");
-    expect(run).toContain('terragucci rollout "$@" --mode apply || code=$?');
+    expect(run).toContain('terragucci rollout "$@" --apply || code=$?');
     const path = join(__dirname, "golden", `rollout-${forge}.yml`);
     if (process.env.UPDATE_GOLDEN || !existsSync(path)) writeFileSync(path, rollout.content);
     expect(rollout.content).toBe(readFileSync(path, "utf-8"));

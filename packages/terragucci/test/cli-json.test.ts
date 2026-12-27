@@ -118,6 +118,10 @@ describe("--json", () => {
     write(dir, { "s.yml": "gate: always\n" });
     expect(await older("control", "records", "defaults", "--settings", "s.yml", "--dry-run")).toBe("terragucci: 'control records defaults' is now 'control put defaults'");
     for (const verb of ["put", "import", "retire", "list"]) expect(await older("control", "records", verb)).toBe(`terragucci: 'control records ${verb}' is now 'control ${verb}'`);
+    expect(await older("publish", "--config", "none.yml")).toBe("terragucci: 'publish' is now 'release publish'");
+    expect(said).toHaveLength(2);
+    expect(await older("release", "publish", "--config", "none.yml")).not.toContain("is now");
+    expect(await older("rollout", "modules/x", "--mode", "apply", "--config", "none.yml")).toBe("terragucci: --mode apply is now --apply");
     expect(await older("control", "list")).toBeUndefined();
   });
 

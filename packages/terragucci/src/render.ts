@@ -260,7 +260,7 @@ export const ROLLOUT_PATHS: Record<Exclude<ForgeName, "gitlab">, string> = {
 
 /**
  * The rollout workflow's dispatch inputs. With `module` it starts that module's rollout
- * (`terragucci rollout <module> [<version>] --mode apply`), which opens its first wave; an
+ * (`terragucci rollout <module> [<version>] --apply`), which opens its first wave; an
  * empty `version` is the module's newest published one. Without `module`, and on the
  * schedule, it continues every rollout in flight. A client such as an Upgrade button
  * dispatches it by its file name, ROLLOUT_PATHS.
@@ -716,7 +716,7 @@ export function rolloutDispatchScript(forge: Exclude<ForgeName, "gitlab">, token
     '  set -- "$TG_MODULE"',
     '  [ -z "${TG_VERSION:-}" ] || set -- "$@" "$TG_VERSION"',
     "  code=0",
-    '  terragucci rollout "$@" --mode apply || code=$?',
+    '  terragucci rollout "$@" --apply || code=$?',
     '  [ "$code" -eq 3 ] || exit "$code"',
     "else",
     "  terragucci respond rollout --mode apply",
@@ -1328,7 +1328,7 @@ export function publishScript(forge: ForgeName): string {
           'git fetch --quiet --tags origin',
         ]
       : []),
-    "terragucci publish",
+    "terragucci release publish",
   ].join("\n");
 }
 

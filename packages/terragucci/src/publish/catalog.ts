@@ -245,7 +245,7 @@ export async function readCatalog(src: CatalogSource): Promise<ChantReleaseCatal
   const reg = src.settings;
   if (!src.registry && reg?.dir !== undefined && src.repo) {
     const file = join(src.repo, reg.dir, catalogKey(reg, "index.json"));
-    if (!existsSync(file)) throw new ConfigError(`${relative(src.repo, file)} is not written yet; terragucci publish writes it`);
+    if (!existsSync(file)) throw new ConfigError(`${relative(src.repo, file)} is not written yet; terragucci release publish writes it`);
     return core.parseReleaseCatalog(readFileSync(file, "utf-8"));
   }
   const url = src.registry ?? reg?.url;
@@ -253,7 +253,7 @@ export async function readCatalog(src: CatalogSource): Promise<ChantReleaseCatal
   // The bucket's prefix is served as the host's root, so the URL alone finds the catalog.
   const base = url;
   const catalog = await tf.readRegistryCatalog(base, src.fetch ? { fetch: src.fetch } : {});
-  if (!catalog) throw new ConfigError(`${base.replace(/\/+$/, "")} has no catalog/index.json; terragucci publish writes it`);
+  if (!catalog) throw new ConfigError(`${base.replace(/\/+$/, "")} has no catalog/index.json; terragucci release publish writes it`);
   return catalog;
 }
 

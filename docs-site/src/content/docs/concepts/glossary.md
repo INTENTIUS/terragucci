@@ -113,7 +113,7 @@ The OpenTofu fork from the team behind terragucci ([Choose your binary](/terragu
 | Here | What it means here | Not to be confused with |
 |---|---|---|
 | `chant.workspace.json` | the file that lists the sealed gates | a Terraform or HCP Terraform workspace; each root plans in `default` unless `TF_WORKSPACE` says otherwise |
-| `--mode apply` on `rollout`, `respond` and `reconcile` | push the commit or open the pull request that the dry run described | `terraform apply`, which none of the three runs |
+| `--apply` on `rollout`, and `--mode apply` on `respond` and `control reconcile` | push the commit or open the pull request that the dry run described | `terraform apply`, which none of the three runs |
 | layer | a step of the dependency order | a wave, an apply batch built from layers |
 | `/terragucci apply` | rerun `tf-apply` on a merged pull request, or an open one with `apply.when: pull-request`; gated waves still need an approval of their digest | Atlantis `apply`, which applies its stored plan; here each wave plans again |
 | `/terragucci lock` | with `locks: plan` under `apply.when: merge`, lock the roots a pull request reaches without applying it; with `apply.when: pull-request`, `/terragucci apply` takes the locks instead | the lock Atlantis takes on every plan; under the default `locks: apply` a plan locks nothing, and with `locks: plan` the first plan locks |

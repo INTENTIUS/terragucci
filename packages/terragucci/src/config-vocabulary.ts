@@ -16,6 +16,7 @@
  * | `identity` | `oidc` |
  * | `forge_url` | `url` |
  * | `notify.relay_name` | `notify.relay` |
+ * | `apply.runtime.on` | `apply.runtime.name` |
  */
 
 import { normaliseProductConfig, type NormaliseProblem, type SpellingMove } from "@intentius/chant/product/config-normalise";
@@ -36,6 +37,8 @@ const RULES: readonly SpellingMove[] = [
   { from: "locks.when", to: "locks", if: alone },
   { from: "drift.schedule", to: "drift", if: alone },
   { from: "notify.relay_name", to: "notify.relay" },
+  // The one earlier spelling moved onto its key: the rest of terragucci reads `on`.
+  { from: "apply.runtime.name", to: "apply.runtime.on" },
 ];
 
 /** A finding as a line: where it is, what it says. The key is the one the line names. */
@@ -57,5 +60,20 @@ export interface VocabularyReading {
 export function readVocabulary(raw: Record<string, unknown>): VocabularyReading {
   const { config, problems } = normaliseProductConfig(raw, { product: "terragucci", layout: "projects", rules: RULES, whenBoth: "from" });
   const lines = (kind: NormaliseProblem["kind"]): string[] => problems.filter((p) => p.kind === kind).map(line);
-  return { config, warnings: lines("earlier"), pairs: lines("pair") };
+  const runtime = runtimeNames(raw).filter(({ path }) => !problems.some((p) => p.path === path));
+  return {
+    config,
+    warnings: [...lines("earlier"), ...runtime.filter((r) => !r.both).map((r) => `${r.path} is accepted as apply.runtime.on, the vocabulary's key`)],
+    pairs: [...lines("pair"), ...runtime.filter((r) => r.both).map((r) => `${r.path} and apply.runtime.on are both set; set apply.runtime.on alone`)],
+  };
+}
+
+/** Each `apply.runtime.name` in the settings, for a chant whose vocabulary does not list it as an earlier spelling of `on`. */
+function runtimeNames(raw: Record<string, unknown>): { path: string; both: boolean }[] {
+  const { defaults, projects, ...rest } = raw;
+  const maps: [string, unknown][] = [["", rest], ["defaults.", defaults], ...(isObject(projects) ? Object.entries(projects).map(([k, v]): [string, unknown] => [`projects["${k}"].`, v]) : [])];
+  return maps.flatMap(([at, s]) => {
+    const runtime = isObject(s) && isObject(s.apply) ? s.apply.runtime : undefined;
+    return isObject(runtime) && runtime.name !== undefined ? [{ path: `${at}apply.runtime.name`, both: runtime.on !== undefined }] : [];
+  });
 }

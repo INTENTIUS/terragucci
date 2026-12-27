@@ -350,6 +350,46 @@ describe("rollout from a control repo", () => {
   });
 });
 
+describe("rollouts.repositories", () => {
+  /** This repository with two others listed: api is a canary, web follows. */
+  function listed(web: Record<string, string>) {
+    const app = (name: string, more: Record<string, string>) => bareFrom(write(tmp(), { "live/app/main.tf": backend(`${name}/app.tfstate`) + call("modules/network/v1.3.0"), ...more }));
+    const others = { "acme/api": app("api", {}), "acme/web": app("web", web) };
+    const { repo, bare } = checkout(pinnedRepo({ "terragucci.yml": 'waves:\n  canary: ["envs/dev/*"]\nrollouts:\n  schedule: "0 6 * * *"\n  repositories: [acme/api, acme/web]\n  canary: [acme/api]\n' }));
+    const own = new MemoryForge(bare, "own");
+    const forges: Record<string, MemoryForge> = { "acme/api": new MemoryForge(others["acme/api"], "api"), "acme/web": new MemoryForge(others["acme/web"], "web") };
+    const opts: RolloutOptions = { kind: "module", name: "modules/network", to: "1.4.0", mode: "apply", forge: ({ key }) => forges[key] ?? own, cloneUrl: (r) => others[r as keyof typeof others] };
+    return { repo, bare, own, forges, others, opts };
+  }
+
+  it("moves the listed repositories' roots too: the canaries in the first wave, each root by its own repository's settings", async () => {
+    const s = listed({ "terragucci.yml": "roots: [live/*]\n", "old/app/main.tf": backend("web/old.tfstate") + call("modules/network/v1.3.0") });
+    const r = await rollout(s.repo, s.opts);
+    const parts = r.waves.map((w) => w.parts.map((p) => `${p.project}:${p.roots.join("+")}`));
+    expect(parts[0]).toEqual([expect.stringMatching(/:envs\/dev\/app$/), "acme/api:live/app"]);
+    // Every root of the canary is in wave 1, web waits, and web's config leaves old/app out.
+    expect(parts.slice(1).flat().filter((p) => p.startsWith("acme/"))).toEqual(["acme/web:live/app"]);
+    const b1 = waveBranch("modules/network", "1.4.0", 1);
+    expect(changedFiles(s.others["acme/api"], b1)).toEqual(["live/app/main.tf"]);
+    expect(s.forges["acme/web"]!.prs.size).toBe(0);
+
+    // The wave waits for the other repository's merge and apply as for this one's, and a continue reads both.
+    s.own.merge(b1);
+    s.own.apply(b1);
+    const { kind: _kind, name: _name, to: _to, ...rest } = s.opts;
+    const c = await continueRollouts(s.repo, rest);
+    expect(c.rollouts.map((x) => [x.wave, x.action])).toEqual([[1, "waiting"]]);
+    s.forges["acme/api"]!.merge(b1);
+    s.forges["acme/api"]!.apply(b1);
+    expect((await rollout(s.repo, s.opts)).waves.slice(0, 2).map((w) => w.parts[0]!.state)).toEqual(["applied", "opened"]);
+  }, 30_000);
+
+  it("runs no terragucci.ts of another repository", async () => {
+    const s = listed({ "terragucci.ts": "throw new Error('ran');\n" });
+    await expect(rollout(s.repo, s.opts)).rejects.toThrow("acme/web is in rollouts.repositories and keeps its settings in terragucci.ts");
+  });
+});
+
 describe("rollout with synth in one repo", () => {
   it("is refused, by the rollout and by its continue, naming why", async () => {
     const { repo } = checkout(write(tmp(), { "terragucci.yml": "forge: forgejo\nsynth: npx cdktn synth\n", "main.js": "" }));
@@ -535,7 +575,13 @@ describe("the forge", () => {
 describe("the command line", () => {
   it("reads a module rollout, a provider rollout, and refuses the rest", () => {
     expect(rolloutArgs(["modules/network"], {})).toMatchObject({ kind: "module", name: "modules/network", to: undefined, mode: "dry-run" });
-    expect(rolloutArgs(["6.68.0"], { provider: "hashicorp/aws", mode: "apply" })).toMatchObject({ kind: "provider", name: "hashicorp/aws", to: "6.68.0", mode: "apply" });
+    expect(rolloutArgs(["6.68.0"], { provider: "hashicorp/aws", apply: true })).toMatchObject({ kind: "provider", name: "hashicorp/aws", to: "6.68.0", mode: "apply" });
+    // --mode is the earlier spelling: read, with one line that names the flag.
+    const said: string[] = [];
+    expect(rolloutArgs(["m"], { mode: "apply" }, (l) => void said.push(l)).mode).toBe("apply");
+    expect(rolloutArgs(["m"], { mode: "dry-run" }, (l) => void said.push(l)).mode).toBe("dry-run");
+    expect(said).toEqual(["--mode apply is now --apply", "--mode dry-run is now the rollout without --apply"]);
+    expect(() => rolloutArgs(["m"], { mode: "dry-run", apply: true })).toThrow(/not both/);
     expect(() => rolloutArgs([], {})).toThrow(/usage/);
     expect(() => rolloutArgs(["m"], { mode: "go" })).toThrow(/--mode/);
   });

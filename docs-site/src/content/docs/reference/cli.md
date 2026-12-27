@@ -318,13 +318,13 @@ Both `stage tf-plan` and `stage tf-drift` write the report even when a root refu
 | `--stand-down` | | a push's wave: once it may apply, it applies nothing and exits 6 if a newer push is on its branch, which applies the whole tree |
 | `--after` | | plain roots: the directory holding the earlier waves' report artifacts (`terragucci-earlier` in a pipeline). The stage writes each root's outcome beside its report, plans none of the roots [an upstream that did not apply holds](/terragucci/concepts/waves-and-approvals/#a-failed-root), applies the rest, and exits 1, or 3 when every root held waits for an approval |
 
-## publish
+## release publish
 
 ```bash
-terragucci publish [--dry-run] [--config <file>]
+terragucci release publish [--dry-run] [--config <file>]
 ```
 
-`--dry-run` lists what would be published and pushes nothing. A git tag that exists with the same content is unchanged and exits 0.
+Publishes the modules the repository holds, and the catalog that lists them. The earlier spelling `terragucci publish` still runs, and prints the name to use on standard error. `--dry-run` lists what would be published and pushes nothing. A git tag that exists with the same content is unchanged and exits 0.
 
 ## verify-release
 
@@ -340,7 +340,7 @@ Run in the repo that publishes, with `modules.attest` set. For each target in `m
 terragucci modules [list | show <module>] [--registry <url>] [--json] [--config <file>]
 ```
 
-Reads the release catalog `publish` writes under `catalog/` beside `modules.registry`, or with `--registry` another registry's. A registry in a `dir` is read from the directory; any other through its URL, with the token Terraform would send the host (`TF_TOKEN_<host>` or a `credentials` block), so a registry behind `auth: token` answers. `list`, the default, prints one line per module: its address and newest active version, then a count of its deprecated and yanked versions. `show <module>` takes the module's path, its last path segment or its registry address, and prints each version newest first with its status and reason, date, commit, attestation and consumers. `--json` prints the catalog, or the one module, as the envelope's `results`.
+Reads the release catalog `release publish` writes under `catalog/` beside `modules.registry`, or with `--registry` another registry's. A registry in a `dir` is read from the directory; any other through its URL, with the token Terraform would send the host (`TF_TOKEN_<host>` or a `credentials` block), so a registry behind `auth: token` answers. `list`, the default, prints one line per module: its address and newest active version, then a count of its deprecated and yanked versions. `show <module>` takes the module's path, its last path segment or its registry address, and prints each version newest first with its status and reason, date, commit, attestation and consumers. `--json` prints the catalog, or the one module, as the envelope's `results`.
 
 ```bash
 terragucci modules deprecate|yank|restore <module> <version> [--reason <text>] [--use <version>] [--config <file>]
@@ -396,11 +396,11 @@ With `templates` set, `init` writes the request workflow, `.github/workflows/ter
 ## rollout
 
 ```bash
-terragucci rollout <module> [<version>] [--from <version>] [--mode dry-run|apply] [--config <file>]
-terragucci rollout --provider <address> <version> [--from <version>] [--mode dry-run|apply]
+terragucci rollout <module> [<version>] [--from <version>] [--apply] [--config <file>]
+terragucci rollout --provider <address> <version> [--from <version>] [--apply]
 ```
 
-`--mode` defaults to `dry-run`, and neither mode runs `terraform apply`. See [Rolling out a module version](/terragucci/reference/stages/#rolling-out-a-module-version).
+`--apply` opens the pull requests that are due. Without it the command prints the step it would take and writes nothing. Neither runs `terraform apply`. The earlier spelling `--mode dry-run|apply` is still read, and prints the flag to use on standard error. See [Rolling out a module version](/terragucci/reference/stages/#rolling-out-a-module-version).
 
 A template is named by its address without the host, such as `acme/bucket/aws`. With `templates` set, a template's rollout names apps. Wave 1's pull request is titled like `Upgrade bucket to 1.3.0: orders (wave 1 of 2)`, and its body adds the catalog's changelog entries after the old pin. Under `templates.require: signed` a rollout to a version the catalog lists unsigned exits 1, and with no version named the rollout takes the newest signed active one. An app on a yanked version below the new one moves from that version, in the first wave after the canaries.
 
@@ -417,9 +417,9 @@ The version comes from what `init` left in the root: `.terraform/modules/modules
 
 The edit rewrites only the `version` literal, or adds a `version = "..."` line after the `source` line, and re-reads the file to confirm nothing else changed. An entry it cannot edit that way is listed as `unpinned` with the reason: a version written as an expression, or a `source` that shares its line with other text such as `tls = { source = "hashicorp/tls" }`. A root with any such call of a module or provider is left out of that module's or provider's rollout.
 
-`--dry-run` prints the table (root, call, module or provider, constraint, resolved version) and plans no waves. Without it the command also plans the waves, as `rollout` does in `--mode dry-run`, and `--mode apply` opens the next wave's pull requests. Only roots are read, so a constraint in a reusable module stays as written, and a control repository is refused, since the versions come from one checkout's init state.
+`--dry-run` prints the table (root, call, module or provider, constraint, resolved version) and plans no waves. Without it the command also plans the waves, as `rollout` does without `--apply`, and `--mode apply` opens the next wave's pull requests. Only roots are read, so a constraint in a reusable module stays as written, and a control repository is refused, since the versions come from one checkout's init state.
 
-The rollout workflow that `init` writes for `rollouts` is `.github/workflows/terragucci-rollout.yml`, or the same name under `.forgejo/workflows/`. Its `workflow_dispatch` takes the optional inputs `module` and `version`. Dispatched with `module`, it runs `terragucci rollout <module> [<version>] --mode apply`, where exit 3 does not fail the job. On its schedule it runs `terragucci respond rollout --mode apply`.
+The rollout workflow that `init` writes for `rollouts` is `.github/workflows/terragucci-rollout.yml`, or the same name under `.forgejo/workflows/`. Its `workflow_dispatch` takes the optional inputs `module` and `version`. Dispatched with `module`, it runs `terragucci rollout <module> [<version>] --apply`, where exit 3 does not fail the job. On its schedule it runs `terragucci respond rollout --mode apply`.
 
 ## fmt
 

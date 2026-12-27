@@ -24,6 +24,7 @@ import {
   EVIDENCE_KEYS,
   TEMPLATES_KEYS,
   ROLLOUTS_KEYS,
+  ROLLOUTS_REPOSITORY,
   WATCH_KEYS,
   SOAK_KEYS,
   STAGE_HOOK_KEYS,
@@ -257,13 +258,14 @@ const apply = map(APPLY_KEYS as (keyof ApplySettings)[], {
   branches: { type: "object", minProperties: 1, propertyNames: pat(APPLY_BRANCH), additionalProperties: { type: "array", minItems: 1, items: glob } },
   point: pat(POINT_NAME),
   runtime: {
-    ...map([...APPLY_RUNTIME_KEYS], {
-      name: enumOf(APPLY_RUNTIMES),
+    ...map([...APPLY_RUNTIME_KEYS, "name"], {
+      on: enumOf(APPLY_RUNTIMES),
+      name: { ...enumOf(APPLY_RUNTIMES), description: "The earlier spelling of on, still read." },
       profile: pat(RUNTIME_PROFILE),
       secrets: { type: "array", minItems: 1, uniqueItems: true, items: secret },
       role: { type: "string", pattern: "^arn:aws[\\w-]*:iam::\\d{12}:role/\\S+$" },
       issuer: pat(RUNTIME_ISSUER),
-    } satisfies Record<keyof ApplyRuntimeSettings, JsonSchema>, { required: ["name"] }),
+    } satisfies Record<keyof ApplyRuntimeSettings | "name", JsonSchema>, { anyOf: [{ required: ["on"] }, { required: ["name"] }] }),
     description: "The machine a merge's waves apply on: a chant op runtime (fly, k8s or aws), its profile in chant.config.ts, the secrets that start a machine, with aws the role that starts a build, and with fly and k8s the issuer of the machine's token.",
   },
 } satisfies Record<keyof ApplySettings, JsonSchema>);
@@ -697,9 +699,11 @@ function settings(top: boolean): Record<keyof ProjectSettings | (typeof VOCABULA
                 ],
                 description: "How long a wave applied before the next one opens, and the checks that must pass on its roots meanwhile, in the words of environments.<name>.soak.",
               },
+              repositories: { type: "array", minItems: 1, uniqueItems: true, items: { type: "string", pattern: ROLLOUTS_REPOSITORY.source }, description: "The other repositories on this forge a rollout moves pins in, such as acme/orders." },
+              canary: { type: "array", minItems: 1, uniqueItems: true, items: { type: "string", pattern: ROLLOUTS_REPOSITORY.source }, description: "The repositories of that list whose roots move in the first wave." },
             }, { required: ["schedule"] }),
           ],
-          description: "A cron schedule for the job that opens each rollout's next wave, or false; or a map of that schedule and the watch rules.",
+          description: "A cron schedule for the job that opens each rollout's next wave, or false; or a map of that schedule, the watch rules, the soak and the other repositories.",
         }
       : { const: false, description: "A single repo's key; a control repo runs terragucci respond rollout itself." },
     control: {

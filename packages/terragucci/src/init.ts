@@ -45,6 +45,7 @@ import { applyWhenOf,
   pipelineEvidence,
   resolveRepo,
   responseTo,
+  rolloutsRepositories,
   rolloutsSchedule,
   type Approval,
   type Binary,
@@ -572,9 +573,9 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
     const configText = existsSync(configFile) ? readFileSync(configFile, "utf-8") : undefined;
     const mine = configText === undefined || chantConfigWrittenByTerragucci(configText);
     // apply.runtime: the runtime's lexicon, and the profiles the repo wrote under its key, which a second init keeps.
-    const profiles = applyRuntime && configText !== undefined ? chantConfigObject(configText)?.[applyRuntime.name] : undefined;
+    const profiles = applyRuntime && configText !== undefined ? chantConfigObject(configText)?.[applyRuntime.on] : undefined;
     if (applyRuntime) notes.push(...runtimeNotes(applyRuntime, { mine, profiles, image: imageName(settings.image) !== undefined, forge: forgeChoice.value }));
-    if (mine) files.push(planFile(configFile, chantConfigText(roots, binary.value === "tofu" || binary.value === "terraform" ? binary.value : undefined, settings.promotion, applyRuntime ? { name: applyRuntime.name, settings: profiles } : undefined)));
+    if (mine) files.push(planFile(configFile, chantConfigText(roots, binary.value === "tofu" || binary.value === "terraform" ? binary.value : undefined, settings.promotion, applyRuntime ? { name: applyRuntime.on, settings: profiles } : undefined)));
     else notes.push(`${CHANT_CONFIG} is the repo's own, so terragucci left it; a wave applies through chant's terraform-apply step once it names every root under terraform.roots`);
     if (!mine && settings.promotion?.length) notes.push(`promotion is set and ${CHANT_CONFIG} is the repo's own: list the environments there as environments: ${JSON.stringify(settings.promotion)} and add lexicons: ["terraform"], so chant promotes in that order`);
     if (!mine && settings.promotion?.length) notes.push(`promotion is set and ${CHANT_CONFIG} is the repo's own: set release: { green: "forge-checks" } there, so the release cut on merge waits for the merge commit's checks`);
@@ -746,6 +747,10 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
   }
   if (control) {
     notes.push(`control is set: give this repo a ${control.tokenEnv} secret, a token that may dispatch to ${control.repo} and do nothing else; its apply on the default branch then runs ${control.member}'s dependents there with the Op ${control.op}`);
+  }
+  const elsewhere = rollouts ? rolloutsRepositories(settings.rollouts) : [];
+  if (elsewhere.length > 0) {
+    notes.push(`rollouts.repositories is set: ${settings.token_env ? `give ${settings.token_env}` : forgeChoice.value === "gitlab" ? "give GITLAB_TOKEN" : "the job's own token reaches this repository alone, so set token_env to a secret holding one that has"} the right to push a branch and open pull requests in ${elsewhere.map((r) => r.path).join(", ")}`);
   }
   if (settings.rollouts && !rollouts) notes.push("rollouts is set and respond.rollout is off, so no rollout job is written");
   if (settings.templates && forgeChoice.value === "gitlab") notes.push("templates is set: on GitLab no request workflow is written, so run terragucci request from a checkout to open an app's merge request");

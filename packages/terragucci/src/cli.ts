@@ -12,7 +12,7 @@
  *   terragucci estate [--config <file>] [--out <dir>] [--link-hours <n>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>]
  *   terragucci audit [--check] [--config <file>] [--out <dir>] [--link-hours <n>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>]
  *   terragucci plan [--root <glob>] [--project <key>] [--config <file>]
- *   terragucci publish [--dry-run] [--config <file>]
+ *   terragucci release publish [--dry-run] [--config <file>]   (earlier: publish)
   terragucci verify-release <module> <version> [--config <file>]
   terragucci modules [list | show <module>] [--registry <url>] [--json] [--config <file>]   (the modules in the registry's release catalog, read with the token Terraform would send; show: one module's versions, status and consumers)
   terragucci modules deprecate|yank|restore <module> <version> [--reason <text>] [--use <version>] [--config <file>]   (mark a published version on the release ledger and write the catalog again: deprecate gives its roots a tip, yank has modules.require refuse it, restore undoes either; the version stays installable)
@@ -52,8 +52,8 @@
   terragucci binary <root> [--binary <b>] [--config <file>]   (internal: the binary a root runs, run by the generated pipeline)
  *   terragucci binary <root> [--binary <b>] [--config <file>]   (print the binary a root runs, installing the version it pins; run by the generated pipeline)
  *   terragucci auth-provider   (Terragrunt's auth-provider-cmd, run by the generated pipeline)
- *   terragucci rollout <module> [<version>] [--from v] [--mode dry-run|apply] [--config <file>]
- *   terragucci rollout --provider <address> <version> [--from v] [--mode dry-run|apply]
+ *   terragucci rollout <module> [<version>] [--from v] [--apply] [--config <file>]   (earlier: --mode dry-run|apply)
+ *   terragucci rollout --provider <address> <version> [--from v] [--apply]
  *   terragucci pin modules [--providers] | pin providers [--root <dir>] [--dry-run] [--mode dry-run|apply] [--no-init] [--lookup] [--config <file>]
  *   terragucci profiles --config <file>
  *   terragucci config check [--config <file>]
@@ -234,7 +234,7 @@ const USAGE = `usage:
   terragucci estate [--config <file>] [--out <dir>] [--link-hours <n>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>]
   terragucci audit [--check] [--config <file>] [--out <dir>] [--link-hours <n>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>]
   terragucci plan [--root <glob>] [--project <host/path>] [--config <file>]
-  terragucci publish [--dry-run] [--config <file>]
+  terragucci release publish [--dry-run] [--config <file>]   publish the modules this repo holds, and the catalog that lists them
   terragucci modules [list | show <module>] [--registry <url>] [--json] [--config <file>]   the modules in the registry's release catalog, with their versions, status and consumers
   terragucci modules deprecate|yank|restore <module> <version> [--reason <text>] [--use <version>] [--config <file>]   mark a published version on the release ledger and write the catalog again
   terragucci modules adopt <dir> [--source <address>] [--version <v>] [--root <dir>] [--dry-run] [--mode dry-run|apply] [--config <file>]   move a local module's callers to the source it is published at, as a rollout
@@ -246,8 +246,8 @@ const USAGE = `usage:
   terragucci templates [list | show <template>] [--registry <url>] [--json] [--config <file>]   the templates in the release catalog, with the versions a request may name and their form fields; read only
   terragucci templates apps [--template <t>] [--ref <ref>] [--registry <url>] [--json] [--config <file>]   the apps made from templates, with their versions, add-ons and actions; read only
   terragucci request <template> --name <app> [--app <app>] [--version <v>] [--input <k>=<v>]... [--inputs-file <f.json>] [--via form|mcp|cli] [--requested-by <who>] [--claimed-by <who>] [--registry <url>] [--dry-run] [--json] [--config <file>]   open a pull request that adds the app's root from the template, or with --app an add-on to that app
-  terragucci rollout <module> [<version>] [--from <version>] [--mode dry-run|apply] [--config <file>]
-  terragucci rollout --provider <address> <version> [--from <version>] [--mode dry-run|apply]
+  terragucci rollout <module> [<version>] [--from <version>] [--apply] [--config <file>]   one step of a rollout; --apply opens the pull requests that are due, and without it nothing is written
+  terragucci rollout --provider <address> <version> [--from <version>] [--apply]
   terragucci pin modules [--providers] | pin providers [--root <dir>] [--dry-run] [--mode dry-run|apply] [--no-init] [--lookup] [--config <file>]   (rewrite each module call's, and with --providers or pin providers each required_providers entry's, version constraint to the exact version its root runs, adding a missing version, as a rollout whose plans show no changes; --dry-run prints the table only)
   terragucci check-root <dir> [--binary <b>] [--config <file>] [--base <ref>]
   terragucci check-policy [--config <file>] [--base <ref>]
@@ -379,7 +379,7 @@ function parse(argv: string[]): { cmd: string; flags: Record<string, string | tr
       const k = eq < 0 ? a.slice(2) : a.slice(2, eq);
       const v = eq < 0 ? undefined : a.slice(eq + 1);
       if (v !== undefined) flags[k] = v;
-      else if (rest[i + 1] !== undefined && !rest[i + 1].startsWith("--") && !["force", "dry-run", "json", "terragrunt", "rest", "again", "poll", "no-cost", "check", "approval-status", "review", "stand-down", "publish", "no-open", "propose", "no-hook", "units", "self-hosted", "no-roots", "require-clouds", "pre-commit", "decide", "resume", "allow-skip", "checkout-release", "urgent"].includes(k)) flags[k] = rest[++i];
+      else if (rest[i + 1] !== undefined && !rest[i + 1].startsWith("--") && !["force", "dry-run", "json", "terragrunt", "rest", "again", "poll", "no-cost", "check", "approval-status", "review", "stand-down", "publish", "no-open", "propose", "no-hook", "units", "self-hosted", "no-roots", "require-clouds", "pre-commit", "decide", "resume", "allow-skip", "checkout-release", "urgent", "apply"].includes(k)) flags[k] = rest[++i];
       else flags[k] = true;
       if (typeof flags[k] === "string") (repeated[k] ??= []).push(flags[k] as string);
     } else args.push(a);
@@ -471,12 +471,13 @@ function envelopeCommand(cmd: string, args: string[]): string {
 
 /**
  * The older spellings terragucci reads, from chant's alias table: `relay`,
- * `reconcile` and `control records …`. The entry for the defaults was a
- * command of terragucci's own, and is `control put defaults`.
+ * `reconcile`, `publish` and `control records …`. The entry for the defaults
+ * was a command of terragucci's own, and is `control put defaults`.
  */
 const OLDER_NAMES: readonly ProductNameAlias[] = [
   ...productAliases("terragucci", productWords()),
   { id: "command.control put", kind: "command", old: "control records defaults", name: "control put defaults" },
+  { id: "command.publish", kind: "command", old: "publish", name: "release publish" },
 ];
 
 /** The binary terragucci.yml names, when it names one and can be read. */
@@ -865,14 +866,6 @@ export async function main(typed: string[]): Promise<number> {
         assertLinux();
         console.log(await install(tool as Tool, version));
         return 0;
-      }
-      case "publish": {
-        const path = str(flags, "config") ?? findConfig(cwd);
-        const settings = resolveRepo(path ? await loadConfig(resolve(path)) : {});
-        const results = await publish(cwd, settings, { dryRun: flags["dry-run"] === true });
-        console.log(describePublish(results));
-        // A release modules.test refused fails the job, once every other module has published.
-        return results.some((r) => r.status === "refused") ? 1 : 0;
       }
       case "modules": {
         // The release catalog publish writes beside the registry (./publish/catalog.ts), read as a consumer reads it.
@@ -1508,6 +1501,16 @@ export async function main(typed: string[]): Promise<number> {
       }
       case "release":
       case "pipeline": {
+        // `release publish` is terragucci's: the modules this repo holds, and the catalog that lists them.
+        if (cmd === "release" && args[0] === "publish") {
+          if (json) throw new ConfigError("--json is not available on release publish");
+          const path = str(flags, "config") ?? findConfig(cwd);
+          const settings = resolveRepo(path ? await loadConfig(resolve(path)) : {});
+          const results = await publish(cwd, settings, { dryRun: flags["dry-run"] === true });
+          console.log(describePublish(results));
+          // A release modules.test refused fails the job, once every other module has published.
+          return results.some((r) => r.status === "refused") ? 1 : 0;
+        }
         // chant's release cut and pipeline artifacts (chant#5324, #5356): the merge path's last wave cuts the release
         // each later stage promotes, and publishes the first stage's artifacts, as `release.bin` names terragucci.
         return runChantInProcess([cmd, ...argv.slice(argv.indexOf(cmd) + 1)], TERRAGUCCI_WORDS);
@@ -1631,7 +1634,7 @@ export async function main(typed: string[]): Promise<number> {
         return 0;
       }
       case "rollout": {
-        const result = await rollout(cwd, rolloutArgs(args, flags));
+        const result = await rollout(cwd, rolloutArgs(args, flags, (l) => console.error(`terragucci: ${l}`)));
         const code = rolloutExit(result);
         if (json) return emit(envelope("rollout", code, result));
         console.log(describeRollout(result));

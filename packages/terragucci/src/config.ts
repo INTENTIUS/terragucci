@@ -647,7 +647,9 @@ export const TEMPLATES_KEYS = ["registry", "apps", "require"] as const;
 /** `templates.require`: `signed` takes a signed or verified version, `any` an unsigned one too. */
 export const TEMPLATES_REQUIRE = ["signed", "any"] as const;
 export const WATCH_KEYS = ["module", "provider", "follow", "min_age"] as const;
-export const ROLLOUTS_KEYS = ["schedule", "watch", "soak"] as const;
+export const ROLLOUTS_KEYS = ["schedule", "watch", "soak", "repositories", "canary"] as const;
+/** A repository's path on its forge, as `rollouts.repositories` lists it. */
+export const ROLLOUTS_REPOSITORY = /^[A-Za-z0-9_][A-Za-z0-9_.-]*(?:\/[A-Za-z0-9_][A-Za-z0-9_.-]*)+$/;
 /**
  * `rollouts.soak` takes the stage soak's words (`environments.<name>.soak`,
  * chant's soak): `duration` and `checks`, each check a `kind` and `on_fail`.
@@ -727,7 +729,15 @@ export interface RolloutsSettings {
   watch?: WatchRule[];
   /** A duration (`24h`) for the whole soak, or its map in either spelling (rolloutsSoak reads it). */
   soak?: string | (Partial<SoakSettings> & SoakWritten);
+  /** The other repositories on this forge whose roots a rollout moves, by path (`acme/orders`). */
+  repositories?: string[];
+  /** The ones of `repositories` whose roots move in the first wave. */
+  canary?: string[];
 }
+
+/** The other repositories a rollout moves roots in, and whether each is a canary. */
+export const rolloutsRepositories = (r: ResolvedSettings["rollouts"]): { path: string; canary: boolean }[] =>
+  r && typeof r === "object" ? (r.repositories ?? []).map((path) => ({ path, canary: r.canary?.includes(path) ?? false })) : [];
 
 /** The cron `rollouts` names, in either of its forms. */
 export const rolloutsSchedule = (r: ResolvedSettings["rollouts"]): string | undefined => (typeof r === "string" ? r : r && typeof r === "object" ? r.schedule : undefined);
@@ -824,6 +834,13 @@ export function rolloutsProblems(v: unknown, where: string): string[] {
     }
   }
   if (v.soak !== undefined) out.push(...soakProblems(v.soak, `${where}.soak`));
+  for (const k of ["repositories", "canary"] as const) {
+    const list = v[k];
+    if (list === undefined) continue;
+    if (!Array.isArray(list) || list.length === 0 || !list.every((p) => typeof p === "string" && ROLLOUTS_REPOSITORY.test(p))) out.push(`${where}.${k} must list repositories by their path on this forge, such as [acme/orders]`);
+    else if (new Set(list).size !== list.length) out.push(`${where}.${k} names a repository twice`);
+  }
+  if (Array.isArray(v.canary)) for (const c of v.canary) if (typeof c === "string" && !(Array.isArray(v.repositories) && v.repositories.includes(c))) out.push(`${where}.canary names ${c}, which ${where}.repositories does not list`);
   return out;
 }
 

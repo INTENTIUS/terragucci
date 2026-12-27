@@ -5,7 +5,7 @@ claims: [rollout/tofu, rollout/control, rollout/pins]
 prompt: |
   Read https://intentius.io/terragucci/guides/roll-out-a-module-version/.
   Run `npx terragucci rollout <module>` (the preview only), fix any pin it refuses
-  in a pull request, and print the `--mode apply` command for me to run.
+  in a pull request, and print the `--apply` command for me to run; do not run it.
   Never apply, approve (a pull request review or `terragucci approve`), override a policy denial (`terragucci override`), use `--mode apply`, or merge; never touch `.chant/allowed_signers` or `chant/lifecycle`.
 ---
 
@@ -54,10 +54,10 @@ Every root that pins the module moved to the new version through one pull reques
 3. Open the first wave.
 
    ```bash
-   npx terragucci rollout modules/network 1.4.0 --mode apply
+   npx terragucci rollout modules/network 1.4.0 --apply
    ```
 
-   `--mode apply` writes to the forge and runs no `terraform apply`; roots apply after the merge. It opens one pull request for the canary wave, or the first in dependency order. Only that wave's files change, and each pin keeps its shape.
+   `--apply` writes to the forge and runs no `terraform apply`; roots apply after the merge. It opens one pull request for the canary wave, or the first in dependency order. Only that wave's files change, and each pin keeps its shape.
 
 4. Review and merge it. The apply stage runs on the merge commit.
 
@@ -81,7 +81,7 @@ Every root that pins the module moved to the new version through one pull reques
    Without `rollouts`, run the rollout again after each merge. Each run takes at most one step:
 
    ```bash
-   npx terragucci rollout modules/network 1.4.0 --mode apply
+   npx terragucci rollout modules/network 1.4.0 --apply
    ```
 
    Either way, the next wave waits for the last to merge and apply. The apply status it checks is `apply/<path>` per directory, else `terragucci/apply`. A pull request closed unmerged or a failed apply stops the rollout. It never merges or writes a default branch.
@@ -101,7 +101,7 @@ Every root that pins the module moved to the new version through one pull reques
 The same flow moves a provider in the lock file:
 
 ```bash
-npx terragucci rollout --provider hashicorp/aws 6.68.0 --mode apply
+npx terragucci rollout --provider hashicorp/aws 6.68.0 --apply
 ```
 
 Each lock file is rewritten for that provider alone, and an exact `version` constraint moves too. The wave stops unless every other provider stays where it was.
@@ -202,6 +202,24 @@ Each wave's pull request says how the next one is held. The rollout's output lis
 
 A person with write access skips the soak by commenting `/terragucci skip-soak` on any pull request of the wave that soaks. On GitLab a note counts as it was first posted; after an edit, post a new one. The forge keeps the comment with its author and time. The next run that opens the wave records the skip on the gate ledger, as the approval of the wave's soak gate with the commenter as approver, and names who skipped. A comment from anyone else counts for nothing. With a `skip-soak` list under [`comment_allow`](/terragucci/guides/re-plan-from-a-comment/#limit-comments-to-a-team) in the repository that runs the rollout, the author must also be on it or in one of its teams.
 
+## Move pins in other repositories
+
+A rollout also moves the roots of the repositories `rollouts.repositories` lists, on the same forge as this one:
+
+```yaml
+rollouts:
+  schedule: "*/15 * * * *"
+  repositories: [acme/orders, acme/billing]
+  canary: [acme/orders]
+token_env: ROLLOUT_TOKEN
+```
+
+Each wave is one pull request per repository, and the next wave opens once all of them merged and applied. Every root of a repository in `rollouts.canary` moves in the first wave, beside this repository's `waves.canary`. The rest follow, this repository's roots first.
+
+Each repository's roots, binary and other settings come from the `terragucci.yml` on its own default branch, or from detection when it has none. The versions to move to, the soak and the watch rules come from this repository, and the watch reads this repository's pins. A repository that keeps its settings in `terragucci.ts` is refused, since that file is code the rollout would run beside the token.
+
+The token `token_env` names needs the right to push a branch and open a pull request in each listed repository. A [control repo](/terragucci/concepts/control-repo/) lists its projects under `projects` in place of this.
+
 ## Upgrade the apps built from a template
 
 An app made from a template pins it exactly in its `module "app"` call, so the same flow moves it. Name the template by its address:
@@ -218,7 +236,7 @@ The first command gives each app an `upgrade`: the newest active release above i
 - The target passes the same signing check: under `templates.require: signed` a rollout to an unsigned release exits 1 and opens nothing, and with no version named it moves to the newest signed one.
 - An app on a yanked pin moves from it in the first wave after the canaries. One that reads another moving root's state keeps its place in dependency order.
 
-`waves.canary` takes app roots such as `apps/orders`. Start it with `--mode apply` or from the workflow; the schedule then opens each later wave. On GitHub and Forgejo the workflow's dispatch takes two inputs:
+`waves.canary` takes app roots such as `apps/orders`. Start it with `--apply` or from the workflow; the schedule then opens each later wave. On GitHub and Forgejo the workflow's dispatch takes two inputs:
 
 | Input | Meaning |
 |---|---|

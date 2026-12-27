@@ -153,7 +153,7 @@ describe("the publish job for a registry", () => {
     git(dir, "init", "-q");
     git(dir, "remote", "add", "origin", "https://github.com/acme/infra.git");
     const r = await init(dir, { binary: "tofu", dryRun: true });
-    expect(r.files[0].content).toContain("terragucci publish");
+    expect(r.files[0].content).toContain("terragucci release publish");
     expect(r.files[0].content).toMatch(/AWS_SECRET_ACCESS_KEY: ['"]?\$\{\{ secrets\.AWS_SECRET_ACCESS_KEY \}\}/);
   });
 });

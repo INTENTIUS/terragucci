@@ -184,7 +184,7 @@ export interface StageIdentities {
 }
 
 export interface StageRuntime {
-  name: ApplyRuntimeSettings["name"];
+  name: ApplyRuntimeSettings["on"];
   profile: string | null;
   /** The machine of each applying job, each with its token's subject; null on `aws`. */
   machines: RuntimeMachine[];
@@ -558,7 +558,7 @@ function tokensOf(st: StageIdentities): Token[] {
 /** The apply stage of an entry whose waves apply on a runtime: the machine's identity in place of the forge job's. */
 function onRuntime(st: StageIdentities, runtime: ApplyRuntimeSettings, profile: Record<string, unknown> | undefined, machines: readonly Omit<RuntimeMachine, "subject">[], startAudience: string): void {
   const id = runtimeIdentity(runtime, profile, machines);
-  st.runtime = { name: runtime.name, profile: runtime.profile ?? null, machines: id.machines, project: id.project };
+  st.runtime = { name: runtime.on, profile: runtime.profile ?? null, machines: id.machines, project: id.project };
   if (id.issuer === null) {
     // CodeBuild's service role trusts codebuild.amazonaws.com. The forge's token is traded for the role that starts the build, when one is named.
     st.aws = runtime.role ? { role: runtime.role, root_roles: {}, audience: startAudience, trusts: ["apply"], assume_role_policy: "" } : null;
@@ -611,7 +611,7 @@ export function identities(settings: ProjectSettings & { drift?: string | false 
   // apply.runtime: the machines of every wave, whose names the committed waves and chant.config.ts settle.
   const runtime = settings.apply?.when === "pull-request" ? undefined : applyRuntimeOf(settings);
   const configFile = runtime && opts.repoDir !== undefined ? join(opts.repoDir, CHANT_CONFIG) : undefined;
-  const profile = runtime && configFile !== undefined && existsSync(configFile) ? runtimeProfile(runtime, chantConfigObject(readFileSync(configFile, "utf-8"))?.[runtime.name]) : undefined;
+  const profile = runtime && configFile !== undefined && existsSync(configFile) ? runtimeProfile(runtime, chantConfigObject(readFileSync(configFile, "utf-8"))?.[runtime.on]) : undefined;
   const profileRepo = [profile?.repo, (profile?.run as { repo?: unknown } | undefined)?.repo].find((v): v is string => typeof v === "string");
   const machines = runtime ? runtimeMachines(runtime, settings, forge, repository, opts.repoDir, profileRepo) : [];
   const groupOf = (name: string | undefined): Set<string> => new Set((settings.environments && roots ? applyGroups(settings, roots) ?? [] : []).filter((g) => g.environment === name).map((g) => g.name));

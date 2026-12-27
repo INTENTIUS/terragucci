@@ -49,7 +49,7 @@ jobs:
             set -- "$TG_MODULE"
             [ -z "${TG_VERSION:-}" ] || set -- "$@" "$TG_VERSION"
             code=0
-            terragucci rollout "$@" --mode apply || code=$?
+            terragucci rollout "$@" --apply || code=$?
             [ "$code" -eq 3 ] || exit "$code"
           else
             terragucci respond rollout --mode apply

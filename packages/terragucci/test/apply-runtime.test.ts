@@ -28,7 +28,7 @@ afterEach(() => {
 const PLAN = "arn:aws:iam::111111111111:role/plan";
 const APPLY = "arn:aws:iam::111111111111:role/apply";
 const IDENTITY = `identity:\n  plan_role: ${PLAN}\n  apply_role: ${APPLY}\n`;
-const FLY = "apply:\n  runtime:\n    name: fly\n    profile: prod\n    secrets: [FLY_API_TOKEN]\n";
+const FLY = "apply:\n  runtime:\n    on: fly\n    profile: prod\n    secrets: [FLY_API_TOKEN]\n";
 const ENVIRONMENTS = "environments:\n  dev:\n    roots: [\"envs/dev/*\"]\n  prod:\n    roots: [\"envs/prod/*\"]\n";
 const FLY_PROFILE = { profiles: { prod: { app: "acme-apply", region: "iad", image: "registry.fly.io/acme-apply:1", identity: { aws: { roleArn: APPLY } } } } };
 const PIPELINE = { github: ".github/workflows/terragucci.yml", gitlab: ".gitlab/terragucci.yml", forgejo: ".forgejo/workflows/terragucci.yml" } as const;
@@ -102,7 +102,7 @@ describe("apply.runtime in the pipeline", () => {
 
   it("takes the role that starts a build on aws, and names no git token", async () => {
     const start = "arn:aws:iam::111111111111:role/start-apply";
-    const { pipeline, job } = await rendered("github", `${IDENTITY}apply:\n  runtime:\n    name: aws\n    role: ${start}\n`);
+    const { pipeline, job } = await rendered("github", `${IDENTITY}apply:\n  runtime:\n    on: aws\n    role: ${start}\n`);
     expect(pipeline).not.toContain(APPLY);
     const share = job("apply-wave-1-share-1");
     expect(share).toContain(start);
@@ -112,7 +112,7 @@ describe("apply.runtime in the pipeline", () => {
   });
 
   it("names a git token of the repo's own once", () => {
-    expect(runtimeVariables({ name: "fly", secrets: ["CHANT_GIT_TOKEN", "FLY_API_TOKEN"] }, "github", undefined)).toEqual({ CHANT_GIT_TOKEN: "${{ secrets.CHANT_GIT_TOKEN }}", FLY_API_TOKEN: "${{ secrets.FLY_API_TOKEN }}" });
+    expect(runtimeVariables({ on: "fly", secrets: ["CHANT_GIT_TOKEN", "FLY_API_TOKEN"] }, "github", undefined)).toEqual({ CHANT_GIT_TOKEN: "${{ secrets.CHANT_GIT_TOKEN }}", FLY_API_TOKEN: "${{ secrets.FLY_API_TOKEN }}" });
   });
 
   it("commits the runtime with the waves, and keeps the profiles chant.config.ts holds", async () => {
@@ -129,16 +129,28 @@ describe("apply.runtime in the pipeline", () => {
 
 describe("apply.runtime's refusals", () => {
   const cases: [string, string, string][] = [
-    ["an unknown runtime", "apply:\n  runtime:\n    name: lambda\n", "apply.runtime.name must be one of fly, k8s, aws"],
-    ["a role off aws", `apply:\n  runtime:\n    name: fly\n    role: ${APPLY}\n`, "drop role"],
-    ["an issuer that is not Fly's", "apply:\n  runtime:\n    name: fly\n    issuer: https://example.com\n", "must be https://oidc.fly.io/<organization>"],
-    ["an issuer on aws", "apply:\n  runtime:\n    name: aws\n    issuer: https://example.com\n", "presents no token"],
-    ["an apply before the merge", "apply:\n  when: pull-request\n  runtime:\n    name: fly\n", "an open pull request applies in the forge's own jobs"],
-    ["resume on GitHub", "forge: github\napply:\n  resume: 5\n  runtime:\n    name: fly\n", "leave apply.resume unset"],
-    ["roles by root", `identity:\n  plan_role: ${PLAN}\n  apply_role: ${APPLY}\n  roles:\n    "prod/*":\n      plan_role: ${PLAN}\n      apply_role: ${APPLY}\napply:\n  runtime:\n    name: fly\n`, "one runtime profile"],
-    ["a start token every plan job reads", "pass:\n  secrets: [FLY_API_TOKEN]\napply:\n  runtime:\n    name: fly\n    secrets: [FLY_API_TOKEN]\n", "gives every plan job the token"],
+    ["an unknown runtime", "apply:\n  runtime:\n    on: lambda\n", "apply.runtime.on must be one of fly, k8s, aws"],
+    ["a role off aws", `apply:\n  runtime:\n    on: fly\n    role: ${APPLY}\n`, "drop role"],
+    ["an issuer that is not Fly's", "apply:\n  runtime:\n    on: fly\n    issuer: https://example.com\n", "must be https://oidc.fly.io/<organization>"],
+    ["an issuer on aws", "apply:\n  runtime:\n    on: aws\n    issuer: https://example.com\n", "presents no token"],
+    ["an apply before the merge", "apply:\n  when: pull-request\n  runtime:\n    on: fly\n", "an open pull request applies in the forge's own jobs"],
+    ["resume on GitHub", "forge: github\napply:\n  resume: 5\n  runtime:\n    on: fly\n", "leave apply.resume unset"],
+    ["roles by root", `identity:\n  plan_role: ${PLAN}\n  apply_role: ${APPLY}\n  roles:\n    "prod/*":\n      plan_role: ${PLAN}\n      apply_role: ${APPLY}\napply:\n  runtime:\n    on: fly\n`, "one runtime profile"],
+    ["a start token every plan job reads", "pass:\n  secrets: [FLY_API_TOKEN]\napply:\n  runtime:\n    on: fly\n    secrets: [FLY_API_TOKEN]\n", "gives every plan job the token"],
   ];
   for (const [name, config, why] of cases) it(`refuses ${name}`, async () => expect(await problemsOf(config)).toContain(why));
+
+  it("reads name, the earlier spelling of on, with a line that names the key", async () => {
+    const dir = tmp("tg-runtime-earlier-");
+    write(dir, { "terragucci.yml": FLY.replace("on: fly", "name: fly") });
+    const lines: string[] = [];
+    vi.spyOn(console, "error").mockImplementation((l: unknown) => void lines.push(String(l)));
+    vi.spyOn(console, "log").mockImplementation((l: unknown) => void lines.push(String(l)));
+    expect(resolveRepo(await loadConfig(join(dir, "terragucci.yml"))).apply?.runtime).toEqual({ on: "fly", profile: "prod", secrets: ["FLY_API_TOKEN"] });
+    await main(["config", "check", "--config", join(dir, "terragucci.yml")]);
+    expect(lines.filter((l) => l.includes("apply.runtime.on"))).toHaveLength(1);
+    expect(await problemsOf("apply:\n  runtime:\n    on: fly\n    name: fly\n")).toContain("apply.runtime");
+  });
 
   it("refuses state migrations, at init and at config check", async () => {
     await expect(rendered("github", `${IDENTITY}${FLY}`).then(async ({ dir }) => {
@@ -150,11 +162,11 @@ describe("apply.runtime's refusals", () => {
   it("takes a machine per run as an ephemeral apply runner on a hosted runner", async () => {
     const ephemeral = "forge: github\nrunner:\n  apply:\n    require: ephemeral\n";
     expect(await problemsOf(ephemeral)).not.toBe("");
-    expect(await problemsOf(`${ephemeral}apply:\n  runtime:\n    name: fly\n`)).toBe("");
+    expect(await problemsOf(`${ephemeral}apply:\n  runtime:\n    on: fly\n`)).toBe("");
   });
 
   it("stops stage tf-apply, which would apply in the job", async () => {
-    const { work, log } = setup({ [CHANT_CONFIG]: chantConfigText(["a"], "tofu"), "terragucci.yml": "gate: never\napply:\n  runtime:\n    name: fly\n" });
+    const { work, log } = setup({ [CHANT_CONFIG]: chantConfigText(["a"], "tofu"), "terragucci.yml": "gate: never\napply:\n  runtime:\n    on: fly\n" });
     const lines: string[] = [];
     vi.spyOn(console, "log").mockImplementation((l: unknown) => void lines.push(String(l)));
     vi.spyOn(console, "error").mockImplementation(() => {});
@@ -218,13 +230,13 @@ describe("the machine's identity", () => {
   });
 
   it("prints the pod's service account on k8s", async () => {
-    const { dir } = await rendered("github", `${IDENTITY}apply:\n  runtime:\n    name: k8s\n    profile: prod\n    issuer: https://oidc.eks.us-east-1.amazonaws.com/id/ABC\n`, { profiles: { name: "k8s", settings: { profiles: { prod: { context: "prod", run: { namespace: "infra", serviceAccount: "apply", image: "tg:1" } } } } } });
+    const { dir } = await rendered("github", `${IDENTITY}apply:\n  runtime:\n    on: k8s\n    profile: prod\n    issuer: https://oidc.eks.us-east-1.amazonaws.com/id/ABC\n`, { profiles: { name: "k8s", settings: { profiles: { prod: { context: "prod", run: { namespace: "infra", serviceAccount: "apply", image: "tg:1" } } } } } });
     expect((await ids(dir)).environments[0]!.stages.apply!.token).toMatchObject({ issuer: "https://oidc.eks.us-east-1.amazonaws.com/id/ABC", subject: "system:serviceaccount:infra:apply", placeholders: [] });
   });
 
   it("names the CodeBuild project's service role on aws, and the role the forge job starts it with", async () => {
     const start = "arn:aws:iam::111111111111:role/start-apply";
-    const { dir } = await rendered("github", `${IDENTITY}apply:\n  runtime:\n    name: aws\n    profile: prod\n    role: ${start}\n`, { profiles: { name: "aws", settings: { profiles: { prod: { project: "infra-apply", region: "us-east-1" } } } } });
+    const { dir } = await rendered("github", `${IDENTITY}apply:\n  runtime:\n    on: aws\n    profile: prod\n    role: ${start}\n`, { profiles: { name: "aws", settings: { profiles: { prod: { project: "infra-apply", region: "us-east-1" } } } } });
     const c = await ids(dir);
     const apply = c.environments[0]!.stages.apply!;
     expect(apply.runtime).toMatchObject({ name: "aws", project: "infra-apply" });
@@ -273,7 +285,7 @@ describe("a wave on a machine, end to end on chant's fake host", () => {
   it("runs terragucci's own line on the machine, which applies the decided plan", async () => {
     const runtime = { name: "fly" };
     const shape = wavesSpecText(wavesStepSpec({ waves: [["a"]], gate: "never", approval: "ledger", call: waveCallArgv, migrations: false, runtime }));
-    const s = setup({ [CHANT_CONFIG]: chantConfigText(["a"], "tofu"), [WAVES_SPEC]: shape, "terragucci.yml": "binary: tofu\ngate: never\napply:\n  runtime:\n    name: fly\n" });
+    const s = setup({ [CHANT_CONFIG]: chantConfigText(["a"], "tofu"), [WAVES_SPEC]: shape, "terragucci.yml": "binary: tofu\ngate: never\napply:\n  runtime:\n    on: fly\n" });
     writeFileSync(s.bin, STEP_FAKE);
     const bin = join(dirname(s.bin), "machine-bin");
     mkdirSync(bin);
@@ -310,9 +322,9 @@ describe("a wave on a machine, end to end on chant's fake host", () => {
 });
 
 it.each([
-  ["the roots come from a command", { "terragrunt.hcl": "", "live/a/terragrunt.hcl": "include \"root\" {\n  path = find_in_parent_folders()\n}\n", "terragucci.yml": "forge: github\napply:\n  runtime:\n    name: fly\n" }, "apply.runtime takes plain roots"],
-  ["the repo has state migrations", { "a/main.tf": "terraform {}\n", "migrations/001.yml": "moves: []\n", "terragucci.yml": "forge: github\napply:\n  runtime:\n    name: fly\n" }, "a state migration runs in the wave's deciding job"],
-  ["a release applies", { "dev/main.tf": "terraform {}\n", "prod/main.tf": "terraform {}\n", "terragucci.yml": "forge: github\npromotion: [dev, prod]\nenvironments:\n  dev:\n    roots: [dev]\n  prod:\n    roots: [prod]\napply:\n  when: release\n  runtime:\n    name: fly\n" }, "apply.runtime"],
+  ["the roots come from a command", { "terragrunt.hcl": "", "live/a/terragrunt.hcl": "include \"root\" {\n  path = find_in_parent_folders()\n}\n", "terragucci.yml": "forge: github\napply:\n  runtime:\n    on: fly\n" }, "apply.runtime takes plain roots"],
+  ["the repo has state migrations", { "a/main.tf": "terraform {}\n", "migrations/001.yml": "moves: []\n", "terragucci.yml": "forge: github\napply:\n  runtime:\n    on: fly\n" }, "a state migration runs in the wave's deciding job"],
+  ["a release applies", { "dev/main.tf": "terraform {}\n", "prod/main.tf": "terraform {}\n", "terragucci.yml": "forge: github\npromotion: [dev, prod]\nenvironments:\n  dev:\n    roots: [dev]\n  prod:\n    roots: [prod]\napply:\n  when: release\n  runtime:\n    on: fly\n" }, "apply.runtime"],
 ])("config check refuses it where %s", async (_name, files, why) => {
   const dir = tmp("tg-runtime-check-");
   write(dir, files as unknown as Record<string, string>);

@@ -142,7 +142,7 @@ function filesUnder(root: string, dir = root): Record<string, string> {
 function terragucciConfig(forge: ForgeName, scenario: ProductScenario): Record<string, unknown> {
   const { environments, ephemeral, apply: chosen, ...rest } = structuredClone(scenario.config) as Record<string, Record<string, unknown> | undefined>;
   // A scenario on a machine names the runtime that starts it, which terragucci.yml spells apply.runtime.
-  const apply = scenario.host ? { ...chosen, runtime: { name: scenario.host } } : chosen;
+  const apply = scenario.host ? { ...chosen, runtime: { on: scenario.host } } : chosen;
   // A scenario that promotes and applies on a merge says so, since promotion alone means release. A release takes the approval the scenario chose.
   const merges = rest.promotion !== undefined && scenario.applyMode === "on-merge" && apply === undefined;
   const approval = scenario.applyMode === "release" ? scenario.rulings["stage.approval coverage"] : undefined;

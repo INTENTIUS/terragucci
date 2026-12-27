@@ -386,7 +386,7 @@ publish:
       set -eu
       git remote set-url origin "${CI_SERVER_PROTOCOL}://oauth2:${TG_TOKEN}@${CI_SERVER_FQDN}/${CI_PROJECT_PATH}.git"
       git fetch --quiet --tags origin
-      terragucci publish
+      terragucci release publish
       PUBLISH
   tags:
     - docker

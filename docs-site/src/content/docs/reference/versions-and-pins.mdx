@@ -26,7 +26,7 @@ The animation follows a provider version, then a module version, from upstream t
 | registry modules | the call's `version` | `terragucci rollout` | the binary's `init` | `TF004`, no `version`; `TF039`, a range |
 | git and `oci://` modules | `?ref=` or `?tag=`, or the `oci://` tag | `terragucci rollout` | the binary's `init`, and with [`modules.require: attested`](/terragucci/guides/publish-modules/#require-attested-releases), the release's signature | `TF005`, no fixed `?ref=`; `TF038`, no tag or `latest` |
 | a Terragrunt unit's module | its `terraform.source` | a pull request by hand | the same as the module kind | `TF043` |
-| your own modules | a git tag `<module>/v<version>`, an `oci://` tag, or the registry's version list | `terragucci publish`, by the [version bump rules](/terragucci/reference/stages/#version-bump-rules) (`modules/publish`, `modules/version-bump`) | with `modules.attest`, a signed release in the release ledger | `terragucci-shared-module`, a local module ten or more roots include |
+| your own modules | a git tag `<module>/v<version>`, an `oci://` tag, or the registry's version list | `terragucci release publish`, by the [version bump rules](/terragucci/reference/stages/#version-bump-rules) (`modules/publish`, `modules/version-bump`) | with `modules.attest`, a signed release in the release ledger | `terragucci-shared-module`, a local module ten or more roots include |
 
 [Tips](/terragucci/reference/tips/) has each rule, and [Supply chain](/terragucci/standards/supply-chain/) what proves where each piece comes from.
 

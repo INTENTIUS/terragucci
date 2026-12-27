@@ -19,7 +19,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join, posix } from "node:path";
+import { basename, join, posix } from "node:path";
 import type { Hcl2Json } from "@intentius/chant/terraform/parse";
 import { gitGateLedgerPort, type GateLedgerPort } from "@intentius/chant/op/gate";
 import type { SoakCheckReader } from "@intentius/chant/pipeline/soak";
@@ -45,7 +45,7 @@ import { PinWavePlanError } from "@intentius/chant/rollout/waves";
 import { terragruntDependencies } from "@intentius/chant-lexicon-terraform/pin";
 import { productWords, TERRAGUCCI_WORDS } from "../ci-words";
 import { detectShape } from "../shape";
-import { checkMode, ConfigError, findConfig, forgeFromHost, loadConfig, parseProjectKey, resolveProject, resolveRepo, rolloutsSoak, type ResolvedSettings, type SoakSettings, type TerragucciConfig } from "../config";
+import { checkMode, ConfigError, findConfig, forgeFromHost, loadConfig, parseProjectKey, resolveProject, resolveRepo, rolloutsRepositories, rolloutsSoak, type ResolvedSettings, type SoakSettings, type TerragucciConfig } from "../config";
 import { detectBinary, detectForge, findRoots, rootDependencies } from "../detect";
 import { remoteRepository } from "../remote";
 import { DEFAULT_TOKEN_ENV, targetAt, type Fetch, type ForgeTarget } from "../forge";
@@ -85,6 +85,8 @@ export interface RolloutOptions {
   env?: Record<string, string | undefined>;
   /** For tests: the forge each project answers through. */
   forge?: (project: { key: string; target?: ForgeTarget }) => RolloutForge;
+  /** For tests: the URL a repository of `rollouts.repositories` is cloned from. */
+  cloneUrl?: (repository: string) => string;
   parser?: Hcl2Json;
   /** For tests: writes a root's lock file. Default: the project's binary. */
   locker?: (binary: string) => Locker;
@@ -151,13 +153,15 @@ export interface RolloutResult extends ChantRolloutResult {
 // ── projects ─────────────────────────────────────────────────────────────────
 
 /** What opening a project reads from the caller's options: the forge, its token and the mode. */
-export type ProjectOptions = Pick<RolloutOptions, "env" | "forge" | "fetch"> & { mode: "dry-run" | "apply" };
+export type ProjectOptions = Pick<RolloutOptions, "env" | "forge" | "fetch" | "cloneUrl"> & { mode: "dry-run" | "apply" };
 
 /** One repository, and a checkout of its default branch, which the rollout may write. */
 export interface Project extends RolloutCheckout {
   key: string;
   settings: ResolvedSettings;
   forge: RolloutForge;
+  /** Set for a repository of `rollouts.repositories`. */
+  listed?: { canary: boolean };
 }
 
 /** Who a rollout's commits are by. */
@@ -184,15 +188,21 @@ interface Target {
   settings: ResolvedSettings;
   forge: RolloutForge;
   token: string;
-  /** Set for a control repo's project, which is cloned. */
+  /** Set for a control repo's project, and for a repository of `rollouts.repositories`, which are cloned. */
   cloneUrl?: string;
+  /** Set for a repository of `rollouts.repositories`: whether its roots move in the first wave. Its settings are read from the clone. */
+  listed?: { canary: boolean };
 }
 
 const forgeOf = (key: string, target: ForgeTarget, settings: ResolvedSettings, options: ProjectOptions): RolloutForge =>
   options.forge ? options.forge({ key, target }) : fetchForge(options.fetch ?? globalThis.fetch, target, { ...(settings.comment_allow ? { allow: settings.comment_allow } : {}), ...(options.env ? { env: options.env } : {}) });
 
-/** This repository's forge, from terragucci.yml's forge and url or the origin remote. */
-function singleTarget(repo: string, settings: ResolvedSettings, options: ProjectOptions): Target {
+/**
+ * This repository's forge, from terragucci.yml's forge and url or the origin
+ * remote, and after it each repository of `rollouts.repositories`: on the same
+ * forge, reached with the same token.
+ */
+function repositoryTargets(repo: string, settings: ResolvedSettings, options: ProjectOptions): Target[] {
   let remote: string;
   try {
     remote = git(repo, ["remote", "get-url", "origin"]);
@@ -202,14 +212,30 @@ function singleTarget(repo: string, settings: ResolvedSettings, options: Project
   const forgeName = settings.forge ?? detectForge(repo)?.value;
   const at = targetOfRemote(settings.url ?? remote);
   const key = at ? `${at.host}/${at.path}` : ".";
+  const others = rolloutsRepositories(settings.rollouts).filter((r) => r.path !== at?.path);
   if (!forgeName || !at) {
-    if (options.forge) return { key, settings, forge: options.forge({ key }), token: "" };
+    if (options.forge) return [{ key, settings, forge: options.forge({ key }), token: "" }, ...others.map(({ path, canary }) => ({ key: path, settings, forge: options.forge!({ key: path }), token: "", cloneUrl: options.cloneUrl?.(path) ?? path, listed: { canary } }))];
     throw new ConfigError("cannot tell which forge this repository's origin is on; set forge (and url) in terragucci.yml");
   }
   const tokenEnv = settings.token_env ?? DEFAULT_TOKEN_ENV[forgeName];
   const token = (options.env ?? process.env)[tokenEnv] ?? "";
   if (options.mode === "apply" && !options.forge && !token) throw new ConfigError(`${tokenEnv} is not set; it holds the forge token`);
-  return { key, settings, forge: forgeOf(key, targetAt(forgeName, at.origin, at.path, token), settings, options), token };
+  const target = (path: string) => ({ key: `${at.host}/${path}`, settings, forge: forgeOf(`${at.host}/${path}`, targetAt(forgeName, at.origin, path, token), settings, options), token });
+  return [target(at.path), ...others.map(({ path, canary }) => ({ ...target(path), cloneUrl: options.cloneUrl?.(path) ?? `${at.origin}/${path}.git`, listed: { canary } }))];
+}
+
+/**
+ * The settings of a repository of `rollouts.repositories`, from the config on
+ * its default branch: its roots, its binary, its shape. A terragucci.ts is
+ * code of another repository, and this process holds the token that writes
+ * them all, so it is not run. What the repository publishes stays its own
+ * matter: the versions to move to come from here.
+ */
+async function listedSettings(key: string, dir: string): Promise<ResolvedSettings> {
+  const file = findConfig(dir);
+  if (file?.endsWith(".ts")) throw new ConfigError(`${key} is in rollouts.repositories and keeps its settings in ${basename(file)}, which a rollout does not run; keep them in terragucci.yml there`);
+  const { modules: _modules, ...settings } = resolveRepo(file ? await loadConfig(file) : {});
+  return settings;
 }
 
 /** A control repo's project's forge. */
@@ -225,25 +251,28 @@ function controlTarget(config: TerragucciConfig, key: string, options: ProjectOp
   return { key, settings, forge: forgeOf(key, targetAt(forgeName, origin, pk.path, token), settings, options), token, cloneUrl };
 }
 
-/** Every repository the config names, or this one. `command` is named when the repository's shape refuses rollouts. */
+/** Every repository the config names: a control repo's projects, or this one and its `rollouts.repositories`. `command` is named when the repository's shape refuses rollouts. */
 function targetsOf(repo: string, config: TerragucciConfig, options: ProjectOptions, command: string): Target[] {
   if (config.projects) return Object.keys(config.projects).map((key) => controlTarget(config, key, options));
   const settings = resolveRepo(config);
   const refused = detectShape(repo, settings).refuses("rollouts");
   if (refused) throw new ConfigError(`terragucci ${command}: ${refused}`);
-  return [singleTarget(repo, settings, options)];
+  return repositoryTargets(repo, settings, options);
 }
 
 /**
  * The checkout of each project's default branch a rollout reads and writes:
- * every project of a control repo, or the one repository. `opened` receives
+ * every project of a control repo, or the one repository, first, and the ones
+ * its `rollouts.repositories` lists. `opened` receives
  * each as it opens, so a caller that fails midway still cleans up the ones
  * made; the caller cleans up the returned list.
  */
 export async function openProjects(repo: string, config: TerragucciConfig, options: ProjectOptions, opened: Project[] = []): Promise<Project[]> {
-  for (const { key, settings, forge, token, cloneUrl } of targetsOf(repo, config, options, "rollout")) {
+  for (const { key, settings, forge, token, cloneUrl, listed } of targetsOf(repo, config, options, "rollout")) {
     const at = await openRolloutCheckout(repo, forge, { identity: AUTHOR, ...(cloneUrl !== undefined ? { cloneUrl: withToken(cloneUrl, token || undefined) } : {}), ...(token ? { token } : {}) });
-    opened.push({ ...at, key, settings, forge });
+    const project: Project = { ...at, key, settings, forge, ...(listed ? { listed } : {}) };
+    opened.push(project);
+    if (listed) project.settings = await listedSettings(key, at.dir);
   }
   return opened;
 }
@@ -414,7 +443,7 @@ async function run(repo: string, config: TerragucciConfig, projects: Project[], 
   for (const [p, list] of roots) {
     const refused = refusedOf.get(p.key);
     const using = list.filter((r) => uses.get(at(p.dir, r))!.length > 0);
-    walkable.push({ ...p, roots: list, dependsOn: await dependenciesOf(p, list, using, parser), canary: canaryRoots(list, p.settings.waves?.canary ?? []), ...(refused ? { refused } : {}) });
+    walkable.push({ ...p, roots: list, dependsOn: await dependenciesOf(p, list, using, parser), canary: p.listed ? (p.listed.canary ? list : []) : canaryRoots(list, p.settings.waves?.canary ?? []), ...(refused ? { refused } : {}) });
   }
 
   const walked = await runRollout({
@@ -612,16 +641,20 @@ export function describeRollout(result: RolloutResult): string {
 
 // ── the command line ─────────────────────────────────────────────────────────
 
-/** `terragucci rollout` arguments as options. */
-export function rolloutArgs(args: string[], flags: Record<string, string | true>): RolloutOptions {
+/** `terragucci rollout` arguments as options. `--mode <value>` is the earlier spelling of `--apply`, still read; `notice` takes the line that says so. */
+export function rolloutArgs(args: string[], flags: Record<string, string | true>, notice: (line: string) => void = () => {}): RolloutOptions {
   const value = (k: string): string | undefined => {
     const v = flags[k];
     if (v === true) throw new ConfigError(`--${k} needs a value`);
     return v;
   };
-  const mode = checkMode(value("mode") ?? "dry-run");
+  if (flags.apply !== undefined && flags.apply !== true) throw new ConfigError("--apply takes no value");
+  const earlier = value("mode");
+  if (earlier !== undefined) notice(checkMode(earlier) === "apply" ? "--mode apply is now --apply" : "--mode dry-run is now the rollout without --apply");
+  if (flags.apply && (earlier === "dry-run" || flags["dry-run"] === true)) throw new ConfigError("rollout takes --apply or a dry run, not both");
+  const mode = flags.apply || earlier === "apply" ? "apply" : "dry-run";
   const provider = value("provider");
-  const usage = "usage: terragucci rollout <module> [<version>] | terragucci rollout --provider <address> <version>";
+  const usage = "usage: terragucci rollout <module> [<version>] [--apply] | terragucci rollout --provider <address> <version> [--apply]";
   if (provider) {
     if (args.length !== 1) throw new ConfigError(usage);
     return { kind: "provider", name: provider, to: args[0], from: value("from"), mode, config: value("config") };

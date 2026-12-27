@@ -1816,7 +1816,7 @@ async function runStepWave(
   // commit only this checkout has. Its jobs run `terragucci run wave`, whose applying job starts the machine (./run-wave.ts).
   const runtime = settings.apply?.runtime;
   if (runtime) {
-    console.log(`wave ${options.wave}: apply.runtime is ${runtime.name}, so this repo's waves apply through the pipeline's jobs (terragucci run wave --share <n> --on ${runtime.name}), and nothing in it was applied here`);
+    console.log(`wave ${options.wave}: apply.runtime is ${runtime.on}, so this repo's waves apply through the pipeline's jobs (terragucci run wave --share <n> --on ${runtime.on}), and nothing in it was applied here`);
     return { code: EXIT.failed };
   }
   // A Terragrunt wave finds its units when it plans (chant#4848). A composed wave lists the run's roots, which chant plans together.

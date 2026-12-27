@@ -835,4 +835,4 @@ jobs:
         shell: bash
         run: |-
           set -eu
-          terragucci publish
+          terragucci release publish

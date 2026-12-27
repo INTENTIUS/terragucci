@@ -203,7 +203,7 @@ describe("terragucci modules adopt", () => {
   it("says what to publish when the version has no tag, and when nothing is published", async () => {
     const { repo } = estate();
     const pub = publisher();
-    await expect(adoptModule(repo, "modules/x", { tableOnly: true, source: pub.source, version: "2.0.0" })).rejects.toThrow(/no tag modules\/x\/v2\.0\.0.*terragucci publish/);
+    await expect(adoptModule(repo, "modules/x", { tableOnly: true, source: pub.source, version: "2.0.0" })).rejects.toThrow(/no tag modules\/x\/v2\.0\.0.*terragucci release publish/);
     const none = publisher(MODULE, []);
     await expect(adoptModule(repo, "modules/x", { tableOnly: true, source: none.source })).rejects.toThrow(/found no published version of modules\/x/);
     await expect(adoptModule(repo, "modules/x", { tableOnly: true })).rejects.toThrow(/nothing says where modules\/x is published/);

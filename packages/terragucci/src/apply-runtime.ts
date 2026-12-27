@@ -20,7 +20,7 @@ export type ApplyRuntimeName = (typeof APPLY_RUNTIMES)[number];
 
 export interface ApplyRuntimeSettings {
   /** The lexicon whose runtime starts the machines, one `chant.config.ts` lists. */
-  name: ApplyRuntimeName;
+  on: ApplyRuntimeName;
   /** The runtime's profile in `chant.config.ts`: the machine's identity, image and region. Default: the runtime's own default profile. */
   profile?: string;
   /**
@@ -39,7 +39,7 @@ export interface ApplyRuntimeSettings {
   issuer?: string;
 }
 
-export const APPLY_RUNTIME_KEYS = ["name", "profile", "secrets", "role", "issuer"] as const;
+export const APPLY_RUNTIME_KEYS = ["on", "profile", "secrets", "issuer", "role"] as const;
 /** The issuer of a machine's token: an https URL. */
 export const RUNTIME_ISSUER = /^https:\/\/[^\s/?#]+(\/[^\s?#]*)?$/;
 /** Fly's issuer, which ends in the organization a token's subject starts with. */
@@ -59,7 +59,7 @@ export function applyRuntimeProblems(v: unknown, where: string): string[] {
   if (!isMap(v)) return [`${where} must be a map (settings: ${APPLY_RUNTIME_KEYS.join(", ")})`];
   const out: string[] = [];
   for (const k of Object.keys(v)) if (!(APPLY_RUNTIME_KEYS as readonly string[]).includes(k)) out.push(`${where}.${k} is not a setting (settings: ${APPLY_RUNTIME_KEYS.join(", ")})`);
-  if (!(APPLY_RUNTIMES as readonly unknown[]).includes(v.name)) out.push(`${where}.name must be one of ${APPLY_RUNTIMES.join(", ")}`);
+  if (!(APPLY_RUNTIMES as readonly unknown[]).includes(v.on)) out.push(`${where}.on must be one of ${APPLY_RUNTIMES.join(", ")}`);
   if (v.profile !== undefined && !(typeof v.profile === "string" && RUNTIME_PROFILE.test(v.profile))) out.push(`${where}.profile must name a profile of chant.config.ts: letters, digits, ".", "_" and "-"`);
   if (v.secrets !== undefined) {
     if (!Array.isArray(v.secrets) || v.secrets.length === 0 || !v.secrets.every((s) => typeof s === "string" && SECRET.test(s))) out.push(`${where}.secrets must list the secrets that start a machine, such as [FLY_API_TOKEN]`);
@@ -67,11 +67,11 @@ export function applyRuntimeProblems(v: unknown, where: string): string[] {
   }
   if (v.role !== undefined) {
     if (typeof v.role !== "string" || !/^arn:aws[\w-]*:iam::\d{12}:role\/\S+$/.test(v.role)) out.push(`${where}.role must be an AWS role ARN, such as arn:aws:iam::123456789012:role/start-apply`);
-    else if (v.name !== "aws") out.push(`${where}.role is the role that starts a CodeBuild build, and ${where}.name is ${String(v.name)}; drop role`);
+    else if (v.on !== "aws") out.push(`${where}.role is the role that starts a CodeBuild build, and ${where}.on is ${String(v.on)}; drop role`);
   }
   if (v.issuer !== undefined) {
-    if (v.name === "aws") out.push(`${where}.issuer: a CodeBuild build takes its project's service role and presents no token; drop issuer`);
-    else if (typeof v.issuer !== "string" || !(v.name === "fly" ? FLY_ISSUER : RUNTIME_ISSUER).test(v.issuer)) out.push(`${where}.issuer must be ${v.name === "fly" ? "https://oidc.fly.io/<organization>" : "the cluster's OIDC issuer, an https URL"}`);
+    if (v.on === "aws") out.push(`${where}.issuer: a CodeBuild build takes its project's service role and presents no token; drop issuer`);
+    else if (typeof v.issuer !== "string" || !(v.on === "fly" ? FLY_ISSUER : RUNTIME_ISSUER).test(v.issuer)) out.push(`${where}.issuer must be ${v.on === "fly" ? "https://oidc.fly.io/<organization>" : "the cluster's OIDC issuer, an https URL"}`);
   }
   return out;
 }
@@ -103,8 +103,8 @@ const at = (v: unknown, ...path: string[]): unknown => path.reduce<unknown>((o, 
 
 /** {@link RuntimeIdentity} from the profile as chant.config.ts has it (undefined when it is not readable) and the machines of the waves. */
 export function runtimeIdentity(r: ApplyRuntimeSettings, profile: Record<string, unknown> | undefined, machines: readonly Omit<RuntimeMachine, "subject">[]): RuntimeIdentity {
-  if (r.name === "aws") return { issuer: null, project: text(profile?.project) ?? "<project>", machines: machines.map((m) => ({ ...m, subject: null })) };
-  if (r.name === "k8s") {
+  if (r.on === "aws") return { issuer: null, project: text(profile?.project) ?? "<project>", machines: machines.map((m) => ({ ...m, subject: null })) };
+  if (r.on === "k8s") {
     const account = `system:serviceaccount:${text(at(profile, "run", "namespace")) ?? "<namespace>"}:${text(at(profile, "run", "serviceAccount")) ?? (profile ? "default" : "<account>")}`;
     return { issuer: r.issuer ?? "https://<cluster-issuer>", project: null, machines: machines.map((m) => ({ ...m, subject: account })) };
   }
@@ -175,7 +175,7 @@ export function applyRuntimeRepoProblems(s: Pick<ProjectSettings, "apply">, repo
 export const applyRuntimeOf = (s: Pick<ProjectSettings, "apply">): ApplyRuntimeSettings | undefined => s.apply?.runtime;
 
 /** `runtime` as the committed spec's waves name it: the lexicon and its profile. */
-export const waveRuntime = (r: ApplyRuntimeSettings): { name: string; profile?: string } => ({ name: r.name, ...(r.profile !== undefined ? { profile: r.profile } : {}) });
+export const waveRuntime = (r: ApplyRuntimeSettings): { name: string; profile?: string } => ({ name: r.on, ...(r.profile !== undefined ? { profile: r.profile } : {}) });
 
 /** The profile `apply.runtime` picks, from the settings chant.config.ts holds under the lexicon's key: the named one, else its `defaultProfile`. */
 export function runtimeProfile(r: ApplyRuntimeSettings, settings: unknown): Record<string, unknown> | undefined {
@@ -189,9 +189,9 @@ export function runtimeProfile(r: ApplyRuntimeSettings, settings: unknown): Reco
 export function runtimeNotes(r: ApplyRuntimeSettings, o: { mine: boolean; profiles: unknown; image: boolean; forge: ForgeName }): string[] {
   const out: string[] = [];
   const profile = r.profile !== undefined ? `profile ${r.profile}` : "default profile";
-  if (!o.mine && o.profiles === undefined) out.push(`apply.runtime is set and chant.config.ts is the repo's own: it needs ${JSON.stringify(r.name)} in its lexicons and the ${profile} under ${r.name}.profiles`);
-  else if (!runtimeProfile(r, o.profiles)) out.push(`apply.runtime is set: write the ${profile} under ${r.name}.profiles in chant.config.ts, with the image and the identity the machine applies with; terragucci init keeps it`);
-  if (!o.image) out.push(`apply.runtime is set: the applying jobs load @intentius/chant-lexicon-${r.name}, so set image to one built FROM terragucci's that installs it`);
+  if (!o.mine && o.profiles === undefined) out.push(`apply.runtime is set and chant.config.ts is the repo's own: it needs ${JSON.stringify(r.on)} in its lexicons and the ${profile} under ${r.on}.profiles`);
+  else if (!runtimeProfile(r, o.profiles)) out.push(`apply.runtime is set: write the ${profile} under ${r.on}.profiles in chant.config.ts, with the image and the identity the machine applies with; terragucci init keeps it`);
+  if (!o.image) out.push(`apply.runtime is set: the applying jobs load @intentius/chant-lexicon-${r.on}, so set image to one built FROM terragucci's that installs it`);
   if (r.secrets?.length) out.push(`apply.runtime.secrets: whoever holds ${r.secrets.join(", ")} can use the machine's identity, so keep ${r.secrets.length === 1 ? "it" : "them"} ${o.forge === "github" ? "in the apply jobs' protected environment" : o.forge === "gitlab" ? "protected, masked and scoped to the apply jobs' environment" : "to this repository, with the default branch protected"}`);
   return out;
 }
@@ -206,6 +206,6 @@ export function runtimeNotes(r: ApplyRuntimeSettings, o: { mine: boolean; profil
  */
 export function runtimeVariables(r: ApplyRuntimeSettings, forge: ForgeName, tokenEnv: string | undefined): Record<string, string> {
   const secrets = r.secrets ?? [];
-  const git: Record<string, string> = r.name === "aws" || secrets.includes(GIT_TOKEN_VARIABLE) ? {} : { [GIT_TOKEN_VARIABLE]: forge === "gitlab" ? `$${tokenEnv ?? "GITLAB_TOKEN"}` : "${{ github.token }}" };
+  const git: Record<string, string> = r.on === "aws" || secrets.includes(GIT_TOKEN_VARIABLE) ? {} : { [GIT_TOKEN_VARIABLE]: forge === "gitlab" ? `$${tokenEnv ?? "GITLAB_TOKEN"}` : "${{ github.token }}" };
   return { ...(forge === "gitlab" ? {} : Object.fromEntries(secrets.map((s) => [s, `\${{ secrets.${s} }}`]))), ...git };
 }
