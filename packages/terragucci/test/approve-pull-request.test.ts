@@ -31,6 +31,7 @@ const config = parseConfig(YML);
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -46,6 +47,13 @@ describe("apply.approval", () => {
   it("refuses pull-request beside a rule it would pass over", () => {
     for (const beside of ["approval: pr-review", "approval: sealed", "approval: { mode: ledger, require_signed: true }"]) expect(check(`${YML}${beside}\n`), beside).toThrow(/apply\.approval/);
     expect(check("forge: github\napply:\n  when: pull-request\n  approval: pull-request\n")).toThrow(/apply\.approval/);
+  });
+
+  it("goes with approval_rules under approval: ledger, and asks for it when approval is unset", () => {
+    const rules = 'approval_rules:\n  - { roots: ["a"], count: 2 }\n';
+    expect(check(`${YML}approval: ledger\n${rules}`)).not.toThrow();
+    expect(check(`${YML}${rules}`)).toThrow(/set approval to ledger/);
+    expect(check(`${YML}approval: ledger\napproval_rules:\n  - { roots: ["a"], roles: [platform] }\n`)).toThrow(/ledger does not prove/);
   });
 });
 
@@ -151,9 +159,24 @@ describe("terragucci approve pull-request", () => {
 describe("a merge under the pull request's approval", () => {
   const files = { "terragucci.yml": `${YML}gate: always\n`, "a/main.tf": 'resource "terraform_data" "x" {\n  input = 1\n}\n', [CHANT_CONFIG]: chantConfigText(["a"], "tofu") };
 
+  /** The forge as the wave's job reads it: the commit applied is pull request 7's merge, opened by `author`. */
+  function merged(author: string): void {
+    const answers: Record<string, unknown> = {
+      pulls: [{ number: 7, merged_at: "x" }],
+      "7": { number: 7, head: { sha: "c".repeat(40) }, user: { login: author } },
+      reviews: [],
+      commits: [],
+    };
+    for (const [k, v] of Object.entries({ GITHUB_REPOSITORY: "acme/infra", GITHUB_API_URL: "https://api.test", GITHUB_SERVER_URL: "https://github.com", GITHUB_TOKEN: "t", CHANT_FORGE_TOKEN: "t" })) vi.stubEnv(k, v);
+    vi.stubGlobal("fetch", async (url: unknown) => {
+      const last = new URL(String(url)).pathname.split("/").at(-1)!;
+      return last in answers ? new Response(JSON.stringify(answers[last])) : new Response("{}", { status: 404 });
+    });
+  }
+
   /** Plan the pull request, approve what its note names, and hand back the wave's options. */
-  async function approved() {
-    const s = setup(files);
+  async function approved(more = "", actors = ["alice"], author = "ada") {
+    const s = setup({ ...files, "terragucci.yml": `${files["terragucci.yml"]}${more}` });
     // The wave's own fixture plan has no format version, which the plan's report leaves alone.
     writeFileSync(join(process.env.PLANS!, "a.json"), JSON.stringify(plan("1")));
     const out = join(tmp(), "report");
@@ -162,12 +185,45 @@ describe("a merge under the pull request's approval", () => {
     expect(readFileSync(join(out, "note.md"), "utf-8")).toContain(`terragucci approve pull-request 7 --plan ${doc.digest}`);
     git(s.work, "config", "user.name", "alice");
     git(s.work, "config", "user.email", "alice@example.com");
-    const lines: string[] = [];
-    const done = await approvePullRequest(s.work, { target: "7", plan: doc.digest, report: out, actor: "alice", log: (l) => void lines.push(l) });
-    expect(done.code, lines.join("\n")).toBe(0);
+    const by = async (actor: string): Promise<void> => {
+      const lines: string[] = [];
+      const done = await approvePullRequest(s.work, { target: "7", plan: doc.digest, report: out, actor, log: (l) => void lines.push(l) });
+      expect(done.code, lines.join("\n")).toBe(0);
+    };
+    for (const actor of actors) await by(actor);
+    merged(author);
     const opts = { wave: 1, layers: [["a"]], binary: s.bin, gate: "always" as const, env: { ...process.env } };
-    return { ...s, opts, doc };
+    return { ...s, opts, doc, by };
   }
+
+  it("leaves out the approval of the pull request's own author", { timeout: 120_000 }, async () => {
+    const { work, log, opts } = await approved("", ["github:alice"], "alice");
+    const lines: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((l: unknown) => void lines.push(String(l)));
+    expect(await applyWave(work, opts), lines.join("\n")).toBe(3);
+    expect(lines.join("\n")).toContain("the pull request's approval does not cover it");
+    expect(existsSync(log)).toBe(false);
+  });
+
+  it("counts the people a rule of approval_rules asks for", { timeout: 180_000 }, async () => {
+    const { work, log, opts, by } = await approved('approval: ledger\napproval_rules:\n  - { roots: ["a"], count: 2, not_author: false }\n', ["github:alice"]);
+    const lines: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((l: unknown) => void lines.push(String(l)));
+    expect(await applyWave(work, opts), lines.join("\n")).toBe(3);
+    expect(existsSync(log)).toBe(false);
+    await by("github:bob");
+    expect(await applyWave(work, opts), lines.join("\n")).toBe(0);
+    expect(readFileSync(log, "utf-8")).toContain("applied a");
+  });
+
+  it("passes --sign to chant, for a rule that counts signed approvals", async () => {
+    const { work } = setup(files);
+    const report = write(tmp(), { [CHANGE_SET_FILE]: JSON.stringify(DOC) });
+    const line = async (sign?: string | true) => (await approvePullRequest(work, { target: "7", plan: DOC.digest, report, actor: "alice", ...(sign ? { sign } : {}), dryRun: true, log: () => {} })).command;
+    expect(await line()).not.toContain("--sign");
+    expect(await line(true)).toMatch(/--actor alice --sign$/);
+    expect(await line("key.pub")).toMatch(/--sign key\.pub$/);
+  });
 
   it("applies the wave whose plan the approval covers", { timeout: 120_000 }, async () => {
     const { work, origin, log, opts, doc } = await approved();

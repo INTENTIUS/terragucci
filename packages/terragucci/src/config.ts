@@ -2746,7 +2746,8 @@ function mergeApprovalProblems(s: Record<string, unknown>, a: Record<string, unk
   if (mode === "pr-review") no("approval: pr-review", "a review of the pull request's head already covers every wave whose plan it saw; drop one of them");
   else if (mode !== undefined && mode !== "ledger") no(`approval: ${String(mode)}`, "the pull request's approval is one line on the ledger; set approval to ledger, or keep per-wave");
   if (isObject(s.approval) && s.approval.require_signed === true) no("approval.require_signed", "the pull request's approval is one line on the ledger; drop require_signed, or keep per-wave");
-  if (s.approval_rules !== undefined) no("approval_rules", "each rule counts the approvers of a wave's own plan; drop the rules, or keep per-wave");
+  // The rules judge the pull request's approvals too. With approval unset they make it pr-review, whose approval is a review.
+  if (mode === undefined && defaultApprovalOf(s as ProjectSettings) === "pr-review") no("approval_rules with approval unset", "the rules then count reviews, and the pull request's approval is on the ledger; set approval to ledger, or keep per-wave");
   if (a.point !== undefined) no("apply.point", "the point's answer decides each wave; drop one of them");
   if (isObject(s.waves) && s.waves.compose === true) no("waves.compose", "a composed wave plans its roots as one, which no root's plan in the pull request covers; drop one of them");
   if (s.runtime === "prow") no("runtime: prow", "Prow keeps the plan report in its own storage, where terragucci approve does not read it; keep per-wave");

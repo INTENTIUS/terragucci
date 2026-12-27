@@ -421,7 +421,7 @@ async function approveCopy(repo: string, op: string, plan: string, o: GateApprov
  * which every wave of its merge it covers applies under
  * (./approve-pull-request.ts).
  */
-export async function approvePullRequest(repo: string, o: Omit<ApproveOptions, "wave" | "sign" | "resume"> & { target: string; report?: string }): Promise<{ code: number; command: string }> {
+export async function approvePullRequest(repo: string, o: Omit<ApproveOptions, "wave" | "resume"> & { target: string; report?: string }): Promise<{ code: number; command: string }> {
   const log = o.log ?? ((l: string) => console.log(l));
   const configPath = findConfig(repo);
   const config = configPath ? await loadConfig(configPath) : {};
@@ -429,7 +429,8 @@ export async function approvePullRequest(repo: string, o: Omit<ApproveOptions, "
   const origin = originOf(url, typeof (config as { forge?: unknown }).forge === "string" ? (config as { forge: string }).forge : undefined);
   const found = await pullRequestApproval(repo, { target: o.target, ...(o.plan !== undefined ? { plan: o.plan } : {}), ...(o.report !== undefined ? { report: o.report } : {}), config, ...(origin ? { origin } : {}), ...(o.env ? { env: o.env } : {}), ...(o.fetch ? { fetch: o.fetch } : {}), log }, o.dryRun === true);
   if (!found.args) return { code: 1, command: "" };
-  const args = [...found.args, ...(o.actor ? ["--actor", o.actor] : [])];
+  // A rule that leaves out the author counts signed approvals alone.
+  const args = [...found.args, ...(o.actor ? ["--actor", o.actor] : []), ...(o.sign === undefined ? [] : o.sign === true ? ["--sign"] : ["--sign", o.sign])];
   const command = `chant ${args.map(quote).join(" ")}`;
   if (o.dryRun) {
     log(`would run: ${command}`);

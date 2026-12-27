@@ -63,7 +63,7 @@
  *   terragucci forge check [--config <file>] [--project <host/path>] [--forge <f>] [--repo <owner/name>] [--default-branch <b>] [--owner-id <id>] [--repo-id <id>] [--no-roots] [--require-clouds]   (the identities contract next to the live forge and cloud setup; read-only)
   terragucci approve [wave-<k> | <migration>] [--plan <digest>] [--sign [<key>]] [--actor <name>] [--dry-run] [--no-resume]
  *   terragucci approve [wave-<k> | <migration>] [--plan <digest>] [--sign [<key>]] [--actor <name>] [--dry-run] [--no-resume]   (approve a waiting wave's or migration's digest on chant/lifecycle, then start its apply again with your token)
- *   terragucci approve pull-request <n> --plan <digest> [--report <dir>] [--actor <name>] [--dry-run]   (under apply.approval: pull-request, approve a pull request's plans for every wave of its merge)
+ *   terragucci approve pull-request <n> --plan <digest> [--report <dir>] [--sign [<key>]] [--actor <name>] [--dry-run]   (under apply.approval: pull-request, approve a pull request's plans for every wave of its merge)
  *   terragucci approve export|unlock <root> --plan <digest> [--sign [<key>]] [--actor <name>] [--dry-run]   (approve a state export request, or the release of a state lock)
  *   terragucci approve ephemeral <pr> --plan <digest> [--sign [<key>]] [--actor <name>] [--dry-run]   (approve a pull request's ephemeral copy)
  *   terragucci approve action <root> --plan <digest> [--sign [<key>]] [--actor <name>] [--dry-run]   (approve a day-2 action's request; the requester's own approval never counts)
@@ -300,7 +300,7 @@ const USAGE = `usage:
   terragucci guard check "<command line>"   say whether the agent guard lets a command line run (exit 1 when it refuses)
   terragucci guard install [--config <file>] [--dir <dir>] [--no-hook]   refuse apply, destroy and -auto-approve in this repo's pipeline roots, for a coding agent's shell
   terragucci approve [wave-<k> | <migration>] [--plan <digest>] [--sign [<key>]] [--actor <name>] [--dry-run] [--no-resume]
-  terragucci approve pull-request <n> --plan <digest> [--report <dir>] [--actor <name>] [--dry-run]   approve a pull request's plans for every wave of its merge
+  terragucci approve pull-request <n> --plan <digest> [--report <dir>] [--sign [<key>]] [--actor <name>] [--dry-run]   approve a pull request's plans for every wave of its merge
   terragucci approve export <root> --plan <digest> [--sign [<key>]] [--actor <name>] [--dry-run]   approve a state export request
   terragucci approve unlock <root> --plan <digest> [--sign [<key>]] [--actor <name>] [--dry-run]   approve releasing a state lock
   terragucci approve ephemeral <pr> --plan <digest> [--sign [<key>]] [--actor <name>] [--dry-run]   approve a pull request's ephemeral copy
@@ -1273,9 +1273,9 @@ async function run(argv: string[]): Promise<number> {
           return done.code;
         }
         if (args[0] === "pull-request" && args.length > 1) {
-          if (args.length !== 2 || sign !== undefined) throw new ConfigError("approve pull-request takes one pull request: terragucci approve pull-request <n> --plan <digest> [--report <dir>]");
+          if (args.length !== 2) throw new ConfigError("approve pull-request takes one pull request: terragucci approve pull-request <n> --plan <digest> [--report <dir>] [--sign [<key>]]");
           const report = str(flags, "report");
-          const done = await approvePullRequest(cwd, { target: args[1]!, ...(plan !== undefined ? { plan } : {}), ...(report !== undefined ? { report: resolve(cwd, report) } : {}), ...(str(flags, "actor") ? { actor: str(flags, "actor") } : {}), dryRun: flags["dry-run"] === true });
+          const done = await approvePullRequest(cwd, { target: args[1]!, ...(plan !== undefined ? { plan } : {}), ...(report !== undefined ? { report: resolve(cwd, report) } : {}), ...(sign !== undefined ? { sign } : {}), ...(str(flags, "actor") ? { actor: str(flags, "actor") } : {}), dryRun: flags["dry-run"] === true });
           return done.code;
         }
         if (isGateKeyword(args)) {
