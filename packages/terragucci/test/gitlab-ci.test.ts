@@ -54,6 +54,12 @@ describe("gitlabCi", () => {
     expect(gitlabCi(before, included)).toBe(before);
   });
 
+  it("takes a pipeline file with an include of its own, as drift, promotion and respond.commit write, so init runs again", () => {
+    const withDrift = `include:\n  - local: .gitlab/terragucci-drift.yml\n${included}`;
+    const first = gitlabCi(undefined, withDrift);
+    expect(gitlabCi(first, withDrift)).toBe(first);
+  });
+
   it("refuses an include it cannot add a line to, and says what to add", () => {
     expect(() => gitlabCi("include: other.yml\n", included)).toThrow(/write its include as a list and add `- local: \.gitlab\/terragucci\.yml` to it/);
     expect(() => gitlabCi("include: [other.yml]\n", included)).toThrow(/write its include as a list/);
