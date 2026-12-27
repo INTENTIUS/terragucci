@@ -32,7 +32,7 @@ import type { Fetch } from "./forge";
 import { remoteRepository } from "./remote";
 
 /** The forge's API, read from the checkout's origin and the approver's environment. */
-interface Origin {
+export interface Origin {
   forge: ForgeName;
   host: string;
   /** Scheme, host and port of the forge's web address: the origin's own for http(s), https and the host for ssh. */
@@ -49,7 +49,7 @@ export function originOf(url: string, configured?: string): Origin | undefined {
 }
 
 /** The approver's token for the forge, from the environment, else from `gh auth token` on GitHub. */
-function tokenFor(forge: ForgeName, env: NodeJS.ProcessEnv): string | undefined {
+export function approverToken(forge: ForgeName, env: NodeJS.ProcessEnv): string | undefined {
   if (forge === "gitlab") return env.GITLAB_TOKEN || undefined;
   if (forge === "forgejo") return env.FORGEJO_TOKEN || undefined;
   if (env.GH_TOKEN || env.GITHUB_TOKEN) return env.GH_TOKEN || env.GITHUB_TOKEN;
@@ -57,7 +57,7 @@ function tokenFor(forge: ForgeName, env: NodeJS.ProcessEnv): string | undefined 
   return r.status === 0 && r.stdout.trim() ? r.stdout.trim() : undefined;
 }
 
-const TOKEN_ENV: Record<ForgeName, string> = { github: "GH_TOKEN (or gh auth login)", forgejo: "FORGEJO_TOKEN", gitlab: "GITLAB_TOKEN" };
+export const APPROVER_TOKEN_ENV: Record<ForgeName, string> = { github: "GH_TOKEN (or gh auth login)", forgejo: "FORGEJO_TOKEN", gitlab: "GITLAB_TOKEN" };
 
 /**
  * After an approval of `wave`, start its apply again with the approver's
@@ -69,8 +69,8 @@ export async function resumeAfterApproval(o: { origin: Origin; wave: { wave: num
   const doFetch: Fetch = o.fetch ?? fetch;
   const { forge, host, web, path } = o.origin;
   const later = "the pipeline's resume job applies it on its next run when apply.resume is set; otherwise run its job again, or comment /terragucci apply";
-  const token = tokenFor(forge, env);
-  if (!token) return `not resumed from here: no token in ${TOKEN_ENV[forge]}; ${later}`;
+  const token = approverToken(forge, env);
+  if (!token) return `not resumed from here: no token in ${APPROVER_TOKEN_ENV[forge]}; ${later}`;
   try {
     if (forge === "github" || forge === "gitlab") {
       // chant starts the job that waited again, from the run locator it recorded on the pending fact, and leaves alone a run still going, that succeeded or that was resumed already.

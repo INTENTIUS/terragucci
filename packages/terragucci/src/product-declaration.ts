@@ -26,7 +26,7 @@ import { quorumOf } from "./approval";
 import { commitWords, TERRAGUCCI_WORDS } from "./ci-words";
 import { main } from "./cli";
 import { CHANT_EXIT } from "@intentius/chant/exit-codes";
-import { applyWhenOf, BUILT_IN, defaultApprovalOf, EPHEMERAL_TTL, LOCKS, RESPONSES, responseTo, type ForgeName, type RespondEvent } from "./config";
+import { applyWhenOf, BUILT_IN, defaultApprovalOf, EPHEMERAL_TTL, LOCKS, MERGE_APPROVALS, PROMOTE_APPROVALS, RESPONSES, responseTo, type ForgeName, type RespondEvent } from "./config";
 import { configSchema } from "./config-schema";
 import { envelope } from "./envelope";
 import { CHANT_DRIFT_EXIT } from "./render-chant-drift";
@@ -34,10 +34,6 @@ import { reviewInput } from "./review-agent";
 import { templatesSettings } from "./templates";
 
 const SRC = dirname(fileURLToPath(import.meta.url));
-const ISSUE = (n: number): string => `INTENTIUS/terragucci#${n}`;
-const gap = (n: number, ...ids: string[]): Record<string, Support> => Object.fromEntries(ids.map((id) => [id, { gap: ISSUE(n) }]));
-/** The capabilities terragucci has yet to take. */
-const CAPABILITIES = 1604;
 
 /** terragucci's words with the comment commands a terragucci pipeline answers: `action`, and `fmt` under respond.commit, too. */
 const WORDS = { ...TERRAGUCCI_WORDS, commands: { ...commitWords().commands, action: "action" as const } };
@@ -50,6 +46,7 @@ const SUPPORT: Readonly<Record<string, Support>> = {
   ...supported("stage.release plans", "stage.release targets"),
   ...supported(
     "command.init", "command.init --forge", "command.init --gate", "command.init --dry-run", "command.init --no-bucket-check",
+    // `config identities` narrows to one environment with the shared --env. --project is terragucci's own flag beside it: it names the project of a control repository's terragucci.yml, a file plywood has no kind of.
     "command.config check", "command.config check --config", "command.config identities", "command.config identities --config", "command.config identities narrow",
     "command.forge check", "command.forge check --forge", "command.forge check --repo", "command.forge check --default-branch", "command.forge check --require-clouds",
     "command.approve", "command.approve --plan", "command.approve ephemeral",
@@ -93,8 +90,7 @@ const SUPPORT: Readonly<Record<string, Support>> = {
   ...supported("config.apply.merge_method"),
   ...supported("config.risk.questions"),
   ...supported("config.approval_rules.<rule>.all", "config.approval_rules.<rule>.any", "config.telemetry.endpoint"),
-  // A merge's waves each wait for their own plan's approval; one approval of the pull request covers them under promote.approval alone.
-  ...gap(CAPABILITIES, "config.apply.approval"),
+  ...supported("config.apply.approval"),
   "config.locks.grain": { refused: "a Terraform state locks as a whole, so one lock covers a root" },
   "config.forges": { refused: "one repository has one forge, which `forge` names or the origin remote settles" },
 
@@ -150,6 +146,8 @@ function terragucciConfig(forge: ForgeName, scenario: ProductScenario): Record<s
   // A scenario that promotes and applies on a merge says so, since promotion alone means release. A release takes the approval the scenario chose.
   const merges = rest.promotion !== undefined && scenario.applyMode === "on-merge" && apply === undefined;
   const approval = scenario.applyMode === "release" ? scenario.rulings["stage.approval coverage"] : undefined;
+  // A merge's scenario that chose the waves one approval covers.
+  const covers = scenario.rulings["stage.merge approval coverage"];
   const onSchedule = scenario.applyMode === "before-merge" && forge === "gitlab";
   return {
     forge,
@@ -157,6 +155,7 @@ function terragucciConfig(forge: ForgeName, scenario: ProductScenario): Record<s
     ...rest,
     // A merge request note starts no pipeline, so GitLab reads `/terragucci apply` on a schedule, which merges with a token.
     ...(onSchedule ? { comments: "*/5 * * * *", apply: { ...apply, merge_token_env: "MERGE_TOKEN" } } : apply ? { apply } : merges ? { apply: { when: "merge" } } : {}),
+    ...(covers !== undefined ? { apply: { ...apply, when: "merge", approval: covers } } : {}),
     ...(approval !== undefined ? { promote: { ...rest.promote, approval } } : {}),
     ...(environments ? { environments: Object.fromEntries(Object.entries(environments).map(([name, e]) => [name, { roots: [name], ...(e as object) }])) } : {}),
     ...(ephemeral ? { ephemeral: { roots: ["dev"], ...ephemeral } } : {}),
@@ -253,8 +252,8 @@ export const declaration: ProductDeclaration = {
     "exit.guard": CHANT_EXIT.failed,
     "json.status of 0": envelope("config check", 0, {}).status,
   }),
-  // promote.approval selects another than its default, per-wave. A merge's approval is per-wave too, which the words carry (./ci-words.ts `approval`).
-  choices: { "stage.approval coverage": ["per-wave", "pull-request", "promotion"] },
+  // promote.approval and apply.approval select another than their default, per-wave, which the words carry for a merge (./ci-words.ts `approval`).
+  choices: { "stage.approval coverage": PROMOTE_APPROVALS, "stage.merge approval coverage": MERGE_APPROVALS },
   cli: (argv, { cwd }) => run(argv, cwd),
   render: (forge, scenario) => render(forge as ForgeName, scenario),
   manifests: [join(SRC, "../../../package.json"), join(SRC, "../package.json")],

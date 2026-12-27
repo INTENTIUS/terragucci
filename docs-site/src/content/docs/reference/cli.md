@@ -1035,6 +1035,7 @@ The command reads the forge with GET requests only, and sends AWS one action, `G
 
 ```bash
 terragucci approve [wave-<k> | <migration>] [--plan <digest>] [--actor <name>] [--sign [<key>]] [--dry-run] [--no-resume]
+terragucci approve pull-request <n> --plan <digest> [--report <dir>] [--actor <name>] [--dry-run]
 terragucci approve export <root> --plan <digest> [--sign]
 terragucci approve unlock <root> --plan <digest> [--sign]
 terragucci approve ephemeral <pr> --plan <digest> [--sign]
@@ -1045,6 +1046,8 @@ terragucci approve release <env> [--plan <digest>] [--sign]
 |---|---|
 | `wave-<k>` | the wave to approve; needed only when several wait and no `--plan` picks one |
 | `<migration>` | a [state migration](/terragucci/reference/migration-files/) wave 1 waits on, by name: it approves the migration's digest and resumes wave 1; needed only when another gate waits too and no `--plan` picks one |
+| `pull-request <n>` | under [`apply.approval: pull-request`](/terragucci/reference/config/#one-approval-for-a-merge), approve the plans of pull request `<n>` for every wave of its merge. It reads the change set the plan job kept for the head, with `GH_TOKEN` or `gh auth login`, `GITLAB_TOKEN` or `FORGEJO_TOKEN`, checks it against `--plan`, prints its roots, destroys and replacements, and stores it on `chant/lifecycle` with the approval |
+| `--report` | with `pull-request`, a downloaded plan report to read the change set from, with no forge token |
 | `--plan` | the digest you read, from a chat message, a plan note or a report: approve only a wave waiting for exactly that digest. When none does, it approves nothing, prints the digest waiting and exits 1 |
 | `--actor` | the name the approval records; under `approval: sealed`, your principal in the signers file |
 | `--sign` | seal the approval with this key, or with git's `user.signingkey` when no key is given; the default under `approval: sealed` |

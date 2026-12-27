@@ -23,7 +23,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ruleLeavesOutAuthor } from "@intentius/chant/product/defaults";
-import { APPROVALS, approvalModeOf, ConfigError, defaultApprovalOf, requireSignedOf, type Approval, type ApprovalRuleNode, type OverrideEntry, type PolicyOutcome, type TerragucciConfig } from "./config";
+import { applyWhenOf, APPROVALS, approvalModeOf, ConfigError, defaultApprovalOf, requireSignedOf, type Approval, type ApprovalRuleNode, type OverrideEntry, type PolicyOutcome, type TerragucciConfig } from "./config";
 import { quorumRuleLine, quorumRules, quorumRulesFor, quorumTreeProgress, type GateQuorumNode, type GateQuorumRuleProgress } from "@intentius/chant/gate-decision";
 import { configAtBase } from "./report/policy";
 import type { ReportApprovalRule } from "./report/schema";
@@ -46,6 +46,8 @@ export interface ApprovalRule extends ApprovalMode, SealRule {
   overrideEntries?: OverrideEntry[];
   /** The decision point every wave gate asks: `apply.point` in the config at base (./point-gate.ts). Unset, the gate waits for an approval. */
   point?: string;
+  /** `apply.approval: pull-request` at base: an approval of the merged pull request's plans applies every wave it covers. */
+  byPullRequest?: boolean;
   /** `approval.require_signed` at base: an unsigned approval on the ledger counts for nothing. */
   requireSigned?: boolean;
   /** `agent.token_env` at base: the variable holding the agent's token, whose user never approves (./involved.ts). */
@@ -128,7 +130,10 @@ export async function approvalRule(repo: string, options: { at?: string; config?
   const point = own && typeof read.config.apply?.point === "string" ? read.config.apply.point : undefined;
   const approvalRules = own && Array.isArray(read.config.approval_rules) && read.config.approval_rules.length > 0 ? quorumOf(read.config.approval_rules) : undefined;
   const policyOutcomes = own && Array.isArray(read.config.policy?.outcomes) && read.config.policy.outcomes.some((o) => o !== "deny") ? read.config.policy.outcomes : undefined;
-  return { ...effectiveApproval(key, seal.gates.size, options.flag, "at base", own ? defaultApprovalOf(read.config) : undefined), ...seal, ...(own && rulesNeedProof(read.config.approval_rules) ? { rulesNeedProof: true } : {}), base, overriders, ...(point ? { point } : {}), ...(requireSigned ? { requireSigned } : {}), ...(agentTokenEnv ? { agentTokenEnv } : {}), ...(agentLogin ? { agentLogin } : {}), ...(approvalRules ? { approvalRules } : {}), ...(policyOutcomes ? { policyOutcomes } : {}), ...(overrideEntries.length ? { overrideEntries } : {}) };
+  const mode = effectiveApproval(key, seal.gates.size, options.flag, "at base", own ? defaultApprovalOf(read.config) : undefined);
+  const byPullRequest = own && applyWhenOf(read.config) !== "pull-request" && read.config.apply?.approval === "pull-request";
+  if (byPullRequest && mode.mode !== "ledger") throw new ConfigError(`apply.approval is pull-request at base and approval is ${mode.mode} (${mode.source}); the pull request's approval is one line on the ledger, so set approval to ledger or apply.approval to per-wave`);
+  return { ...mode, ...(byPullRequest ? { byPullRequest } : {}), ...seal, ...(own && rulesNeedProof(read.config.approval_rules) ? { rulesNeedProof: true } : {}), base, overriders, ...(point ? { point } : {}), ...(requireSigned ? { requireSigned } : {}), ...(agentTokenEnv ? { agentTokenEnv } : {}), ...(agentLogin ? { agentLogin } : {}), ...(approvalRules ? { approvalRules } : {}), ...(policyOutcomes ? { policyOutcomes } : {}), ...(overrideEntries.length ? { overrideEntries } : {}) };
 }
 
 /**

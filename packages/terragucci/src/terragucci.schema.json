@@ -185,6 +185,13 @@
             "pull-request"
           ]
         },
+        "approval": {
+          "enum": [
+            "per-wave",
+            "pull-request"
+          ],
+          "description": "With when: merge, the waves one approval of a merged pull request covers. per-wave (the default): each wave's own plan. pull-request: every wave whose plan the pull request's approval covers."
+        },
         "merge": {
           "enum": [
             "manual",
@@ -4318,6 +4325,13 @@
                 "merge",
                 "pull-request"
               ]
+            },
+            "approval": {
+              "enum": [
+                "per-wave",
+                "pull-request"
+              ],
+              "description": "With when: merge, the waves one approval of a merged pull request covers. per-wave (the default): each wave's own plan. pull-request: every wave whose plan the pull request's approval covers."
             },
             "merge": {
               "enum": [

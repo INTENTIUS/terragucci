@@ -185,7 +185,7 @@ import type { GateAnswerRef } from "@intentius/chant/point-decision";
 import { anyRootGate, environmentOf, strictestGate, topGate, waveGate as rootsGate } from "./environments";
 import { rootsByGroup } from "./cloud-identity";
 import { CHANT_EXIT } from "@intentius/chant/exit-codes";
-import { committedSpecAt, WAVE_CLIENT, WAVES_SPEC, readCallFile, readWaveRecord, specAtBase, waveCallArgv, waveExit, waveRecordPath, wavesStepSpec, writeSpec, type WaveCall, type WaveRequest } from "./chant-waves";
+import { committedSpecAt, WAVE_CLIENT, WAVES_SPEC, readCallFile, readWaveRecord, specAtBase, waveCallArgv, waveExit, waveRecordPath, wavesByPullRequest, wavesStepSpec, writeSpec, type WaveCall, type WaveRequest } from "./chant-waves";
 import { compositionFor, compositionLine, composeTarget, isComposeTarget, specWavesWithRun, stepWavesWithRun, wavesWithRun, type Composition } from "./compose";
 import { composeGroup } from "@intentius/chant-lexicon-terraform/components/compose-group";
 import { groupOf } from "./cloud-identity";
@@ -1866,7 +1866,7 @@ async function runStepWave(
   const costAt = await costRule(repo, settings.cost, at.base, ctx.configPath ? { config: ctx.configPath } : {});
   // The pipeline's risk hold at base, else risk.approve_above at base: it only adds approvals and never reads allow_unattended.
   const risk = (firstStageRules(repo, at.base) ?? topLevelRules(settings)).holds?.risk;
-  const spec = wavesStepSpec({
+  const own = wavesStepSpec({
     ...(risk ? { risk } : {}),
     ...(costAt.setting && costAt.approveAbove !== undefined && !costAt.error ? { cost: costHold(costAt.setting, costAt.approveAbove, costHoldEnv(settings)) } : {}),
     ...(Object.keys(workspaces).length ? { workspaces } : {}),
@@ -1893,6 +1893,8 @@ async function runStepWave(
     // On the step chant applies, so chant stands the wave down for a newer push (chant#4581), before the approval is spent.
     ...(options.standDown ? { standDown: true } : {}),
   });
+  // apply.approval: pull-request at base: every wave takes the pull request's approval.
+  const spec = rule?.byPullRequest ? wavesByPullRequest(own) : own;
   const text = writeSpec(repo, spec);
   let base = at.base;
   if (committedSpecAt(repo, at.base) !== text) {

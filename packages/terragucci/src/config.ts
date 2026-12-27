@@ -189,6 +189,14 @@ export const DEFAULT_APPLY_WHEN = "release" as const;
  * `.chant/pipeline.ts`, so terragucci holds no default of its own.
  */
 export const PROMOTE_APPROVALS = ["per-wave", "pull-request", "promotion"] as const;
+/**
+ * `apply.approval`: the waves one approval of a merged pull request covers.
+ * `per-wave` (chant's default for every CI product): each wave's own plan.
+ * `pull-request`: every wave whose plan the pull request's approval covers
+ * (./approve-pull-request.ts), and a wave whose plan moved waits at its own gate.
+ */
+export const MERGE_APPROVALS = ["per-wave", "pull-request"] as const;
+export type MergeApproval = (typeof MERGE_APPROVALS)[number];
 /** With `apply.when: pull-request`, who merges once every wave applied: a person (default), or terragucci. */
 export const APPLY_MERGE = ["manual", "auto"] as const;
 /** `apply.merge_method`: how `merge: auto` merges. GitLab's API has no rebase merge. Unset, the forge's own default. */
@@ -268,6 +276,8 @@ export type ApplyRequire = (typeof APPLY_REQUIRES)[number];
  */
 export interface ApplySettings {
   when?: ApplyWhen;
+  /** With `when: merge`, the waves one approval covers (MERGE_APPROVALS). */
+  approval?: MergeApproval;
   merge?: ApplyMerge;
   merge_token_env?: string;
   /** With `merge: auto`, how the merge is made (APPLY_MERGE_METHODS). */
@@ -2001,6 +2011,7 @@ function checkSettings(s: unknown, where: string, problems: string[]): void {
   } else oneOf(s.approval, APPROVALS, `${where}.approval`, problems);
   const mode = isObject(s.approval) ? s.approval.mode : s.approval;
   if (s.apply !== undefined) checkApply(s.apply, `${where}.apply`, problems, s.forge, mode);
+  if (isObject(s.apply) && s.apply.approval !== undefined) problems.push(...mergeApprovalProblems(s, s.apply, `${where}.apply.approval`, mode));
   if (s.labels !== undefined) {
     if (!isObject(s.labels) || Object.keys(s.labels).length === 0) problems.push(`${where}.labels must map pull request labels to lists of root globs, such as prod: ["envs/prod/**"]`);
     else for (const [label, globs] of Object.entries(s.labels)) {
@@ -2719,6 +2730,27 @@ export function gitlabPrApplyProblems(s: Record<string, unknown>, where: string)
 /** Why GitLab has no plan-time locks: no merge request event runs a pipeline from the default branch. */
 export const NO_GITLAB_PLAN_LOCKS = "plan is not supported on GitLab, where no merge request event runs a job from the default branch that could hold the lock; leave locks unset, and with apply.when: pull-request a merge request locks its roots on `/terragucci apply` or `/terragucci lock`";
 
+/**
+ * The problems with `apply.approval`. It is for the waves of a merge, and
+ * `pull-request` is an approval on the ledger for the pull request's plans, so
+ * a setting that says otherwise who approves a wave is refused beside it.
+ */
+function mergeApprovalProblems(s: Record<string, unknown>, a: Record<string, unknown>, where: string, mode: unknown): string[] {
+  const problems: string[] = [];
+  oneOf(a.approval, MERGE_APPROVALS, where, problems);
+  if (a.when !== undefined && a.when !== "merge") problems.push(`${where} is for the waves a merge applies; set apply.when to merge, or drop it${a.when === "release" ? " and set promote.approval" : ""}`);
+  if (a.approval !== "pull-request") return problems;
+  const no = (key: string, why: string): void => void problems.push(`${where}: pull-request and ${key} do not go together: ${why}`);
+  if (mode === "pr-review") no("approval: pr-review", "a review of the pull request's head already covers every wave whose plan it saw; drop one of them");
+  else if (mode !== undefined && mode !== "ledger") no(`approval: ${String(mode)}`, "the pull request's approval is one line on the ledger; set approval to ledger, or keep per-wave");
+  if (isObject(s.approval) && s.approval.require_signed === true) no("approval.require_signed", "the pull request's approval is one line on the ledger; drop require_signed, or keep per-wave");
+  if (s.approval_rules !== undefined) no("approval_rules", "each rule counts the approvers of a wave's own plan; drop the rules, or keep per-wave");
+  if (a.point !== undefined) no("apply.point", "the point's answer decides each wave; drop one of them");
+  if (isObject(s.waves) && s.waves.compose === true) no("waves.compose", "a composed wave plans its roots as one, which no root's plan in the pull request covers; drop one of them");
+  if (s.runtime === "prow") no("runtime: prow", "Prow keeps the plan report in its own storage, where terragucci approve does not read it; keep per-wave");
+  return problems;
+}
+
 function checkApply(a: unknown, where: string, problems: string[], forge?: unknown, approval?: unknown): void {
   if (!isObject(a)) {
     problems.push(`${where} must be a map (settings: ${APPLY_KEYS.join(", ")})`);
@@ -2789,7 +2821,7 @@ function checkEphemeral(e: unknown, where: string, problems: string[], s: Record
   if (s.forge === "gitlab" && isObject(s.gitlab) && s.gitlab.token === "protected") problems.push(`${where}: ${EPHEMERAL_NOT_PROTECTED}`);
 }
 
-export const APPLY_KEYS = ["when", "merge", "merge_token_env", "merge_method", "requires", "resume", "branches", "point", "runtime"];
+export const APPLY_KEYS = ["when", "approval", "merge", "merge_token_env", "merge_method", "requires", "resume", "branches", "point", "runtime"];
 
 /** A decision point's name, as chant's points file declares it. */
 export const POINT_NAME = /^[a-z][a-z0-9-]*$/;
@@ -3533,6 +3565,7 @@ export function mergeOnlySettings(s: ProjectSettings): MergeOnly[] {
   const no = (key: string, why: string): void => void out.push({ at: `config.${key}`, why, move: `drop ${key}` });
   if (s.apply?.branches && Object.keys(s.apply.branches).length > 0) no("apply.branches", "a push to a named branch applies its roots");
   if (s.apply?.resume !== undefined) no("apply.resume", "the resume job applies a waiting wave of a merge");
+  if (s.apply?.approval !== undefined) no("apply.approval", "it says which waves of a merge one approval covers, and promote.approval says it for a release");
   if ((s.waves?.jobs ?? 1) > 1) no("waves.jobs", "a wide wave of a merge applies in several jobs");
   if (s.control !== undefined) no("control", "the control repo is told once the waves of a merge applied");
   if (s.agent?.["apply-failed"]) no("agent.apply-failed", "the agent reads the failed applies the waves of a merge record");

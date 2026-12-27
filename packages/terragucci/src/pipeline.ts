@@ -88,7 +88,7 @@ import type { OpWaveHolds, OpWaveHook, OpWaveHooks } from "@intentius/chant/op";
 import { environmentSetsProblems, type EnvironmentSet, type EnvironmentSets } from "@intentius/chant/components";
 import { applyRuntimeOf, waveRuntime } from "./apply-runtime";
 import { globMatch } from "./detect";
-import { WAVES_APPROVALS, WAVES_OP, WAVES_SPEC, waveName } from "./chant-waves";
+import { PULL_REQUEST_GATE, WAVES_APPROVALS, WAVES_OP, WAVES_SPEC, waveName } from "./chant-waves";
 import { approveAbove, costHold, costHoldEnv } from "./cost";
 import { applyWhenOf, approvalModeOf, ConfigError, ENVIRONMENT_STAGE_KEYS, normalizeGate, type ApprovalRuleNode, type Gate, type EnvironmentSetSettings, type ProjectSettings, type RiskSettings, type StageApprovalRule } from "./config";
 import { environmentOf, topGate } from "./environments";
@@ -211,9 +211,6 @@ function releaseDefaults(settings: ProjectSettings): NonNullable<PipelineConfigI
     ...(settings.cost && over !== undefined ? { holds: { cost: costHold(settings.cost, over, costHoldEnv(settings)) } } : {}),
   };
 }
-
-/** The gate of a pull request's approval on the `tf-apply` ledger, which `promote.approval: pull-request` reads. */
-export const PULL_REQUEST_GATE = "pull-request";
 
 /** The stage keys of one environment, as `pipelineFromConfig` reads them, with its rules in chant's words. */
 function stageConfig(e: NonNullable<ProjectSettings["environments"]>[string]): PipelineEnvironmentConfig {

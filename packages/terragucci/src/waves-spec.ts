@@ -47,7 +47,7 @@ import type { GateQuorumNode } from "@intentius/chant/gate-decision";
 import { atmosStateReads as terraformAtmosReads } from "@intentius/chant-lexicon-terraform/state-reads";
 import { approvalRule } from "./approval";
 import { atmosEdges } from "./atmos";
-import { WAVES_APPROVALS, WAVES_OP, WAVES_SPEC, waveCallArgv, wavesSpecText } from "./chant-waves";
+import { WAVES_APPROVALS, WAVES_OP, WAVES_SPEC, waveCallArgv, wavesByPullRequest, wavesSpecText } from "./chant-waves";
 import { isComposeTarget, stepWavesWithRun, type Composition } from "./compose";
 import type { WaveMember } from "@intentius/chant/gated-waves";
 import { ConfigError, LEDGER_PROVES_NOBODY, normalizeGate, resolveRepo, type Gate } from "./config";
@@ -298,7 +298,8 @@ export async function wavesSpecReach(repo: string, o: WavesSpecAtOptions): Promi
     ...(staged.replanDependents?.length ? { replanDependents: [...staged.replanDependents] } : {}),
     waves,
   } as OpWavesSpec;
-  return { spec, ...(composition ? { composition } : {}), migrationMembers, nothing };
+  // apply.approval: pull-request at this commit: chant's product spec gives each wave the pull request's approval.
+  return { spec: rule.byPullRequest ? wavesByPullRequest(spec) : spec, ...(composition ? { composition } : {}), migrationMembers, nothing };
 }
 
 /**

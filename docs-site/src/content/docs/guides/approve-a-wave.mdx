@@ -303,6 +303,23 @@ Works on every forge. GitLab's merge request approvals name no commit, so there 
 
 </Steps>
 
+## Approve every wave at once
+
+With `apply.approval: pull-request`, one approval of the pull request's plans covers each wave of its merge:
+
+```yaml
+apply:
+  approval: pull-request
+```
+
+Read the plan note, then run the command it names from a checkout, before or after the merge:
+
+```bash
+npx terragucci approve pull-request 42 --plan jcs1-sha256:2c5a... --actor github:alice
+```
+
+It prints the roots, the destroys and the replacements it approves. Each wave plans again and applies while its plan is covered. A wave whose plan moved waits at its own gate, and `terragucci approve wave-<k>` approves it. A wave that already waited when you approved runs again as in [step 4](#approve-from-a-checkout). [The setting's reference](/terragucci/reference/config/#one-approval-for-a-merge) lists the approval modes it goes with.
+
 ## Roots on HCP Terraform
 
 terragucci's gate reads neither HCP Terraform's run approvals nor its locks, so set workspaces to local execution; remote execution adds HCP's own approvals and locks.

@@ -513,6 +513,8 @@ export interface FetchReportOptions {
   pollMs?: number;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
+  /** The files to take out of the report. Default: the plan note and report.json. */
+  files?: readonly string[];
 }
 
 
@@ -556,14 +558,14 @@ export async function fetchPlanReport(f: ReviewForge, bytes: ArtifactFiles, subj
   if (!zip) return `no plan report: run ${id} kept none`;
   mkdirSync(dir, { recursive: true });
   const kept: string[] = [];
-  for (const name of [PLAN_NOTE_FILE, "report.json"]) {
+  for (const name of o.files ?? [PLAN_NOTE_FILE, "report.json"]) {
     const text = entryOf(zip, name);
     if (text !== undefined) {
       writeFileSync(join(dir, name), text);
       kept.push(name);
     }
   }
-  return `the plan report of run ${id}: ${kept.length ? kept.join(", ") : "no plan note and no report in it"}`;
+  return `the plan report of run ${id}: ${kept.length ? kept.join(", ") : o.files ? `no ${o.files.join(", ")} in it` : "no plan note and no report in it"}`;
 }
 
 /**

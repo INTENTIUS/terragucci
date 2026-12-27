@@ -63,6 +63,7 @@ import { reportRuleLine } from "./approval";
 import type { ReportApprovalRule } from "./report/schema";
 import { ConfigError, findConfig, loadConfig, resolveRepo, type Approval } from "./config";
 import type { Fetch } from "./forge";
+import { pullRequestApproval } from "./approve-pull-request";
 import { originOf, resumeAfterApproval } from "./resume";
 import { keptPath, MIGRATE_LEDGER, MIGRATE_OP } from "./migrate";
 import { gatedRequestAttachmentPath } from "@intentius/chant/lifecycle/gated-request";
@@ -411,6 +412,31 @@ async function approveCopy(repo: string, op: string, plan: string, o: GateApprov
   }
   const code = runChant(repo, args, command, o, log);
   if (code === 0) log(`approved the ephemeral copy of ${op}; ${GATE_KEYWORDS.ephemeral.next()}`);
+  return { code, command };
+}
+
+/**
+ * `terragucci approve pull-request <n> --plan <digest>`, under
+ * `apply.approval: pull-request`: one approval of the pull request's plans,
+ * which every wave of its merge it covers applies under
+ * (./approve-pull-request.ts).
+ */
+export async function approvePullRequest(repo: string, o: Omit<ApproveOptions, "wave" | "sign" | "resume"> & { target: string; report?: string }): Promise<{ code: number; command: string }> {
+  const log = o.log ?? ((l: string) => console.log(l));
+  const configPath = findConfig(repo);
+  const config = configPath ? await loadConfig(configPath) : {};
+  const url = spawnSync("git", ["remote", "get-url", "origin"], { cwd: repo, encoding: "utf-8" }).stdout?.trim() ?? "";
+  const origin = originOf(url, typeof (config as { forge?: unknown }).forge === "string" ? (config as { forge: string }).forge : undefined);
+  const found = await pullRequestApproval(repo, { target: o.target, ...(o.plan !== undefined ? { plan: o.plan } : {}), ...(o.report !== undefined ? { report: o.report } : {}), config, ...(origin ? { origin } : {}), ...(o.env ? { env: o.env } : {}), ...(o.fetch ? { fetch: o.fetch } : {}), log }, o.dryRun === true);
+  if (!found.args) return { code: 1, command: "" };
+  const args = [...found.args, ...(o.actor ? ["--actor", o.actor] : [])];
+  const command = `chant ${args.map(quote).join(" ")}`;
+  if (o.dryRun) {
+    log(`would run: ${command}`);
+    return { code: 0, command };
+  }
+  const code = runChant(repo, args, command, o, log);
+  if (code === 0) log(`approved the plans of pull request ${found.pr}: merge it, or run a wave that already waits again`);
   return { code, command };
 }
 

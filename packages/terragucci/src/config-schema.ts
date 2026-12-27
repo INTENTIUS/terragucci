@@ -46,6 +46,7 @@ import {
   APPLY_MERGE_METHODS,
   APPLY_REQUIRES,
   APPLY_WHEN,
+  MERGE_APPROVALS,
   COMPONENT_NAME,
   PROMOTE_APPROVALS,
   APPROVALS,
@@ -251,6 +252,7 @@ function generateLevel(top: boolean): JsonSchema {
 
 const apply = map(APPLY_KEYS as (keyof ApplySettings)[], {
   when: enumOf(APPLY_WHEN),
+  approval: { ...enumOf(MERGE_APPROVALS), description: "With when: merge, the waves one approval of a merged pull request covers. per-wave (the default): each wave's own plan. pull-request: every wave whose plan the pull request's approval covers." },
   merge: enumOf(APPLY_MERGE),
   merge_token_env: secret,
   merge_method: enumOf(APPLY_MERGE_METHODS),

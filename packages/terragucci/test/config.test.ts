@@ -144,7 +144,7 @@ describe("validation", () => {
     [{ defaults: { terragrunt: { parallelism: -1 } }, projects: { "github.com/a/b": {} } }, /defaults\.terragrunt\.parallelism/],
     [{ parallelism: 0 }, /config\.parallelism must be a whole number of 1 or more/],
     [{ parallelism: "8" }, /config\.parallelism must be a whole number of 1 or more/],
-    [{ apply: "pull-request" }, /config\.apply must be a map \(settings: when, merge, merge_token_env, merge_method, requires, resume, branches, point, runtime\)/],
+    [{ apply: "pull-request" }, /config\.apply must be a map \(settings: when, approval, merge, merge_token_env, merge_method, requires, resume, branches, point, runtime\)/],
     [{ apply: { point: "Prod_Apply" } }, /config\.apply\.point must name a decision point the workspace declares/],
     [{ approval: "sealed", apply: { point: "prod-apply" } }, /config\.apply\.point is set, and a wave gate that asks a decision point takes its quorum from the point; set approval to ledger/],
     [{ approval_rules: [] }, /config\.approval_rules must be a list of rules/],

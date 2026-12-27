@@ -36,7 +36,7 @@ import { approvalRule, declaredGates, rulesReport } from "../approval";
 import { labelFilter } from "../plan-labels";
 import { trustRolesAt, type GateQuorumNode } from "@intentius/chant/gate-decision";
 import { decideOverride, OVERRIDE_LEDGER, overrideRule, overridersFor } from "../override";
-import { agentLoginWarning, approvalModeOf, CONFIG_NAMES, ConfigError, DEFAULT_DEPENDENTS, defaultApprovalOf, findConfig, loadConfig, resolveProject, resolveRepo, responseTo, sourceProxiesOf, type ForgeName, type PolicySettings, type ProjectSettings } from "../config";
+import { agentLoginWarning, applyWhenOf, approvalModeOf, CONFIG_NAMES, ConfigError, DEFAULT_DEPENDENTS, defaultApprovalOf, findConfig, loadConfig, resolveProject, resolveRepo, responseTo, sourceProxiesOf, type ForgeName, type PolicySettings, type ProjectSettings } from "../config";
 import { anyRootGate, environmentOf, environmentWaves, GATE_ORDER, topGate, waveGate as rootsGate } from "../environments";
 import { readLiveSetup } from "../live-setup";
 import { estateOutputReads, liveRoots, resolvedEstate } from "@intentius/chant-lexicon-terraform/live-roots";
@@ -56,7 +56,7 @@ import { backendStrings, DIRS_FILE, missingOutput, NO_FETCH_FROM_STATE, PHASE_EN
 import { jobForgeTarget } from "@intentius/chant/forge-flags";
 import { ForgeApiError, forgeClient } from "@intentius/chant/pr-forge";
 import { supportedTarget, type Fetch } from "../forge";
-import { buildReport, planFiles, withEnvironment, type RootInput, type WaveInput } from "./build";
+import { buildReport, planFiles, reportChangeSet, withEnvironment, type RootInput, type WaveInput } from "./build";
 import { loadHclParser } from "../rollout/parser";
 import { pinChecker } from "../publish/require";
 import { sourceChecker, type SourceChecker } from "../sources";
@@ -71,7 +71,7 @@ import { terraformDriftPlan, terraformLivePlanDrift } from "@intentius/chant-lex
 import { checkDriftSchedule } from "./overdue";
 import { DRIFT_ISSUE_FILE } from "../drift-agent";
 import { driftCount, driftNames, openDriftIssues, renderDriftIssue, reportDrift, trackDrift, type DriftIssueResult } from "./drift";
-import { redactPlan } from "./redact";
+import { redactPlan, scrubSecrets, sensitiveStrings } from "./redact";
 import { scrubPlanText } from "./plan-text";
 import { checkPlans, configAtBase, governingPolicy, type PolicyCost, type PolicyOptions, type PolicyRunContext, type TrustedOptions } from "./policy";
 import { storeFromEnv } from "./bucket";
@@ -85,7 +85,7 @@ import { blastRadius } from "./graph";
 import { blastRootsOf, resourceBlast } from "./resource-blast";
 import { branchCheckouts } from "../branch-checkouts";
 import { changesSomething } from "./changing";
-import { bucketReportUrl, changesKey, presignedLinks, uploadReport, writeReportDir, type Uploaded } from "./store";
+import { bucketReportUrl, CHANGE_SET_FILE, changesKey, presignedLinks, uploadReport, writeReportDir, type Uploaded } from "./store";
 import { readChanges } from "./history";
 import { markPerpetual, PERPETUAL_WAVES } from "./perpetual";
 import { costExec, costReason, costRule, estimateRoots, policyCostOf, reportCostOf, reportWaveCostOf, signed, waveCostVerdict, writeCostFiles, type CostRule, type CostRunner } from "../cost";
@@ -2250,7 +2250,20 @@ async function finish(
   }
   // A waiting wave's command in the note asks for --sign when the repo seals its approvals.
   const sealed = (approvalModeOf(settings.approval) ?? (declaredGates(existsSync(join(repo, "chant.workspace.json")) ? readFileSync(join(repo, "chant.workspace.json"), "utf-8") : undefined) > 0 ? "sealed" : "ledger")) === "sealed";
+  // apply.approval: pull-request: the change set one approval stands for, and the command that approves it. Only a merge's waves take one.
+  const byPullRequest = stage === "tf-plan" && !drift && settings.apply?.approval === "pull-request" && applyWhenOf(settings) !== "pull-request";
+  let changeSet = byPullRequest ? reportChangeSet(inputs) : undefined;
+  // The report cuts a sensitive value out of every place it shows up in. A change set with one cut no longer matches its digest, so none is kept.
+  if (changeSet && JSON.stringify(scrubSecrets(changeSet, inputs.flatMap((i) => (i.plan !== undefined ? sensitiveStrings(i.plan) : [])))) !== JSON.stringify(changeSet)) {
+    changeSet = undefined;
+    notices.push("Each wave of these plans waits for its own approval: a value the plan marks sensitive also stands in an attribute it does not mark, so the plans are not kept for one approval of all of them.");
+  }
+  if (changeSet && report.waves.some((w) => w.waits === true)) {
+    const pr = /^\d+$/.test((env.TG_PR ?? "").trim()) ? env.TG_PR!.trim() : "<pull request>";
+    notices.push(`One approval covers every wave of these plans: \`terragucci approve pull-request ${pr} --plan ${changeSet.digest}\`. After the merge, a wave whose plan moved waits for an approval of its own.`);
+  }
   writeReportDir(dir, report, plans, { ...noteLinks, limit, ...(notices.length ? { notices } : {}), ...(sealed ? { sealed } : {}) });
+  if (changeSet) writeFileSync(join(dir, CHANGE_SET_FILE), JSON.stringify(changeSet) + "\n");
   if (costOutputs) writeCostFiles(dir, costOutputs);
   let uploaded: Uploaded | undefined;
   if (reports?.bucket) {

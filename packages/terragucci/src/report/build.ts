@@ -6,7 +6,7 @@
  * root's full plan, every destroy by name, and what is open or folded.
  */
 import type { ChangeRisk } from "@intentius/chant/change-risk";
-import { changeSetDigest, composeChangeSet, type ChangeSetAction, type ChangeSetEntry, type ChangeSetPart, type ChangeSetPlanner } from "@intentius/chant/change-set";
+import { changeSetDigest, composeChangeSet, type ChangeSetAction, type ChangeSetDocument, type ChangeSetEntry, type ChangeSetPart, type ChangeSetPlanner } from "@intentius/chant/change-set";
 import { groupChangeSet } from "@intentius/chant/plan-summary";
 import { terraformChangeSetPart } from "@intentius/chant-lexicon-terraform/change-set";
 import type { Gate } from "../config";
@@ -323,16 +323,21 @@ export function planTotals(roots: readonly RootInput[]): { totals: Record<Change
   return countTotals(doc.summary.actions, doc.entries, (member) => policyRefused(byPath.get(member)!));
 }
 
-export function buildReport(input: BuildInput): Report {
-  const inputRun = input.run;
-  const byPath = new Map(input.roots.map((r) => [r.path, r]));
-  const parts = input.roots.map((r) =>
+/** The change set of a run's plans: the document the report's `change_set` is the digest of. */
+export function reportChangeSet(roots: readonly RootInput[]): ChangeSetDocument {
+  const parts = roots.map((r) =>
     r.plan !== undefined && (r.error === undefined || policyRefused(r)) ? plannedPart(r) : failedPart(r),
   ).map((p, i) =>
     // A provisional plan stays out of the change set's digest and out of every group of real plans.
-    input.roots[i].terragrunt?.provisional ? { ...p, member: { ...p.member, provisional: true as const } } : p,
+    roots[i]!.terragrunt?.provisional ? { ...p, member: { ...p.member, provisional: true as const } } : p,
   );
-  const doc = composeChangeSet(parts);
+  return composeChangeSet(parts);
+}
+
+export function buildReport(input: BuildInput): Report {
+  const inputRun = input.run;
+  const byPath = new Map(input.roots.map((r) => [r.path, r]));
+  const doc = reportChangeSet(input.roots);
   const summary = groupChangeSet(doc);
   const memberGroup = new Map<string, string>();
   if (summary.unit === "member") for (const g of summary.groups) for (const u of g.units) memberGroup.set(u, g.id);
