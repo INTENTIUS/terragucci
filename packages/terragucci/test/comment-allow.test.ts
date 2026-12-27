@@ -331,11 +331,12 @@ describe("pollGitLabComments with comment_allow", () => {
     expect(posted.filter((p) => p.includes("started pipeline"))).toHaveLength(1);
   });
 
-  it("an edited note by someone on the list runs nothing", async () => {
+  it("an edited note runs nothing, by someone on the list or with no list for the command", async () => {
     notes.splice(0, notes.length, { ...note(104, "/terragucci plan", "ops"), updated_at: "2026-10-07T11:59:00Z" });
     const r = await run({ plan: ["ops"] }, table({}));
     expect(r.outcomes[0]).toMatchObject({ ran: false, replied: true, reason: expect.stringMatching(/was edited after it was written/) });
-    expect((await run({ apply: ["alice"] }, table({}))).outcomes[0]).toMatchObject({ ran: true });
+    // chant's poll holds every command to the same rule: GitLab does not say who edited the note.
+    expect((await run({ apply: ["alice"] }, table({}))).outcomes[0]).toMatchObject({ ran: false, reason: expect.stringMatching(/was edited after it was written/) });
   });
 
   it("fails the note when the group cannot be read", async () => {

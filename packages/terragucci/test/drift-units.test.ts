@@ -194,8 +194,15 @@ describe("the drift job a Terragrunt repo's pipeline writes", () => {
     return { job: workflow.jobs["terragucci-drift"], permissions: workflow.permissions, script: files.find((f) => f.path.endsWith("/.chant/ops/terragucci-drift.sh"))!.content, pipeline: body(files[0]!.content) };
   };
 
-  it("with respond.drift at its default, opens the drift pull request after the stage, with the job's token and write access", async () => {
-    const { script, permissions, pipeline } = await driftOf("");
+  it("with respond.drift at its default, keeps the issue and opens no pull request, so the job writes no code", async () => {
+    const { script, permissions } = await driftOf("");
+    expect(script).toContain("terragucci drift --out");
+    expect(script).not.toContain("terragucci respond drift");
+    expect(permissions.contents).toBe("read");
+  });
+
+  it("with respond.drift: pull-request, opens it after the stage, with the job's token and write access", async () => {
+    const { script, permissions, pipeline } = await driftOf("respond:\n  drift: pull-request\n");
     expect(pipeline.jobs.drift).toBeUndefined();
     expect(script).toContain("terragucci drift --out");
     expect(script).toContain("terragucci respond drift --mode apply --binary tofu");

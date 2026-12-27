@@ -36,7 +36,7 @@ GitLab starts no pipeline for a merge request note. A pipeline schedule polls fo
 | Add the schedule | under CI/CD, Schedules: the same cron, the default branch, and the variable `TERRAGUCCI_SCHEDULE` set to `comments` |
 | The token | `GITLAB_TOKEN` (or the `token_env` variable): a project access token with the `api` scope and the Developer role, in a masked variable |
 
-The `comments` job runs from the default branch and holds no cloud credentials. It reads notes and calls GitLab's API: `/terragucci plan` starts a new merge request pipeline, whose plan job updates the plan note. Each reply carries a marker, so a note is answered once.
+The `comments` job runs from the default branch and holds no cloud credentials. It reads notes and calls GitLab's API: `/terragucci plan` starts a new merge request pipeline, whose plan job updates the plan note. Each reply carries a marker, so a note is answered once. An edited note runs nothing, because GitLab does not say who edited it; write a new one.
 </TabItem>
 <TabItem label="Forgejo">
 As on GitHub.

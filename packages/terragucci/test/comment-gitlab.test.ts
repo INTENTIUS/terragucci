@@ -67,7 +67,7 @@ function gitlab(w: World): { fetch: Fetch; calls: Call[] } {
     if ((m = /^\/projects\/7\/merge_requests\/(\d+)\/notes/.exec(path))) {
       const iid = Number(m[1]);
       if (method === "POST") {
-        const note = { id: 5000 + calls.length, body: body.body, author: { id: BOT, username: "terragucci-bot" }, created_at: NOW.toISOString() };
+        const note = { id: 5000 + calls.length, body: body.body, author: { id: BOT, username: "terragucci-bot" }, created_at: NOW.toISOString(), updated_at: NOW.toISOString() };
         (w.notes[iid] ??= []).unshift(note);
         return ok(note, 201);
       }
@@ -95,7 +95,7 @@ function gitlab(w: World): { fetch: Fetch; calls: Call[] } {
 
 const dev = { id: 11, username: "dev" };
 const reporter = { id: 12, username: "reader" };
-const note = (id: number, body: string, author = dev, created_at = "2026-10-07T11:58:00Z") => ({ id, body, author, created_at, system: false });
+const note = (id: number, body: string, author = dev, created_at = "2026-10-07T11:58:00Z") => ({ id, body, author, created_at, updated_at: created_at, system: false });
 const openMr = (iid = 3, extra: Record<string, unknown> = {}) => ({ iid, state: "opened", source_project_id: 7, target_project_id: 7, target_branch: "main", sha: "c".repeat(40), ...extra });
 const mergedMr = (iid = 4, extra: Record<string, unknown> = {}) => ({ iid, state: "merged", source_project_id: 7, target_project_id: 7, target_branch: "main", merge_commit_sha: MERGE, sha: "d".repeat(40), ...extra });
 const members = { [dev.id]: DEVELOPER, [reporter.id]: 20 };
