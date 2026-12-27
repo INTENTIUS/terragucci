@@ -265,7 +265,7 @@ export function migrationPipelineProblems(repo: string): string[] {
   // Only a job that runs a wave can run a migration: chant's wave jobs (`run wave --spec`), or an older pipeline's `stage tf-apply`;
   // not the status jobs (`run wave --op ... --apply-status`), apply-done, nor an apply-comment that applies nothing.
   const runsWaves = (job: { steps?: { run?: string }[] } | undefined): boolean =>
-    (job?.steps ?? []).some((st) => typeof st.run === "string" && (st.run.includes("terragucci run wave --spec") || st.run.includes("terragucci stage tf-apply")));
+    (job?.steps ?? []).some((st) => typeof st.run === "string" && /terragucci (?:run wave --spec|stage tf-apply|apply --wave)/.test(st.run));
   const readOnly = Object.entries(jobs)
     .filter(([name, job]) => /^apply/.test(name) && runsWaves(job) && job?.permissions?.contents !== "write")
     .map(([name]) => name)
@@ -286,7 +286,7 @@ export function groupedPipeline(repo: string): string | undefined {
     const path = join(repo, rel);
     if (!existsSync(path)) continue;
     const text = readFileSync(path, "utf-8");
-    if (text.startsWith(MARKER) && /terragucci (?:run wave --spec [^\n]* --group |stage tf-apply [^\n]* --groups )/.test(text)) return rel;
+    if (text.startsWith(MARKER) && /terragucci (?:run wave --spec [^\n]* --group |(?:stage tf-apply|apply --wave) [^\n]* --groups )/.test(text)) return rel;
   }
   return undefined;
 }

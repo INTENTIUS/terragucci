@@ -116,6 +116,7 @@ describe("terragucci guard: the hook", () => {
       ["npx --no-install terragucci approve wave-1 --plan sha256:abc", repo],
       ["npx -y @intentius/terragucci override envs/prod/app --rule r --reason x", repo],
       ["npx @intentius/terragucci@0.4.35 pr-merge --pr 7 --sha abc", repo],
+      ["terragucci apply --wave 1 --layers envs/prod/app", repo],
       ["terragucci stage tf-apply --wave 1 --layers envs/prod/app", repo],
       ["npx terragucci rollout net --mode apply", repo],
     ] as const) {

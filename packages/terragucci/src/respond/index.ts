@@ -48,7 +48,7 @@ export interface RespondOptions {
   mode?: "dry-run" | "apply";
   /** Where the response writes its files. Default `terragucci-respond`. */
   out?: string;
-  /** plan and description: the report directory. tips: a `stage tf-plan` report, whose plans' renames get a moved block each. */
+  /** plan and description: the report directory. tips: a `plan` report, whose plans' renames get a moved block each. */
   report?: string;
   /** wave-refused: the approved plan's report and the current one, each report.json or its directory. */
   approved?: string;
@@ -194,7 +194,7 @@ export async function respond(event: string, repo: string, o: RespondOptions = {
 
   if (ev === "plan") {
     const dir = resolve(repo, o.report ?? "terragucci-report");
-    need(existsSync(join(dir, "note.md")), "--report, the directory terragucci stage tf-plan wrote");
+    need(existsSync(join(dir, "note.md")), "--report, the directory terragucci plan wrote");
     r = { text: readFileSync(join(dir, "note.md"), "utf-8"), data: { report: join(dir, "report.json") } };
   } else if (ev === "wave-refused") {
     need(o.approved && o.current, "--approved and --current, each a report.json or its directory");
@@ -254,7 +254,7 @@ export async function respond(event: string, repo: string, o: RespondOptions = {
     r = { text: [...lines, ...proposed.map(said)].join("\n") || "no module", data: suggestions, proposals: proposed };
   } else if (ev === "description") {
     const dir = resolve(repo, o.report ?? "terragucci-report");
-    need(existsSync(join(dir, "report.json")), "--report, the directory terragucci stage tf-plan wrote");
+    need(existsSync(join(dir, "report.json")), "--report, the directory terragucci plan wrote");
     const pr = o.title !== undefined || o.description !== undefined ? { title: o.title ?? "", description: o.description ?? "" } : (pullRequestText(env) ?? (await pullRequestFromForge(env, o.fetch ?? (globalThis.fetch))));
     if (!pr || (!pr.title && !pr.description)) return { event: ev, response, skipped: "no pull request title or description to read", text: "no pull request title or description to read; the note is unchanged" };
     const c = await checkDescription({ dir, ...pr, decide: settings.decide, write: mode === "apply", env, fetch: o.decideFetch });

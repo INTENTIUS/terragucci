@@ -91,7 +91,7 @@ describe("apply.resume in the pipeline", () => {
     // chant's resume starts the waiting wave job again; nothing applies in the resume job itself.
     const steps = JSON.stringify(w.jobs.resume.steps);
     expect(steps).toContain("terragucci run resume --op tf-apply");
-    expect(steps).not.toContain("terragucci stage tf-apply");
+    expect(steps).not.toContain("terragucci apply --wave");
     expect(steps).not.toContain("terragucci-apply-lock");
     // The pipeline itself is unchanged, and without apply.resume there is no resume workflow.
     expect(r.content).toBe(renderPipeline({ forge, binary: "tofu", version: "1.13.1", image: "img:1", layers: [["a"], ["b"]], env: {}, gate: "always" }).content);

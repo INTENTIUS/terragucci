@@ -26,7 +26,7 @@
  * commit give the first two.
  *
  * Two things are not rules and come from the job's checkout, as they did in
- * `stage tf-apply`: each root's workspace and its Atmos reads (the run's
+ * `apply`: each root's workspace and its Atmos reads (the run's
  * `input`). Wave 1 always carries the state migration hooks; they look for
  * migrations in the checkout and do nothing when there are none, since a
  * migration comes with the change and the spec is read at base.
@@ -34,7 +34,7 @@
  * The job's own render at the applied commit (chant's `renderSpec:
  * { runsAtHead: true }`, chant issue 5046) also gets `CHANT_WAVES_SPEC_BASE`,
  * the base commit. With it the runs are what the change base..AT reaches,
- * as `stage tf-apply` works them out: with `waves.compose` on, the roots it
+ * as `apply` works them out: with `waves.compose` on, the roots it
  * reaches run as one composed run in the earliest wave they are in
  * (`together`), and a root a pending estate migration plans is left out of
  * its wave until the migration applies. The rules still come from chant's

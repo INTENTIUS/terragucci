@@ -21,7 +21,7 @@ const body = (text: string): Record<string, any> => parseYAML(text.split("\n").f
 const render = (forge: "github" | "forgejo", extra: Partial<PipelineInput> = {}): Record<string, any> =>
   body(renderPipeline({ forge, binary: "tofu", version: "1.13.1", image: "img:1", layers, env: {}, ...extra } as PipelineInput).content);
 type Step = { id?: string; name?: string; uses?: string; run?: string; if?: string; env?: Record<string, string>; with?: Record<string, unknown> };
-const runsCode = (s: Step): boolean => typeof s.run === "string" && /terragucci stage tf-plan|check-root|terragrunt hcl validate/.test(s.run);
+const runsCode = (s: Step): boolean => typeof s.run === "string" && /terragucci plan --out|check-root|terragrunt hcl validate/.test(s.run);
 
 /** The outputs a step's GITHUB_OUTPUT file sets, as the runner reads them: key=value, one a line. */
 const outputsOf = (file: string): Record<string, string> =>

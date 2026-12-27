@@ -26,8 +26,8 @@
  *   terragucci templates [list | show <template>] [--registry <url>] [--json] [--config <file>]   (the templates in the release catalog: each with the versions a request may name, their attestation, kind and form fields; read only)
  *   terragucci templates apps [--template <t>] [--ref <ref>] [--registry <url>] [--json] [--config <file>]   (the apps under templates.apps: each with its template, version, add-ons and the action blocks its modules declare; read only)
  *   terragucci request <template> --name <app> [--app <app>] [--version <v>] [--input <k>=<v>]... [--inputs-file <f.json>] [--via form|mcp|cli] [--requested-by <who>] [--claimed-by <who>] [--registry <url>] [--dry-run] [--json] [--config <file>]   (open a pull request that adds an app's root from a template, or with --app one add-on's module call to that app's root)
- *   terragucci stage tf-plan|tf-drift [--root <glob>] [--project <key>] [--config <file>] [--out <dir>] [--report-url <url>] [--layers <a,b;c>] [--binary <b>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>] [--bucket-url <url>] [--terragrunt] [--base <ref>] [--forge github|forgejo|gitlab] [--parallelism <n>] [--no-cost]
- *   terragucci stage tf-apply --wave <n> --layers <a,b;c> [--canary <globs>] [--binary <b>] [--gate always|on-destructive|never] [--approval ledger|pr-review|sealed] [--config <file>] [--parallelism <n>] [--terragrunt [--rest]] [--base <ref>] [--shares <n> [--share <s>] [--decided <file>]] [--branches <branch>=<globs>[;...] [--branch <name>]] [--groups <group>=<globs>[;...] [--group <name>]] [--on-held wait|refuse] [--stand-down]
+ *   terragucci plan --out <dir>|drift [--root <glob>] [--project <key>] [--config <file>] [--out <dir>] [--report-url <url>] [--layers <a,b;c>] [--binary <b>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>] [--bucket-url <url>] [--terragrunt] [--base <ref>] [--forge github|forgejo|gitlab] [--parallelism <n>] [--no-cost]
+ *   terragucci apply --wave <n> --layers <a,b;c> [--canary <globs>] [--binary <b>] [--gate always|on-destructive|never] [--approval ledger|pr-review|sealed] [--config <file>] [--parallelism <n>] [--terragrunt [--rest]] [--base <ref>] [--shares <n> [--share <s>] [--decided <file>]] [--branches <branch>=<globs>[;...] [--branch <name>]] [--groups <group>=<globs>[;...] [--group <name>]] [--on-held wait|refuse] [--stand-down]
  *   terragucci run wave --spec <file> --wave <k> [--render-spec] [--base <ref>] [--phase plan|gate|apply|record] [--decide | --share <i> | --group <name> [--share <i>]]   (one job of chant's Op waves pipeline, terragucci's hooks in process)
  *   terragucci waves-spec [--at <rev>] [--spec <file>] [--config <file>] [--own-run-jobs <name,...>]   (the tf-apply spec at a commit, which chant's renderSpec runs)
  *   terragucci check-root <dir> [--binary <b>] [--config <file>] [--base <ref>] [--config <file>] [--base <ref>]
@@ -36,7 +36,7 @@
  *   terragucci reject <op> <gate> --plan <digest> --reason <text> [--sign [<key>]]   (turn down the release a stage's gate waits on: chant's reject)
  *   terragucci pause <env> --reason <text> | terragucci resume <env> --reason <text>   (stop or let in releases entering a stage: chant's stage pause and resume)
  *   terragucci release ... | terragucci pipeline ...   (chant's release and pipeline commands; the merge's last wave runs release cut and pipeline artifacts publish with promotion)
- *   terragucci ci check [--base <ref>] [--output <dir>] [--summary <file>] [<target>...]   (tf-check's last step: chant's `ci check`, the ci.hooks.check hooks chant.workspace.json names at base)
+ *   terragucci check [--base <ref>] [--output <dir>] [--summary <file>] [<target>...]   (tf-check's last step: chant's `ci check`, the ci.hooks.check hooks chant.workspace.json names at base)
  *   terragucci ci evidence sign ...   (chant's `ci evidence sign`, which the jobs run with `evidence` set)
  *   terragucci workspace ref-gate ...   (chant's ref gate, which the pre-push hook init writes runs)
  *   terragucci check-mirror [--config <file>] [--platform <os_arch>]
@@ -103,7 +103,7 @@
  *   terragucci mcp [--config <file>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>] [--propose]   (an MCP server on stdio over what terragucci wrote to the reports bucket and the repo, read-only, and the templates in the release catalog; with --propose it also pushes a branch, opens a pull request, asks for an app or add-on from a template and reads the plan; credentials from the environment)
  *   terragucci guard [--config <file>] [--dir <dir>] [--no-hook]   (write wrappers for the binaries and a Claude Code hook that refuse an apply in a pipeline root; see guard.ts)
  *
- * `--json` on init, control, plan, stage, rollout, config check, config identities, forge check, query, modules, templates and request prints one envelope
+ * `--json` on init, control, plan, drift, rollout, config check, config identities, forge check, query, modules, templates and request prints one envelope
  * (see envelope.ts) instead of text.
  *
  * Exit codes: 0 done; 1 one or more projects or roots failed; 2 a usage or
@@ -173,7 +173,7 @@ import { describeReconcile, reconcile } from "./reconcile";
 import { chantControlPipelineFile } from "./control-repo";
 import { configFromEntries, hasControlEntries, importControlConfigAt, LEDGER_PATH, putEntryAt, readEntriesAt, retireEntryAt } from "./control-records";
 import { parseYAMLDocument } from "@intentius/chant/yaml";
-import { MARKER } from "./render";
+import { MARKER, REPORT_DIR } from "./render";
 import { describeEstate, estate } from "./estate";
 import { registrySources } from "./rollout/releases";
 import { audit, describeAudit } from "./audit";
@@ -233,14 +233,16 @@ const USAGE = `usage:
   terragucci generate [--check] [--dry-run] [--config <file>]
   terragucci estate [--config <file>] [--out <dir>] [--link-hours <n>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>]
   terragucci audit [--check] [--config <file>] [--out <dir>] [--link-hours <n>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>]
-  terragucci plan [--root <glob>] [--project <host/path>] [--config <file>]
+  terragucci plan [--root <glob>] [--project <host/path>] [--config <file>]   plan the roots on this machine and print each one's counts
+  terragucci plan --out <dir> [--root <glob>] [--project <host/path>] [--config <file>] [--report-url <url>] [--layers <a,b;c>] [--binary <b>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>] [--bucket-url <url>] [--terragrunt] [--base <ref>] [--forge github|forgejo|gitlab] [--parallelism <n>] [--no-cost]   plan the roots a change reaches and write the report
+  terragucci apply --wave <n> --layers <a,b;c> [--canary <globs>] [--binary <b>] [--gate always|on-destructive|never] [--approval ledger|pr-review|sealed] [--config <file>] [--parallelism <n>] [--terragrunt [--rest]] [--base <ref>] [--shares <n> [--share <s>] [--decided <file>]] [--branches <branch>=<globs>[;...] [--branch <name>]] [--groups <group>=<globs>[;...] [--group <name>]] [--on-held wait|refuse] [--stand-down]   apply one wave behind its gate
+  terragucci drift [the flags of plan --out]   read every root against the cloud and keep the drift issue
+  terragucci check [--base <ref>] [--output <dir>] [--summary <file>] [<target>...]   run the check hooks chant.workspace.json names at the base commit
   terragucci release publish [--dry-run] [--config <file>]   publish the modules this repo holds, and the catalog that lists them
   terragucci modules [list | show <module>] [--registry <url>] [--json] [--config <file>]   the modules in the registry's release catalog, with their versions, status and consumers
   terragucci modules deprecate|yank|restore <module> <version> [--reason <text>] [--use <version>] [--config <file>]   mark a published version on the release ledger and write the catalog again
   terragucci modules adopt <dir> [--source <address>] [--version <v>] [--root <dir>] [--dry-run] [--mode dry-run|apply] [--config <file>]   move a local module's callers to the source it is published at, as a rollout
   terragucci modules consumers [--check] [--config <file>]   write consumers.json, the module versions this repo's roots pin
-  terragucci stage tf-plan|tf-drift [--root <glob>] [--project <host/path>] [--config <file>] [--out <dir>] [--report-url <url>] [--layers <a,b;c>] [--binary <b>] [--bucket <url>] [--bucket-endpoint <url>] [--bucket-prefix <p>] [--bucket-url <url>] [--terragrunt] [--base <ref>] [--forge github|forgejo|gitlab] [--parallelism <n>] [--no-cost]
-  terragucci stage tf-apply --wave <n> --layers <a,b;c> [--canary <globs>] [--binary <b>] [--gate always|on-destructive|never] [--approval ledger|pr-review|sealed] [--config <file>] [--parallelism <n>] [--terragrunt [--rest]] [--base <ref>] [--shares <n> [--share <s>] [--decided <file>]] [--branches <branch>=<globs>[;...] [--branch <name>]] [--groups <group>=<globs>[;...] [--group <name>]] [--on-held wait|refuse] [--stand-down]
   terragucci run wave --spec <file> --wave <k> [--render-spec] [--base <ref>] [--phase plan|gate|apply|record] [--decide | --share <i> | --group <name> [--share <i>]]   one job of chant's Op waves pipeline, with terragucci's hooks in this process; chant's other run wave lines pass through
   terragucci waves-spec [--at <rev>] [--spec <file>] [--config <file>] [--own-run-jobs <name,...>]   print the tf-apply spec at a commit (default CHANT_WAVES_SPEC_AT, else HEAD), or nothing when the commit has none
   terragucci templates [list | show <template>] [--registry <url>] [--json] [--config <file>]   the templates in the release catalog, with the versions a request may name and their form fields; read only
@@ -297,7 +299,6 @@ const USAGE = `usage:
     (export, unlock, action and ephemeral are keywords only with a root or pull request after them; terragucci approve <migration> alone approves a migration of that name)
   terragucci override <root> --rule <id> [--rule <id>] --reason <text> [--sign [<key>]] [--actor <name>] [--dry-run]
   terragucci ci [--check]   write .chant/pipeline.ts from promotion in terragucci.yml, as init does; --check fails when the committed file is stale
-  terragucci ci check [--base <ref>] [--output <dir>] [--summary <file>] [<target>...]   run the check hooks chant.workspace.json names at the base commit
   terragucci reject <op> <gate> --plan <digest> --reason <text> [--sign [<key>]]   turn down the release a stage's gate waits on
   terragucci pause <env> --reason <text>   stop releases entering a stage; terragucci resume <env> --reason <text> lets them in again
   terragucci release cut <label|auto> --yes | terragucci pipeline artifacts publish --stage <env>   (run by the merge's last wave with promotion: chant's release cut and artifacts publish)
@@ -315,7 +316,7 @@ const USAGE = `usage:
 
 ${EXIT_HELP}
 
-init, control, plan, stage, rollout, respond, config check, config identities, forge check, query, modules, templates and request take --json: one envelope on stdout.
+init, control, plan, drift, rollout, respond, config check, config identities, forge check, query, modules, templates and request take --json: one envelope on stdout.
 
 Docs: https://intentius.io/terragucci/`;
 
@@ -480,6 +481,24 @@ const OLDER_NAMES: readonly ProductNameAlias[] = [
   { id: "command.publish", kind: "command", old: "publish", name: "release publish" },
 ];
 
+/** The commands `stage <name>` was before each had a name of its own. */
+const STAGE_COMMANDS: Readonly<Record<string, string>> = { "tf-plan": "plan", "tf-apply": "apply", "tf-drift": "drift" };
+
+/**
+ * `stage tf-plan|tf-apply|tf-drift` as the command it is now, and the line
+ * that says so. `stage tf-plan` always wrote the report, and `plan` writes one
+ * when the line has a flag of the report's, so `--out` goes on it.
+ */
+function olderStage(typed: string[]): { argv: string[]; notices: string[] } {
+  const at = typed[0] === "stage" ? typed.findIndex((a) => Object.hasOwn(STAGE_COMMANDS, a)) : -1;
+  if (at < 0) return { argv: typed, notices: [] };
+  const stage = typed[at]!;
+  const now = STAGE_COMMANDS[stage]!;
+  const rest = typed.slice(1).filter((_, i) => i !== at - 1);
+  const report = now === "plan" && !rest.some((a) => a === "--out" || a.startsWith("--out="));
+  return { argv: [now, ...rest, ...(report ? ["--out", REPORT_DIR] : [])], notices: [`'stage ${stage}' is now '${now}${now === "plan" ? " --out <dir>" : ""}'`] };
+}
+
 /** The binary terragucci.yml names, when it names one and can be read. */
 async function configBinary(cwd: string): Promise<string | undefined> {
   try {
@@ -519,8 +538,9 @@ function gitRevParse(dir: string, ref: string): string | undefined {
 }
 
 export async function main(typed: string[]): Promise<number> {
-  const { argv, notices } = rewriteProductArgv(typed, OLDER_NAMES);
-  for (const n of notices) console.error(`terragucci: ${n}`);
+  const older = olderStage(typed);
+  const { argv, notices } = rewriteProductArgv(older.argv, OLDER_NAMES);
+  for (const n of [...older.notices, ...notices]) console.error(`terragucci: ${n}`);
   // A usage or config error exits 1 under chant's table (chant#4553, ruling C).
   const USAGE_EXIT = CHANT_EXIT.failed;
   const { cmd, flags, args, repeated } = parse(argv);
@@ -639,41 +659,45 @@ export async function main(typed: string[]): Promise<number> {
         console.log(describeAudit(result, cwd, check));
         return result.unreadable.length || (check && result.added.length) ? 1 : 0;
       }
-      case "plan": {
-        const results = await plan(cwd, { root: str(flags, "root"), project: str(flags, "project"), config: str(flags, "config") }, json ? () => {} : console.log);
-        const code = results.every((r) => r.ok) ? 0 : 1;
-        return json ? emit(envelope("plan", code, { roots: results })) : code;
+      case "apply": {
+        if (args.length > 0) throw new ConfigError("apply takes no arguments: terragucci apply --wave <n> --layers <a,b;c>");
+        const layers = str(flags, "layers");
+        if (!layers || !str(flags, "wave")) throw new ConfigError("apply needs --wave <n> and --layers <a,b;c>");
+        return await applyWave(cwd, {
+          wave: Number(str(flags, "wave")),
+          layers: parseLayers(layers),
+          canary: (str(flags, "canary") ?? "").split(",").filter(Boolean),
+          binary: str(flags, "binary") ?? "tofu",
+          gate: (str(flags, "gate") ?? "on-destructive") as GateName,
+          ...(str(flags, "approval") ? { approval: approvalFlag(str(flags, "approval")) } : {}),
+          ...(str(flags, "config") ? { config: str(flags, "config") } : {}),
+          ...(str(flags, "parallelism") ? { parallelism: parallelismFlag(str(flags, "parallelism")!) } : {}),
+          ...(flags.terragrunt === true ? { terragrunt: true } : {}),
+          ...(flags.rest === true ? { rest: true } : {}),
+          ...(str(flags, "base") ? { base: str(flags, "base") } : {}),
+          ...(str(flags, "shares") ? { shares: wholeFlag("shares", str(flags, "shares")!) } : {}),
+          ...(str(flags, "share") ? { share: wholeFlag("share", str(flags, "share")!) } : {}),
+          ...(str(flags, "decided") ? { decided: str(flags, "decided") } : {}),
+          ...(str(flags, "branches") ? { branches: parseBranches(str(flags, "branches")!) } : {}),
+          ...(str(flags, "branch") ? { branch: str(flags, "branch") } : {}),
+          ...(str(flags, "groups") ? { groups: parseGroups(str(flags, "groups")!) } : {}),
+          ...(str(flags, "group") ? { group: str(flags, "group") } : {}),
+          ...(str(flags, "on-held") ? { onHeld: onHeldFlag(str(flags, "on-held")!) } : {}),
+          ...(flags["stand-down"] === true ? { standDown: true } : {}),
+          ...(str(flags, "after") ? { after: str(flags, "after") } : {}),
+        });
       }
-      case "stage": {
-        if (args[0] === "tf-apply") {
-          if (json) throw new ConfigError("--json is not available on stage tf-apply");
-          const layers = str(flags, "layers");
-          if (!layers || !str(flags, "wave")) throw new ConfigError("stage tf-apply needs --wave <n> and --layers <a,b;c>");
-          return await applyWave(cwd, {
-            wave: Number(str(flags, "wave")),
-            layers: parseLayers(layers),
-            canary: (str(flags, "canary") ?? "").split(",").filter(Boolean),
-            binary: str(flags, "binary") ?? "tofu",
-            gate: (str(flags, "gate") ?? "on-destructive") as GateName,
-            ...(str(flags, "approval") ? { approval: approvalFlag(str(flags, "approval")) } : {}),
-            ...(str(flags, "config") ? { config: str(flags, "config") } : {}),
-            ...(str(flags, "parallelism") ? { parallelism: parallelismFlag(str(flags, "parallelism")!) } : {}),
-            ...(flags.terragrunt === true ? { terragrunt: true } : {}),
-            ...(flags.rest === true ? { rest: true } : {}),
-            ...(str(flags, "base") ? { base: str(flags, "base") } : {}),
-            ...(str(flags, "shares") ? { shares: wholeFlag("shares", str(flags, "shares")!) } : {}),
-            ...(str(flags, "share") ? { share: wholeFlag("share", str(flags, "share")!) } : {}),
-            ...(str(flags, "decided") ? { decided: str(flags, "decided") } : {}),
-            ...(str(flags, "branches") ? { branches: parseBranches(str(flags, "branches")!) } : {}),
-            ...(str(flags, "branch") ? { branch: str(flags, "branch") } : {}),
-            ...(str(flags, "groups") ? { groups: parseGroups(str(flags, "groups")!) } : {}),
-            ...(str(flags, "group") ? { group: str(flags, "group") } : {}),
-            ...(str(flags, "on-held") ? { onHeld: onHeldFlag(str(flags, "on-held")!) } : {}),
-            ...(flags["stand-down"] === true ? { standDown: true } : {}),
-            ...(str(flags, "after") ? { after: str(flags, "after") } : {}),
-          });
+      case "plan":
+      case "drift": {
+        if (args.length > 0) throw new ConfigError(`${cmd} takes no arguments: --root <glob> narrows it to the roots a glob matches`);
+        // A plan with none of the report's flags prints each root's counts and writes nothing.
+        if (cmd === "plan" && Object.keys(flags).every((k) => ["root", "project", "config", "json"].includes(k))) {
+          const results = await plan(cwd, { root: str(flags, "root"), project: str(flags, "project"), config: str(flags, "config") }, json ? () => {} : console.log);
+          const code = results.every((r) => r.ok) ? 0 : 1;
+          return json ? emit(envelope("plan", code, { roots: results })) : code;
         }
-        const result = await runStage(args[0] ?? "", cwd, {
+        const stage = cmd === "plan" ? "tf-plan" : "tf-drift";
+        const result = await runStage(stage, cwd, {
           root: str(flags, "root"), project: str(flags, "project"), config: str(flags, "config"),
           out: str(flags, "out"), reportUrl: str(flags, "report-url"),
           ...(str(flags, "layers") ? { layers: parseLayers(str(flags, "layers")!) } : {}),
@@ -690,12 +714,12 @@ export async function main(typed: string[]): Promise<number> {
         }, json ? () => {} : console.error);
         let code = result.failed ? 1 : 0;
         // A pull request's plan proves each state migration it carries, read only (./migrate.ts).
-        if (args[0] === "tf-plan") {
+        if (cmd === "plan") {
           const migrations = await runMigrations(cwd, { binary: str(flags, "binary") ?? result.report.run.binary ?? "tofu", planOnly: true, log: json ? console.error : console.log });
           if (migrations.code !== 0) code = 1;
         }
         const files = { html: `${result.dir}/report.html`, json: `${result.dir}/report.json`, note: `${result.dir}/note.md` };
-        if (json) return emit(envelope("stage", code, { stage: args[0], change_set: result.report.change_set, files, uploaded: result.uploaded ?? null, ...(result.issue ? { issue: result.issue } : {}) }));
+        if (json) return emit(envelope(cmd, code, { stage, change_set: result.report.change_set, files, uploaded: result.uploaded ?? null, ...(result.issue ? { issue: result.issue } : {}) }));
         console.log(renderText(result.report));
         console.log(`report: ${relative(cwd, files.html) || files.html}`);
         if (result.uploaded) console.log(`copied to the bucket under ${result.uploaded.prefix}; index rewritten at ${result.uploaded.indexes.join(" and ")}`);
@@ -703,6 +727,14 @@ export async function main(typed: string[]): Promise<number> {
         if (result.report.run.trace_id) console.log(`trace: ${result.report.run.trace_url ?? result.report.run.trace_id}`);
         return code;
       }
+      case "check": {
+        // tf-check's last step (chant issue 4914): chant's check stage, `ci.hooks.check` read at base, in terragucci's words.
+        const rest = argv.slice(argv.indexOf("check") + 1);
+        const base = rest.some((a) => a === "--base" || a.startsWith("--base=")) ? [] : ["--base", ciBaseRef(process.env, { base: process.env.TG_BASE, defaultBranch: process.env.TG_BRANCH }) ?? "HEAD"];
+        return runChantInProcess(["ci", "check", ...rest, ...base], TERRAGUCCI_WORDS);
+      }
+      case "stage":
+        throw new ConfigError("stage was the older spelling of three commands: terragucci plan, terragucci apply and terragucci drift");
       case "check-root": {
         // tf-check's per-root step: validate's diagnostics, and choudoufu's live-check for a choudoufu root.
         const dir = args[0];
@@ -1476,7 +1508,6 @@ export async function main(typed: string[]): Promise<number> {
         return runChantInProcess(["commit", ...argv.slice(argv.indexOf("commit") + 1)], TERRAGUCCI_WORDS);
       }
       case "ci": {
-        // tf-check's last step (chant issue 4914): chant's check stage, `ci.hooks.check` read at base, in terragucci's words.
         const rest = argv.slice(argv.indexOf("ci") + 1);
         // evidence (terragucci issue 1413): the signing lines chant's plan note, plan-evidence and wave evidence jobs run.
         if (args[0] === "evidence") return runChantInProcess(["ci", ...rest], TERRAGUCCI_WORDS);
@@ -1491,9 +1522,7 @@ export async function main(typed: string[]): Promise<number> {
           for (const l of [...delivered.kept, ...(deliveryChange(cwd, delivered.settings)?.lines ?? [])]) console.log(`terragucci ci: ${l}`);
           return pipelineCommand(cwd, delivered.settings, { check: flags.check === true });
         }
-        if (args[0] !== "check") throw new ConfigError("usage: terragucci ci [--check], terragucci ci check [--base <ref>] [--output <dir>] [--summary <file>] [<target>...], or terragucci ci evidence sign ...");
-        const base = rest.some((a) => a === "--base" || a.startsWith("--base=")) ? [] : ["--base", ciBaseRef(process.env, { base: process.env.TG_BASE, defaultBranch: process.env.TG_BRANCH }) ?? "HEAD"];
-        return runChantInProcess(["ci", ...rest, ...base], TERRAGUCCI_WORDS);
+        throw new ConfigError("usage: terragucci ci [--check], or terragucci ci evidence sign ...");
       }
       case "reject": {
         // chant's reject (#5354): turn down the release a stage's gate waits on, in terragucci's words.

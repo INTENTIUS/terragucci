@@ -477,7 +477,7 @@ describe("init in a Terragrunt repo", () => {
     const steps = plan.steps.map((s: any) => s.name ?? "");
     expect(steps).toContain("Install terragrunt 1.2.0");
     expect(steps.some((n: string) => n.startsWith("Install") && n.includes("choudoufu"))).toBe(false);
-    expect(plan.steps.map((s: any) => s.run ?? "").join("\n")).toContain("terragucci stage tf-plan");
+    expect(plan.steps.map((s: any) => s.run ?? "").join("\n")).toContain("terragucci plan --out");
   });
 
   it("roots is a config error naming terragrunt.exclude", async () => {
@@ -873,7 +873,7 @@ describe("the pipeline's drift job in a Terragrunt repo", () => {
     const job = forge === "github" ? op.jobs["terragucci-drift"] : op["terragucci-drift"];
     expect(forge === "github" ? doc.jobs.drift : doc.drift).toBeUndefined();
     const script = files.find((f) => f.path.endsWith("/.chant/ops/terragucci-drift.sh"))!.content;
-    expect(script).toContain("terragucci stage tf-drift");
+    expect(script).toContain("terragucci drift --out");
     expect(script).toContain("--terragrunt");
     expect(script).toContain("TG_DOWNLOAD_DIR");
     expect(forge === "github" ? job.steps.some((s: any) => s.uses === CACHE) : job.cache[0].paths).toBeTruthy();

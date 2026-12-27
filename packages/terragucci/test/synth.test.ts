@@ -44,7 +44,7 @@ describe("synth: roots a command writes", () => {
     // The plan verb (chant's product plan, terragucci issue 1411): the plan identities are traded in a step before the checkout, so
     // the synth command and the stage run with no token-request variable; a failed synth fails the plan, and chant's note job says so.
     const plan = planVerbScript("tofu", layers, "github", { synth: SYNTH });
-    before(plan, "terragucci stage tf-plan");
+    before(plan, "terragucci plan --out");
     expect(plan).not.toContain(LOGIN_RESTART_MARKER);
     expect(plan).toContain(`( set -e; ${SYNTH} ) || { echo "terragucci: the synth command failed" >&2; exit 1; }`);
     const jobs = (parseYAML(renderPipeline({ forge: "github", binary: "tofu", version: "1.13.1", image: "img:1", layers, env: {}, oidc, synth: SYNTH }).content.split("\n").filter((l) => !l.startsWith("#")).join("\n")) as Record<string, any>).jobs;
@@ -59,7 +59,7 @@ describe("synth: roots a command writes", () => {
     expect(synthAt).toBeLessThan(at((s) => s.name === "Plan, gate and apply wave 1 (wave-1)"));
     expect(wave[synthAt]!.run).toContain(`( set -e; ${SYNTH} )`);
     expect(wave[synthAt]!.run!.indexOf("unset ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL")).toBeLessThan(wave[synthAt]!.run!.indexOf(SYNTH));
-    before(driftScript("tofu", layers, "github", oidc, { synth: SYNTH }), "terragucci stage tf-drift");
+    before(driftScript("tofu", layers, "github", oidc, { synth: SYNTH }), "terragucci drift --out");
     expect(step).not.toContain("tg status");
     expect(planVerbScript("tofu", layers, "gitlab")).not.toContain("synth");
   });
@@ -98,7 +98,7 @@ describe("synth: roots a command writes", () => {
     expect(() => renderPipeline({ ...base, drift: undefined, rollouts: "*/15 * * * *" })).toThrow(/rollouts: a rollout moves a pin/);
     // The drift job is chant's Op (terragucci#1305): its script is the drift step's.
     const text = driftOp(renderPipeline({ ...base, respond: { drift: "attribute" } }), "forgejo")!.script;
-    expect(text).toContain("terragucci stage tf-drift");
+    expect(text).toContain("terragucci drift --out");
     expect(text).not.toContain("terragucci respond drift");
     expect(text).toContain(`terragucci: no drift pull request: ${SYNTH_DRIFT_PR_SHORT}`);
     expect(driftOp(renderPipeline({ ...base, synth: undefined }), "forgejo")!.script).toContain("terragucci respond drift");

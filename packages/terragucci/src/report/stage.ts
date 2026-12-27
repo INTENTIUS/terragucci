@@ -1,11 +1,11 @@
 /**
- * `terragucci stage tf-plan`: plan the roots a change reaches (every root
+ * `terragucci plan --out <dir>`: plan the roots a change reaches (every root
  * when there is no base to diff against), keep each root's full plan, and
  * write the run's report. Each root is planned to a plan file, shown as
  * JSON and as text; the JSON is redacted before it is stored, after its
  * plan digest is taken.
  *
- * `terragucci stage tf-drift` does the same with `-refresh-only`, so the
+ * `terragucci drift` does the same with `-refresh-only`, so the
  * report holds only what changed in the real world, never the code waiting
  * on main. It then opens, updates or closes the project's one drift issue.
  * It applies nothing.

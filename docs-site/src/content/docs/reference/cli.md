@@ -19,8 +19,10 @@ Run `npx terragucci <command>` from a repo's root; a generated pipeline calls th
 | `generate` | writes each root's backend, provider and version files from the [`generate` key](/terragucci/guides/generate-root-files/), and in a Terragrunt repo `terragucci.hcl`, which each unit includes; `--check` refuses one that differs, and the generated `tf-check` job runs it |
 | `estate` | writes one page for every project, `estate.html`, `estate.json`, `dora.json` and `policy-metrics.json`, to the reports bucket, and prints a link to it: presigned on S3, a signed URL on GCS, a SAS on Azure Blob |
 | `audit` | appends every approval, apply, policy override and refused wave across the projects to the [audit trail](/terragucci/reference/audit-trail/), `audit.jsonl` in the reports bucket, with its page and a link to it, and every state version no wave or migration wrote; `--check` reports what the record lacks |
-| `plan` | plans every root and prints the result |
-| `stage tf-plan` | plans the roots a change reaches, groups them, and writes the report |
+| `plan` | plans every root and prints the result; with `--out`, plans the roots a change reaches, groups them, and writes the report |
+| `apply` | applies one wave behind its gate |
+| `drift` | reads every root against the cloud, writes the report and keeps the drift issue |
+| `check` | runs the check hooks `chant.workspace.json` names; the generated `tf-check` job runs it |
 | `run wave` | one job of a chant Op waves pipeline: chant's `run wave` in terragucci's words, with the root hooks, the report and the spec's hooks in the job's process |
 | `waves-spec` | prints the `tf-apply` waves spec at a commit, its rules read from `terragucci.yml` there |
 | `ci` | writes `.chant/pipeline.ts` from `promotion`, `environments` and `waves` in `terragucci.yml`, and the environments' config and secret sets into `chant.workspace.json`; `--check` exits 1 while either differs |
@@ -267,39 +269,41 @@ terragucci audit [--check] [--config <file>] [--out <dir>] [--link-hours <n>]
 
 [The audit trail](/terragucci/reference/audit-trail/) describes every entry.
 
-## plan and stage
+## plan, apply and drift
 
 ```bash
 terragucci plan [--root <glob>] [--project <host/path>] [--config <file>]
-terragucci stage tf-plan [--root <glob>] [--project <host/path>] [--config <file>] [--out <dir>]
+terragucci plan --out <dir> [--root <glob>] [--project <host/path>] [--config <file>]
     [--report-url <url>] [--layers <a,b;c>] [--binary <b>] [--canary <globs>] [--bucket <url>]
     [--bucket-endpoint <url>] [--bucket-prefix <p>] [--bucket-url <url>] [--terragrunt] [--base <ref>] [--forge github|forgejo|gitlab] [--parallelism <n>] [--no-cost]
-terragucci stage tf-drift [the same flags as tf-plan]
-terragucci stage tf-apply --wave <n> --layers <a,b;c> [--canary <globs>] [--binary <b>]
+terragucci drift [the same flags as plan --out]
+terragucci apply --wave <n> --layers <a,b;c> [--canary <globs>] [--binary <b>]
     [--gate always|on-destructive|never] [--approval ledger|pr-review|sealed] [--config <file>] [--parallelism <n>] [--terragrunt [--rest]] [--base <ref>]
     [--shares <n> [--share <s>] [--decided <file>]] [--branches <branch>=<globs>[;...] [--branch <name>]]
     [--groups <group>=<globs>[;...] [--group <name>]] [--on-held wait|refuse] [--stand-down] [--after <dir>]
 ```
+
+`plan` alone prints each root's counts and writes no files. With `--out`, or any other flag of the report's, it plans the roots the change reaches and writes the report. The earlier spellings `stage tf-plan`, `stage tf-apply` and `stage tf-drift` still run, and print the name to use on standard error.
 
 | Flag | Environment | Meaning |
 |---|---|---|
 | `--root` | | plan only the roots matching this glob |
 | `--project` | | the project, as `<host>/<path>`, for a run from a control repo |
 | `--config` | | the config file, when it is not at the repo root |
-| `--out` | | where `stage` writes the report; default `terragucci-report/` |
+| `--out` | | where the report is written; `drift`, and `plan` with another of the report's flags, default to `terragucci-report/` |
 | `--report-url` | | where the note links the HTML report; a URL that is not an `.html` file is read as the run's page |
 | `--layers`, `--binary`, `--canary`, `--bucket` | | roots in apply order (layers split by `;`), binary, canary wave and bucket; each overrides `terragucci.yml` |
 | `--bucket-endpoint`, `--bucket-prefix`, `--bucket-url` | | the store's endpoint, the key prefix, and the address that serves the bucket to a browser |
-| `--terragrunt` | | run Terragrunt units, one `run --all` per wave; `tf-apply` applies each unit's saved plan |
+| `--terragrunt` | | run Terragrunt units, one `run --all` per wave; `apply` applies each unit's saved plan |
 | `--no-cost` | | leave out the cost estimate `cost` asks for; the confirm job passes it |
-| `--rest` | | `tf-apply --terragrunt` only: run this wave, then each wave after it, stopping at the first that does not apply |
+| `--rest` | | `apply --terragrunt` only: run this wave, then each wave after it, stopping at the first that does not apply |
 | `--base` | `TG_BASE` | the ref a change is measured against, such as `origin/main`; default is the pull request's target branch |
-| `--forge` | | `github`, `forgejo` or `gitlab`, when the environment cannot tell; the plan note keeps to its comment limit, and `tf-drift` files its issue there |
-| `--parallelism` | | roots run at once per dependency layer (`tf-plan`, `tf-drift`) or wave (`tf-apply`); overrides `parallelism` in `terragucci.yml`; `1` is serial. The roots' inits take turns on the provider cache |
+| `--forge` | | `github`, `forgejo` or `gitlab`, when the environment cannot tell; the plan note keeps to its comment limit, and `drift` files its issue there |
+| `--parallelism` | | roots run at once per dependency layer (`plan`, `drift`) or wave (`apply`); overrides `parallelism` in `terragucci.yml`; `1` is serial. The roots' inits take turns on the provider cache |
 
-Both `stage tf-plan` and `stage tf-drift` write the report even when a root refuses to plan. [The plan report](/terragucci/reference/report/) lists the files.
+Both `plan --out` and `drift` write the report even when a root refuses to plan. [The plan report](/terragucci/reference/report/) lists the files.
 
-`stage tf-apply` applies one wave. The generated `apply-wave-<n>` jobs no longer run it: they run [`run wave`](#run-wave), which hands chant what this command runs a wave with. Wave 1 first runs each [state migration](/terragucci/reference/migration-files/) that has not applied, behind its own gate, and `stage tf-plan` proves them. It refuses `--json` with exit 1. With `TG_OUTCOME_JSON` set it writes the wave's outcome to that file as [JSON](/terragucci/reference/cli-json/#the-apply-outcome).
+`apply` applies one wave. The generated `apply-wave-<n>` jobs no longer run it: they run [`run wave`](#run-wave), which hands chant what this command runs a wave with. Wave 1 first runs each [state migration](/terragucci/reference/migration-files/) that has not applied, behind its own gate, and `plan --out` proves them. It refuses `--json` with exit 1. With `TG_OUTCOME_JSON` set it writes the wave's outcome to that file as [JSON](/terragucci/reference/cli-json/#the-apply-outcome).
 
 | Flag | Environment | Meaning |
 |---|---|---|

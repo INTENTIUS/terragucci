@@ -23,7 +23,7 @@ describe("the drift job as a chant drift Op", () => {
     expect(spec.ops[0]).toMatchObject({ name: CHANT_DRIFT_OP, trigger: { kind: "cron", schedule: "0 6 * * *" }, findingMode: "issue", agent: { on: "drift", maxCostUsd: 2, tokenEnv: "AGENT_FORGE_TOKEN" } });
     expect(spec.options.runCommand).toEqual(["bash", CHANT_DRIFT_SCRIPT_FILE]);
     const script = out.extra!.find((f) => f.path === CHANT_DRIFT_SCRIPT_FILE)!.content;
-    expect(script).toContain("terragucci stage tf-drift");
+    expect(script).toContain("terragucci drift --out");
     expect(script).toContain("rc=2");
     expect(script).not.toContain("GITHUB_OUTPUT");
   });
@@ -70,7 +70,7 @@ describe("the drift job as a chant drift Op", () => {
     const spec = specOf(out);
     expect(spec.ops[0].agent).toBeUndefined();
     expect(spec.ops[0].artifacts).toEqual([{ name: "terragucci-report-drift", paths: ["terragucci-report/"] }]);
-    expect(scriptOf(out)).toContain("terragucci stage tf-drift");
+    expect(scriptOf(out)).toContain("terragucci drift --out");
     expect(scriptOf(out)).not.toContain("rc=2");
   });
 

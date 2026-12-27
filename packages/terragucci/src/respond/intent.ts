@@ -113,7 +113,7 @@ function flagHtml(html: string, line: string): string {
 }
 
 export interface IntentInput {
-  /** The report directory `stage tf-plan` wrote. */
+  /** The report directory `plan` wrote. */
   dir: string;
   title: string;
   description: string;

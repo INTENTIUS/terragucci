@@ -79,16 +79,23 @@ describe.skipIf(!TOFU)("terragucci stage tf-plan", () => {
     console.log = (s: string) => out.push(s);
     try {
       process.chdir(repo);
-      expect(await main(["stage", "tf-plan", "--json", "--out", "r"])).toBe(0);
+      expect(await main(["plan", "--json", "--out", "r"])).toBe(0);
       expect(await main(["stage", "tf-nope", "--json"])).toBe(USAGE);
+      // The older spelling writes the report where it always did, and `plan` alone writes none.
+      expect(await main(["plan", "--json"])).toBe(0);
+      expect(existsSync(join(repo, "terragucci-report"))).toBe(false);
+      expect(await main(["stage", "tf-plan", "--json"])).toBe(0);
     } finally {
       console.log = log;
       process.chdir(cwd);
     }
     const ok = JSON.parse(out[0]);
-    expect(ok).toMatchObject({ schema: 1, command: "stage", exit: 0, status: "ok", results: { stage: "tf-plan", uploaded: null } });
+    expect(ok).toMatchObject({ schema: 1, command: "plan", exit: 0, status: "ok", results: { stage: "tf-plan", uploaded: null } });
     expect(existsSync(ok.results.files.html)).toBe(true);
     expect(JSON.parse(out[1])).toMatchObject({ command: "stage", exit: USAGE, status: "failed" });
+    expect(JSON.parse(out[2]).results).toEqual({ roots: [{ root: "a", ok: true, summary: expect.stringContaining("Plan: 1 to add") }] });
+    expect(JSON.parse(out[3])).toMatchObject({ command: "plan", results: { stage: "tf-plan" } });
+    expect(existsSync(join(repo, "terragucci-report/report.json"))).toBe(true);
   });
 });
 

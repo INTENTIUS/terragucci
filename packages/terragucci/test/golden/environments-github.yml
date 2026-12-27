@@ -209,7 +209,7 @@ jobs:
           set +e -uo pipefail
           export TG_SHA="${TG_SHA:-$(git rev-parse HEAD)}" TG_PR="${TG_PR:-${PR_NUMBER:-}}" TG_ROOT="${CHANT_PLAN_ARGUMENT:-}"
           [ -n "${GITHUB_BASE_REF:-}${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}" ] || export TG_BASE="${TG_BASE:-${BASE_SHA:-}}"
-          terragucci stage tf-plan --out terragucci-report --binary tofu --layers 'envs/dev/network,envs/prod/network,shared/dns;envs/dev/app,envs/prod/app' --report-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" ${TG_ROOT:+--root "$TG_ROOT"}
+          terragucci plan --out terragucci-report --binary tofu --layers 'envs/dev/network,envs/prod/network,shared/dns;envs/dev/app,envs/prod/app' --report-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" ${TG_ROOT:+--root "$TG_ROOT"}
           rc=$?
           terragucci plan-handoff --report terragucci-report --env default --exit "$rc"
           PLAN
@@ -356,7 +356,7 @@ jobs:
           set +e -uo pipefail
           export TG_SHA="${TG_SHA:-$(git rev-parse HEAD)}" TG_PR="${TG_PR:-${PR_NUMBER:-}}" TG_ROOT="${CHANT_PLAN_ARGUMENT:-}"
           [ -n "${GITHUB_BASE_REF:-}${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}" ] || export TG_BASE="${TG_BASE:-${BASE_SHA:-}}"
-          terragucci stage tf-plan --out terragucci-report --binary tofu --layers 'envs/dev/network,envs/prod/network,shared/dns;envs/dev/app,envs/prod/app' --report-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" ${TG_ROOT:+--root "$TG_ROOT"}
+          terragucci plan --out terragucci-report --binary tofu --layers 'envs/dev/network,envs/prod/network,shared/dns;envs/dev/app,envs/prod/app' --report-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" ${TG_ROOT:+--root "$TG_ROOT"}
           rc=$?
           terragucci plan-handoff --report terragucci-report --env default --exit "$rc"
           PLAN

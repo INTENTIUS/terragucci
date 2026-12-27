@@ -17,7 +17,7 @@
  * - a PreToolUse hook in `.claude/settings.local.json`, the file Claude Code
  *   reads, which refuses the same commands in the agent's Bash tool, and the
  *   terragucci commands that approve, apply, deploy, override or merge
- *   anywhere (`stage tf-apply`, `approve`, `override`, `unlock-state`,
+ *   anywhere (`apply` and its older spelling `stage tf-apply`, `approve`, `override`, `unlock-state`,
  *   `pr-merge`, `promote`, `rollback`, `--mode apply`, and `--apply`, the
  *   flag `rollout` writes with). The file is listed in `.git/info/exclude`
  *   unless git already ignores it.
@@ -71,7 +71,7 @@ export const GUARD_SPEC: AgentGuardSpec = {
       choudoufu: engine,
     },
     product: {
-      commands: [["stage", "tf-apply"], ["approve"], ["override"], ["unlock-state"], ["pr-merge"], ["promote"], ["rollback"]],
+      commands: [["apply"], ["stage", "tf-apply"], ["approve"], ["override"], ["unlock-state"], ["pr-merge"], ["promote"], ["rollback"]],
       flagValues: [["--mode", "apply"]],
     },
     wrapperExit: 3,

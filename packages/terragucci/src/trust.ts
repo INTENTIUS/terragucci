@@ -45,7 +45,7 @@ export interface TrustInput {
   evidence: PipelineEvidence;
   /** `evidence.local`. */
   local: boolean;
-  /** The check hooks by name, as `terragucci ci check` runs them. */
+  /** The check hooks by name, as `terragucci check` runs them. */
   hooks: string[];
   /** A self-hosted forge's base URL (`url` in terragucci.yml). */
   server?: string;

@@ -197,7 +197,7 @@ describe("the drift job a Terragrunt repo's pipeline writes", () => {
   it("with respond.drift at its default, opens the drift pull request after the stage, with the job's token and write access", async () => {
     const { script, permissions, pipeline } = await driftOf("");
     expect(pipeline.jobs.drift).toBeUndefined();
-    expect(script).toContain("terragucci stage tf-drift");
+    expect(script).toContain("terragucci drift --out");
     expect(script).toContain("terragucci respond drift --mode apply --binary tofu");
     expect(permissions).toMatchObject({ contents: "write", "pull-requests": "write" });
   });

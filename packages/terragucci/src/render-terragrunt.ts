@@ -6,8 +6,8 @@
  *        `terragucci check-pins` for `modules.require: attested`. With
  *        `sources:`, `terragucci check-sources --units` before the validate,
  *        which fetches each unit's source.
- * plan   `terragucci stage tf-plan --terragrunt`: one `run --all` per wave.
- * apply  `terragucci stage tf-apply --terragrunt`, one job per wave: a wave
+ * plan   `terragucci plan --terragrunt`: one `run --all` per wave.
+ * apply  `terragucci apply --terragrunt`, one job per wave: a wave
  *        is one dependency layer of the units, cut from `terragrunt find`
  *        when the job runs. The wave's units planned with one `run --all`,
  *        each plan saved, the wave's gate decided on their set digest, then

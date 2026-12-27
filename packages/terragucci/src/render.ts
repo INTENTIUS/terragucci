@@ -3,7 +3,7 @@
  * lexicons so GitHub, Forgejo and GitLab get the same jobs in their own syntax.
  *
  * check  every push: format check and validate, for every root.
- * plan   pull requests from the same repo: `terragucci stage tf-plan` plans
+ * plan   pull requests from the same repo: `terragucci plan` plans
  *        the roots the change reaches against the target branch, and the
  *        roots that read their state, in apply order, and writes the plan
  *        report, kept as the job's artifact (and in a bucket when one is
@@ -13,7 +13,7 @@
  *        forge token: it writes the note and the status into its report, and
  *        the comments job posts them.
  * apply  pushes to the default branch: one job per wave, canary first, each
- *        needing the one before. `terragucci stage tf-apply` plans the wave,
+ *        needing the one before. `terragucci apply` plans the wave,
  *        and a wave the gate policy holds waits for a person's approval of
  *        its set digest (`chant approve`); one whose plans changed after the
  *        approval applies nothing. A root that reads another's state applies
@@ -34,7 +34,7 @@
  *        job hands an open merge request's apply to chant's decision
  *        (./comment-gitlab.ts).
  *
- * drift  only when `drift:` names a schedule: `terragucci stage tf-drift` plans
+ * drift  only when `drift:` names a schedule: `terragucci drift` plans
  *        every root with -refresh-only, keeps the same report, and opens,
  *        updates or closes the project's one drift issue. It never applies.
  *        Read-only role. On GitLab the schedule itself is set in the
@@ -300,7 +300,7 @@ export interface PipelineInput {
   /** `parallelism` from terragucci.yml: at most this many roots check at once. Unset: all of them. */
   parallelism?: number;
   /**
-   * The check job runs `terragucci ci check` last: chant's `ci.hooks.check`, read at base, with the history that
+   * The check job runs `terragucci check` last: chant's `ci.hooks.check`, read at base, with the history that
    * reads it. Set when `check.pre_commit` is on (`preCommit`, ./pre-commit.ts) or chant.workspace.json names check hooks.
    */
   checkHooks?: { preCommit: boolean };
@@ -783,7 +783,7 @@ export function checkScript(binary: Binary, roots: string[], synth?: string, roo
 }
 
 /**
- * tf-check's last step with `checkHooks` set: `terragucci ci check`, chant's
+ * tf-check's last step with `checkHooks` set: `terragucci check`, chant's
  * check stage (chant issue 4914), which runs `ci.hooks.check` read at base
  * over the roots, appends its section to the check report and fails the check
  * when a hook fails. A Terragrunt check stops at its first failing line, so
@@ -806,7 +806,7 @@ export function withConsumersCheck(body: string, control: boolean, terragrunt: b
 
 export function withCheckHooks(body: string, roots: readonly string[], hooks: PipelineInput["checkHooks"], terragrunt: boolean): string {
   if (!hooks) return body;
-  const line = `terragucci ci check --output ${CHECK_DIR}/hooks --summary ${CHECK_DIR}/report.md${roots.map((r) => ` ${sh(r)}`).join("")}`;
+  const line = `terragucci check --output ${CHECK_DIR}/hooks --summary ${CHECK_DIR}/report.md${roots.map((r) => ` ${sh(r)}`).join("")}`;
   if (terragrunt) return `${body}\n${line}`;
   const lines = body.split("\n");
   const last = lines.pop();
@@ -1112,7 +1112,7 @@ function reportUrl(forge: ForgeName): string {
  * shell, run with bash, that plans the roots the change reaches and writes
  * the plan note hand-off for chant's note job.
  *
- * `terragucci stage tf-plan` plans in apply order and writes the plan report
+ * `terragucci plan` plans in apply order and writes the plan report
  * (./report/store.ts), the note's data among it; `terragucci plan-handoff`
  * writes `pr-plan-note.json` from it: the note, the counts as the
  * terragucci/plan status's description, and the roots it covers as the
@@ -1152,7 +1152,7 @@ export function planVerbScript(binary: Binary, layers: string[][], forge: ForgeN
         ]
       : []),
     ...(report.terragrunt ? [options.traded ? report.terragrunt.tradedPrelude ?? report.terragrunt.prelude : report.terragrunt.prelude] : []),
-    `terragucci stage tf-plan ${args.join(" ")}`,
+    `terragucci plan ${args.join(" ")}`,
     "rc=$?",
     ...(report.description ? [`[ ! -f ${REPORT_DIR}/report.json ] || terragucci respond description --mode apply --report ${REPORT_DIR} || true`] : []),
     `terragucci plan-handoff --report ${REPORT_DIR} --env ${options.env ?? PLAN_ENV} --exit "$rc"`,
@@ -1264,7 +1264,7 @@ export function publishScript(forge: ForgeName): string {
 }
 
 /**
- * The scheduled stage: `terragucci stage tf-drift` plans every root with
+ * The scheduled stage: `terragucci drift` plans every root with
  * -refresh-only, writes the plan report, and keeps the drift issue. A root
  * that cannot be refreshed fails the job; drift alone does not.
  */
@@ -1289,7 +1289,7 @@ export function driftScript(binary: Binary, layers: string[][], forge: ForgeName
     ...(report.synth ? [synthScript(report.synth)] : []),
     ...loginInline(forge, login),
     ...(report.terragrunt ? [report.terragrunt.prelude] : []),
-    `terragucci stage tf-drift ${args.join(" ")}`,
+    `terragucci drift ${args.join(" ")}`,
     ...(pullRequest || notify || agent ? ["rc=$?"] : []),
     // With agent.drift, the step's outputs say whether this run opened the drift issue, and which; the drift-agent jobs run when it did.
     // On chant's drift Op (terragucci#1305) the run exits with chant's drift code instead, which starts chant's agent jobs.
@@ -1342,7 +1342,7 @@ export function confirmScript(binary: Binary, layers: string[][], forge: ForgeNa
     ...loginInline(forge, login),
     ...(report.terragrunt ? [report.terragrunt.prelude] : []),
     'tg status terragucci/apply pending "confirming the merge applied"',
-    `terragucci stage tf-plan ${args.join(" ")}`,
+    `terragucci plan ${args.join(" ")}`,
     "rc=$?",
     `if [ "$rc" -ne 0 ] || [ ! -f ${REPORT_DIR}/report.json ]; then`,
     '  tg status terragucci/apply failure "the plan after the merge failed"',

@@ -1,5 +1,5 @@
 /**
- * `terragucci stage tf-apply --wave <k>`: one wave of a repo's apply, run by
+ * `terragucci apply --wave <k>`: one wave of a repo's apply, run by
  * the pipeline's wave-k job, for Terraform and OpenTofu roots, and with
  * `--terragrunt` for a Terragrunt repo's units. The wave runs on chant's op
  * waves: the job runs `chant run wave` (./chant-waves.ts), and chant calls
@@ -48,7 +48,7 @@
  * Once its roots planned, the wave writes its report to `terragucci-report/`
  * (and copies it to the config's `reports` bucket when one is named): the
  * wave's plans, and each root's timings, the plan's and the apply's, from the
- * binary's spans as `stage tf-plan` reads them. For each root that applied,
+ * binary's spans as `plan` reads them. For each root that applied,
  * or had nothing to apply, it names the state version the root's backend
  * holds afterwards (the terraform lexicon's readStateVersion): an S3 version id, read from the state
  * object's metadata, never from its contents, and the provider and module
@@ -200,7 +200,7 @@ export const approveLine = (wave: number, digest: string, mode: Approval = "ledg
 
 /** The migration files in a repo's migrations/. */
 
-/** Exit codes of `stage tf-apply`: chant's table (chant#4553), under the names terragucci's code reads them by. */
+/** Exit codes of `apply`: chant's table (chant#4553), under the names terragucci's code reads them by. */
 export const EXIT = { applied: CHANT_EXIT.done, failed: CHANT_EXIT.failed, waiting: CHANT_EXIT.waiting, refused: CHANT_EXIT.moved, held: CHANT_EXIT.held, superseded: CHANT_EXIT.superseded, denied: CHANT_EXIT.denied, declined: CHANT_EXIT.declined } as const;
 /**
  * The waves a plain repo applies in: the canary roots first, then the rest,
@@ -1779,7 +1779,7 @@ export function uncomposedLayers(listed: readonly string[][], c: Composition | u
   return out;
 }
 
-/** What `waves.compose` comes to for a change, for a job that is not `stage tf-apply` (`terragucci waves-spec` at the applied commit): waveComposition over `layers`. */
+/** What `waves.compose` comes to for a change, for a job that is not `apply` (`terragucci waves-spec` at the applied commit): waveComposition over `layers`. */
 export async function changeComposition(repo: string, o: { layers: string[][]; base: string; config?: string; env: NodeJS.ProcessEnv; groups?: Record<string, string[]>; installer?: Installer }): Promise<Composition | undefined> {
   const configPath = o.config ?? findConfig(repo);
   const checkout = resolveRepo(configPath ? await loadConfig(configPath) : {});
@@ -2031,7 +2031,7 @@ export type RunChantWave = (hook: import("@intentius/chant/op").ProductWaveHook 
 /**
  * One job of chant's Op waves pipeline (`terragucci run wave`), in this
  * process. chant runs the wave, and terragucci hands it, as the wave hook,
- * what `stage tf-apply` gave `runOpWave`: each root's run hooks (its
+ * what `apply` gave `runOpWave`: each root's run hooks (its
  * environment, binary, sources check and `ci.hooks`), the after-plan hook
  * (the report rows, the cost, the policy and the holds), the lexicon's
  * capability with terragucci's resolver, and the spec's own hooks

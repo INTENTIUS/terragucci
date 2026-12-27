@@ -156,7 +156,7 @@ describe.each(["github", "forgejo"] as const)("oidc.audience as a map: %s", (for
 
   it("the re-plan's plan step, which reads traded credentials, logs in nowhere", () => {
     const doc = rendered(forge, MAP);
-    const plan = (doc.jobs.replan.steps as Step[]).find((s) => s.run?.includes("terragucci stage tf-plan"))!.run!;
+    const plan = (doc.jobs.replan.steps as Step[]).find((s) => s.run?.includes("terragucci plan --out"))!.run!;
     expect(plan).not.toContain(LOGIN_SPEC_ENV);
   });
 

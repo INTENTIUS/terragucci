@@ -123,6 +123,16 @@ describe("--json", () => {
     expect(await older("release", "publish", "--config", "none.yml")).not.toContain("is now");
     expect(await older("rollout", "modules/x", "--mode", "apply", "--config", "none.yml")).toBe("terragucci: --mode apply is now --apply");
     expect(await older("control", "list")).toBeUndefined();
+    expect(await older("stage", "tf-plan", "--parallelism", "0")).toBe("terragucci: 'stage tf-plan' is now 'plan --out <dir>'");
+    expect(said[1]).toContain("--parallelism");
+    expect(await older("stage", "tf-apply", "--wave", "1")).toBe("terragucci: 'stage tf-apply' is now 'apply'");
+    expect(said[1]).toBe("terragucci: apply needs --wave <n> and --layers <a,b;c>");
+    expect(await older("stage", "--parallelism", "0", "tf-drift")).toBe("terragucci: 'stage tf-drift' is now 'drift'");
+    expect(await older("ci", "check")).toBe("terragucci: 'ci check' is now 'check'");
+    for (const now of [["plan", "--parallelism", "0"], ["apply", "--wave", "1"], ["drift", "--parallelism", "0"]]) {
+      expect(await older(...now), now[0]).not.toContain("is now");
+      expect(said).toHaveLength(1);
+    }
   });
 
   it("control put, list and retire print the envelope under their own names", async () => {
