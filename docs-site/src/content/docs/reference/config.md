@@ -166,7 +166,7 @@ dashboards: true
 | `templates` | none | apps from templates: `registry`, the registry URL whose release catalog lists the templates (default `modules.registry`'s); `apps`, the path of a requested app's root, with `{name}` in it (default `apps/{name}`); `require`, `signed` (the default: a signed or verified version) or `any`. With it, `init` writes the `request` job in a file of its own; see [`terragucci request`](/terragucci/reference/cli/#request) |
 | `comments` | `false` (off) | GitLab only: the cron of the comments schedule, whose pipelines answer `/terragucci` merge request notes; see [Re-plan from a comment](/terragucci/guides/re-plan-from-a-comment/) |
 | `gitlab.token` | `unprotected` | GitLab only: `protected` keeps `GITLAB_TOKEN` (or the `token_env` variable, marked Protected and Masked) out of every merge request and branch pipeline, and there is no fmt job; see [the threat model](/terragucci/reference/threat-model/) |
-| `runtime` | `forge` | `forge`: every stage runs on the forge's CI. `prow`: the stages run as Prow jobs on a Prow installation in front of a GitHub repository, set up by `prow`; see [Runtimes](/terragucci/reference/runtimes/) |
+| `runtime` | `forge` | `forge`: every stage runs on the forge's CI. `prow`: the stages run as Prow jobs on a Prow installation in front of a GitHub repository, set up by `prow`; see [Forge CI and Prow](/terragucci/reference/runtimes/) |
 | `prow` | none | with `runtime: prow`: `trusted_cluster`, the build cluster of the plan, apply and drift jobs; `service_accounts` with `plan` and `apply`, the pods' Kubernetes service accounts there; `token_secret` with `name` and `key` (default `token`), the Secret holding the GitHub token those jobs post with. Optional: `cluster` (default `default`), where the checks run with no credential; `namespace`; `path` (default `prow/terragucci.yaml`), where init writes the job config; `config_repo`, the repository Prow reads job config from when it is not this one; `plan_before_merge`, a plan presubmit on the trusted cluster; `deck`, Deck's address for job links; see [Prow](/terragucci/reference/runtimes/#prow) |
 | `reports` | none: the report is a CI artifact | `bucket` (`s3://<bucket>`, `gs://<bucket>` or `az://<account>/<container>`), `endpoint` (the store's address, for an S3-compatible store, an emulator or a sovereign cloud), `prefix`, `url` (the browser address links use, such as the [front door](/terragucci/guides/keep-reports-in-a-bucket/#5-serve-the-index)) and `role` (an AWS role ARN that writes, `s3://` only); see [Keep reports in a bucket](/terragucci/guides/keep-reports-in-a-bucket/) |
 | `version` | the repo's version file, then the one every root pins exactly, else terragucci's default for the binary | the binary's version; as a map of root glob to version, the version each root it matches runs; see [A version per root](#a-version-per-root) |
@@ -411,7 +411,7 @@ apply:
     issuer: https://oidc.fly.io/acme
 ```
 
-With `apply.runtime`, each applying job of a merge or of a [promote](#apply-from-a-release) starts a machine in your own account, and the machine applies with the identity of its profile. No job of the forge takes an apply identity. Unset, the waves apply in the forge's jobs. [Apply on a machine of your own](/terragucci/guides/apply-on-your-own-machine/) has the steps and the settings it does not go with.
+With `apply.runtime`, each applying job of a merge or of a [promote](#apply-from-a-release) starts a machine in your own account, and the machine applies with the identity of its profile. No job of the forge takes an apply identity. Unset, the waves apply in the forge's jobs. [Choose where applies run](/terragucci/guides/choose-where-applies-run/) compares the places and has the steps.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -696,7 +696,7 @@ A job runs on its stage's runner, or `default` when its stage has none; [Runners
 | Forgejo | `runs-on`: the label or the list as given; GitHub's hosted labels, such as `ubuntu-latest`, become `docker` | `group` |
 | GitLab | `tags`: the label or the list | `group` |
 
-`runner.apply` on runners of its own keeps the apply role, and the network those runners reach, away from pull request code: [Runners](/terragucci/reference/threat-model/#runners) in the threat model says what each runner setup leaves between jobs and who else can run a job on the apply runners.
+`runner.apply` on runners of its own keeps the apply role, and the network those runners reach, away from pull request code: [Runners](/terragucci/reference/threat-model/#runners) in the threat model says what each runner setup leaves between jobs and who else can run a job on the apply runners. [`apply.runtime`](#apply-on-a-runtime) starts a machine for each apply in place of a runner you keep.
 
 A project's `runner` in a control repo replaces the defaults' whole. Run `npx terragucci init` after a change; [Self-hosted runners](/terragucci/guides/add-to-a-repo/#self-hosted-runners) covers what the runner needs.
 

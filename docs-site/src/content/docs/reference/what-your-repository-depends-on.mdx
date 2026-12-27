@@ -16,7 +16,7 @@ description: The files init commits for each runtime, the secrets and variables 
 | Forgejo Actions | `.forgejo/workflows/terragucci.yml` |
 | Prow (`runtime: prow`) | one Prow job config, `prow/terragucci.yaml` or the path `prow.path` names, in place of a workflow. A workflow an earlier `init` wrote at `.github/workflows/terragucci.yml` is removed. |
 
-With `prow.config_repo` set, Prow reads its job config from another repository. `init` still writes the file in this one and says where to copy it; copy it again each time `init` writes it. [Runtimes](/terragucci/reference/runtimes/) lists the jobs.
+With `prow.config_repo` set, Prow reads its job config from another repository. `init` still writes the file in this one and says where to copy it; copy it again each time `init` writes it. [Forge CI and Prow](/terragucci/reference/runtimes/) lists the jobs.
 
 Each file starts with a generated-by header, and `init` overwrites a pipeline file only when it wrote that file, unless you pass `--force`. Every runtime also gets these:
 

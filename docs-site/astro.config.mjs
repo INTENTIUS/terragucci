@@ -42,6 +42,7 @@ export default defineConfig({
 		'/status': '/terragucci/',
 		'/reference/validation': '/terragucci/',
 		'/guides/move-apply-to-fountain': '/terragucci/reference/runtimes/',
+		'/guides/apply-on-your-own-machine': '/terragucci/guides/choose-where-applies-run/',
 		'/guides/agent-explain-a-plan': '/terragucci/reference/responses/',
 		'/guides/agent-drift-fixes': '/terragucci/guides/turn-on-drift-checks/',
 		'/guides/add-to-github': '/terragucci/guides/add-to-a-repo/',
@@ -148,6 +149,14 @@ export default defineConfig({
 							],
 						},
 						{
+							// The Fly, CodeBuild and Kubernetes guides are drafts; each gets its line here when it leaves draft.
+							label: 'Where applies run',
+							collapsed: true,
+							items: [
+								{ label: 'Choose where applies run', slug: 'guides/choose-where-applies-run' },
+							],
+						},
+						{
 							label: 'Policy and audit',
 							collapsed: true,
 							items: [
@@ -158,7 +167,6 @@ export default defineConfig({
 								{ label: 'Handle secrets', slug: 'guides/keep-secrets-out-of-notes' },
 								{ label: 'Keep each environment\'s roles to its own state', slug: 'guides/scope-state-access' },
 								{ label: 'Separate environments', slug: 'guides/separate-environments' },
-								{ label: 'Apply on a machine of your own', slug: 'guides/apply-on-your-own-machine' },
 							],
 						},
 						{
@@ -252,7 +260,7 @@ export default defineConfig({
 						{ label: 'Threat model', slug: 'reference/threat-model' },
 						{ label: 'Responses to pipeline events', slug: 'reference/responses' },
 						{ label: 'Traces and metrics', slug: 'reference/observability' },
-						{ label: 'Runtimes', slug: 'reference/runtimes' },
+						{ label: 'Forge CI and Prow', slug: 'reference/runtimes' },
 						{ label: 'Scale', slug: 'reference/scale' },
 					],
 				},

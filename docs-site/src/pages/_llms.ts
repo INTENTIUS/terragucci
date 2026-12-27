@@ -17,6 +17,7 @@ const ORDER = [
 	'guides/approvals-runbook',
 	'guides/re-plan-from-a-comment',
 	'guides/apply-before-merge',
+	'guides/choose-where-applies-run',
 	'guides/roll-out-a-module-version',
 	'guides/publish-modules',
 	'guides/turn-on-drift-checks',
