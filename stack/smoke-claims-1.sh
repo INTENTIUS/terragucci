@@ -742,10 +742,10 @@ ephemeral_resources() { # name, pr -> how many resources the copy's state holds;
   curl -fsS "$FLOCI/shop-terraform-state/$1/canary/one-pr-$2.tfstate" 2>/dev/null | jq -r '[.resources[]?.instances[]?] | length' 2>/dev/null || true
 }
 
-ephemeral_done() { # repo -> chant/lifecycle's _gates/tf-ephemeral/done.jsonl
+ephemeral_records() { # repo -> chant/lifecycle's _pr-envs/records.jsonl
   local d
   d="$(mktemp -d "${TMPDIR:-/tmp}/terragucci-smoke.XXXXXX")"
-  git clone -q --single-branch --branch chant/lifecycle "${URL/#http:\/\//http://${USER}:${TOKEN}@}/$1.git" "$d/l" >/dev/null 2>&1 && cat "$d/l/_gates/tf-ephemeral/done.jsonl" 2>/dev/null || true
+  git clone -q --single-branch --branch chant/lifecycle "${URL/#http:\/\//http://${USER}:${TOKEN}@}/$1.git" "$d/l" >/dev/null 2>&1 && cat "$d/l/_pr-envs/records.jsonl" 2>/dev/null || true
   drop_work "$d"
 }
 
@@ -770,8 +770,27 @@ ephemeral_open() { # name, repo -> sets EPH_PR and EPH_HEAD once the pull reques
   ephemeral_pr "$1" "$2" "$1: change canary/one"
 }
 
-ephemeral_pr() { # name, repo, title -> pushes $work/tree as the change branch, opens a pull request; sets EPH_PR and EPH_HEAD once its copy applied
-  local i run=""
+# The smoke stands in for the person who approves the copy: chant approve at
+# gate pr-env of op pr-<n>, the command terragucci approve ephemeral runs, for
+# the digest the plan job printed.
+ephemeral_approve() { # repo, run id -> approves the copy the run's plan job waits with
+  local logs digest clone="$work/approve-eph-$RANDOM"
+  logs="$(run_logs "$1" "$2" 2>/dev/null || true)"
+  digest="$(grep -oE "terragucci approve ephemeral $EPH_PR --plan [^[:space:]]+" <<<"$logs" | awk 'NR == 1 { print $NF }')"
+  [ -n "$digest" ] || { log "run $2 printed no terragucci approve ephemeral $EPH_PR command"; return 1; }
+  [ -z "$(ephemeral_records "$1")" ] || { log "a copy was applied before its approval"; return 1; }
+  git clone -q "${URL/#http:\/\//http://${USER}:${TOKEN}@}/$1.git" "$clone" || return 1
+  git -C "$clone" config user.name smoke-approver
+  git -C "$clone" config user.email smoke-approver@terragucci.local
+  (cd "$clone" && "$CHANT" approve "pr-$EPH_PR" pr-env --plan "$digest" --approver smoke-approver) >&2 || { log "chant approve pr-$EPH_PR pr-env failed"; return 1; }
+}
+
+# Pushes $work/tree as the change branch and opens a pull request. Its first
+# run plans the copy and stops at the gate; the approver approves that plan.
+# Closing and reopening the pull request starts the jobs again on the same
+# head, which the approval names, and they apply the copy.
+ephemeral_pr() { # name, repo, title -> sets EPH_PR and EPH_HEAD once its approved copy applied
+  local i run="" last
   EPH_HEAD="$(push_tree "$work/tree" "$2" change "$3")" || return 1
   git -C "$work/tree" checkout -q main
   EPH_PR="$(pr_open "$2" change "$3")" || return 1
@@ -782,24 +801,39 @@ ephemeral_pr() { # name, repo, title -> pushes $work/tree as the change branch, 
   done
   [ -n "$run" ] || { log "no pull_request_target run started for pull request $EPH_PR"; return 1; }
   ephemeral_wait "$2" "$run"
-  [ "$RUN_STATUS" = success ] || { log "the ephemeral job of pull request $EPH_PR did not succeed"; return 1; }
+  [ "$RUN_STATUS" = failure ] || { log "the run of pull request $EPH_PR ended ${RUN_STATUS:-unknown}, not stopped at its copy's gate"; return 1; }
+  ephemeral_approve "$2" "$run" || return 1
+  ephemeral_close "$2" || return 1
+  last="$(ephemeral_runs "$2" "$EPH_HEAD" | head -1)"
+  run=""
+  api -o /dev/null -H 'content-type: application/json' -X PATCH -d '{"state":"open"}' "$URL/api/v1/repos/$2/pulls/$EPH_PR" || { log "pull request $EPH_PR did not reopen"; return 1; }
+  for i in $(seq 1 60); do
+    run="$(ephemeral_runs "$2" "$EPH_HEAD" | head -1)"
+    [ "$run" != "$last" ] && break
+    run=""
+    sleep 3
+  done
+  [ -n "$run" ] || { log "no run started when pull request $EPH_PR reopened"; return 1; }
+  ephemeral_wait "$2" "$run"
+  [ "$RUN_STATUS" = success ] || { log "the ephemeral job of pull request $EPH_PR did not succeed after the approval"; return 1; }
 }
 
 claim_ephemeral/pr() {
   # Push the fixture to main, which applies every root at its own key. Open a
-  # pull request that changes canary/one: the default branch's ephemeral job
-  # applies its copy under <name>/canary/one-pr-<n>.tfstate, and the root's
-  # own state stays as main left it. Close the pull request: the closed event
-  # runs the job again, which plans the destroy and applies it, so the copy's
-  # state holds no resource, and done.jsonl on chant/lifecycle records the
-  # apply and the destroy with the reason closed.
+  # pull request that changes canary/one: the default branch's jobs plan its
+  # copy and wait at gate pr-env, smoke-approver approves that plan, and the
+  # jobs started again apply it under <name>/canary/one-pr-<n>.tfstate, while
+  # the root's own state stays as main left it. Close the pull request: the
+  # closed event plans the destroy and applies it, so the copy's state holds
+  # no resource, and records.jsonl on chant/lifecycle holds the apply with its
+  # approver and the destroy with the reason closed.
   # BREAK: closed is cut from the pull_request_target types of the pushed
   # pipeline, and the sweep workflow is left out, so nothing destroys the
   # copy when the pull request closes.
   log() { echo "[smoke ephemeral-pr] $*" >&2; }
   # shellcheck source=lib.sh
   . "$HERE/lib.sh"
-  local work repo="$USER/ephemeral-pr" wf sha n before after run="" i done_lines rc=0
+  local work repo="$USER/ephemeral-pr" wf sha n before after run="" i rc=0
   work="$(mktemp -d "${TMPDIR:-/tmp}/terragucci-smoke.XXXXXX")"; track_work "$work"
   ephemeral_repo ephemeral-pr 24h || { drop_work "$work"; return 1; }
   wf="$work/tree/.forgejo/workflows/terragucci.yml"
@@ -833,10 +867,7 @@ claim_ephemeral/pr() {
     n="$(ephemeral_resources ephemeral-pr "$EPH_PR")"
     log "pull request $EPH_PR closed: its copy holds ${n:-no state} resources"
     [ "$n" = 0 ] || { log "closing pull request $EPH_PR did not destroy its copy"; rc=1; }
-    done_lines="$(ephemeral_done "$repo")"
-    jq -c '{kind, pr, result, reason, roots: [.roots[].location]}' <<<"$done_lines" >&2 || true
-    jq -e --argjson pr "$EPH_PR" 'select(.kind == "ephemeral-destroy" and .pr == $pr and .reason == "closed" and .result == "destroyed" and (.planDigest | test("sha256:")))' <<<"$done_lines" >/dev/null \
-      || { log "chant/lifecycle records no destroy of the copy for the close"; rc=1; }
+    ephemeral_destroyed "$repo" || { log "chant/lifecycle records no approved apply and destroy of the copy for the close"; rc=1; }
   fi
   drop_work "$work"
   [ $rc = 0 ] && log "pull request $EPH_PR got its own copy of canary/one beside the root's state, and closing it destroyed the copy on the record"
@@ -844,10 +875,10 @@ claim_ephemeral/pr() {
 }
 
 claim_ephemeral/ttl() {
-  # The same repo with ttl: 1m. The pull request's copy applies; once a
-  # minute has passed, one run of the sweep workflow (dispatched, as its
+  # The same repo with ttl: 1m. The pull request's copy applies once approved;
+  # when a minute has passed, one run of the sweep workflow (dispatched, as its
   # schedule would run it) destroys the copy while the pull request is still
-  # open, and done.jsonl records the destroy with the reason expired.
+  # open, and records.jsonl holds the destroy with the reason expired.
   # BREAK: the sweep workflow is left out of the pushed tree, so nothing
   # destroys a copy whose TTL passed.
   log() { echo "[smoke ephemeral-ttl] $*" >&2; }
@@ -881,9 +912,9 @@ claim_ephemeral/ttl() {
     log "after the sweep: pull request $EPH_PR is $state, its copy holds ${n:-no state} resources"
     [ "$state" = open ] || { log "pull request $EPH_PR is not open, so this is not the TTL's doing"; rc=1; }
     [ "$n" = 0 ] || { log "the sweep did not destroy the expired copy"; rc=1; }
-    done_lines="$(ephemeral_done "$repo")"
-    jq -c '{kind, pr, result, reason, expiresAt}' <<<"$done_lines" >&2 || true
-    jq -e --argjson pr "$EPH_PR" 'select(.kind == "ephemeral-destroy" and .pr == $pr and .reason == "expired" and .result == "destroyed")' <<<"$done_lines" >/dev/null \
+    done_lines="$(ephemeral_records "$repo")"
+    jq -c '{kind, pr, result, reason, expiresAt, approvedBy}' <<<"$done_lines" >&2 || true
+    jq -se --argjson pr "$EPH_PR" 'any(.[]; .kind == "down" and .pr == $pr and .reason == "expired" and .result == "destroyed")' <<<"$done_lines" >/dev/null \
       || { log "chant/lifecycle records no destroy of the copy for its TTL"; rc=1; }
   fi
   drop_work "$work"
@@ -903,11 +934,13 @@ ephemeral_close() { # repo -> closes pull request $EPH_PR and waits for the run 
   if [ -n "$run" ]; then ephemeral_wait "$1" "$run"; else log "no run started when pull request $EPH_PR closed"; fi
 }
 
-ephemeral_destroyed() { # repo -> 0 when done.jsonl records the destroy of $EPH_PR's copy for the close
-  local done_lines
-  done_lines="$(ephemeral_done "$1")"
-  jq -c '{kind, pr, result, reason, roots: [.roots[].location]}' <<<"$done_lines" >&2 || true
-  jq -e --argjson pr "$EPH_PR" 'select(.kind == "ephemeral-destroy" and .pr == $pr and .reason == "closed" and .result == "destroyed" and (.planDigest | test("sha256:")))' <<<"$done_lines" >/dev/null
+ephemeral_destroyed() { # repo -> 0 when records.jsonl holds the approved apply of $EPH_PR's copy and its destroy for the close
+  local records
+  records="$(ephemeral_records "$1")"
+  jq -c '{kind, pr, result, reason, locations, approvedBy}' <<<"$records" >&2 || true
+  jq -se --argjson pr "$EPH_PR" '[.[] | select(.pr == $pr)]
+    | any(.[]; .kind == "up" and .result == "applied" and (.planDigest | test("sha256:")) and ((.approvedBy // []) | index("smoke-approver")) != null)
+      and any(.[]; .kind == "down" and .reason == "closed" and .result == "destroyed")' <<<"$records" >/dev/null
 }
 
 state_count() { # key -> how many resource instances the state at key in floci holds; empty when there is no state
@@ -919,7 +952,8 @@ claim_ephemeral/terragrunt() {
   # reading TERRAGUCCI_EPHEMERAL_SUFFIX, and ephemeral naming live/canary/*.
   # The push to main applies every unit at its own key. A pull request that
   # changes live/canary/one: the default branch's ephemeral job prepares the
-  # unit through Terragrunt with the suffix set and applies its copy at
+  # unit through Terragrunt with the suffix set and, once smoke-approver
+  # approved its plan, applies its copy at
   # live/canary/one/terraform-pr-<n>.tfstate, and the unit's own state keeps
   # rev 1. Closing the pull request destroys the copy through a planned
   # destroy recorded on chant/lifecycle with the reason closed.
@@ -972,9 +1006,10 @@ claim_ephemeral/cdktn() {
   # cdktn-ephemeral/, gate: never, and ephemeral naming
   # cdktf.out/stacks/dev. The push to main synthesizes and applies both
   # stacks. A pull request that changes the size of dev in main.js: the
-  # default branch's ephemeral job runs synth in the head's checkout and
-  # applies its copy of dev at cdktn-ephemeral/dev-pr-<n>.tfstate with the
-  # new size, while dev's own state keeps size 1. Closing the pull request
+  # default branch's ephemeral jobs run synth in the head's checkout, wait for
+  # smoke-approver's approval of the plan, and apply its copy of dev at
+  # cdktn-ephemeral/dev-pr-<n>.tfstate with the new size, while dev's own
+  # state keeps size 1. Closing the pull request
   # runs synth on the applied commit again and destroys the copy, recorded
   # with the reason closed.
   # BREAK: after init, terragucci.yml's synth becomes true, which writes no

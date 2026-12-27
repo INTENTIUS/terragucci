@@ -46,7 +46,7 @@ agent/comment|a /terragucci agent note starts a pipeline on main whose agent see
 agent/review|the comments job starts a review on main whose note flags an unmentioned destroy with no forge token in reach, and the merged wave policy reads its risk|
 state/versions|on GitLab-managed state, each apply wave logs the state address of the root and the serial GitLab holds after it, and GitLab keeps each of those versions|
 state/export|terragucci state export of a root on GitLab-managed state asks for a serial, and once someone else approved it writes the version GitLab keeps by that serial, recorded on chant/lifecycle|
-state/unlock|terragucci unlock-state reads the lock a killed apply left on GitLab-managed state, waits for an approval of its ID, then releases it on the GitLab lock endpoint and records it, and the next wave applies|
+state/unlock|terragucci state unlock reads the lock a killed apply left on GitLab-managed state, waits for an approval of its ID, then releases it on the GitLab lock endpoint and records it, and the next wave applies|
 ephemeral/pr|the copy a pull request gets of a root on GitLab-managed state lives in the state named with the suffix -pr-<n>, apart from the state of the root, and its destroy leaves that state as it was|
 linked/gitlab-state|a root that reads the GitLab-managed state of another through terraform_remote_state by its address applies in the wave after it, with its output|
 policy/tofu|a merge request whose plan the policy on main denies fails its plan job and terragucci/plan, though it rewrites that policy, and its plan note names the denial|
@@ -2283,18 +2283,19 @@ gitlab_claim_state/unlock() {
 
 gitlab_claim_ephemeral/pr() {
   # app on GitLab-managed state applies, and ephemeral names it. terragucci
-  # ephemeral up --pr 7 applies app's copy to the GitLab state app-pr-7,
-  # which then holds app's resource, unlocked, and app's own state keeps its
-  # serial. ephemeral down --pr 7 --reason closed destroys the copy: app-pr-7
-  # holds no resource, app's serial is unchanged, and done.jsonl records the
-  # apply and the destroy at app-pr-7's address.
+  # ephemeral up --pr 7 plans app's copy and waits (exit 3); smoke-approver
+  # approves that plan, and the next up applies it to the GitLab state
+  # app-pr-7, which then holds app's resource, unlocked, and app's own state
+  # keeps its serial. ephemeral down --pr 7 --reason closed destroys the copy:
+  # app-pr-7 holds no resource, app's serial is unchanged, and records.jsonl
+  # holds the approved apply at app-pr-7's address and the destroy.
   # BREAK: the bundle gives the copy app's own address (ephemeral.ts), so the
   # copy writes app's state.
   log() { echo "[smoke gitlab gl-ephemeral] $*" >&2; }
   gl_load || return 1
   # shellcheck source=lib.sh
   . "$HERE/lib.sh"
-  local rc=0 code head serial copy done GL_STATE_BUNDLE=""
+  local rc=0 code head serial copy digest clone records GL_STATE_BUNDLE=""
   gl_state_setup gl-ephemeral 'ephemeral:\n  roots: [app]\n' || return 1
   if [ -n "${BREAK:-}" ]; then
     GL_STATE_BUNDLE="$WORK/break.mjs"
@@ -2305,6 +2306,20 @@ gitlab_claim_ephemeral/pr() {
   gl_state_apply "$WORK" 1 || rc=1
   serial="$(gl_state_get app | jq -r .serial)"
   head="$(git -C "$WORK/wave" rev-parse HEAD)"
+  if [ $rc = 0 ]; then
+    code=0
+    gl_state_in "$WORK" terragucci ephemeral up --pr 7 --head "$head" --actor alice > "$WORK/wait.log" 2>&1 || code=$?
+    clean_mounted "$WORK/wave"
+    digest="$(grep -oE 'terragucci approve ephemeral 7 --plan [^[:space:]]+' "$WORK/wait.log" | awk 'NR == 1 { print $NF }')"
+    [ "$code" = 3 ] && [ -n "$digest" ] || { cat "$WORK/wait.log" >&2; log "ephemeral up exited $code with no approval to ask for, not 3"; rc=1; }
+    [ -z "$(gl_state_get app-pr-7 2>/dev/null | jq -r '.resources[]?.name' 2>/dev/null)" ] || { log "the copy applied before its approval"; rc=1; }
+  fi
+  if [ $rc = 0 ]; then
+    clone="$WORK/approver"
+    git clone -q "$WORK/origin.git" "$clone" || rc=1
+    git -C "$clone" config user.name smoke-approver; git -C "$clone" config user.email smoke-approver@terragucci.local
+    (cd "$clone" && "$CHANT" approve pr-7 pr-env --plan "$digest" --approver smoke-approver) >&2 || { log "chant approve pr-7 pr-env failed"; rc=1; }
+  fi
   if [ $rc = 0 ]; then
     code=0
     gl_state_in "$WORK" terragucci ephemeral up --pr 7 --head "$head" --actor alice > "$WORK/up.log" 2>&1 || code=$?
@@ -2325,10 +2340,11 @@ gitlab_claim_ephemeral/pr() {
     [ "$code" = 0 ] || { log "ephemeral down exited $code, not 0"; rc=1; }
     jq -e '[.resources[]? | select(.mode == "managed")] | length == 0' <<<"$(gl_state_get app-pr-7)" >/dev/null || { log "app-pr-7 still holds a resource"; rc=1; }
     [ "$(gl_state_get app | jq -r .serial)" = "$serial" ] || { log "the destroy changed app's own state"; rc=1; }
-    done="$(git --git-dir "$WORK/origin.git" show "chant/lifecycle:_gates/tf-ephemeral/done.jsonl" 2>/dev/null)"
-    printf '%s\n' "$done" >&2
-    jq -se --arg l "$GS_API/app-pr-7" '[.[] | select(.pr == 7) | [.kind, .result, (.roots[0].location == $l)]] == [["ephemeral-apply", "applied", true], ["ephemeral-destroy", "destroyed", true]]' <<<"$done" >/dev/null \
-      || { log "done.jsonl does not record the copy applied and destroyed at $GS_API/app-pr-7"; rc=1; }
+    records="$(git --git-dir "$WORK/origin.git" show "chant/lifecycle:_pr-envs/records.jsonl" 2>/dev/null)"
+    printf '%s\n' "$records" >&2
+    jq -se --arg l "$GS_API/app-pr-7" '[.[] | select(.pr == 7)]
+      | map([.kind, .result]) == [["up", "applied"], ["down", "destroyed"]] and .[0].locations.app == $l and (.[0].approvedBy | index("smoke-approver")) != null' <<<"$records" >/dev/null \
+      || { log "records.jsonl does not hold the approved copy applied at $GS_API/app-pr-7 and its destroy"; rc=1; }
   fi
   drop_work "$WORK"
   [ $rc = 0 ] && log "pull request 7's copy of app lived in GitLab's state app-pr-7, apart from app's, and its destroy left app's state as it was"
