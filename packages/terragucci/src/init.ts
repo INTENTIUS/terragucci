@@ -12,8 +12,9 @@ import { planFile, planRemoval, staleGeneratedFiles, writePlannedFiles, type Pla
 import { emitYAML, parseYAMLDocument } from "@intentius/chant/yaml";
 import { applyWaves, waveGate } from "./apply";
 import { CHANT_CONFIG, chantConfigObject, chantConfigText, chantConfigWrittenByTerragucci } from "./chant-config";
-import { applyRuntimeNeeds, applyRuntimeOf, applyRuntimeRepoProblems, runtimeNotes, waveRuntime } from "./apply-runtime";
+import { applyRuntimeOf, runtimeNotes, waveRuntime } from "./apply-runtime";
 import { foldPipelineSource, PIPELINE_FILE } from "@intentius/chant/pipeline";
+import { settingsProblems } from "./settings-check";
 import { delivery, deliveryChange, NO_PROMOTION_NOTE } from "./delivery";
 import { RECHECK_SCHEDULE, RELEASE_PATHS, releaseFiles } from "./render-release";
 import { environmentSetsOf, pipelineTextFromSpec, pipelineWrittenByTerragucci } from "./pipeline";
@@ -34,7 +35,6 @@ import { applyWhenOf,
   FORGE_ENVIRONMENT_NOT_FORGEJO,
   PROMOTION_PLAIN_ROOTS,
   normalizeGate,
-  gitlabPrApplyProblems,
   gitlabPublishToken,
   findConfig,
   ownJobsProblems,
@@ -349,10 +349,9 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
     throw new ConfigError("cannot tell which forge this repo is on; pass --forge github, gitlab or forgejo");
   }
 
-  if (forgeChoice.value === "gitlab") {
-    const missing = gitlabPrApplyProblems(settings as unknown as Record<string, unknown>, "config");
-    if (missing.length) throw new ConfigError(missing.join("; "));
-  }
+  // The same check `config check` makes, with the forge the pipeline is for (./settings-check.ts).
+  const refused = settingsProblems(settings, { forge: forgeChoice.value, repo: { dir: repo, kind: shape.kind } });
+  if (refused.length) throw new ConfigError(refused.join("; "), refused);
 
   // The approval mode: the config's key, then --approval; a declaration that already seals its gates keeps them sealed.
   const declPath = join(repo, "chant.workspace.json");
@@ -432,13 +431,6 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
     ...(applyRuntime ? { runtime: waveRuntime(applyRuntime) } : {}),
     ...(tgMode && tgInput ? { terragrunt: { layers: layers.filter((l) => l.length > 0), exclude: tgInput.exclude, binary: binary.value, terragrunt: "terragrunt" } } : {}),
   }));
-  if (applyRuntime) {
-    const runtimeProblems = [
-      ...applyRuntimeNeeds({ ...settings, forge: forgeChoice.value }, "config"),
-      ...applyRuntimeRepoProblems(settings, { kind: shape.kind, migrations: migrationFiles(repo).length > 0 }, "config"),
-    ];
-    if (runtimeProblems.length) throw new ConfigError([...new Set(runtimeProblems)].join("; "), [...new Set(runtimeProblems)]);
-  }
   const evidence = pipelineEvidence(settings.evidence);
   // runtime: prow: the stages as Prow jobs, in one job config file in place of the workflow (./render-prow.ts).
   const prowJobs = settings.runtime === "prow"

@@ -135,7 +135,7 @@ import { SHARED_SUBJECT_TIP, sharedSubjectTip } from "./environment-tips";
 import { runCheckJob, type JobExpectation } from "./check-job";
 import { checkRunner } from "./check-runner";
 import { environmentTips, planApplyRunnerTip } from "./environment-tips";
-import { agentLoginWarning, configWarnings, APPLY_REQUIRES, APPLY_WHEN, APPROVALS, BINARIES, checkMode, ConfigError, FORGES, findConfig, forgeFromHost, GATES, gitlabPrApplyProblems, imageBase, imageMirror, loadConfig, normalizeGate, parseProjectKey, resolveProject, resolveRepo, responseTo, type ApplyRequire, type ApplyWhen, type Approval, type Binary, type ForgeName, type Gate, type GateName, type ProjectSettings, type TerragucciConfig } from "./config";
+import { agentLoginWarning, configWarnings, APPLY_REQUIRES, APPLY_WHEN, APPROVALS, BINARIES, checkMode, ConfigError, FORGES, findConfig, forgeFromHost, GATES, imageBase, imageMirror, loadConfig, normalizeGate, parseProjectKey, resolveProject, resolveRepo, responseTo, type ApplyRequire, type ApplyWhen, type Approval, type Binary, type ForgeName, type Gate, type GateName, type ProjectSettings, type TerragucciConfig } from "./config";
 import { configDirectory } from "./config-lookup";
 import { configSchemaProblems } from "./config-schema";
 import { checkoutApproval, type ApprovalMode } from "./approval";
@@ -207,8 +207,8 @@ import { configIdentities, describeForgeCheck, describeIdentities, forgeCheck, f
 import type { Fetch } from "./forge";
 import { renderText } from "./report/views";
 import { parseLayers, runStage } from "./report/stage";
-import { migrationFiles, migrationPipelineProblems, runMigrations, writeRevert } from "./migrate";
-import { applyRuntimeRepoProblems } from "./apply-runtime";
+import { migrationPipelineProblems, runMigrations, writeRevert } from "./migrate";
+import { settingsProblems } from "./settings-check";
 import { exportState } from "./export";
 import { StoreError } from "@intentius/chant/object-store";
 import { StateSourceError } from "@intentius/chant-lexicon-terraform/state";
@@ -1831,13 +1831,14 @@ async function run(argv: string[]): Promise<number> {
           // The shape detection finds in the repo refuses what init would: the same table, worded for that shape.
           const shape = config.projects ? undefined : detectShape(repoDir, resolveRepo(config));
           if (shape) problems.push(...shape.problems("config"));
-          // apply.runtime: the machine applies the roots the repository holds, and no state migration waits for a job with the plan identities.
-          if (shape) problems.push(...applyRuntimeRepoProblems(config, { kind: shape.kind, migrations: migrationFiles(repoDir).length > 0 }, "config").filter((p) => !problems.includes(p)));
+          // The check init makes before it writes, with the forge it would write for (./settings-check.ts).
+          if (shape) problems.push(...settingsProblems(config, { forge: config.forge ?? detectForge(repoDir)?.value, repo: { dir: repoDir, kind: shape.kind } }).filter((p) => !problems.includes(p)));
           // A root in two environments, or given identities by its environment and by a glob-keyed setting both, read from the roots found.
           // A control repo's environments are whole once each project's are merged over the defaults': check each project merged.
           for (const key of Object.keys(config.projects ?? {})) {
             try {
-              resolveProject(config, key);
+              const settings = resolveProject(config, key);
+              problems.push(...settingsProblems(settings, { forge: settings.forge ?? forgeFromHost(parseProjectKey(key).host), where: `projects["${key}"]` }));
             } catch (e) {
               if (!(e instanceof ConfigError)) throw e;
               problems.push(...(e.problems ?? [e.message]));
@@ -1930,12 +1931,8 @@ async function run(argv: string[]): Promise<number> {
           }
           // The approval mode this checkout holds, and where it comes from; a wave reads it at base.
           approval = checkoutApproval(dirname(resolve(path)), config);
-          // A repo's forge, when the config does not name it, is the one init would detect.
           // Migrations need a generated pipeline whose apply jobs may write chant/lifecycle.
           problems.push(...migrationPipelineProblems(dirname(resolve(path))));
-          if (!config.forge && (config.apply?.when === "pull-request" || config.agent?.comment || config.review?.agent) && detectForge(dirname(resolve(path)))?.value === "gitlab") {
-            problems.push(...gitlabPrApplyProblems(config as Record<string, unknown>, "config"));
-          }
         } catch (e) {
           if (!(e instanceof ConfigError)) throw e;
           problems = e.problems ?? [e.message];

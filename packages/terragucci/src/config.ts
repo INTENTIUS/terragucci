@@ -2183,7 +2183,7 @@ function checkSettings(s: unknown, where: string, problems: string[]): void {
   if (where === "config") problems.push(...applyRuntimeNeeds(s as ProjectSettings, where));
   if (s.promotion !== undefined) checkPromotion(s.promotion, `${where}.promotion`, problems, s);
   if (s.promote !== undefined) checkPromote(s.promote, `${where}.promote`, problems);
-  if (where === "config") problems.push(...promotionNeeds(s as ProjectSettings, where));
+  if (where === "config") problems.push(...promotionNeeds(s as ProjectSettings, where), ...forgeNeeds(s as ProjectSettings, where));
   if (where === "config") problems.push(...stageKeyProblems(s), ...riskQuestionProblems(s, where));
   if (s.parallelism !== undefined && !(Number.isInteger(s.parallelism) && (s.parallelism as number) >= 1)) {
     problems.push(`${where}.parallelism must be a whole number of 1 or more`);
@@ -3655,6 +3655,29 @@ export function stageKeyProblems(s: Record<string, unknown>): string[] {
     }
   }
   return out;
+}
+
+/** Why the agents that a job's fact or schedule starts are refused on GitLab. */
+export const notOnGitlab = (key: string): string => `runs on GitHub and Forgejo; leave agent.${key} unset on GitLab`;
+/** Why `apply.merge: auto` on Forgejo is refused with no token of its own. */
+export const FORGEJO_AUTO_MERGE_TOKEN = "auto on Forgejo needs apply.merge_token_env: Forgejo refuses a merge made with the job's own token, so name the secret holding the token of a user who may push to the default branch";
+
+/** What a repo's settings cannot ask of its forge, read once the settings are whole. */
+function forgeNeeds(s: ProjectSettings, where: string): string[] {
+  const out: string[] = [];
+  if (s.forge === "gitlab" && isObject(s.agent)) {
+    const agent = s.agent as Record<string, unknown>;
+    for (const key of ["drift", "alert", "apply-failed", "verify-failed", "schedule"]) if (agent[key] !== undefined && agent[key] !== false) out.push(`${where}.agent.${key} ${notOnGitlab(key)}`);
+  }
+  if (s.forge === "forgejo" && s.apply?.when === "pull-request" && s.apply.merge === "auto" && !s.apply.merge_token_env) out.push(`${where}.apply.merge: ${FORGEJO_AUTO_MERGE_TOKEN}`);
+  return out;
+}
+
+/** The problems with one repo's whole settings, as its own config file has them or a control repo's project resolves to. */
+export function wholeSettingsProblems(s: ProjectSettings, where = "config"): string[] {
+  const problems: string[] = [];
+  checkSettings(s, "config", problems);
+  return where === "config" ? problems : problems.map((p) => (p.startsWith("config") ? `${where}${p.slice("config".length)}` : p));
 }
 
 /** Check a parsed config and return it typed, or throw with every problem listed. */
