@@ -2183,7 +2183,7 @@ function checkSettings(s: unknown, where: string, problems: string[]): void {
   if (where === "config") problems.push(...applyRuntimeNeeds(s as ProjectSettings, where));
   if (s.promotion !== undefined) checkPromotion(s.promotion, `${where}.promotion`, problems, s);
   if (s.promote !== undefined) checkPromote(s.promote, `${where}.promote`, problems);
-  if (where === "config" && s.promotion !== undefined) problems.push(...promotionNeeds(s as ProjectSettings, where));
+  if (where === "config") problems.push(...promotionNeeds(s as ProjectSettings, where));
   if (where === "config") problems.push(...stageKeyProblems(s), ...riskQuestionProblems(s, where));
   if (s.parallelism !== undefined && !(Number.isInteger(s.parallelism) && (s.parallelism as number) >= 1)) {
     problems.push(`${where}.parallelism must be a whole number of 1 or more`);
@@ -3560,7 +3560,7 @@ export function environmentNeeds(s: ProjectSettings, where: string): string[] {
 export const PROMOTION_PLAIN_ROOTS = "a release moves plain roots, each a terraform.roots entry of chant.config.ts, and Terragrunt units and Atmos instances are not";
 
 /** Why `apply.when: release` is refused with no `promotion`. */
-export const RELEASE_NEEDS_PROMOTION = "a release is promoted through the environments promotion lists in order; list them there, or set apply.when to merge";
+export const RELEASE_NEEDS_PROMOTION = "release needs promotion, the environments a release moves through in order; list them under promotion, or set apply.when to merge";
 
 /** `promote`: one key, `approval`, with one of its three values. */
 function checkPromote(v: unknown, where: string, problems: string[]): void {
@@ -3609,7 +3609,7 @@ function checkPromotion(v: unknown, where: string, problems: string[], s: Record
   if (s.terragrunt !== undefined || s.atmos !== undefined) problems.push(`${where}: ${PROMOTION_PLAIN_ROOTS}`);
 }
 
-/** What `promotion` needs once the settings are whole: each name a key of `environments`. */
+/** What `promotion` and `apply.when: release` need once the settings are whole: a release has a promotion order, and each name in it is a key of `environments`. */
 export function promotionNeeds(s: ProjectSettings, where: string): string[] {
   if (!Array.isArray(s.promotion)) return isObject(s.apply) && s.apply.when === "release" ? [`${where}.apply.when: ${RELEASE_NEEDS_PROMOTION}`] : [];
   const names = isObject(s.environments) ? Object.keys(s.environments) : [];
@@ -3850,7 +3850,7 @@ export function resolveProject(config: TerragucciConfig, key: string): ResolvedS
     checkEnvironments(out.environments, `projects["${key}"].environments`, needs, out as unknown as Record<string, unknown>);
     needs.push(...environmentNeeds(out, `projects["${key}"]`));
   }
-  if (out.promotion !== undefined) needs.push(...promotionNeeds(out, `projects["${key}"]`));
+  needs.push(...promotionNeeds(out, `projects["${key}"]`));
   needs.push(...applyRuntimeNeeds(out, `projects["${key}"]`));
   const choudoufu = choudoufuEngineProblem(out, `projects["${key}"]`);
   if (choudoufu) needs.push(choudoufu);

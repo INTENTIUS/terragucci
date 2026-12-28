@@ -13,6 +13,7 @@ import { init } from "../src/init";
 import { committedPipeline, deliversByRelease } from "../src/pipeline";
 import { SCHEDULE_VAR } from "../src/render";
 import { afterCheckout, RELEASE_PATHS } from "../src/render-release";
+import { cli } from "./cli-run";
 import { git, tmp, write } from "./helpers";
 
 const TF = 'terraform {\n  backend "s3" {\n    bucket = "b"\n    region = "us-east-1"\n  }\n}\nresource "terraform_data" "x" {}\n';
@@ -56,6 +57,24 @@ describe("the config of a release", () => {
     expect(promotionNeeds({ environments, apply: { when: "release" } } as never, "config").join()).toContain("config.apply.when");
   });
 
+  it.each([["alone", ""], ["with environments", ENVIRONMENTS]])("refuses apply.when: release with no promotion, %s, from config check, init and ci, and writes nothing", async (_, envs) => {
+    const dir = write(tmp(), { "terragucci.yml": `forge: github\n${envs}apply: { when: release }\n`, "envs/dev/net/main.tf": TF, "envs/prod/net/main.tf": TF });
+    git(dir, "init", "-q", "-b", "main");
+    for (const argv of [["config", "check"], ["init", "--no-bucket-check"], ["ci"], ["ci", "--check"]]) {
+      const r = await cli(dir, argv);
+      expect(r.code, `${argv.join(" ")}: ${r.out}`).toBe(1);
+      expect(r.err).toContain("config.apply.when: release needs promotion");
+    }
+    expect(existsSync(join(dir, ".github"))).toBe(false);
+    expect(existsSync(join(dir, ".chant"))).toBe(false);
+  });
+
+  it("refuses it for a control repo's project once the defaults are merged in", async () => {
+    const dir = write(tmp(), { "terragucci.yml": 'defaults: { apply: { when: release } }\nprojects:\n  "github.com/acme/infra": {}\n' });
+    const r = await cli(dir, ["config", "check"]);
+    expect(r.code, r.out).toBe(1);
+    expect(r.err).toContain('projects["github.com/acme/infra"].apply.when: release needs promotion');
+  });
 });
 
 describe("a repo with promotion that uses something only a merge's waves carry", () => {
