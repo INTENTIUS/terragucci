@@ -161,6 +161,7 @@ import { decidePlanLock, reached } from "./comment-apply";
 import { pushAgentChange, writePrompt } from "./agent-comment";
 import { checkCostLimit, recordOutcome, recordPushOutcome, AGENT_FEATURES, type AgentFeature, type AgentRunRecord } from "./agent-record";
 import { detectForge as detectPrForge } from "@intentius/chant/pr-forge";
+import { applyTrustText, applyTrustWarnings } from "./apply-trust";
 import { movedDefaults, movedNotices, printMoved } from "./moved-defaults";
 import { artifactBytes, defaultBranchQuestions, fetchPlanReport, postReview, reviewSubject, writeReviewPrompt, REVIEW_INSTRUCTIONS } from "./review-agent";
 import { addressWarnings, detectForge, findRoots, modulesLeftOut, type WavesAfter } from "./detect";
@@ -1623,7 +1624,9 @@ async function runLine(argv: string[]): Promise<number> {
           if (delivered.problems.length) throw new ConfigError(delivered.problems.join("; "), delivered.problems);
           // What keeps the repo on merge, and what changes with these settings: said before a file is written or checked. A check changes no default.
           for (const l of delivered.kept) console.log(`terragucci ci: ${l}`);
-          const moved = movedNotices(cwd, own, delivered.settings);
+          const forge = delivered.settings.forge ?? detectForge(cwd)?.value;
+          const trust = flags.check === true || !forge ? undefined : applyTrustText(delivered.settings, pipelineRoots(cwd) ?? null, { file: relative(cwd, resolve(path)) || path, repoDir: cwd, forge });
+          const moved = movedNotices(cwd, own, delivered.settings, trust !== undefined ? { trust } : {});
           printMoved(flags.check === true ? (moved.delivery?.lines ?? []) : moved.lines, "terragucci ci");
           const code = pipelineCommand(cwd, delivered.settings, { check: flags.check === true });
           if (flags.check === true || code !== 0) return code;
@@ -1818,6 +1821,8 @@ async function runLine(argv: string[]): Promise<number> {
         if (!path) throw new ConfigError("no terragucci config here; pass --config <file>");
         let problems: string[] = [];
         let warnings: string[] = [];
+        // `apply` of a repo something keeps on merge, with apply.when: merge set (./delivery.ts).
+        let keptApply: ProjectSettings["apply"];
         const tips: { rule: string; message: string }[] = [];
         let access: StateAccess | undefined;
         let approval: ApprovalMode | undefined;
@@ -1915,8 +1920,6 @@ async function runLine(argv: string[]): Promise<number> {
           }
           // Each earlier spelling of a key in chant's vocabulary, named with its key.
           for (const w of configWarnings(config)) if (!warnings.includes(w)) warnings.push(w);
-          // Each default that moved for this repository's config, with the setting that keeps the one before.
-          for (const n of movedDefaults(repoDir, config)) if (!warnings.includes(n)) warnings.push(n);
           // agent.token_env without agent.login: the agent's account can approve a change (./involved.ts).
           for (const agent of [config.agent, ...Object.values(config.projects ?? {}).map((p) => (p as { agent?: typeof config.agent }).agent)]) {
             const w = agentLoginWarning(agent);
@@ -1927,9 +1930,14 @@ async function runLine(argv: string[]): Promise<number> {
             const plain = shape && problems.length === 0 && shape.kind !== "terragrunt" && shape.kind !== "atmos";
             const delivered = delivery(repoDir, resolveRepo(config), plain ? findRoots(repoDir, config.roots) : undefined);
             problems.push(...delivered.problems);
+            if (delivered.kept.length > 0) keptApply = delivered.settings.apply;
             const change = deliveryChange(repoDir, delivered.settings);
             warnings.push(...[...delivered.kept, ...(change?.lines ?? [])].map((l) => l.trim()), ...unreadSettings(delivered.settings));
           }
+          // Each default that moved for this repository's config, with the setting that keeps the one before. A repo kept on merge is read as one that says so.
+          for (const n of movedDefaults(repoDir, { ...config, ...(keptApply ? { apply: keptApply } : {}) })) if (!warnings.includes(n)) warnings.push(n);
+          // The trust each apply identity needs, until identity.apply_trust confirms it.
+          if (problems.length === 0) warnings.push(...applyTrustWarnings(config, repoDir, relative(cwd, resolve(path)) || path, shape && shape.engine === "per-root" && shape.kind !== "atmos" && shape.kind !== "terragrunt" ? findRoots(repoDir, config.roots) : null, shape?.kind === "terragrunt"));
           // The approval mode this checkout holds, and where it comes from; a wave reads it at base.
           approval = checkoutApproval(dirname(resolve(path)), config);
           // Migrations need a generated pipeline whose apply jobs may write chant/lifecycle.

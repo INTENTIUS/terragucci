@@ -258,7 +258,7 @@ apply-wave-1-prod:
     CHANT_WAVES_SPEC_RUNS: head
     TF_IN_AUTOMATION: '1'
     TF_INPUT: '0'
-    CHANT_CLOUD_TRADE: '{"aws":{"targets":[{"targets":["envs/prod/**"],"role":"arn:aws:iam::222222222222:role/prod-apply"}],"region":"us-east-1","audience":"sts.amazonaws.com/prod"}}'
+    CHANT_CLOUD_TRADE: '{"aws":{"targets":[{"targets":["envs/prod/**"],"role":"arn:aws:iam::222222222222:role/prod-apply"}],"region":"us-east-1","audience":"sts.amazonaws.com/prod","applyAudience":"sts.amazonaws.com/prod"}}'
     CHANT_JOB_GUARD: '{"forge":"gitlab","job":"job group prod of wave 1 (wave-1) of tf-apply","product":"terragucci","forgeEnvironment":"prod","branches":[],"defaultBranch":true,"runnerTags":["self-hosted","prod"]}'
   rules:
     - if: (($CI_PIPELINE_SOURCE != "schedule" || $TERRAGUCCI_SCHEDULE == "resume") && $CHANT_PLAN_NOTES == null) && ($CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH)
@@ -289,7 +289,7 @@ apply-wave-1-dev:
     name: development
   id_tokens:
     CHANT_ID_TOKEN_AWS:
-      aud: sts.amazonaws.com
+      aud: sts.amazonaws.com/apply
   variables:
     GIT_DEPTH: '0'
     CHANT_LOCK_WAIT: '10500'
@@ -297,7 +297,7 @@ apply-wave-1-dev:
     CHANT_WAVES_SPEC_RUNS: head
     TF_IN_AUTOMATION: '1'
     TF_INPUT: '0'
-    CHANT_CLOUD_TRADE: '{"aws":{"targets":[{"targets":["envs/dev/**"],"role":"arn:aws:iam::111111111111:role/dev-apply"}],"region":"us-east-1","audience":"sts.amazonaws.com"}}'
+    CHANT_CLOUD_TRADE: '{"aws":{"targets":[{"targets":["envs/dev/**"],"role":"arn:aws:iam::111111111111:role/dev-apply"}],"region":"us-east-1","audience":"sts.amazonaws.com/apply"}}'
     CHANT_JOB_GUARD: '{"forge":"gitlab","job":"job group dev of wave 1 (wave-1) of tf-apply","product":"terragucci","forgeEnvironment":"development","branches":[],"defaultBranch":true}'
   rules:
     - if: (($CI_PIPELINE_SOURCE != "schedule" || $TERRAGUCCI_SCHEDULE == "resume") && $CHANT_PLAN_NOTES == null) && ($CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH)
@@ -326,7 +326,7 @@ apply-wave-1-default:
   timeout: '180 minutes'
   id_tokens:
     CHANT_ID_TOKEN_AWS:
-      aud: sts.amazonaws.com
+      aud: sts.amazonaws.com/apply
   variables:
     GIT_DEPTH: '0'
     CHANT_LOCK_WAIT: '10500'
@@ -334,7 +334,7 @@ apply-wave-1-default:
     CHANT_WAVES_SPEC_RUNS: head
     TF_IN_AUTOMATION: '1'
     TF_INPUT: '0'
-    CHANT_CLOUD_TRADE: '{"aws":{"role":"arn:aws:iam::333333333333:role/apply","region":"us-east-1","audience":"sts.amazonaws.com","targets":[{"targets":[],"role":"arn:aws:iam::333333333333:role/apply"}]}}'
+    CHANT_CLOUD_TRADE: '{"aws":{"role":"arn:aws:iam::333333333333:role/apply","region":"us-east-1","audience":"sts.amazonaws.com/apply","targets":[{"targets":[],"role":"arn:aws:iam::333333333333:role/apply"}]}}'
     CHANT_JOB_GUARD: '{"forge":"gitlab","job":"job group default of wave 1 (wave-1) of tf-apply","product":"terragucci","branches":[],"defaultBranch":true}'
   rules:
     - if: (($CI_PIPELINE_SOURCE != "schedule" || $TERRAGUCCI_SCHEDULE == "resume") && $CHANT_PLAN_NOTES == null) && ($CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH)
@@ -416,7 +416,7 @@ apply-wave-2-prod:
     CHANT_WAVES_SPEC_RUNS: head
     TF_IN_AUTOMATION: '1'
     TF_INPUT: '0'
-    CHANT_CLOUD_TRADE: '{"aws":{"targets":[{"targets":["envs/prod/**"],"role":"arn:aws:iam::222222222222:role/prod-apply"}],"region":"us-east-1","audience":"sts.amazonaws.com/prod"}}'
+    CHANT_CLOUD_TRADE: '{"aws":{"targets":[{"targets":["envs/prod/**"],"role":"arn:aws:iam::222222222222:role/prod-apply"}],"region":"us-east-1","audience":"sts.amazonaws.com/prod","applyAudience":"sts.amazonaws.com/prod"}}'
     CHANT_JOB_GUARD: '{"forge":"gitlab","job":"job group prod of wave 2 (wave-2) of tf-apply","product":"terragucci","forgeEnvironment":"prod","branches":[],"defaultBranch":true,"runnerTags":["self-hosted","prod"]}'
   rules:
     - if: (($CI_PIPELINE_SOURCE != "schedule" || $TERRAGUCCI_SCHEDULE == "resume") && $CHANT_PLAN_NOTES == null) && ($CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH)
@@ -447,7 +447,7 @@ apply-wave-2-dev:
     name: development
   id_tokens:
     CHANT_ID_TOKEN_AWS:
-      aud: sts.amazonaws.com
+      aud: sts.amazonaws.com/apply
   variables:
     GIT_DEPTH: '0'
     CHANT_LOCK_WAIT: '10500'
@@ -455,7 +455,7 @@ apply-wave-2-dev:
     CHANT_WAVES_SPEC_RUNS: head
     TF_IN_AUTOMATION: '1'
     TF_INPUT: '0'
-    CHANT_CLOUD_TRADE: '{"aws":{"targets":[{"targets":["envs/dev/**"],"role":"arn:aws:iam::111111111111:role/dev-apply"}],"region":"us-east-1","audience":"sts.amazonaws.com"}}'
+    CHANT_CLOUD_TRADE: '{"aws":{"targets":[{"targets":["envs/dev/**"],"role":"arn:aws:iam::111111111111:role/dev-apply"}],"region":"us-east-1","audience":"sts.amazonaws.com/apply"}}'
     CHANT_JOB_GUARD: '{"forge":"gitlab","job":"job group dev of wave 2 (wave-2) of tf-apply","product":"terragucci","forgeEnvironment":"development","branches":[],"defaultBranch":true}'
   rules:
     - if: (($CI_PIPELINE_SOURCE != "schedule" || $TERRAGUCCI_SCHEDULE == "resume") && $CHANT_PLAN_NOTES == null) && ($CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH)

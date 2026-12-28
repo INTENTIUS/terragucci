@@ -35,6 +35,7 @@ import { WAVES_OP, WAVES_SPEC } from "./chant-waves";
 import { TERRAGUCCI_WORDS } from "./ci-words";
 import type { ResolvedControl } from "./control-repo";
 import type { ApplyGroup } from "./cloud-identity";
+import { jobEnvironment } from "./cloud-login";
 import type { ApplyMerge, ApplyMergeMethod, ApplyRequire, ForgeName, RunnerSpec } from "./config";
 
 /** The status context the waves' status jobs post, which branch protection names. */
@@ -272,7 +273,8 @@ export function wavesShape(input: WavesInput): OpWavesSpec {
       ...(input.setup.length ? { setup: input.setup } : {}),
       ...(cloud ? { cloud } : {}),
       ...(plan?.trade ? { planCloud: plan.trade } : {}),
-      ...(input.azureLogin ? { idTokens: azureIdTokens(forge, input.azureLogin) } : {}),
+      // The generators give a job that trades a `cloud` its environment. This one logs in itself, so it is given here.
+      ...(input.azureLogin ? { idTokens: azureIdTokens(forge, input.azureLogin), ...environmentOfJob(forge) } : {}),
       ...(plan?.azureLogin ? { planIdTokens: azureIdTokens(forge, plan.azureLogin) } : {}),
       ...(input.runtime ? { runtime: input.runtime } : {}),
     };
@@ -325,6 +327,12 @@ export function wavesShape(input: WavesInput): OpWavesSpec {
       : { kind: "terraform-apply", root: "{target}", dir: "{target}" },
     waves: input.terragrunt ? waves.map((w) => ({ ...w, together: true })) : waves,
   };
+}
+
+/** The environment a job with the apply identities declares (./cloud-login.ts), as a wave takes it. */
+function environmentOfJob(forge: ForgeName): Pick<OpWave, "environment"> {
+  const environment = jobEnvironment(forge, false, true);
+  return environment ? { environment } : {};
 }
 
 /** oidc.azure's tokens, as the login names them. */

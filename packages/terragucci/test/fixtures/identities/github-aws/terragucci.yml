@@ -10,6 +10,7 @@ oidc:
   plan_role: arn:aws:iam::111111111111:role/shared-plan
   apply_role: arn:aws:iam::111111111111:role/shared-apply
   audience: { plan: terragucci-plan, apply: terragucci-apply }
+  apply_trust: separate
 environments:
   prod:
     roots: ["envs/prod/**"]

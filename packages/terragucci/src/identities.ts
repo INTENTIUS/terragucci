@@ -11,6 +11,9 @@
  * stage per kind of job:
  *
  *   plan    the pull request's plan job: the plan identities
+ *   replan  the re-plan a comment or a dispatch starts on GitHub and Forgejo, from
+ *           the default branch's workflow: the plan identities. Null on GitLab,
+ *           whose re-plan is the plan job again.
  *   decide  each wave's deciding job on the default branch, when the waves
  *           apply in a job per group (./cloud-identity.ts) or on a runtime, and each
  *           wave's plan job with `apply.when: pull-request`: the plan
@@ -24,6 +27,20 @@
  *           runner and with its audience when it sets them
  *   drift   the scheduled drift job, on the default branch: the plan
  *           identities. Null when `drift` is off.
+ *   ephemeral-plan   the plan of a pull request's copy: the plan identities.
+ *           Null without `ephemeral`, and with `ephemeral.identity: apply`.
+ *   ephemeral        the jobs that apply and destroy the copy:
+ *           `oidc.ephemeral`'s identities, else the apply identities
+ *   ephemeral-sweep  Forgejo's scheduled destroy, whose token has the default
+ *           branch's subject: as `ephemeral`. Null on the other forges, where
+ *           the token `ephemeral` names covers it.
+ *
+ * An apply job's token is told from a plan job's by chant's rule
+ * (./cloud-login.ts): the deployment environment `terragucci-apply` on
+ * GitHub, or the environment's own, and an audience of its own on GitLab and
+ * Forgejo. The tokens and the trust are chant's
+ * (`@intentius/chant/product/trust-policy`), and `trust` holds what each
+ * cloud must have, an entry per identity, for every job here.
  *
  * A role has one trust policy: each stage's AWS policy (and GCP condition)
  * accepts every job of the entry that takes the same identity, listed in
@@ -52,6 +69,7 @@
  *            environments, so no claim tells environments apart.
  */
 import { execFileSync } from "node:child_process";
+import { isDeepStrictEqual } from "node:util";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { opWaveKeptMachines, opWaveMachines, type OpWaveKeptMachines } from "@intentius/chant/cli/handlers/wave-host";
@@ -66,9 +84,12 @@ import { globMatch, findRoots } from "./detect";
 import { committedPipeline } from "./pipeline";
 import { remoteRepository } from "./remote";
 import { settingsForRoot, withEnvironmentRoles, type RootSettings } from "./environments";
-import { applyWhenOf, ConfigError, COST_KEY_SECRET, FORGES, forgeFromHost, loadConfig, parseProjectKey, resolveProject, resolveRepo, type EnvironmentSettings, type ForgeName, type OidcSettings, type ProjectSettings, type RolePair, type RunnerSettings, type RunnerSpec } from "./config";
-import { AZURE_AUDIENCE, gcpAudience, runnerOf, stageAudience } from "./render";
-import { applyGroups, cloudDeclaration, environmentApplyRunner, rootIdentity } from "./cloud-identity";
+import { applyWhenOf, ephemeralIdentity, ConfigError, COST_KEY_SECRET, FORGES, forgeFromHost, loadConfig, parseProjectKey, resolveProject, resolveRepo, type EnvironmentSettings, type ForgeName, type OidcSettings, type ProjectSettings, type RolePair, type RunnerSettings, type RunnerSpec } from "./config";
+import { runnerOf } from "./render";
+import { applyAudiences, appliedLogin, AZURE_AUDIENCE, ephemeralOidc, gcpAudience, jobEnvironment, stageAudience } from "./cloud-login";
+import { awsTrustPolicy, contractTrust, federatedCredential, gcpCondition, issuerOf, jobToken, type ContractTrust, type JobEvent, type TrustToken } from "@intentius/chant/product/trust-policy";
+import { applyGroups, cloudDeclaration, environmentApplyRunner, rootIdentity, rootRoles } from "./cloud-identity";
+import type { CloudLoginSpec } from "@intentius/chant/ci-login";
 import { CLOUDS, type Cloud, type CloudIdentityDeclaration } from "@intentius/chant/ci-identity";
 import {
   describeForgeCheck as chantDescribeForgeCheck,
@@ -82,6 +103,7 @@ import {
   type ForgeCheckResult as ChantForgeCheckResult,
 } from "@intentius/chant/forge-check";
 import type { ForgeTarget as ChantForgeTarget } from "@intentius/chant/pr-forge";
+import { APPLY_TRUST_SETTING, applyTrustValue } from "./apply-trust";
 import { productWords } from "./ci-words";
 import { DEFAULT_TOKEN_ENV, targetAt, type Fetch } from "./forge";
 import { detectShape } from "./shape";
@@ -90,7 +112,7 @@ import { detectTerragrunt, walkUnits } from "./terragrunt";
 /** The contract's name and version, in `results.schema`. It changes only when a field is removed or changes meaning. */
 export const IDENTITIES_SCHEMA = "terragucci.identities/v1";
 
-export const IDENTITY_STAGES = ["plan", "decide", "confirm", "apply", "drift"] as const;
+export const IDENTITY_STAGES = ["plan", "replan", "decide", "confirm", "apply", "drift", "ephemeral-plan", "ephemeral", "ephemeral-sweep"] as const;
 export type IdentityStage = (typeof IDENTITY_STAGES)[number];
 export { CLOUDS, type Cloud };
 
@@ -109,7 +131,7 @@ export interface Token {
   /** The `sub` claim. With `subject_pattern`, a pattern where `*` stands for any text. */
   subject: string;
   subject_pattern: boolean;
-  /** Claims besides `sub` and `aud` that the job's token carries and a trust can check: GitLab's environment claims on an apply job with a forge environment. */
+  /** Claims besides `sub` and `aud` that the job's token carries and a trust can check: GitLab's environment claims and GitHub's `ref` on a job in a forge environment. */
   claims: Record<string, string>;
   /** Parts of `subject` this command could not know, written as `<name>` (Forgejo's numeric ids without --owner-id and --repo-id, a repository it found no name for). */
   placeholders: string[];
@@ -169,7 +191,7 @@ export interface PodIdentity {
 
 export interface StageIdentities {
   runner: Runner | null;
-  /** The forge environment the apply jobs run in (GitHub and GitLab); null for plan and drift, on Forgejo, and for roots in no environment. */
+  /** The forge environment the jobs run in: an environment's own on GitHub and GitLab, else on GitHub `terragucci-apply` for an apply job with a cloud identity and `terragucci-review` for an ephemeral one. Null for every other job, and on Forgejo. */
   forge_environment: string | null;
   token: Token;
   aws: AwsIdentity | null;
@@ -224,6 +246,8 @@ export interface Identities {
   forge: ForgeName;
   repository: Repository;
   environments: EnvironmentIdentities[];
+  /** The trust each cloud must hold for every job above, an entry per role, provider and client: chant's `contractTrust`. */
+  trust: ContractTrust;
 }
 
 export interface IdentitiesOptions {
@@ -261,104 +285,26 @@ const DEFAULT_HOST: Record<ForgeName, string> = { github: "github.com", gitlab: 
 /** The host of `url`, a forge origin such as https://git.example.com:8443. */
 const hostOfUrl = (url: string): string | undefined => url.match(/^[a-z+]+:\/\/(?:[^@/]+@)?([^/]+)/i)?.[1];
 
-/** The token's issuer: GitHub's service for github.com and Enterprise Server's own, GitLab's instance, Forgejo's /api/actions. */
-export function issuerOf(forge: ForgeName, host: string): string {
-  if (forge === "github") return host.toLowerCase() === "github.com" ? "https://token.actions.githubusercontent.com" : `https://${host}/_services/token`;
-  if (forge === "gitlab") return `https://${host}`;
-  return `https://${host}/api/actions`;
-}
-
 // ── subjects ─────────────────────────────────────────────────────────────────
 
-/** The subject (and claims) the job of `stage` presents, on `forge`, for an entry whose apply jobs run in `forgeEnvironment`. */
+/** Where the job of a stage runs, as chant's token builder takes it: a pull request, or the default branch with the job's deployment environment. */
+function eventOf(forge: ForgeName, stage: IdentityStage, forgeEnvironment: string | null): JobEvent {
+  // A copy's plan and apply run on pull_request_target on GitHub, whose token has the default branch's subject.
+  const onPull = stage === "plan" || (forge !== "github" && (stage === "ephemeral-plan" || stage === "ephemeral"));
+  return onPull ? { on: "pull-request" } : { on: "branch", ...(forgeEnvironment ? { forgeEnvironment } : {}) };
+}
+
+/** The subject (and claims) the job of `stage` presents, on `forge`, in `forgeEnvironment`: chant's (`jobToken`), in the output's names. */
 export function tokenOf(forge: ForgeName, repo: Repository, stage: IdentityStage, forgeEnvironment: string | null): Token {
-  const issuer = issuerOf(forge, repo.host);
-  const branch = repo.default_branch;
-  const placeholders = [...repo.path.matchAll(/<([^>]+)>/g)].map((m) => m[1]);
-  if (forge === "github") {
-    const base = `repo:${repo.path}`;
-    const subject = stage === "plan" ? `${base}:pull_request` : forgeEnvironment ? `${base}:environment:${forgeEnvironment}` : `${base}:ref:refs/heads/${branch}`;
-    return { issuer, subject, subject_pattern: false, claims: {}, placeholders };
-  }
-  if (forge === "gitlab") {
-    const base = `project_path:${repo.path}:ref_type:branch:ref:`;
-    if (stage === "plan") return { issuer, subject: `${base}*`, subject_pattern: true, claims: {}, placeholders };
-    const claims: Record<string, string> = forgeEnvironment ? { environment: forgeEnvironment, environment_protected: "true", ref_protected: "true" } : {};
-    return { issuer, subject: `${base}${branch}`, subject_pattern: false, claims, placeholders };
-  }
-  // Forgejo 16: repo:<owner>-<owner id>/<repo>-<repo id>.
-  const slash = repo.path.lastIndexOf("/");
-  const owner = repo.path.slice(0, slash);
-  const name = repo.path.slice(slash + 1);
-  const ownerId = repo.owner_id ?? "<owner-id>";
-  const repoId = repo.repo_id ?? "<repo-id>";
-  const ids = [...(repo.owner_id ? [] : ["owner-id"]), ...(repo.repo_id ? [] : ["repo-id"])];
-  const base = `repo:${owner}-${ownerId}/${name}-${repoId}`;
-  const subject = stage === "plan" ? `${base}:pull_request` : `${base}:ref:refs/heads/${branch}`;
-  return { issuer, subject, subject_pattern: false, claims: {}, placeholders: [...placeholders, ...ids] };
+  const r = { host: repo.host, path: repo.path, defaultBranch: repo.default_branch, ...(repo.owner_id ? { ownerId: repo.owner_id } : {}), ...(repo.repo_id ? { repoId: repo.repo_id } : {}) };
+  const { pattern, ...token } = jobToken(forge, r, eventOf(forge, stage, forgeEnvironment));
+  return { issuer: token.issuer, subject: token.subject, subject_pattern: pattern, claims: token.claims, placeholders: token.placeholders };
 }
 
 // ── trust ────────────────────────────────────────────────────────────────────
 
-/** The issuer as AWS names its OIDC provider and condition keys: the URL without its scheme. */
-const issuerKey = (issuer: string): string => issuer.replace(/^https?:\/\//, "").replace(/\/+$/, "");
-
-/** The partition and account of an IAM role ARN; placeholders when `arn` is not one. */
-function arnParts(arn: string | null): { partition: string; account: string } {
-  const m = arn?.match(/^arn:([^:]+):iam::(\d{12}):/);
-  return m ? { partition: m[1], account: m[2] } : { partition: "aws", account: "<account-id>" };
-}
-
-/**
- * An IAM role's trust policy for the jobs that take it: a statement per job,
- * AssumeRoleWithWebIdentity from the forge's OIDC provider in the role's
- * account when the token's `aud` and `sub` are that job's (StringLike for a
- * subject pattern). AWS reads no other claim of a GitLab token.
- */
-export function awsTrustPolicy(jobs: readonly { token: Token; audience: string }[], role: string | null): string {
-  const { partition, account } = arnParts(role);
-  const seen = new Set<string>();
-  const statements: unknown[] = [];
-  for (const { token, audience } of jobs) {
-    const key = issuerKey(token.issuer);
-    const condition: Record<string, Record<string, string>> = token.subject_pattern
-      ? { StringEquals: { [`${key}:aud`]: audience }, StringLike: { [`${key}:sub`]: token.subject } }
-      : { StringEquals: { [`${key}:aud`]: audience, [`${key}:sub`]: token.subject } };
-    const statement = {
-      Effect: "Allow",
-      Principal: { Federated: `arn:${partition}:iam::${account}:oidc-provider/${key}` },
-      Action: "sts:AssumeRoleWithWebIdentity",
-      Condition: condition,
-    };
-    const id = JSON.stringify(statement);
-    if (seen.has(id)) continue;
-    seen.add(id);
-    statements.push(statement);
-  }
-  return JSON.stringify({ Version: "2012-10-17", Statement: statements });
-}
-
-const cel = (s: string): string => `'${s.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
-
-/**
- * A Workload Identity Federation provider's attribute condition (CEL over
- * `assertion`, the token's claims) for the jobs that take one service
- * account: each job's subject, or the subject's prefix for a pattern, and on
- * GitLab its environment, which must be protected, on a protected ref.
- * Several jobs are joined with ||.
- */
-export function gcpCondition(tokens: readonly Token[]): string {
-  const one = (token: Token): string => {
-    const sub = token.subject_pattern ? `assertion.sub.startsWith(${cel(token.subject.replace(/\*$/, ""))})` : `assertion.sub == ${cel(token.subject)}`;
-    const env = token.claims.environment;
-    return env === undefined ? sub : `${sub} && assertion.environment == ${cel(env)} && assertion.environment_protected == 'true' && assertion.ref_protected == 'true'`;
-  };
-  const each = [...new Set(tokens.map(one))];
-  return each.length === 1 ? each[0]! : each.map((c) => `(${c})`).join(" || ");
-}
-
-/** An Entra flexible federated credential's expression for a subject pattern. */
-const claimsMatching = (token: Token): string | null => (token.subject_pattern ? `claims['sub'] matches ${cel(token.subject)}` : null);
+/** A token as chant's trust writers read it. */
+const trustToken = (t: Token): TrustToken => ({ issuer: t.issuer, subject: t.subject, pattern: t.subject_pattern, claims: t.claims });
 
 // ── settings ─────────────────────────────────────────────────────────────────
 
@@ -389,7 +335,7 @@ function runnerFor(stage: IdentityStage, top: RunnerSettings | undefined, e: Env
     if (own !== undefined) return own;
   }
   // The deciding and confirm jobs are apply jobs (jobStage): they take the apply runner.
-  return runnerOf(top, stage === "decide" || stage === "confirm" ? "apply" : stage);
+  return runnerOf(top, stage === "decide" || stage === "confirm" || isCopy(stage) ? "apply" : stage === "drift" ? "drift" : stage === "apply" ? "apply" : "plan");
 }
 
 /** The roots that take an identity of `cloud` other than `own` for `stage`, by the first rule of chant's declaration that covers each (resolveTargetCloudIdentity). */
@@ -437,8 +383,11 @@ export function repositoryOf(settings: ProjectSettings, opts: IdentitiesOptions)
   };
 }
 
-/** The identities a job of `stage` takes: the apply jobs the apply identities, every other job the plan identities. */
-const identityStage = (stage: IdentityStage): "plan" | "apply" => (stage === "apply" ? "apply" : "plan");
+/** The stages of a pull request's copy that apply or destroy it. */
+const isCopy = (stage: IdentityStage): boolean => stage === "ephemeral" || stage === "ephemeral-sweep";
+
+/** The identities a job of `stage` takes: the jobs that apply the apply identities (a copy's its own when it has them), every other job the plan identities. */
+const identityStage = (stage: IdentityStage): "plan" | "apply" => (stage === "apply" || isCopy(stage) ? "apply" : "plan");
 
 /**
  * One stage of one entry. The trust fields hold this job alone; trustAcross
@@ -446,32 +395,42 @@ const identityStage = (stage: IdentityStage): "plan" | "apply" => (stage === "ap
  * `grouped`: the waves apply in a job per environment or identity group
  * (./cloud-identity.ts), so each wave has a deciding job.
  */
-function stageOf(stage: IdentityStage, forge: ForgeName, repository: Repository, settings: ProjectSettings & { drift?: string | false }, name: string | undefined, roots: string[] | null, grouped: boolean): StageIdentities | null {
+function stageOf(stage: IdentityStage, forge: ForgeName, repository: Repository, settings: ProjectSettings & { drift?: string | false }, name: string | undefined, roots: string[] | null, grouped: boolean, credentials?: Record<string, RolePair>): StageIdentities | null {
   if (stage === "drift" && !settings.drift) return null;
+  if (stage === "replan" && (forge === "gitlab" || settings.runtime === "prow")) return null;
+  const copies = stage === "ephemeral-plan" || isCopy(stage);
+  // environments refuse ephemeral, so the copies are of roots in none.
+  if (copies && (!settings.ephemeral || name !== undefined)) return null;
+  if (stage === "ephemeral-plan" && ephemeralIdentity(settings.ephemeral) !== "plan-then-apply") return null;
+  if (stage === "ephemeral-sweep" && forge !== "forgejo") return null;
   // With apply.when: pull-request each wave's plan job is one of its own, on the default branch, with the plan identities.
   if (stage === "decide" && !grouped && settings.apply?.when !== "pull-request") return null;
   // With apply.when: pull-request, the push after a merge runs confirm, which plans every root with the plan identities.
   if (stage === "confirm" && settings.apply?.when !== "pull-request") return null;
   const e = name === undefined ? undefined : settings.environments![name]!;
   const own = environmentSettings(name, settings);
-  const oidc: OidcSettings | undefined = own.oidc;
-  const folded = withEnvironmentRoles(settings.oidc, settings.environments);
-  const decl = cloudDeclaration(settings);
+  const oidc: OidcSettings | undefined = isCopy(stage) ? ephemeralOidc(own.oidc) : own.oidc;
+  const folded = isCopy(stage) ? ephemeralOidc(settings.oidc) : withEnvironmentRoles(settings.oidc, settings.environments);
+  const decl = cloudDeclaration(isCopy(stage) ? { ...(folded ? { oidc: folded } : {}) } : settings);
+  // A Terragrunt repo's unit roles, unless the copies have a role of their own.
+  const units = isCopy(stage) && settings.oidc?.ephemeral?.aws ? undefined : credentials;
   // An environment's apply jobs run in its forge environment (./cloud-identity.ts), when the waves apply by group; Forgejo has none.
   // Every job of a promote runs in it, so on a runtime the jobs that decide a promote's waves present its subject too.
   const inEnvironment = stage === "apply" || (stage === "decide" && applyRuntimeOf(settings) !== undefined && applyWhenOf(settings) === "release");
-  const forgeEnvironment = inEnvironment && grouped && forge !== "forgejo" ? (own.forge_environment ?? null) : null;
+  const named = inEnvironment && grouped && forge !== "forgejo" ? own.forge_environment : undefined;
+  const hasCloud = Boolean((oidc?.plan_role && oidc.apply_role) || (folded?.roles && Object.keys(folded.roles).length > 0) || oidc?.gcp || oidc?.azure || units);
+  const forgeEnvironment = (inEnvironment || isCopy(stage) ? jobEnvironment(forge, isCopy(stage), hasCloud, named)?.name : undefined) ?? null;
   const token = tokenOf(forge, repository, stage, forgeEnvironment);
   const idStage = identityStage(stage);
 
   let aws: AwsIdentity | null = null;
   const roles = folded?.roles;
-  if ((oidc?.plan_role && oidc.apply_role) || (roles && Object.keys(roles).length > 0)) {
+  if ((oidc?.plan_role && oidc.apply_role) || (roles && Object.keys(roles).length > 0) || units) {
     const role = (idStage === "plan" ? oidc?.plan_role : oidc?.apply_role) ?? null;
     // An environment's own audience is its apply jobs' (./cloud-identity.ts); the deciding job plans on the plan audience.
-    const audience = stage === "apply" && grouped && e?.oidc?.audience ? e.oidc.audience : stageAudience(settings.oidc, stage === "decide" ? "plan" : stage === "confirm" ? "apply" : stage);
-    const root_roles = rootIdentities(roots, decl, "aws", idStage, role);
-    aws = { role, root_roles, audience, trusts: [stage], assume_role_policy: awsTrustPolicy([{ token, audience }], role ?? Object.values(root_roles)[0] ?? null) };
+    const audience = idStage === "apply" ? applied("aws", applyAudiences(settings.oidc, grouped ? e?.oidc?.audience : undefined)) : stageAudience(settings.oidc, stage === "confirm" ? "apply" : stage === "drift" ? "drift" : "plan");
+    const root_roles = { ...rootIdentities(roots, decl, "aws", idStage, role), ...unitRoles(roots, units, idStage) };
+    aws = { role, root_roles, audience, trusts: [stage], assume_role_policy: awsTrustPolicy([{ token: trustToken(token), audience }], role ?? Object.values(root_roles)[0] ?? null) };
   }
 
   let gcp: GcpIdentity | null = null;
@@ -481,28 +440,44 @@ function stageOf(stage: IdentityStage, forge: ForgeName, repository: Repository,
       service_account: sa,
       root_service_accounts: rootIdentities(roots, decl, "gcp", idStage, sa),
       workload_identity_provider: oidc.gcp.workload_identity_provider,
-      audience: gcpAudience(oidc.gcp.workload_identity_provider),
+      audience: idStage === "apply" ? applied("gcp", { audience: gcpAudience(oidc.gcp.workload_identity_provider) }) : gcpAudience(oidc.gcp.workload_identity_provider),
       trusts: [stage],
-      attribute_condition: gcpCondition([token]),
+      attribute_condition: gcpCondition([trustToken(token)]),
     };
   }
 
   let azure: AzureIdentity | null = null;
   if (oidc?.azure) {
     const id = idStage === "plan" ? oidc.azure.plan_client_id : oidc.azure.apply_client_id;
-    const audience = oidc.azure.audience ?? AZURE_AUDIENCE;
+    const own = oidc.azure.audience ?? AZURE_AUDIENCE;
+    const audience = idStage === "apply" ? applied("azure", { audience: own }) : own;
+    const credential = federatedCredential(trustToken(token), audience);
     azure = {
       client_id: id,
       root_client_ids: rootIdentities(roots, decl, "azure", idStage, id),
       tenant_id: oidc.azure.tenant_id,
-      issuer: token.issuer,
-      subject: token.subject_pattern ? null : token.subject,
-      audiences: [audience],
-      claims_matching_expression: claimsMatching(token),
+      issuer: credential.issuer,
+      subject: credential.subject,
+      audiences: credential.audiences,
+      claims_matching_expression: credential.expression,
     };
   }
 
   return { runner: runnerValue(runnerFor(stage, settings.runner, grouped ? e : undefined)), forge_environment: forgeEnvironment, token, aws, gcp, azure, pod: podOf(stage, settings) };
+
+  /** The audience a job that applies asks for in one cloud: chant's, from the cloud's own. */
+  function applied(cloud: Cloud, a: { audience: string; applyAudience?: string }): string {
+    const spec = appliedLogin(forge, { [cloud]: { ...a, provider: "-" } } as unknown as CloudLoginSpec, isCopy(stage));
+    return spec[cloud]!.audience!;
+  }
+}
+
+/** A Terragrunt repo's role per unit, by the first glob of `terragrunt.credentials` that matches it; by glob while the units are not read. */
+function unitRoles(roots: readonly string[] | null, credentials: Record<string, RolePair> | undefined, stage: "plan" | "apply"): Record<string, string> {
+  if (!credentials) return {};
+  const pairs = rootRoles(credentials, stage);
+  if (roots === null) return Object.fromEntries(pairs);
+  return Object.fromEntries(roots.flatMap((r) => { const id = pairs.find(([g]) => globMatch(g, r))?.[1]; return id === undefined ? [] : [[r, id]]; }));
 }
 
 /** Under runtime: prow, the pod a stage runs as: plan and drift the plan service account, apply the apply one (./render-prow.ts). */
@@ -590,6 +565,9 @@ function onRuntime(st: StageIdentities, runtime: ApplyRuntimeSettings, environme
   if (provider && account) st.gcp = { root_service_accounts: {}, trusts: ["apply"], attribute_condition: "", ...st.gcp, service_account: account, workload_identity_provider: provider, audience: gcpAudience(provider) };
 }
 
+/** The audience of the token an applying job starts a build with (`apply.runtime.role`), as an apply job's. */
+const startAudience = (forge: ForgeName, oidc: OidcSettings | undefined): string => appliedLogin(forge, { aws: applyAudiences(oidc) } as CloudLoginSpec).aws!.audience!;
+
 /** The trust policy of a CodeBuild project's service role. */
 function codeBuildTrustPolicy(): string {
   return JSON.stringify({ Version: "2012-10-17", Statement: [{ Effect: "Allow", Principal: { Service: "codebuild.amazonaws.com" }, Action: "sts:AssumeRole" }] });
@@ -602,15 +580,17 @@ function codeBuildTrustPolicy(): string {
  * job, each wave's deciding job and the drift job, so their trust names each
  * of those jobs' subject and audience.
  */
-function trustAcross(stages: Record<IdentityStage, StageIdentities | null>): void {
-  const present = IDENTITY_STAGES.filter((s) => stages[s] !== null);
-  for (const s of present) {
-    const st = stages[s]!;
+function trustAcross(entries: readonly EnvironmentIdentities[]): void {
+  const jobs = entries.flatMap((e) => IDENTITY_STAGES.flatMap((s) => (e.stages[s] ? [{ entry: e.name, stage: s, st: e.stages[s]! }] : [])));
+  for (const { entry, stage: s, st } of jobs) {
+    // One identity may serve several entries, such as one plan role: its trust names the jobs of each, and `trusts` those of this one.
+    const present = jobs.filter((o) => o.entry === entry).map((o) => o.stage);
+    const stages = entries.find((e) => e.name === entry)!.stages;
     if (st.aws) {
       const aws = st.aws;
-      const same = present.filter((o) => identityStage(o) === identityStage(s) && stages[o]!.aws?.role === aws.role);
-      aws.trusts = same;
-      aws.assume_role_policy = awsTrustPolicy(same.flatMap((o) => tokensOf(stages[o]!).map((token) => ({ token, audience: stages[o]!.aws!.audience }))), aws.role ?? Object.values(aws.root_roles)[0] ?? null);
+      const same = jobs.filter((o) => identityStage(o.stage) === identityStage(s) && o.st.aws?.role === aws.role && (aws.role !== null || (o.entry === entry && isDeepStrictEqual(o.st.aws?.root_roles, aws.root_roles))));
+      aws.trusts = same.filter((o) => o.entry === entry).map((o) => o.stage);
+      aws.assume_role_policy = awsTrustPolicy(same.flatMap((o) => tokensOf(o.st).map((token) => ({ token: trustToken(token), audience: o.st.aws!.audience }))), aws.role ?? Object.values(aws.root_roles)[0] ?? null);
     }
     if (st.pod) {
       const sa = st.pod.service_account;
@@ -618,9 +598,9 @@ function trustAcross(stages: Record<IdentityStage, StageIdentities | null>): voi
     }
     if (st.gcp) {
       const sa = st.gcp.service_account;
-      const same = present.filter((o) => identityStage(o) === identityStage(s) && stages[o]!.gcp?.service_account === sa);
-      st.gcp.trusts = same;
-      st.gcp.attribute_condition = gcpCondition(same.flatMap((o) => tokensOf(stages[o]!)));
+      const same = jobs.filter((o) => identityStage(o.stage) === identityStage(s) && o.st.gcp?.service_account === sa);
+      st.gcp.trusts = same.filter((o) => o.entry === entry).map((o) => o.stage);
+      st.gcp.attribute_condition = gcpCondition(same.flatMap((o) => tokensOf(o.st)).map(trustToken));
     }
   }
 }
@@ -645,26 +625,44 @@ export function identities(settings: ProjectSettings & { drift?: string | false 
   });
   const rest = roots === null ? null : roots.filter((r) => !names.some((n) => inEnv(r, n)));
   if (rest === null || rest.length > 0 || names.length === 0) entries.push(entry(DEFAULT_ENTRY, false, settings.roots ? [...settings.roots] : null, rest));
-  return { schema: IDENTITIES_SCHEMA, file: opts.file, forge, repository, environments: entries };
+  trustAcross(entries);
+  const c = { schema: IDENTITIES_SCHEMA, file: opts.file, forge, repository, environments: entries } as const;
+  return { ...c, trust: contractTrust({ jobs: contractJobs(c) }) };
 
   function entry(name: string, environment: boolean, root_globs: string[] | null, mine: string[] | null): EnvironmentIdentities {
     const env = environment ? name : undefined;
-    const stages = Object.fromEntries(IDENTITY_STAGES.map((s) => [s, stageOf(s, forge, repository, settings, env, mine, grouped)])) as Record<IdentityStage, StageIdentities | null>;
+    const stages = Object.fromEntries(IDENTITY_STAGES.map((s) => [s, stageOf(s, forge, repository, settings, env, mine, grouped, settings.terragrunt?.credentials)])) as Record<IdentityStage, StageIdentities | null>;
     if (runtime && stages.apply) {
       const mineOf = groupOf(env);
       const profile = runtimeProfile(runtime, profiles, env);
       const profileRepo = [profile?.repo, (profile?.run as { repo?: unknown } | undefined)?.repo].find((v): v is string => typeof v === "string");
       const machines = runtimeMachines(runtime, settings, forge, repository, opts.repoDir, profileRepo, env, opts.kept);
-      onRuntime(stages.apply, runtime, env, profile, machines.filter((m) => m.group === undefined || mineOf.has(m.group)), stageAudience(settings.oidc, "apply"));
+      onRuntime(stages.apply, runtime, env, profile, machines.filter((m) => m.group === undefined || mineOf.has(m.group)), startAudience(forge, settings.oidc));
       // On a runtime every wave has a deciding job, whether or not it applies by group.
       stages.decide ??= stageOf("decide", forge, repository, settings, env, mine, true);
     }
-    trustAcross(stages);
     return { name, environment, root_globs, roots: mine, stages };
   }
 }
 
-/** The text `config identities` prints without --json: a block per entry and stage. */
+/** The trust each cloud must hold, a block per role, provider and app, as chant writes it. */
+function describeTrust(trust: ContractTrust): string[] {
+  const json = (v: unknown): string[] => JSON.stringify(v, null, 2).split("\n").map((l) => `  ${l}`);
+  return [
+    ...trust.aws.flatMap((r) => ["", `trust policy of aws role ${r.role}:`, ...json(JSON.parse(r.policy))]),
+    ...trust.gcp.flatMap((g) => [
+      "",
+      `trust of gcp provider ${g.provider}:`,
+      `  allowed audiences: ${g.audiences.join(", ")}`,
+      ...Object.entries(g.mapping).map(([k, v]) => `  attribute mapping: ${k} = ${v}`),
+      `  attribute condition: ${g.condition}`,
+      ...g.bindings.map((b) => `  ${b.serviceAccount}: roles/iam.workloadIdentityUser for ${b.members.join(", ")}`),
+    ]),
+    ...trust.azure.flatMap((a) => ["", `federated credentials of azure app ${a.clientId}:`, ...json(a.credentials)]),
+  ];
+}
+
+/** The text `config identities` prints without --json: a block per entry and stage, then the trust each cloud must hold. */
 export function describeIdentities(c: Identities): string {
   const out: string[] = [`${c.file}: ${c.forge} ${c.repository.host}/${c.repository.path} (default branch ${c.repository.default_branch})`];
   for (const e of c.environments) {
@@ -689,6 +687,7 @@ export function describeIdentities(c: Identities): string {
       if (st.pod) out.push(`    pod service account ${st.pod.service_account} on ${st.pod.cluster} (${st.pod.subject})`);
     }
   }
+  out.push(...describeTrust(c.trust));
   const ph = new Set(c.environments.flatMap((e) => IDENTITY_STAGES.flatMap((s) => e.stages[s]?.token.placeholders ?? [])));
   if (ph.size) out.push("", `placeholders: ${[...ph].map((p) => `<${p}>`).join(", ")}`);
   return out.join("\n");
@@ -808,24 +807,30 @@ export function applyVariables(s: ProjectSettings): string[] {
  * `protectedBranches: []` asks for no protected-branch row; elsewhere the
  * default branch and each `apply.branches` branch are the branches to protect.
  */
-export function forgeCheckContract(c: Identities, s: ProjectSettings): ForgeCheckContract {
+function contractJobs(c: Pick<Identities, "environments">): ForgeCheckJob[] {
   const stages = c.environments.flatMap((e) => IDENTITY_STAGES.flatMap((stage) => (e.stages[stage] ? [{ entry: e.name, stage, st: e.stages[stage]! }] : [])));
   // On a runtime with an issuer, a job per machine: each presents a subject of its own, and the role must accept them all.
   // A subject with a part not known here is compared with nothing (runtimeRows says so).
-  const jobs: ForgeCheckJob[] = stages.flatMap(({ entry, stage, st: one }) => tokensOf(one).map((token) => ({ entry, stage, st: one.runtime && token.placeholders.length > 0 && one.runtime.project === null ? { ...one, token, aws: null, gcp: null } : { ...one, token } }))).map(({ entry, stage, st }) => {
+  return stages.flatMap(({ entry, stage, st: one }) => tokensOf(one).map((token) => ({ entry, stage, st: one.runtime && token.placeholders.length > 0 && one.runtime.project === null ? { ...one, token, aws: null, gcp: null } : { ...one, token } }))).map(({ entry, stage, st }) => {
     const aws = st.aws ? unique([st.aws.role, ...Object.values(st.aws.root_roles)].filter((r): r is string => !!r)) : [];
     const azure = st.azure ? unique([st.azure.client_id, ...Object.values(st.azure.root_client_ids)]) : [];
     return {
       name: `${entry} ${stage}`,
-      identity: stage === "apply" ? "apply" : "plan",
+      identity: identityStage(stage),
+      ...(isCopy(stage) ? { review: true } : {}),
       token: { issuer: st.token.issuer, subject: st.token.subject, pattern: st.token.subject_pattern, claims: st.token.claims, placeholders: st.token.placeholders },
       ...(st.forge_environment ? { forgeEnvironment: st.forge_environment } : {}),
       ...(st.runner ? { runner: { labels: st.runner.labels, ...(st.runner.group ? { group: st.runner.group } : {}) } } : {}),
       ...(st.aws && aws.length ? { aws: { roles: aws, audience: st.aws.audience } } : {}),
-      ...(st.gcp ? { gcp: { provider: st.gcp.workload_identity_provider, audience: st.gcp.audience } } : {}),
+      ...(st.gcp ? { gcp: { provider: st.gcp.workload_identity_provider, audience: st.gcp.audience, serviceAccounts: unique([st.gcp.service_account, ...Object.values(st.gcp.root_service_accounts)]) } } : {}),
       ...(st.azure ? { azure: { clientIds: azure, audience: st.azure.audiences[0] ?? AZURE_AUDIENCE } } : {}),
     } as ForgeCheckJob;
   });
+}
+
+/** The contract chant's check reads (contractJobs), with the branches and variables the forge guards. */
+export function forgeCheckContract(c: Identities, s: ProjectSettings): ForgeCheckContract {
+  const jobs = contractJobs(c);
   const r = c.repository;
   // chant's contract with terragucci's jobs as its own (chant#4966): every job is terragucci's, so there are no pipelines,
   // and no required status yet (the plan status and the ref gate's come with chant's plan jobs, terragucci issues 1411 and 1413).
@@ -895,8 +900,9 @@ export async function forgeCheck(path: string, file: string, flags: ForgeCheckFl
     ...(idFlags.ownerId ?? live.ownerId ? { ownerId: idFlags.ownerId ?? live.ownerId } : {}),
     ...(idFlags.repoId ?? live.repoId ? { repoId: idFlags.repoId ?? live.repoId } : {}),
   });
+  const applyTrust = applyTrustValue(contract, settings);
   const r = await chantForgeCheck(
-    { target, contract: forgeCheckContract(contract, settings), words: productWords(), file: contract.file, ...(requireClouds ? { requireClouds: true } : {}) },
+    { target, contract: forgeCheckContract(contract, settings), ...(applyTrust === undefined ? {} : { applyTrust, applyTrustKey: APPLY_TRUST_SETTING }), words: productWords(), file: contract.file, ...(requireClouds ? { requireClouds: true } : {}) },
     { fetch: deps.fetch, env: deps.env, ...(deps.readFile ? { readFile: deps.readFile } : {}), ...(deps.now ? { now: deps.now } : {}) },
   );
   const unknown = runtimeRows(contract);

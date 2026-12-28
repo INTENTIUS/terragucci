@@ -16,6 +16,7 @@ import { applyRuntimeOf, runtimeNotes, waveRuntime } from "./apply-runtime";
 import { foldPipelineSource, PIPELINE_FILE } from "@intentius/chant/pipeline";
 import { settingsProblems, unreadSettings } from "./settings-check";
 import { delivery, NO_PROMOTION_NOTE, type DeliveryChange } from "./delivery";
+import { applyTrustText } from "./apply-trust";
 import { movedNotices } from "./moved-defaults";
 import { RECHECK_SCHEDULE, RELEASE_PATHS, releaseFiles } from "./render-release";
 import { environmentSetsOf, pipelineTextFromSpec, pipelineWrittenByTerragucci } from "./pipeline";
@@ -202,6 +203,8 @@ export interface InitResult {
   notes: string[];
   /** The defaults that moved for this repo and the change of delivery, as `announce` was given them. */
   moved: string[];
+  /** The trust to give the apply identities, until identity.apply_trust confirms it (./apply-trust.ts). `announce` was given it last. */
+  trust?: string;
   /** Set when the files written here deliver another way than the committed ones. */
   delivery?: DeliveryChange;
   configNote: string;
@@ -474,7 +477,8 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
   notes.push(...delivered.kept, ...unreadSettings(delivered.settings));
   const applyWhen = applyWhenOf(delivered.settings);
   const own: ProjectSettings = { ...(options.settings ?? loaded), ...(approval.explicit && !configured ? { approval: approval.value } : {}) };
-  const moved = movedNotices(repo, own, delivered.settings, { control: options.settings !== undefined });
+  const trust = prowJobs ? undefined : applyTrustText(delivered.settings, layers.flat(), { file: "terragucci.yml", repoDir: repo, forge: forgeChoice.value, ...(tgMode ? { terragrunt: true } : {}) });
+  const moved = movedNotices(repo, own, delivered.settings, { control: options.settings !== undefined, ...(trust !== undefined ? { trust } : {}) });
   if (!moved.delivery && settings.apply?.when === undefined && !settings.promotion?.length && settings.environments) notes.push(NO_PROMOTION_NOTE);
   if (applyWhen === "release" && evidence) notes.push("evidence: a promote's waves sign no plan and policy checks of their own; the pull request's plan and policy checks are signed as before");
   const pipeline = prowJobs ?? renderPipeline({
@@ -776,6 +780,10 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
     notes.push(`respond.commit is set: give this repo a ${COMMIT_TOKEN} secret, ${forgeChoice.value === "gitlab"
       ? "a protected, masked CI/CD variable limited to the environment terragucci-commit-push, holding a project access token with write_repository and api"
       : forgeChoice.value === "forgejo" ? "a token that may push to a branch and comment in this repo" : "a fine-grained token or app token with Contents and Pull requests write on this repo alone"}; the commit /terragucci fmt pushes with it starts the new head's checks and plan`);
+    if (forgeChoice.value === "gitlab") {
+      // chant's starter reads the project token, and refuses the job token: that starts no merge request pipeline.
+      notes.push(`respond.commit is set: the command runs as the manual job terragucci-commit-run in the merge request's own pipeline, which terragucci-commit starts with ${settings.token_env ?? "GITLAB_TOKEN"}; give that token the api scope and a user who may start a merge request pipeline and play its jobs${settings.gitlab?.token === "protected" || settings.ephemeral ? "" : "; with gitlab: { token: protected } no merge request pipeline holds it"}; a branch opened before this pipeline was written needs a rebase first`);
+    }
   }
   if (settings.templates && forgeChoice.value === "gitlab") notes.push(`templates is set: a pipeline of the default branch started with CHANT_REQUEST_TEMPLATE and CHANT_REQUEST_NAME runs the request job; give ${deliverySettings(settings, "templates").token_env ?? "GITLAB_TOKEN"} the api and write_repository scopes so it can push the app's branch and open its merge request`);
   if (settings.comments && forgeChoice.value === "gitlab") {
@@ -813,7 +821,7 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
 
   if (moved.lines.length > 0) options.announce?.(moved.lines, files);
   if (!options.dryRun) writePlannedFiles(files);
-  return { roots, rootReasons, layers, ...(terragrunt ? { terragrunt } : {}), ...(atmos ? { atmos } : {}), ...(terramate ? { terramate } : {}), binary, image: imageName(settings.image) ?? imageReference(ref), version, pins, rangeConflicts: conflicts, forge: forgeChoice, records, files, notes, moved: moved.lines, ...(moved.delivery ? { delivery: moved.delivery } : {}), configNote };
+  return { roots, rootReasons, layers, ...(terragrunt ? { terragrunt } : {}), ...(atmos ? { atmos } : {}), ...(terramate ? { terramate } : {}), binary, image: imageName(settings.image) ?? imageReference(ref), version, pins, rangeConflicts: conflicts, forge: forgeChoice, records, files, notes, moved: moved.lines.filter((l) => l !== moved.trust), ...(moved.trust !== undefined ? { trust: moved.trust } : {}), ...(moved.delivery ? { delivery: moved.delivery } : {}), configNote };
 }
 
 /**
@@ -1062,6 +1070,7 @@ export function initJson(repo: string, r: InitResult, dryRun: boolean): Record<s
     files: r.files.map((f) => ({ path: relative(repo, f.path), status: f.status, content: f.content })),
     notes: r.notes,
     ...(r.moved.length > 0 ? { movedDefaults: r.moved } : {}),
+    ...(r.trust !== undefined ? { applyTrust: r.trust } : {}),
     ...(r.delivery ? { delivery: { from: r.delivery.from, to: r.delivery.to, keep: r.delivery.keep } } : {}),
     configNote: r.configNote,
   };

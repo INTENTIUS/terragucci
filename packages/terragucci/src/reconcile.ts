@@ -92,7 +92,10 @@ async function tipsOf(dir: string, settings: ResolvedSettings): Promise<ReportTi
 
 /** The section of a project's pull request that says what else changes once it merges: a list item for each notice, with the lines that go on from it under it. */
 function movedSection(lines: readonly string[]): string {
-  return ["### Changes once this merges", "", ...lines.map((l) => (l.startsWith("  ") ? `  - ${l.trim()}` : `- ${l.replace(/^terragucci: /, "")}`))].join("\n");
+  // The trust to give the clouds is a text of several paragraphs, so it has a section of its own.
+  const [texts, items] = [lines.filter((l) => l.includes("\n")), lines.filter((l) => !l.includes("\n"))];
+  const changes = ["### Changes once this merges", "", ...items.map((l) => (l.startsWith("  ") ? `  - ${l.trim()}` : `- ${l.replace(/^terragucci: /, "")}`))].join("\n");
+  return [...(items.length > 0 ? [changes] : []), ...texts.map((t) => `### Update the clouds before this merges\n\n\`\`\`text\n${t}\n\`\`\``)].join("\n\n");
 }
 
 type ForgeTarget = Parameters<NonNullable<Parameters<typeof reconcileProjects>[1]["forgeFor"]>>[0];

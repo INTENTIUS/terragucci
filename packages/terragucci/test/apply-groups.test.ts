@@ -190,7 +190,8 @@ describe("apply groups: the pipeline", () => {
     expect(p).toContain('"audience":"sts.amazonaws.com/prod"');
     expect(p).toContain("unset ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL");
     expect(jobs["apply-wave-1-dev"].environment).toEqual({ name: "development" });
-    expect(jobs["apply-wave-1-default"].environment).toBeUndefined();
+    // Roots outside every environment apply in chant's apply environment, which the apply role's trust names.
+    expect(jobs["apply-wave-1-default"].environment).toEqual({ name: "terragucci-apply" });
     expect(whole(jobs["apply-wave-1-default"])).toContain(TOP.apply_role);
     // The next wave needs every group's job of this one; the last status comes after the last wave's jobs.
     expect(jobs["apply-wave-2"].needs).toEqual(["apply-wave-1-prod", "apply-wave-1-dev", "apply-wave-1-default"]);
@@ -204,20 +205,21 @@ describe("apply groups: the pipeline", () => {
     const jobs = jobsOf(renderPipeline(input("gitlab")).content);
     expect(jobs["apply-wave-1"].id_tokens).toEqual({ CHANT_ID_TOKEN_AWS: { aud: "sts.amazonaws.com" } });
     expect(jobs["apply-wave-1"].environment).toBeUndefined();
+    // An audience the config names for prod's apply alone is asked for as it is; one the plan shares gets the apply's suffix.
     expect(jobs["apply-wave-1-prod"].id_tokens).toEqual({ CHANT_ID_TOKEN_AWS: { aud: "sts.amazonaws.com/prod" } });
     expect(jobs["apply-wave-1-prod"].environment).toEqual({ name: "prod" });
     expect(jobs["apply-wave-1-prod"].tags).toEqual(["self-hosted", "prod"]);
     expect(jobs["apply-wave-1-dev"].environment).toEqual({ name: "development" });
-    expect(jobs["apply-wave-1-dev"].id_tokens).toEqual({ CHANT_ID_TOKEN_AWS: { aud: "sts.amazonaws.com" } });
+    expect(jobs["apply-wave-1-dev"].id_tokens).toEqual({ CHANT_ID_TOKEN_AWS: { aud: "sts.amazonaws.com/apply" } });
     expect(jobs["apply-wave-1-prod"].needs).toEqual(["apply-wave-1"]);
   });
 
-  it.each(["github", "gitlab"] as const)("%s: only an environment's apply jobs run in a forge environment; plan jobs carry none", (forge) => {
+  it.each(["github", "gitlab"] as const)("%s: only the apply jobs run in a forge environment, on GitHub each of them; plan jobs carry none", (forge) => {
     const jobs = jobsOf(renderPipeline(input(forge)).content);
     expect(jobs.plan).toBeDefined();
     expect(jobs.plan.environment).toBeUndefined();
     const named = Object.entries(jobs).filter(([, j]) => (j as any).environment !== undefined).map(([n]) => n).sort();
-    expect(named).toEqual(["apply-wave-1-dev", "apply-wave-1-prod", "apply-wave-2-dev", "apply-wave-2-prod"]);
+    expect(named).toEqual([...(forge === "github" ? ["apply-wave-1-default"] : []), "apply-wave-1-dev", "apply-wave-1-prod", "apply-wave-2-dev", "apply-wave-2-prod"]);
   });
 
   it("forgejo: no environment on any job", () => {

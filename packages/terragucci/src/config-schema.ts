@@ -11,6 +11,7 @@
  * with the small validator below: the bundle carries no JSON Schema library.
  * The schema ships as dist/terragucci.schema.json and on the docs site.
  */
+import { APPLY_TRUST_CONFIRMED } from "@intentius/chant/forge-check";
 import { DNS_SUBDOMAIN, PROW_KEYS } from "./prow-config";
 import { APPLY_RUNTIME_KEYS, APPLY_RUNTIMES, RUNTIME_ISSUER, RUNTIME_PROFILE, type ApplyRuntimeSettings } from "./apply-runtime";
 import { COMMENT_ALLOW_COMMANDS, COMMENT_ALLOW_PATTERN } from "./comment-allow";
@@ -66,6 +67,7 @@ import {
   DURATION,
   ENVIRONMENT_NAME,
   FORGE_ENVIRONMENT_NAME,
+  EPHEMERAL_CLOUDS,
   EPHEMERAL_IDENTITIES,
   EPHEMERAL_KEYS,
   FORGES,
@@ -400,6 +402,15 @@ const oidc = map(OIDC_KEYS, {
     audience: { type: "string", minLength: 1 },
     roles: { type: "object", minProperties: 1, additionalProperties: rolePair },
   }, { required: ["tenant_id", "subscription_id", "plan_client_id", "apply_client_id"] }),
+  ephemeral: {
+    ...map([...EPHEMERAL_CLOUDS], {
+      aws: { type: "string", minLength: 1, description: "An IAM role ARN." },
+      gcp: { type: "string", pattern: "^[^@\\s]+@[^@\\s]+$", description: "A service account's email." },
+      azure: { type: "string", minLength: 1, description: "An app registration's client id." },
+    }, { minProperties: 1 }),
+    description: "The identity a pull request's copy applies with, per cloud, when ephemeral is set.",
+  },
+  apply_trust: { ...enumOf([APPLY_TRUST_CONFIRMED]), description: "separate: the clouds hold the trust config identities prints for the apply identities." },
 }, {
   minProperties: 1,
   // AWS takes both roles, or a role per glob.

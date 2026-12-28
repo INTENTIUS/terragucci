@@ -18,6 +18,7 @@ import { assertGatePolicySource, type GatePolicySource } from "@intentius/chant/
 import { parseYAMLDocument } from "@intentius/chant/yaml";
 import { changeRiskProblems, type ChangeRiskQuestion } from "@intentius/chant/change-risk";
 import { productConfigProblems } from "@intentius/chant/ci-product";
+import { APPLY_TRUST_CONFIRMED } from "@intentius/chant/forge-check";
 import { pipelineFromConfig, type PipelineEnvironmentConfig, type StageHookConfig } from "@intentius/chant/pipeline";
 import { productApprovalSource, productDefault } from "@intentius/chant/product/defaults";
 import { type BucketRef } from "@intentius/chant/object-store";
@@ -416,7 +417,24 @@ export interface OidcSettings {
      */
     roles?: Record<string, RolePair>;
   };
+  /**
+   * The identities the jobs of a pull request's copy (`ephemeral`) apply and
+   * destroy it with, one per cloud: an AWS role, a GCP service account, an
+   * Azure client id. They run the pull request's code, so each reaches the
+   * copies alone. A cloud with none here takes the apply identity, and
+   * `forge check` fails on it.
+   */
+  ephemeral?: Partial<Record<"aws" | "gcp" | "azure", string>>;
+  /**
+   * `separate` once the clouds hold the trust `config identities` prints,
+   * which accepts an apply job's own token and refuses a plan job's. Until
+   * then `init`, `ci` and `config check` print it, and `forge check` fails.
+   */
+  apply_trust?: ApplyTrust;
 }
+
+/** `identity.apply_trust`'s one value: chant's word for a cloud that holds the new trust. */
+export type ApplyTrust = "separate";
 
 /** A plan role and an apply role, for the units under one path. */
 export interface RolePair {
@@ -2175,7 +2193,7 @@ function checkSettings(s: unknown, where: string, problems: string[]): void {
       }
     }
   }
-  if (s.oidc !== undefined) checkOidc(s.oidc, `${where}.oidc`, problems);
+  if (s.oidc !== undefined) checkOidc(s.oidc, `${where}.oidc`, problems, (isObject(s.terragrunt) && s.terragrunt.credentials !== undefined) || (isObject(s.environments) && Object.values(s.environments).some((e) => isObject(e) && isObject(e.oidc))));
   if (isObject(s.apply) && s.apply.when === "pull-request") problems.push(...beforeMergePlanProblems(s.oidc).map((p) => `${where}.apply.when: ${p}`));
   // A repo's own file holds whole environments; a control repo's defaults and projects may each hold part of one, merged by name (resolveProject).
   if (s.environments !== undefined) checkEnvironments(s.environments, `${where}.environments`, problems, s);
@@ -2273,7 +2291,9 @@ export const SOURCES_KEYS = ["modules", "providers", "proxies"];
 export const SOURCE_PROXY_KEYS = ["artifactory", "nexus", "repo", "upstream", "host"];
 /** One `sources` entry: a glob with no whitespace, commas, semicolons or quotes. */
 export const SOURCE_GLOB = "^[^\\s,;'\"]+$";
-export const OIDC_KEYS = ["plan_role", "apply_role", "audience", "roles", "gcp", "azure"];
+export const OIDC_KEYS = ["plan_role", "apply_role", "audience", "roles", "gcp", "azure", "ephemeral", "apply_trust"];
+/** The clouds `oidc.ephemeral` names an identity in. */
+export const EPHEMERAL_CLOUDS = ["aws", "gcp", "azure"] as const;
 /** The stages `oidc.audience` takes as a map: the jobs that plan a change, the jobs that apply (confirm among them), and drift. */
 export const AUDIENCE_STAGES = ["plan", "apply", "drift"] as const;
 export type AudienceStage = (typeof AUDIENCE_STAGES)[number];
@@ -3324,7 +3344,8 @@ export function beforeMergePlanProblems(oidc: unknown): string[] {
 /** The GCP Workload Identity Federation provider's resource name. */
 export const WIF_PROVIDER = /^projects\/[0-9]+\/locations\/global\/workloadIdentityPools\/[^/\s]+\/providers\/[^/\s]+$/;
 
-function checkOidc(o: unknown, where: string, problems: string[]): void {
+/** `credentialed`: `terragrunt.credentials` or an environment names the roles, so `oidc` may hold what goes beside them alone. */
+function checkOidc(o: unknown, where: string, problems: string[], credentialed = false): void {
   if (!isObject(o)) {
     problems.push(`${where} must be a map with plan_role and apply_role (AWS), gcp, azure, or several`);
     return;
@@ -3334,7 +3355,7 @@ function checkOidc(o: unknown, where: string, problems: string[]): void {
   }
   const pairSet = o.plan_role !== undefined || o.apply_role !== undefined;
   const aws = pairSet || o.audience !== undefined || o.roles !== undefined;
-  if (!aws && o.gcp === undefined && o.azure === undefined) problems.push(`${where} must set plan_role and apply_role (AWS), gcp, azure, or several`);
+  if (!aws && o.gcp === undefined && o.azure === undefined && !credentialed) problems.push(`${where} must set plan_role and apply_role (AWS), gcp, azure, or several`);
   if (o.roles !== undefined) checkRoles(o.roles, `${where}.roles`, problems);
   if (isObject(o.audience)) {
     for (const [k, v] of Object.entries(o.audience)) {
@@ -3383,6 +3404,33 @@ function checkOidc(o: unknown, where: string, problems: string[]): void {
     }
   }
   if (o.azure !== undefined) pair("azure", o.azure, ["tenant_id", "subscription_id", "plan_client_id", "apply_client_id"], ["plan_client_id", "apply_client_id"], "client", ["audience"]);
+  if (o.apply_trust !== undefined && o.apply_trust !== APPLY_TRUST_CONFIRMED) problems.push(`${where}.apply_trust must be ${APPLY_TRUST_CONFIRMED}, set once the clouds hold the trust terragucci config identities prints`);
+  if (o.ephemeral !== undefined) checkEphemeralIdentities(o, `${where}.ephemeral`, problems);
+}
+
+/** `oidc.ephemeral`: an identity per cloud `oidc` configures, none of them one a plan or an apply takes. */
+function checkEphemeralIdentities(o: Record<string, unknown>, where: string, problems: string[]): void {
+  const e = o.ephemeral;
+  if (!isObject(e) || Object.keys(e).length === 0) {
+    problems.push(`${where} must map a cloud (${EPHEMERAL_CLOUDS.join(", ")}) to the identity a pull request's copy applies with there`);
+    return;
+  }
+  for (const [cloud, id] of Object.entries(e)) {
+    if (!(EPHEMERAL_CLOUDS as readonly string[]).includes(cloud)) {
+      problems.push(`${where}.${cloud} is not a cloud (clouds: ${EPHEMERAL_CLOUDS.join(", ")})`);
+      continue;
+    }
+    if (typeof id !== "string" || id === "") {
+      problems.push(`${where}.${cloud} must name an identity`);
+      continue;
+    }
+    if (cloud === "gcp" && !/^[^@\s]+@[^@\s]+$/.test(id)) problems.push(`${where}.gcp must be a service account's email`);
+    if (cloud !== "aws" && !isObject(o[cloud])) problems.push(`${where}.${cloud} needs ${where.replace(/\.ephemeral$/, "")}.${cloud}`);
+    const own = cloud === "aws" ? o : isObject(o[cloud]) ? (o[cloud] as Record<string, unknown>) : {};
+    const [plan, apply] = cloud === "aws" ? ["plan_role", "apply_role"] : cloud === "gcp" ? ["plan_service_account", "apply_service_account"] : ["plan_client_id", "apply_client_id"];
+    const taken = [own[plan!], own[apply!], ...(isObject(own.roles) ? Object.values(own.roles).flatMap((p) => (isObject(p) ? [p.plan, p.apply] : [])) : [])];
+    if (taken.includes(id)) problems.push(`${where}.${cloud} is an identity the plan or the apply takes; a copy runs a pull request's code, so give it one of its own`);
+  }
 }
 
 /** `oidc.roles`, `oidc.gcp.roles`, `oidc.azure.roles`: a plan and an apply identity per root glob, the two different. */

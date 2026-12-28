@@ -48,6 +48,7 @@
             "azure": null,
             "pod": null
           },
+          "replan": null,
           "decide": {
             "runner": null,
             "forge_environment": null,
@@ -125,7 +126,10 @@
             "gcp": null,
             "azure": null,
             "pod": null
-          }
+          },
+          "ephemeral-plan": null,
+          "ephemeral": null,
+          "ephemeral-sweep": null
         }
       },
       {
@@ -161,6 +165,7 @@
             "azure": null,
             "pod": null
           },
+          "replan": null,
           "decide": {
             "runner": null,
             "forge_environment": null,
@@ -238,7 +243,10 @@
             "gcp": null,
             "azure": null,
             "pod": null
-          }
+          },
+          "ephemeral-plan": null,
+          "ephemeral": null,
+          "ephemeral-sweep": null
         }
       },
       {
@@ -272,6 +280,7 @@
             "azure": null,
             "pod": null
           },
+          "replan": null,
           "decide": {
             "runner": null,
             "forge_environment": null,
@@ -345,9 +354,56 @@
             "gcp": null,
             "azure": null,
             "pod": null
-          }
+          },
+          "ephemeral-plan": null,
+          "ephemeral": null,
+          "ephemeral-sweep": null
         }
       }
-    ]
+    ],
+    "trust": {
+      "aws": [
+        {
+          "role": "arn:aws:iam::777777777777:role/prod-plan",
+          "jobs": [
+            "prod plan",
+            "prod decide",
+            "prod drift"
+          ],
+          "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::777777777777:oidc-provider/gitlab.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"gitlab.com:aud\":\"terragucci-plan\"},\"StringLike\":{\"gitlab.com:sub\":\"project_path:acme/platform/infra:ref_type:branch:ref:*\"}}},{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::777777777777:oidc-provider/gitlab.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"gitlab.com:aud\":\"terragucci-plan\",\"gitlab.com:sub\":\"project_path:acme/platform/infra:ref_type:branch:ref:main\"}}},{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::777777777777:oidc-provider/gitlab.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"gitlab.com:aud\":\"terragucci-drift\",\"gitlab.com:sub\":\"project_path:acme/platform/infra:ref_type:branch:ref:main\"}}}]}"
+        },
+        {
+          "role": "arn:aws:iam::777777777777:role/prod-apply",
+          "jobs": [
+            "prod apply"
+          ],
+          "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::777777777777:oidc-provider/gitlab.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"gitlab.com:aud\":\"terragucci-apply\",\"gitlab.com:sub\":\"project_path:acme/platform/infra:ref_type:branch:ref:main\"}}}]}"
+        },
+        {
+          "role": "arn:aws:iam::666666666666:role/plan",
+          "jobs": [
+            "dev plan",
+            "dev decide",
+            "dev drift",
+            "default plan",
+            "default decide",
+            "default drift"
+          ],
+          "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::666666666666:oidc-provider/gitlab.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"gitlab.com:aud\":\"terragucci-plan\"},\"StringLike\":{\"gitlab.com:sub\":\"project_path:acme/platform/infra:ref_type:branch:ref:*\"}}},{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::666666666666:oidc-provider/gitlab.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"gitlab.com:aud\":\"terragucci-plan\",\"gitlab.com:sub\":\"project_path:acme/platform/infra:ref_type:branch:ref:main\"}}},{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::666666666666:oidc-provider/gitlab.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"gitlab.com:aud\":\"terragucci-drift\",\"gitlab.com:sub\":\"project_path:acme/platform/infra:ref_type:branch:ref:main\"}}}]}"
+        },
+        {
+          "role": "arn:aws:iam::666666666666:role/apply",
+          "jobs": [
+            "dev apply",
+            "default apply"
+          ],
+          "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::666666666666:oidc-provider/gitlab.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"gitlab.com:aud\":\"terragucci-apply\",\"gitlab.com:sub\":\"project_path:acme/platform/infra:ref_type:branch:ref:main\"}}}]}"
+        }
+      ],
+      "gcp": [],
+      "azure": [],
+      "pulumi": [],
+      "placeholders": []
+    }
   }
 }

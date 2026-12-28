@@ -5,6 +5,7 @@ binary: tofu
 drift: "0 4 * * *"
 runner: [docker, linux]
 oidc:
+  apply_trust: separate
   gcp:
     workload_identity_provider: projects/123456789/locations/global/workloadIdentityPools/terragucci/providers/gitlab
     plan_service_account: plan@infra.iam.gserviceaccount.com

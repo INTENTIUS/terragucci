@@ -1795,6 +1795,35 @@
             "plan_client_id",
             "apply_client_id"
           ]
+        },
+        "ephemeral": {
+          "type": "object",
+          "properties": {
+            "aws": {
+              "type": "string",
+              "minLength": 1,
+              "description": "An IAM role ARN."
+            },
+            "gcp": {
+              "type": "string",
+              "pattern": "^[^@\\s]+@[^@\\s]+$",
+              "description": "A service account's email."
+            },
+            "azure": {
+              "type": "string",
+              "minLength": 1,
+              "description": "An app registration's client id."
+            }
+          },
+          "additionalProperties": false,
+          "minProperties": 1,
+          "description": "The identity a pull request's copy applies with, per cloud, when ephemeral is set."
+        },
+        "apply_trust": {
+          "enum": [
+            "separate"
+          ],
+          "description": "separate: the clouds hold the trust config identities prints for the apply identities."
         }
       },
       "additionalProperties": false,
@@ -1983,6 +2012,35 @@
             "tenant_id",
             "subscription_id"
           ]
+        },
+        "ephemeral": {
+          "type": "object",
+          "properties": {
+            "aws": {
+              "type": "string",
+              "minLength": 1,
+              "description": "An IAM role ARN."
+            },
+            "gcp": {
+              "type": "string",
+              "pattern": "^[^@\\s]+@[^@\\s]+$",
+              "description": "A service account's email."
+            },
+            "azure": {
+              "type": "string",
+              "minLength": 1,
+              "description": "An app registration's client id."
+            }
+          },
+          "additionalProperties": false,
+          "minProperties": 1,
+          "description": "The identity a pull request's copy applies with, per cloud, when ephemeral is set."
+        },
+        "apply_trust": {
+          "enum": [
+            "separate"
+          ],
+          "description": "separate: the clouds hold the trust config identities prints for the apply identities."
         },
         "plan": {
           "type": "object",
@@ -5669,6 +5727,35 @@
                 "plan_client_id",
                 "apply_client_id"
               ]
+            },
+            "ephemeral": {
+              "type": "object",
+              "properties": {
+                "aws": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "An IAM role ARN."
+                },
+                "gcp": {
+                  "type": "string",
+                  "pattern": "^[^@\\s]+@[^@\\s]+$",
+                  "description": "A service account's email."
+                },
+                "azure": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "An app registration's client id."
+                }
+              },
+              "additionalProperties": false,
+              "minProperties": 1,
+              "description": "The identity a pull request's copy applies with, per cloud, when ephemeral is set."
+            },
+            "apply_trust": {
+              "enum": [
+                "separate"
+              ],
+              "description": "separate: the clouds hold the trust config identities prints for the apply identities."
             }
           },
           "additionalProperties": false,
@@ -5857,6 +5944,35 @@
                 "tenant_id",
                 "subscription_id"
               ]
+            },
+            "ephemeral": {
+              "type": "object",
+              "properties": {
+                "aws": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "An IAM role ARN."
+                },
+                "gcp": {
+                  "type": "string",
+                  "pattern": "^[^@\\s]+@[^@\\s]+$",
+                  "description": "A service account's email."
+                },
+                "azure": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "An app registration's client id."
+                }
+              },
+              "additionalProperties": false,
+              "minProperties": 1,
+              "description": "The identity a pull request's copy applies with, per cloud, when ephemeral is set."
+            },
+            "apply_trust": {
+              "enum": [
+                "separate"
+              ],
+              "description": "separate: the clouds hold the trust config identities prints for the apply identities."
             },
             "plan": {
               "type": "object",

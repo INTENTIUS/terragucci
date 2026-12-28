@@ -110,7 +110,7 @@ const line = (p: NormaliseProblem): string => `${p.path} ${p.message}`;
 export interface VocabularyReading {
   /** The config with each vocabulary key moved onto the spelling the rest of terragucci reads. */
   config: Record<string, unknown>;
-  /** A line for each earlier spelling, naming the key. */
+  /** A line for each earlier spelling, naming the key, and for each setting terragucci does not act on. */
   warnings: string[];
   /** A line for each key set beside its earlier spelling, and for each stage identity in no cloud terragucci has. The config is refused when there is one. */
   pairs: string[];
@@ -126,7 +126,7 @@ export function readVocabulary(raw: Record<string, unknown>): VocabularyReading 
   const runtime = runtimeNames(raw).filter(({ path }) => !problems.some((p) => p.path === path));
   return {
     config,
-    warnings: [...lines("earlier"), ...runtime.filter((r) => !r.both).map((r) => `${r.path} is accepted as apply.runtime.on, the vocabulary's key`)],
+    warnings: [...lines("earlier"), ...lines("unsupported"), ...runtime.filter((r) => !r.both).map((r) => `${r.path} is accepted as apply.runtime.on, the vocabulary's key`)],
     pairs: [...lines("pair"), ...settingsMaps(raw).flatMap(([where, s]) => stageIdentityProblems(s).map((p) => `${where}${p}`)), ...runtime.filter((r) => r.both).map((r) => `${r.path} and apply.runtime.on are both set; set apply.runtime.on alone`)],
   };
 }

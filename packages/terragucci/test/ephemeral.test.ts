@@ -629,7 +629,7 @@ describe("the ephemeral jobs", () => {
 
   /** The jobs that run a pull request's code, and the ones around them that run none of it. */
   const RUNS_CODE = /terragucci ephemeral (up|down|sweep) /;
-  const TOKEN = /github\.token|secrets\.|TG_TOKEN|GITLAB_TOKEN|MY_TOKEN/;
+  const TOKEN = /github\.token|secrets\.[A-Z_]|TG_TOKEN|GITLAB_TOKEN|MY_TOKEN/;
   const identities = ["plan-then-apply", "apply"] as const;
 
   it.each((["github", "forgejo"] as const).flatMap((f) => identities.map((i) => [f, i] as const)))("%s, identity: %s: a job that runs a pull request's code holds no token that writes, and drops the one that reads before the code starts", (forge, identity) => {

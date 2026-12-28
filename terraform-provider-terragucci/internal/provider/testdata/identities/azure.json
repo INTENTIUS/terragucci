@@ -50,6 +50,31 @@
             },
             "pod": null
           },
+          "replan": {
+            "runner": null,
+            "forge_environment": null,
+            "token": {
+              "issuer": "https://token.actions.githubusercontent.com",
+              "subject": "repo:acme/infra:ref:refs/heads/main",
+              "subject_pattern": false,
+              "claims": {},
+              "placeholders": []
+            },
+            "aws": null,
+            "gcp": null,
+            "azure": {
+              "client_id": "00000000-0000-0000-0000-0000000000b1",
+              "root_client_ids": {},
+              "tenant_id": "00000000-0000-0000-0000-000000000001",
+              "issuer": "https://token.actions.githubusercontent.com",
+              "subject": "repo:acme/infra:ref:refs/heads/main",
+              "audiences": [
+                "api://AzureADTokenExchangeUSGov"
+              ],
+              "claims_matching_expression": null
+            },
+            "pod": null
+          },
           "decide": {
             "runner": null,
             "forge_environment": null,
@@ -83,7 +108,9 @@
               "issuer": "https://token.actions.githubusercontent.com",
               "subject": "repo:acme/infra:environment:prod",
               "subject_pattern": false,
-              "claims": {},
+              "claims": {
+                "ref": "refs/heads/main"
+              },
               "placeholders": []
             },
             "aws": null,
@@ -101,7 +128,10 @@
             },
             "pod": null
           },
-          "drift": null
+          "drift": null,
+          "ephemeral-plan": null,
+          "ephemeral": null,
+          "ephemeral-sweep": null
         }
       },
       {
@@ -132,6 +162,31 @@
               "tenant_id": "00000000-0000-0000-0000-000000000001",
               "issuer": "https://token.actions.githubusercontent.com",
               "subject": "repo:acme/infra:pull_request",
+              "audiences": [
+                "api://AzureADTokenExchangeUSGov"
+              ],
+              "claims_matching_expression": null
+            },
+            "pod": null
+          },
+          "replan": {
+            "runner": null,
+            "forge_environment": null,
+            "token": {
+              "issuer": "https://token.actions.githubusercontent.com",
+              "subject": "repo:acme/infra:ref:refs/heads/main",
+              "subject_pattern": false,
+              "claims": {},
+              "placeholders": []
+            },
+            "aws": null,
+            "gcp": null,
+            "azure": {
+              "client_id": "00000000-0000-0000-0000-0000000000c1",
+              "root_client_ids": {},
+              "tenant_id": "00000000-0000-0000-0000-000000000001",
+              "issuer": "https://token.actions.githubusercontent.com",
+              "subject": "repo:acme/infra:ref:refs/heads/main",
               "audiences": [
                 "api://AzureADTokenExchangeUSGov"
               ],
@@ -172,7 +227,9 @@
               "issuer": "https://token.actions.githubusercontent.com",
               "subject": "repo:acme/infra:environment:dev",
               "subject_pattern": false,
-              "claims": {},
+              "claims": {
+                "ref": "refs/heads/main"
+              },
               "placeholders": []
             },
             "aws": null,
@@ -190,9 +247,104 @@
             },
             "pod": null
           },
-          "drift": null
+          "drift": null,
+          "ephemeral-plan": null,
+          "ephemeral": null,
+          "ephemeral-sweep": null
         }
       }
-    ]
+    ],
+    "trust": {
+      "aws": [],
+      "gcp": [],
+      "azure": [
+        {
+          "clientId": "00000000-0000-0000-0000-0000000000b1",
+          "jobs": [
+            "prod plan",
+            "prod replan",
+            "prod decide"
+          ],
+          "credentials": [
+            {
+              "issuer": "https://token.actions.githubusercontent.com",
+              "subject": "repo:acme/infra:pull_request",
+              "expression": null,
+              "audiences": [
+                "api://AzureADTokenExchangeUSGov"
+              ]
+            },
+            {
+              "issuer": "https://token.actions.githubusercontent.com",
+              "subject": "repo:acme/infra:ref:refs/heads/main",
+              "expression": null,
+              "audiences": [
+                "api://AzureADTokenExchangeUSGov"
+              ]
+            }
+          ]
+        },
+        {
+          "clientId": "00000000-0000-0000-0000-0000000000b2",
+          "jobs": [
+            "prod apply"
+          ],
+          "credentials": [
+            {
+              "issuer": "https://token.actions.githubusercontent.com",
+              "subject": "repo:acme/infra:environment:prod",
+              "expression": null,
+              "audiences": [
+                "api://AzureADTokenExchangeUSGov"
+              ]
+            }
+          ]
+        },
+        {
+          "clientId": "00000000-0000-0000-0000-0000000000c1",
+          "jobs": [
+            "dev plan",
+            "dev replan",
+            "dev decide"
+          ],
+          "credentials": [
+            {
+              "issuer": "https://token.actions.githubusercontent.com",
+              "subject": "repo:acme/infra:pull_request",
+              "expression": null,
+              "audiences": [
+                "api://AzureADTokenExchangeUSGov"
+              ]
+            },
+            {
+              "issuer": "https://token.actions.githubusercontent.com",
+              "subject": "repo:acme/infra:ref:refs/heads/main",
+              "expression": null,
+              "audiences": [
+                "api://AzureADTokenExchangeUSGov"
+              ]
+            }
+          ]
+        },
+        {
+          "clientId": "00000000-0000-0000-0000-0000000000c2",
+          "jobs": [
+            "dev apply"
+          ],
+          "credentials": [
+            {
+              "issuer": "https://token.actions.githubusercontent.com",
+              "subject": "repo:acme/infra:environment:dev",
+              "expression": null,
+              "audiences": [
+                "api://AzureADTokenExchangeUSGov"
+              ]
+            }
+          ]
+        }
+      ],
+      "pulumi": [],
+      "placeholders": []
+    }
   }
 }

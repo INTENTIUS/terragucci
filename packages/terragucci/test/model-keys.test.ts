@@ -63,7 +63,7 @@ const RUNS_CHANGE: Record<string, { code: RegExp; own?: string }> = {
   ephemeral: { code: /terragucci ephemeral up/ },
   // The commits the copies were applied from.
   "ephemeral-sweep": { code: /terragucci ephemeral sweep/ },
-  "terragucci-commit": { code: /terragucci commit run/ },
+  "terragucci-commit-run": { code: /terragucci commit run/ },
   "terragucci-agent": { code: /terragucci agent run/, own: "AGENT_KEY" },
 };
 
@@ -73,6 +73,8 @@ const RUNS_NONE = [
   "stale-notes", "apply-wave-1-gate", "apply-wave-1-record", "apply-wave-1-status", "apply-done", "pr-merge",
   "ephemeral-check", "ephemeral-record", "ephemeral-sweep-record",
   "terragucci-commit-push", "terragucci-agent-push",
+  // Starts the merge request's own pipeline, which runs terragucci-commit-run.
+  "terragucci-commit",
 ];
 
 /** The GitLab jobs that plan or apply the default branch's own code: each runs in the default branch's pipelines alone. */
@@ -166,12 +168,13 @@ const CHANGE: Record<string, { code: RegExp; role?: string; gate?: string; appli
   sweep: { code: /terragucci ephemeral sweep/, role: APPLY_ROLE, applied: true },
   "ephemeral-sweep": { code: /terragucci ephemeral sweep/, role: APPLY_ROLE, applied: true },
   "terragucci-commit": { code: /terragucci commit run/ },
+  "terragucci-commit-run": { code: /terragucci commit run/ },
   "terragucci-agent": { code: /terragucci agent run/, own: "AGENT_KEY" },
 };
 /** The job that starts a wave's machine, on the default branch's code. */
 const STARTER = "apply-wave-1-share-1";
 /** The jobs that run the default branch's code alone. */
-const DEFAULT_BRANCH = [...RUNS_NONE, ...RUNS_MERGED, "check-report", "replan-note", "apply-comment", "sweep-record", "terragucci-drift-agent", "terragucci-drift-agent-push"];
+const DEFAULT_BRANCH = [...RUNS_NONE, ...RUNS_MERGED, "check-report", "plan-start", "replan-start", "replan-note", "apply-comment", "sweep-record", "terragucci-drift-agent", "terragucci-drift-agent-push"];
 
 /** GitLab: the variables the merge job and the push jobs write with, which every job of a project that left them unscoped has. */
 const PUSH_TOKENS = ["MERGE_TOKEN", "AGENT_TOKEN", "TERRAGUCCI_COMMIT_TOKEN"];
@@ -192,7 +195,8 @@ describe.each(["github", "forgejo", "gitlab"] as const)("apply before merge on %
     for (const n of ["plan", "apply-wave-1-plan", "apply-wave-1-gate", applying]) expect(jobs.map((j) => j.name)).toContain(n);
 
     for (const { name, job, env } of jobs) {
-      const known = CHANGE[name];
+      // On GitLab terragucci-commit starts the merge request's pipeline, and terragucci-commit-run runs the code there.
+      const known = forge === "gitlab" && name === "terragucci-commit" ? undefined : CHANGE[name];
       const text = JSON.stringify(job) + Object.entries(files).filter(([f]) => f.endsWith(".sh") && JSON.stringify(job).includes(f)).map(([, t]) => t).join("\n");
       if (!known) {
         expect(text, `${name} takes the apply role`).not.toContain(APPLY_ROLE);

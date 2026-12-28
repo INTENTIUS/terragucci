@@ -46,7 +46,9 @@ describe("the re-plan's rendered steps", () => {
     expect(head).toBeGreaterThanOrEqual(0);
     expect(s.indexOf(t)).toBeLessThan(head);
     expect(s.indexOf(t)).toBeLessThan(s.indexOf(planStep(s)));
-    expect(t.if).toBe("steps.decide.outputs.go == '1'");
+    // The job itself starts only where the start job decided so.
+    expect(t.if).toBeUndefined();
+    expect(doc.jobs.replan.if).toBe("needs.replan-start.outputs.go == '1'");
     // chant's trade, for the plan identities alone.
     expect(traded(s)).toEqual({ aws: { role: PLAN, region: "us-east-1", audience: "sts.amazonaws.com", targets: [{ targets: [], role: PLAN }] } });
     expect(JSON.stringify(t)).not.toContain(APPLY);
@@ -228,7 +230,7 @@ describe("the re-plan's Terragrunt cache", () => {
     expect(action(saved.uses)).toBe(SAVE);
     expect(caches[0]!.with).toEqual(saved.with);
     expect(caches[0]!.with).toEqual({ path: ".terragrunt-cache", key: "terragucci-tg-${{ hashFiles('**/*.hcl') }}", "restore-keys": "terragucci-tg-" });
-    expect(caches[0]!.if).toBe("steps.decide.outputs.go == '1'");
+    expect(caches[0]!.if).toBeUndefined();
     // Restored after the trade and the head's checkout, and before the plan.
     expect(lastCheckout(s)).toBeGreaterThanOrEqual(0);
     expect(lastCheckout(s)).toBeLessThan(s.indexOf(caches[0]!));

@@ -233,10 +233,10 @@ describe("the comment trigger", () => {
   it.each(["github", "forgejo"] as const)("%s: issue_comment starts a re-plan job that never applies", (forge) => {
     const doc = body(render(forge, OIDC));
     expect(doc.on.issue_comment).toEqual({ types: ["created"] });
-    expect(doc.jobs.replan.if).toContain("github.event_name == 'issue_comment'");
-    expect(doc.jobs.replan.if).toContain("startsWith(github.event.comment.body, '/terragucci')");
+    expect(doc.jobs["replan-start"].if).toContain("github.event_name == 'issue_comment'");
+    expect(doc.jobs["replan-start"].if).toContain("startsWith(github.event.comment.body, '/terragucci')");
     // `/terragucci apply` is the apply-comment job's, never the re-plan job's.
-    expect(doc.jobs.replan.if).toContain("!startsWith(github.event.comment.body, '/terragucci apply')");
+    expect(doc.jobs["replan-start"].if).toContain("!startsWith(github.event.comment.body, '/terragucci apply')");
     // The comment-triggered run takes the plan job's read-only role, never the apply role.
     expect(JSON.stringify(doc.jobs.replan)).toContain(OIDC.plan_role);
     expect(JSON.stringify(doc.jobs.replan)).not.toContain(OIDC.apply_role);
@@ -250,7 +250,7 @@ describe("the comment trigger", () => {
 
   it.each(["github", "forgejo"] as const)("%s: the comment never reaches a shell as an expression", (forge) => {
     const text = render(forge);
-    const run = JSON.stringify(body(text).jobs.replan.steps);
+    const run = JSON.stringify([body(text).jobs["replan-start"].steps, body(text).jobs.replan.steps]);
     // chant's re-plan decision reads the comment from the event file (terragucci issue 1411).
     expect(run).not.toContain("github.event.comment");
     expect(run).toContain("GITHUB_EVENT_PATH");
@@ -262,15 +262,18 @@ describe("the comment trigger", () => {
     expect(text).not.toContain("${{ github.event.comment");
   });
 
-  it("the re-plan decides from the comment with the token, before the head is checked out, and plans the head with no token", () => {
-    const job = body(render("github")).jobs.replan;
-    const names = job.steps.map((s: any) => s.id ?? s.uses ?? s.name);
-    expect(names.indexOf("decide")).toBeLessThan(names.indexOf("head"));
-    expect(job.steps.find((s: any) => s.id === "decide").env.CHANT_REPLAN_TOKEN).toBe("${{ github.token }}");
+  it("the re-plan's start job decides from the comment with the token and checks nothing out, and the re-plan plans the head with no token", () => {
+    const { "replan-start": start, replan: job } = body(render("github")).jobs;
+    expect(start.steps.find((s: any) => s.id === "decide").env.CHANT_REPLAN_TOKEN).toBe("${{ github.token }}");
     // A re-plan of the whole change says it is planning, on the head the decision read.
-    expect(job.steps.find((s: any) => s.name === "Say on the head that the plan started").env).toMatchObject({ CHANT_PENDING_SHA: "${{ steps.decide.outputs.head }}", CHANT_PENDING_CONTEXT: "terragucci/plan" });
+    expect(start.steps.find((s: any) => s.name === "Say on the head that the plan started").env).toMatchObject({ CHANT_PENDING_SHA: "${{ steps.decide.outputs.head }}", CHANT_PENDING_CONTEXT: "terragucci/plan" });
+    expect(JSON.stringify(start)).not.toMatch(/Check out|actions\/checkout|id-token|terragucci plan --out/);
+    // The job that runs the change's code asks for no scope that writes.
+    expect(job.needs).toEqual(["replan-start"]);
+    expect(job.if).toBe("needs.replan-start.outputs.go == '1'");
+    expect(Object.values(job.permissions)).not.toContain("write");
     const plan = job.steps.find((s: any) => typeof s.run === "string" && s.run.includes("terragucci plan --out"));
-    expect(plan.env.CHANT_PLAN_ARGUMENT).toBe("${{ steps.decide.outputs.argument }}");
+    expect(plan.env.CHANT_PLAN_ARGUMENT).toBe("${{ needs.replan-start.outputs.argument }}");
     expect(plan.run).toContain('TG_ROOT="${CHANT_PLAN_ARGUMENT:-}"');
     expect(plan.run).toContain('${TG_ROOT:+--root "$TG_ROOT"}');
     expect(plan.run.split("\n")[0]).toContain("-u GITHUB_TOKEN");
@@ -290,24 +293,24 @@ describe("the comment trigger", () => {
     expect(doc.jobs["plan-note"].steps.at(-1).run).not.toContain("--not-affected");
   });
 
-  it("forgejo: the re-plan asks the forge whether the commenter can write, and checks out the pull request's head by number", () => {
-    const job = body(render("forgejo")).jobs.replan;
-    expect(job.steps.find((s: any) => s.id === "decide").env.CHANT_REPLAN_PERMISSION).toBe("1");
-    expect(body(render("github")).jobs.replan.steps.find((s: any) => s.id === "decide").env.CHANT_REPLAN_PERMISSION).toBeUndefined();
-    expect(JSON.stringify(job.steps)).toContain("refs/pull/${{ steps.decide.outputs.pr }}/head");
+  it("forgejo: the re-plan asks the forge whether the commenter can write, and checks out the commit it decided", () => {
+    const { "replan-start": start, replan: job } = body(render("forgejo")).jobs;
+    expect(start.steps.find((s: any) => s.id === "decide").env.CHANT_REPLAN_PERMISSION).toBe("1");
+    expect(body(render("github")).jobs["replan-start"].steps.find((s: any) => s.id === "decide").env.CHANT_REPLAN_PERMISSION).toBeUndefined();
+    expect(job.steps.find((s: any) => s.env?.CHANT_REPLAN_REF).env.CHANT_REPLAN_REF).toBe("${{ needs.replan-start.outputs.head }}");
   });
 
   it.each(["github", "forgejo"] as const)("%s: a workflow_dispatch with pr starts the replan job, never drift, check, plan or an apply", (forge) => {
     const doc = body(render(forge, OIDC));
     expect(doc.on.workflow_dispatch.inputs.pr).toMatchObject({ required: false, type: "string" });
     expect(doc.on.workflow_dispatch.inputs.root).toMatchObject({ required: false, type: "string" });
-    expect(doc.jobs.replan.if).toContain("(github.event_name == 'workflow_dispatch' && github.event.inputs.pr != '')");
+    expect(doc.jobs["replan-start"].if).toContain("(github.event_name == 'workflow_dispatch' && github.event.inputs.pr != '')");
     expect(doc.jobs.replan.concurrency.group).toBe("terragucci-replan-${{ github.repository }}-${{ github.event.issue.number || github.event.inputs.pr }}");
     // The inputs, like the comment, reach the decision only through the event file, never a script.
     expect(JSON.stringify(doc.jobs.replan.steps)).not.toContain("github.event.inputs");
-    expect(doc.jobs.replan.steps.find((s: any) => s.id === "decide").env.CHANT_REPLAN_DISPATCH_ARGUMENT).toBe("root");
+    expect(doc.jobs["replan-start"].steps.find((s: any) => s.id === "decide").env.CHANT_REPLAN_DISPATCH_ARGUMENT).toBe("root");
     for (const [name, j] of Object.entries(doc.jobs) as [string, any][]) {
-      if (name === "replan" || name === "replan-note") continue;
+      if (name === "replan-start" || name === "replan" || name === "replan-note") continue;
       expect(String(j.if ?? ""), name).not.toMatch(/workflow_dispatch' && github\.event\.inputs\.pr != ''|event_name == 'workflow_dispatch'$/);
     }
     // On Forgejo the dispatch waits in its pull request's comment group, not behind the default branch's applying run.
@@ -341,7 +344,7 @@ describe("the comment trigger", () => {
     const doc = body(renderPipeline({ forge, binary: "tofu", version: "1.13.1", image: "img:1", layers: [["live/dev/a"], ["live/prod/a", "live/prod/b"]], env: {}, gate: "always", canary: ["live/dev/**"], terragrunt: { version: "0.99.0", parallelism: 4, exclude: [], installs: [] } }).content);
     const job = doc.jobs["apply-comment"];
     expect(job.if).toBe("github.event_name == 'issue_comment' && startsWith(github.event.comment.body, '/terragucci apply')");
-    expect(doc.jobs.replan.if).toContain("!startsWith(github.event.comment.body, '/terragucci apply')");
+    expect(doc.jobs["replan-start"].if).toContain("!startsWith(github.event.comment.body, '/terragucci apply')");
     const answer = job.steps.find((s: { run?: string }) => s.run?.includes("terragucci components pr-comment"));
     expect(JSON.parse(answer.env.CHANT_COMMENT_JOBS)).toMatchObject({ waves: { op: "tf-apply", count: 2 }, applyJobs: ["apply-wave-1", "apply-wave-2"] });
   });
@@ -371,7 +374,7 @@ describe("locks: plan", () => {
     expect(job["enable-openid-connect"]).toBeUndefined();
     expect(job.steps[1].run.trim()).toBe(`set -euo pipefail\nterragucci pr-lock --layers 'network;app,cache'${forge === "forgejo" ? " --forge forgejo" : ""}`);
     // The re-plan job leaves lock and unlock to it; apply-comment still takes only apply.
-    expect(doc.jobs.replan.if).toContain("!startsWith(github.event.comment.body, '/terragucci lock') && !startsWith(github.event.comment.body, '/terragucci unlock')");
+    expect(doc.jobs["replan-start"].if).toContain("!startsWith(github.event.comment.body, '/terragucci lock') && !startsWith(github.event.comment.body, '/terragucci unlock')");
     // Pushes, plans and applies do not run on the new trigger: every other job names its own event or needs check.
     for (const [name, j] of Object.entries(doc.jobs) as [string, any][]) {
       if (name === "pr-lock") continue;
@@ -384,7 +387,7 @@ describe("locks: plan", () => {
     const doc = renderLocks("github", { applyWhen: "pull-request", terragrunt: { version: "0.99.0", parallelism: 4, exclude: [], installs: [] }, layers: [["live/a"]] });
     expect(doc.jobs["pr-lock"].if).toBe("github.event_name == 'pull_request_target' || (github.event_name == 'issue_comment' && startsWith(github.event.comment.body, '/terragucci plan'))");
     expect(doc.jobs["pr-lock"].steps[1].run).toContain("terragucci pr-lock --layers 'live/a' --when pull-request --terragrunt");
-    expect(doc.jobs.replan.if).toContain("!startsWith(github.event.comment.body, '/terragucci lock')");
+    expect(doc.jobs["replan-start"].if).toContain("!startsWith(github.event.comment.body, '/terragucci lock')");
   });
 
   it("GitLab refuses it, and without it no pipeline has pull_request_target or pr-lock", () => {
@@ -407,7 +410,7 @@ describe("apply before merge (apply.when: pull-request)", () => {
     // Before merge it answers lock and unlock too, by the reach line (chant issue 5061).
     expect(job.if).toBe("github.event_name == 'issue_comment' && (startsWith(github.event.comment.body, '/terragucci apply') || startsWith(github.event.comment.body, '/terragucci lock') || startsWith(github.event.comment.body, '/terragucci unlock'))");
     expect(JSON.stringify(job)).toContain("terragucci reach --layers 'network;app,cache'");
-    expect(doc.jobs.replan.if).toContain("!startsWith(github.event.comment.body, '/terragucci apply') && !startsWith(github.event.comment.body, '/terragucci lock') && !startsWith(github.event.comment.body, '/terragucci unlock')");
+    expect(doc.jobs["replan-start"].if).toContain("!startsWith(github.event.comment.body, '/terragucci apply') && !startsWith(github.event.comment.body, '/terragucci lock') && !startsWith(github.event.comment.body, '/terragucci unlock')");
     // Forgejo ignores permissions:, so only GitHub's jobs carry them.
     if (forge === "github") expect(job.permissions).toMatchObject({ actions: "write", contents: "write", checks: "read" });
     const answer = job.steps.find((s: { run?: string }) => s.run?.includes("terragucci components pr-comment"));
@@ -571,7 +574,7 @@ describe("the agent comment", () => {
       const doc = body(render(forge, OIDC));
       expect(doc.jobs.agent).toBeUndefined();
       expect(doc.jobs["agent-push"]).toBeUndefined();
-      expect(doc.jobs.replan.if).not.toContain("/terragucci agent");
+      expect(doc.jobs["replan-start"].if).not.toContain("/terragucci agent");
       expect(JSON.stringify(doc.jobs.replan.steps)).not.toContain("--agent");
     }
     expect(agentCommentInput(validateConfig({ agent: { via: "forge", token_env: "T" } }, "t"))).toBeUndefined();
@@ -583,8 +586,8 @@ describe("the agent comment", () => {
     const doc = body(out.content);
     expect(doc.jobs.agent).toBeUndefined();
     expect(doc.jobs["agent-push"]).toBeUndefined();
-    expect(doc.jobs.replan.if).toContain("&& !startsWith(github.event.comment.body, '/terragucci agent')");
-    expect(doc.jobs.replan.steps.find((s: any) => s.id === "decide").env.CHANT_REPLAN_OTHERS).toBe('["/terragucci apply","/terragucci agent"]');
+    expect(doc.jobs["replan-start"].if).toContain("&& !startsWith(github.event.comment.body, '/terragucci agent')");
+    expect(doc.jobs["replan-start"].steps.find((s: any) => s.id === "decide").env.CHANT_REPLAN_OTHERS).toBe('["/terragucci apply","/terragucci agent"]');
     expect(out.extra?.map((f) => f.path)).toContain(CHANT_AGENT_PATHS[forge]);
   });
 
@@ -765,7 +768,8 @@ describe("credentials", () => {
   it("gitlab: id_tokens on plan and apply, and plan skips a fork's merge request", () => {
     const doc = body(render("gitlab", OIDC));
     expect(doc.plan.id_tokens).toEqual({ CHANT_ID_TOKEN_AWS: { aud: "sts.amazonaws.com" } });
-    expect(doc["apply-wave-1"].id_tokens).toEqual({ CHANT_ID_TOKEN_AWS: { aud: "sts.amazonaws.com" } });
+    // The apply asks for an audience of its own, which the apply role's trust names.
+    expect(doc["apply-wave-1"].id_tokens).toEqual({ CHANT_ID_TOKEN_AWS: { aud: "sts.amazonaws.com/apply" } });
     expect(doc.check.id_tokens).toBeUndefined();
     expect(doc.plan.rules[0].if).toContain("$CI_MERGE_REQUEST_SOURCE_PROJECT_ID == $CI_MERGE_REQUEST_PROJECT_ID");
   });
@@ -1854,7 +1858,8 @@ describe("GCP and Azure credentials", () => {
     const out = renderWithOut("gitlab", CLOUDS, { drift: "0 6 * * *" });
     const doc = body(out.content);
     const want = { CHANT_ID_TOKEN_GCP: { aud: `https://iam.googleapis.com/${PROVIDER}` }, CHANT_ID_TOKEN_AZURE: { aud: "api://AzureADTokenExchange" } };
-    for (const j of ["plan", "apply-wave-1"]) expect(doc[j].id_tokens).toEqual(want);
+    expect(doc.plan.id_tokens).toEqual(want);
+    expect(doc["apply-wave-1"].id_tokens).toEqual({ CHANT_ID_TOKEN_GCP: { aud: `https://iam.googleapis.com/${PROVIDER}/apply` }, CHANT_ID_TOKEN_AZURE: { aud: "api://AzureADTokenExchange/apply" } });
     expect(driftOp(out, "gitlab")!.job.id_tokens).toEqual(want);
     expect(doc.check.id_tokens).toBeUndefined();
     // chant's login reads them and unsets them in the script.
@@ -1868,7 +1873,7 @@ describe("GCP and Azure credentials", () => {
   it("gitlab: the Azure id_token carries oidc.azure.audience, as GitHub's and Forgejo's token request does", () => {
     const out = renderWithOut("gitlab", { azure: { ...AZURE, audience: "api://AzureADTokenExchangeUSGov" } }, { drift: "0 6 * * *" });
     const doc = body(out.content);
-    for (const j of ["plan", "apply-wave-1"]) expect(doc[j].id_tokens).toEqual({ CHANT_ID_TOKEN_AZURE: { aud: "api://AzureADTokenExchangeUSGov" } });
+    for (const [j, own] of [["plan", ""], ["apply-wave-1", "/apply"]] as const) expect(doc[j].id_tokens).toEqual({ CHANT_ID_TOKEN_AZURE: { aud: `api://AzureADTokenExchangeUSGov${own}` } });
     expect(driftOp(out, "gitlab")!.job.id_tokens).toEqual({ CHANT_ID_TOKEN_AZURE: { aud: "api://AzureADTokenExchangeUSGov" } });
   });
 
@@ -2018,14 +2023,15 @@ describe("approval: pr-review", () => {
 describe("no forge token where the change's code runs", () => {
   const OIDC = { plan_role: "arn:aws:iam::1:role/plan", apply_role: "arn:aws:iam::1:role/apply" };
   it.each(["github", "forgejo"] as const)("%s: the plan job posts the pending status before the checkout, and plans with no token and no credentials in the checkout", (forge) => {
-    const plan = body(render(forge, OIDC)).jobs.plan;
+    const { "plan-start": start, plan } = body(render(forge, OIDC)).jobs;
     expect(JSON.stringify(plan.env)).not.toMatch(/TG_TOKEN|github\.token/);
     const steps = plan.steps as { name?: string; uses?: string; run?: string; env?: Record<string, string>; with?: Record<string, unknown> }[];
     const checkout = steps.findIndex((s) => s.name === "Check out the change");
-    // chant's plan job: the pending step and the checkout script hold the token, for the status and the fetches, and no other step.
+    // chant's plan job: the checkout script holds the token, for the fetches, and no other step. A job of its own posts the status.
     const holders = steps.flatMap((s, i) => (JSON.stringify(s.env ?? {}).includes("github.token") ? [i] : []));
-    expect(holders).toEqual([0, checkout]);
-    expect(steps[0]).toMatchObject({ name: "Say on the head that the plan started", env: { CHANT_PENDING_CONTEXT: "terragucci/plan", CHANT_PENDING_DESCRIPTION: "planning", CHANT_PENDING_SHA: "${{ github.event.pull_request.head.sha }}" } });
+    expect(holders).toEqual([checkout]);
+    expect(start.steps).toHaveLength(1);
+    expect(start.steps[0]).toMatchObject({ name: "Say on the head that the plan started", env: { CHANT_PENDING_CONTEXT: "terragucci/plan", CHANT_PENDING_DESCRIPTION: "planning", CHANT_PENDING_SHA: "${{ github.event.pull_request.head.sha }}" } });
     expect(steps[checkout].env).toEqual({ CHANT_CHECKOUT_TOKEN: "${{ github.token }}" });
     expect(JSON.stringify(steps)).not.toContain("actions/checkout");
     const run = steps.find((s) => s.run?.includes("terragucci plan --out"))!.run!;
@@ -2034,12 +2040,12 @@ describe("no forge token where the change's code runs", () => {
     expect(run).not.toContain("tg status");
     expect(run).toContain("terragucci plan-handoff --report terragucci-report");
     expect(steps.at(-1)!.run).toBe(run);
-    if (forge === "github") expect(plan.permissions).toEqual({ contents: "read", statuses: "write", "id-token": "write" });
+    if (forge === "github") expect(plan.permissions).toEqual({ contents: "read", "id-token": "write" });
   });
 
   it.each(["github", "forgejo"] as const)("%s: the plan-note job runs after the plan, at the target branch's commit, and posts from the report", (forge) => {
     const note = body(render(forge)).jobs["plan-note"];
-    expect(note.needs).toEqual(["plan"]);
+    expect(note.needs).toEqual(["plan", "plan-start"]);
     expect(note.if).toContain("needs.plan.result == 'success' || needs.plan.result == 'failure'");
     // The target branch's commit, where none of the change's code is.
     expect(note.steps[0]).toMatchObject({ name: "Check out the target branch's commit", with: { ref: "${{ github.event.pull_request.base.sha }}" } });
@@ -2143,9 +2149,9 @@ describe("atlantis_comments", () => {
     const wf = body(withAliases(forge));
     expect(wf.env.TG_ATLANTIS_COMMENTS).toBe("1");
     // chant's re-plan takes the alias when TG_ATLANTIS_COMMENTS is set, and leaves `atlantis apply` to the apply-comment job.
-    expect(wf.jobs.replan.if).toContain("startsWith(github.event.comment.body, 'atlantis plan')");
-    expect(wf.jobs.replan.if).not.toContain("'atlantis apply'");
-    expect(wf.jobs.replan.steps.find((s: any) => s.id === "decide").env.CHANT_REPLAN_GATED).toBe('[{"comment":"atlantis plan","when":"TG_ATLANTIS_COMMENTS"}]');
+    expect(wf.jobs["replan-start"].if).toContain("startsWith(github.event.comment.body, 'atlantis plan')");
+    expect(wf.jobs["replan-start"].if).not.toContain("'atlantis apply'");
+    expect(wf.jobs["replan-start"].steps.find((s: any) => s.id === "decide").env.CHANT_REPLAN_GATED).toBe('[{"comment":"atlantis plan","when":"TG_ATLANTIS_COMMENTS"}]');
     expect(wf.jobs["apply-comment"].if).toBe("github.event_name == 'issue_comment' && (startsWith(github.event.comment.body, '/terragucci apply') || startsWith(github.event.comment.body, 'atlantis apply'))");
   });
 
