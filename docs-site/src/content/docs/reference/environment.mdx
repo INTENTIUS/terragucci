@@ -41,7 +41,7 @@ The config names variables and never holds a value. Put secrets in your forge's 
 |---|---|
 | `TG_TOKEN`, `TG_MERGE_TOKEN`, `GITHUB_TOKEN`, `GH_TOKEN`, `GITLAB_TOKEN`, `CI_JOB_TOKEN`, `FORGEJO_TOKEN`, `GITEA_TOKEN`, `ACTIONS_RUNTIME_TOKEN` | the plan, apply, drift and respond stages, and `validate`, `live-check` and the policy engine in the check job |
 | any variable holding the value of `TG_TOKEN` or `TG_MERGE_TOKEN` | the same |
-| `TF_` variables | pass as set, so a provider's token goes in a `TF_VAR_` variable | [What this covers](/terragucci/reference/pipeline/#pull-request-code-access).
+| `TF_` variables | pass as set, so a provider's token goes in a `TF_VAR_` variable | [Pull request code access](/terragucci/reference/pipeline/#pull-request-code-access).
 
 ### Jobs that run a pull request's code
 
@@ -53,7 +53,7 @@ On GitHub and Forgejo these jobs hold no forge token while the change's code run
 | the steps that run the change's code start without `TG_TOKEN`, `GITHUB_TOKEN`, `GH_TOKEN`, `GITEA_TOKEN`, `FORGEJO_TOKEN` or `ACTIONS_RUNTIME_TOKEN` | every job below |
 | those steps start their shell again without the token | Forgejo, whose runner gives every step its token whatever `permissions:` says |
 | with `oidc` set, those steps fetch their cloud tokens first and start again without `ACTIONS_ID_TOKEN_REQUEST_URL` and `ACTIONS_ID_TOKEN_REQUEST_TOKEN` | Forgejo, where the request token is the run's own token |
-| the step that runs the change's code is the job's last: the checkout is a script with no post step, the Terragrunt cache is restored and never saved, and the report goes on as the job's outputs to a job in a fresh container, which keeps it as the same artifact | every job below: a later step would hold a token (on GitHub, the checkout action's post step has `github.token` and an upload has `ACTIONS_RUNTIME_TOKEN`) and start with what the code wrote to `GITHUB_ENV` and `GITHUB_PATH` |
+| the step that runs the change's code is the job's last: the checkout is a script with no post step, the Terragrunt cache is restored and never saved, and the report goes on as the job's outputs to a job in a fresh container, which keeps it as the same artifact | every job below: a later step would hold a token (on GitHub, the checkout action's post step has `github.token` and an upload has `ACTIONS_RUNTIME_TOKEN`) and start with the values the code wrote to `GITHUB_ENV` and `GITHUB_PATH` |
 
 | Job | The token is used by |
 |---|---|
@@ -91,7 +91,7 @@ Set these on the plan job when `reports.bucket` is set, and in the environment `
 
 ## State
 
-What reads a root's state where it is (the version an apply records, `state export`, `state unlock`, a migration) uses the credentials the backend would: those its configuration names, else these.
+A command that reads a root's state in place (the version an apply records, `state export`, `state unlock`, a migration) uses the credentials the backend would: those its configuration names, else these.
 
 | Variable | Meaning |
 |---|---|
@@ -160,13 +160,13 @@ With [`secrets`](/terragucci/reference/config/#from-a-clouds-secret-store), the 
 
 A value that cannot be read fails the root before its `init`, naming the variable, the store, the path and the identity that asked; the error the store answered follows, and no value is printed. The identity needs read access to that secret alone: `secretsmanager:GetSecretValue` on its ARN, Secret Manager Secret Accessor on the secret, or a Key Vault role or access policy that lets it get secrets.
 
-Each value read is kept out of what terragucci writes:
+Each value read is kept out of terragucci's output:
 
 | Where | How |
 |---|---|
 | The plan and its text | a value counts as one the plan marks sensitive, so it is replaced wherever it is a whole value, at any length |
 | The note, the report and its files | each value of eight characters or more is replaced wherever it appears |
-| The job's log | each value of eight characters or more is replaced in what terragucci prints; on GitHub and Forgejo, where `GITHUB_ACTIONS` is `true`, each value is also masked with `::add-mask::`, which the runner applies to the whole log |
+| The job's log | each value of eight characters or more is replaced in terragucci's own lines; on GitHub and Forgejo, where `GITHUB_ACTIONS` is `true`, each value is also masked with `::add-mask::`, which the runner applies to the whole log |
 
 No step gets a value. The binary holds it, as it holds a value from `pass.secrets`: a provider or an `external` data source in the root's code can read it, and on a pull request that is the pull request's code. The plan file the binary writes in the job's work directory holds it too, as it holds every variable's value.
 
@@ -315,11 +315,11 @@ A role's trust tells one environment's apply job from another's on the default b
 | GitLab | the environment's `oidc.audience` in the role's `aud` condition, with `sub` limited to the default branch's ref; AWS cannot read GitLab's environment claims | an attribute condition on `assertion.environment`, `assertion.environment_protected` and `assertion.ref_protected` | a federated credential that matches on the same claims with a claims expression |
 | Forgejo | one ref's jobs carry the same subject, so a role cannot tell environments apart: keep them apart with a repo per environment, or a protected branch per environment | the same | the same |
 
-On GitHub the environment's subject no longer names the ref, so set the environment's deployment branch rule to the default branch alone; it is what keeps another branch's job out. The wave's deciding job runs in no environment and keeps the ref's subject, which the plan roles trust. The `default` group's job runs in `terragucci-apply`, which the top-level apply role trusts. On GitLab, protect the environment so that only those who may deploy to it can run its jobs. With an environment's `audience`, every group's job and the deciding job on GitHub and Forgejo fetch their tokens first and drop the token-request variables, as with the audience map.
+On GitHub the environment's subject no longer names the ref, so set the environment's deployment branch rule to the default branch alone; that rule keeps another branch's job out. The wave's deciding job runs in no environment and keeps the ref's subject, which the plan roles trust. The `default` group's job runs in `terragucci-apply`, which the top-level apply role trusts. On GitLab, protect the environment so that only those who may deploy to it can run its jobs. With an environment's `audience`, every group's job and the deciding job on GitHub and Forgejo fetch their tokens first and drop the token-request variables, as with the audience map.
 
 ### The apply job's own check
 
-Each environment's apply job starts with `terragucci check-job`, before it fetches or trades any token. It compares what the forge tells the job with the environment's settings and stops the job, naming the expected and the found value, when one differs:
+Each environment's apply job starts with `terragucci check-job`, before it fetches or trades any token. It compares the values the forge gives the job with the environment's settings and stops the job, naming the expected and the found value, when one differs:
 
 | Forge | Forge environment | Ref | Runner |
 |---|---|---|---|
@@ -329,7 +329,7 @@ Each environment's apply job starts with `terragucci check-job`, before it fetch
 
 The expected values are written into the job when `init` renders it, so the check does not read `terragucci.yml` from the commit the job runs. Jobs outside an environment (the deciding job, the `default` group's) run no check, and a repo without `environments` renders none.
 
-The check catches a mistake: a hand edit to the workflow, a renamed job, a dropped `environment:` or a mistyped runner label. It does not stop someone who can edit the workflow, since they can delete the check too. What keeps such a job out is the forge's settings (the environment's protection rules and deployment branches, protected runners and runner groups) and each role's trust (above).
+The check catches a mistake: a hand edit to the workflow, a renamed job, a dropped `environment:` or a mistyped runner label. It does not stop someone who can edit the workflow, since they can delete the check too. The forge's settings (the environment's protection rules and deployment branches, protected runners and runner groups) and each role's trust (above) keep such a job out.
 
 ## Agent integrations
 
@@ -380,7 +380,7 @@ The [observability reference](/terragucci/reference/observability/#turning-it-on
 | `TERRAGUCCI_SCHEDULE` | | GitLab, on a pipeline schedule: `comments` makes the schedule's pipelines run the `comments` job alone, `plan-notes` the `plan-note` job alone; a schedule without it runs drift |
 | `CHANT_PLAN_NOTES` | | GitLab, on the plan notes schedule: `1` makes its pipelines run chant's `plan-note` job, which posts each open merge request's plan note and `terragucci/plan`, and no other job |
 | `TERRAGUCCI_CONTROL_DIR` | | a checkout of the [control repo](/terragucci/concepts/control-repo/) with its `chant/lifecycle`, that a plan reads its estate ownership entries from, in place of cloning one |
-| `CHANT_CONTROL_DIR` | | the control repo's `chant/lifecycle`, fetched by chant's read step in the plan job ([chant#4619](https://github.com/INTENTIUS/chant/issues/4619)); a plan reads its estate ownership entries there when `TERRAGUCCI_CONTROL_DIR` names no checkout |
+| `CHANT_CONTROL_DIR` | | the control repo's `chant/lifecycle`, fetched by chant's read step in the plan job; a plan reads its estate ownership entries there when `TERRAGUCCI_CONTROL_DIR` names no checkout |
 | `TERRAGUCCI_CONTROL_READ_TOKEN` | | a token that can read the control repo, so a plan clones it to resolve which project owns an estate another project reads |
 | `TG_OIDC_SUBJECT` | | the OIDC subject the change's actor records as `actor.signals.oidcSubject`, in place of GitHub's default subject for the event ([Policy](/terragucci/reference/policy/)) |
 | `TERRAGUCCI_TERRAGRUNT` | | the `terragrunt` executable to run; `terragrunt` on the path by default |

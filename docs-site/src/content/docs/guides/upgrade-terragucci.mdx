@@ -34,7 +34,7 @@ Nothing requires an upgrade on a schedule. The pipeline is a static file that ru
    npx terragucci init
    ```
 
-   `init` writes the pipeline with the new release's image, by tag and digest. [Changes in each release](/terragucci/reference/whats-new/) lists what moved.
+   `init` writes the pipeline with the new release's image, by tag and digest. [Changes in each release](/terragucci/reference/whats-new/) lists every change.
 
    In a repo with a committed pipeline, `init` first prints a line on stderr for each default that changed since, with the setting that keeps the earlier behavior where there is one. [Defaults that moved](#defaults-that-moved) has examples. Add that setting to `terragucci.yml` and run `init` again to keep it.
 

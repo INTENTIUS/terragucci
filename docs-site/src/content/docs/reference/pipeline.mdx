@@ -17,7 +17,7 @@ Two pushes that change different roots apply at the same time; none cancels anot
 
 Up to Forgejo `16.0.5`, a waiting run can stay stuck with the runner idle after the run ahead of it ends, when that run's last job was skipped or the run was cancelled before any job started. Forgejo hands the waiting job out once any other job in the instance ends or forgejo-runner restarts.
 
-| Rule | What happens |
+| Rule | Effect |
 |---|---|
 | [`waves.jobs`](/terragucci/concepts/waves-and-approvals/#a-wide-wave-across-jobs) above 1 | every apply job of the pipeline takes the lock on the remote, held by the run (on GitLab, the pipeline) rather than by one job, so a wave's share jobs apply side by side while another such run's apply waits |
 | Stand-down | a push's wave whose commit is no longer the branch tip stands down: at the start of its job on GitHub and Forgejo, and on every forge again once its gate let it through, before it applies. The newer push applies the whole tree (`apply-stand-down`) |
@@ -31,7 +31,7 @@ Up to Forgejo `16.0.5`, a waiting run can stay stuck with the runner idle after 
 
 An approval is a commit on `chant/lifecycle`, and a push there starts nothing: the forges run a push's workflows from the pushed branch, which holds only the ledger. Two things start the waiting wave again.
 
-| What | When | How |
+| Work | When | How |
 |---|---|---|
 | [`terragucci approve`](/terragucci/reference/cli/#approve) | right after it records the approval, with your token | GitHub: re-runs the failed jobs of the run that waited (`GH_TOKEN`, `GITHUB_TOKEN` or `gh auth login`). GitLab: retries the job that waited (`GITLAB_TOKEN`). Either way chant starts only that wave's job, and leaves a run still going, one that succeeded or one already resumed alone. Forgejo, whose API has no re-run: comments `/terragucci apply` on the merged pull request that made the commit (`FORGEJO_TOKEN`). Without a token it says so and the approval still stands. |
 | the resume job, with `apply.resume: <minutes>`, whatever `gate` says | within that many minutes | chant's resume (`terragucci run resume`) reads the ledger. When a waiting wave's digest, or that of a [state migration](/terragucci/reference/migration-files/) wave 1 waits on, has an approval no apply has used, or the wave's gate [asks a decision point](/terragucci/guides/approve-a-wave/#a-gate-that-asks-a-decision-point) whose question now has an answer that passes it, it starts that wave's job again: GitHub re-runs it, GitLab retries it with the project token, and Forgejo dispatches it. With nothing to resume it stops before any credential. |
@@ -88,7 +88,7 @@ Every comment command is checked before any credential is used. A failed check s
 | No other open pull request holds a lock on a root the change reaches | | | yes | yes | | open `apply` |
 | The ask is at most 2000 characters, with no control characters | | | | | yes | |
 
-A cell that reads `apply.requires` is checked when [`apply.requires`](/terragucci/reference/config/#apply-before-merge) lists it, and it lists all four by default. A `plan` or `agent` comment from someone without write access gets no reply at all. `/terragucci lock` and `/terragucci unlock` need write access and `locks: plan`, and run only under `apply.when: merge`. With `apply.when: pull-request` they do not run: `/terragucci apply` takes the locks of what the change reaches when it decides the head.
+A cell that reads `apply.requires` is checked when [`apply.requires`](/terragucci/reference/config/#apply-before-merge) lists it, and it lists all four by default. A `plan` or `agent` comment from someone without write access gets no reply at all. `/terragucci lock` and `/terragucci unlock` need write access and `locks: plan`, and run only under `apply.when: merge`. With `apply.when: pull-request` they do not run: `/terragucci apply` takes the locks of the roots the change reaches when it decides the head.
 
 No comment approves a wave. These verbs are refused by name: `approve`, `merge`, `destroy`, `import`, `state`, `force-unlock`.
 
@@ -137,7 +137,7 @@ With [`locks: plan`](/terragucci/reference/config/#plan-locks), `init` adds one 
 |---|---|---|
 | `pr-lock` | `pull_request_target` (opened, reopened, synchronize, closed); `/terragucci plan`; under `apply.when: merge` also `/terragucci lock` and `/terragucci unlock` | locks the roots the head reaches, releases its own plan locks on roots the head no longer reaches, and posts `terragucci/lock` on the head; on `closed` or `unlock`, releases the pull request's locks |
 
-| What it has | What it never has |
+| Has | Never has |
 |---|---|
 | the default branch's workflow and checkout; `contents: write` (to push `_locks/tf-apply.json` to `chant/lifecycle`), `statuses: write`, `pull-requests: write` | a checkout of the pull request, a cloud role, an OIDC token, a run of the binary or Terragrunt |
 
@@ -490,7 +490,7 @@ Its two jobs get no cloud role.
 
 | Job | Token | Does |
 |---|---|---|
-| `review` | the job's own: on GitHub it reads contents, actions and pull requests; the command's step runs without it | checks out the head with the whole history and no credentials kept; `terragucci review prompt` reads the pull request, fetches the plan job's report from the pipeline's run of the head, and writes the prompt from them and the diff, with the instructions from the default branch; runs the review command in the default branch's files with the prompt on stdin and the model's key in that step alone; keeps what it prints, its exit code, and the pull request, head and base it reviewed as the `terragucci-review-<head>` artifact |
+| `review` | the job's own: on GitHub it reads contents, actions and pull requests; the command's step runs without it | checks out the head with the whole history and no credentials kept; `terragucci review prompt` reads the pull request, fetches the plan job's report from the pipeline's run of the head, and writes the prompt from them and the diff, with the instructions from the default branch; runs the review command in the default branch's files with the prompt on stdin and the model's key in that step alone; keeps its output, its exit code, and the pull request, head and base it reviewed as the `terragucci-review-<head>` artifact |
 | `review-note` | the job's own, to comment | in a fresh container, `terragucci review post` posts the review as one note, or edits the note it posted before |
 
 The note's first line is a human-readable marker with the head and the risk. A `tf-apply` wave reads the risk from the `terragucci-review-<head>` artifact instead, and only from a run of the default branch's review workflow, as [`input.review`](/terragucci/reference/policy/#review). Its GitHub job gets `actions: read` for that, and so do the promote jobs when `risk.questions` is set, with `pull-requests: read`. On GitLab the marker also names the review job, and the wave reads that job's `terragucci-review/` artifact once GitLab says the job is `review` in a pipeline of the default branch. [Have a model review a pull request](/terragucci/guides/agent-review-a-pull-request/) covers the setup.

@@ -53,7 +53,7 @@ Running `init` again changes nothing unless the repo changed.
 
 ## A file for one repo
 
-Put `terragucci.yml` at the repo root to change only what the defaults got wrong:
+Put `terragucci.yml` at the repo root to change only the defaults that do not fit:
 
 ```yaml
 binary: tofu
@@ -166,7 +166,7 @@ dashboards: true
 | `binary` | detected; see [Defaults with no file](#defaults-with-no-file) | `terraform`, `tofu` or [`choudoufu`](/terragucci/concepts/glossary/#choudoufu) |
 | `forge` | read from the project's host | `github`, `gitlab` or `forgejo`, for a host terragucci cannot name |
 | `gate` | `on-destructive` | `always`, `on-destructive` or `never`; see [Gate policy](/terragucci/reference/stages/#gate-policy). Under `always` and `on-destructive` a wave also waits when a root of it that changes something read an upstream output that was known only once the upstream applied, so nobody reviewed the plan it applies; under `never` it does not ([Linked roots](/terragucci/concepts/waves-and-approvals/#linked-roots)). `on-destroy` is accepted as an older name for `on-destructive`, the name SQL Yodeler and chant use. `init` writes it into the pipeline as `--gate`, and it is read at base too: each wave takes the stricter of the two, so a change that loosens `gate` applies its own merge under the old gate and the new one from the merge after it, and one that tightens it takes effect on its own merge ([Everything that waits for a person](/terragucci/concepts/waves-and-approvals/#everything-that-waits-for-a-person)) |
-| `approval` | `ledger`; with the key unset, `sealed` when [`chant.workspace.json`](/terragucci/concepts/glossary/#chantworkspacejson) lists gates, else `pr-review` when `approval_rules` has a rule (`ledger` with `runtime: prow`) | what counts as a waiting wave's approval: `ledger`, any approval of its digest; `pr-review`, also a review of the merged head; `sealed`, only a sealed one; `prow-labels`, with `runtime: prow` and `prow.plan_before_merge`, also the merged pull request's `lgtm` and `approved` labels when its plan note showed the same plans. Or a map: `mode`, one of the four; `require_signed`, `true` to refuse every unsigned approval on the ledger, `false` when unset. In every mode an approval counts only from someone who had no hand in the change ([Eligible approvers](/terragucci/guides/approve-a-wave/#eligible-approvers)). Read at base; see [Approval modes](/terragucci/guides/approve-a-wave/#approval-modes) |
+| `approval` | `ledger`; with the key unset, `sealed` when [`chant.workspace.json`](/terragucci/concepts/glossary/#chantworkspacejson) lists gates, else `pr-review` when `approval_rules` has a rule (`ledger` with `runtime: prow`) | the approvals that count for a waiting wave: `ledger`, any approval of its digest; `pr-review`, also a review of the merged head; `sealed`, only a sealed one; `prow-labels`, with `runtime: prow` and `prow.plan_before_merge`, also the merged pull request's `lgtm` and `approved` labels when its plan note showed the same plans. Or a map: `mode`, one of the four; `require_signed`, `true` to refuse every unsigned approval on the ledger, `false` when unset. In every mode an approval counts only from someone who had no hand in the change ([Eligible approvers](/terragucci/guides/approve-a-wave/#eligible-approvers)). Read at base; see [Approval modes](/terragucci/guides/approve-a-wave/#approval-modes) |
 | `approval_rules` | none | a list of rules, each `roots` (root globs) and optionally `count` (distinct approvers, 1 when unset), `roles` (roles in `.chant/trust.json` at base, not under `approval: ledger`), `not_author` (`true` when unset: at least one approver proven not to be the change's author; `false` lets the author count), `proven` and `name`. An entry can also be a group: `all` or `any` over a list of rules or groups, nested up to three deep. A wave takes every rule its roots match. Not with `apply.point`. Read at base; see [More than one approver](/terragucci/guides/approve-a-wave/#more-than-one-approver) |
 | `apply` | `when: merge` | `when`, `merge`, `merge_token_env`, `merge_method` and `requires`; see [Apply before merge](#apply-before-merge). `approval`: `per-wave` or `pull-request`, the plans one approval covers; see [One approval for a merge](#one-approval-for-a-merge). `resume`: the minutes, 5 to 60, between runs of the [resume job](/terragucci/reference/pipeline/#resume-after-an-approval), which applies a waiting wave once its approval is on `chant/lifecycle`; off when unset. `point`: a workspace decision point every wave gate asks instead of waiting for an approval, read at base, with `approval: ledger`; see [A gate that asks a decision point](/terragucci/guides/approve-a-wave/#a-gate-that-asks-a-decision-point). `runtime`: the machine in your own account a merge's waves apply on; off when unset, see [Apply on a runtime](#apply-on-a-runtime) |
 | `branches` | none | roots that apply from a branch other than the default, by branch and root glob; see [Apply from other branches](#apply-from-other-branches). `apply.branches` is the earlier spelling, still read |
@@ -199,7 +199,7 @@ dashboards: true
 | `terragrunt` | detected | Terragrunt settings: `version`, `exclude`, `parallelism`, `dependents`, `credentials` |
 | `atmos` | detected | Atmos settings: `version`, the Atmos release every job installs (default: the one this terragucci release pins). Set only in a repo with `atmos.yaml` at its root, and never beside `terragrunt`; see [Use Atmos](/terragucci/guides/use-atmos/) |
 | `policy` | none (off) | `engine` (`conftest` or `opa` for Rego; [`choudoufu`](/terragucci/reference/policy/#typescript-and-policyhcl) for `.policy.hcl` files and `chant` for TypeScript, both experimental), `path` (default `policy`), `namespace`, `input` (`plan` or `hcp`; `hcp` with conftest and opa only), [`source`](/terragucci/reference/policy/#a-shared-policy-source) (`git+https://<host>/<path>@<ref>`), [`override`](/terragucci/reference/policy/#overriding-a-denial) (who may let one denied plan through, read at base; unset, nobody; an entry with `roots`, `who`, `roles` and `rules` names who may for the roots it matches, [scoped overriders](/terragucci/reference/policy/#scoped-overriders)), [`outcomes`](/terragucci/reference/policy/#holding-or-releasing-a-wave) (`[deny]` when unset; `hold` and `allow_unattended` let rules hold a wave or let it apply without an approval, with `engine: opa`, read at base); the [base branch's key](/terragucci/reference/policy/#the-base-branch-decides) decides |
-| `sources` | none (off) | `modules` and `providers`, each a list of globs (`*` within a part, `**` across parts): `tf-check`, `tf-plan`, `tf-drift` and each `tf-apply` wave refuse a root before its `init` when a module source or provider address it uses matches none, and the stages that plan check what `init` fetched before `plan`, a Terragrunt unit's included. As a map of root glob to such lists with a required `default`, each root takes the first matching glob's lists, and a root the pull request adds takes `default`. `proxies` lists Artifactory (`artifactory: <host>`) or Nexus (`nexus: <url>`) proxies, each with `repo` and optionally `upstream` and a Nexus `host`; a source written through one also matches as its upstream. Read at base; a list left out checks nothing of its kind. See [Allow only listed sources](/terragucci/guides/write-a-policy/#allow-only-listed-sources) |
+| `sources` | none (off) | `modules` and `providers`, each a list of globs (`*` within a part, `**` across parts): `tf-check`, `tf-plan`, `tf-drift` and each `tf-apply` wave refuse a root before its `init` when a module source or provider address it uses matches none, and the stages that plan check the modules and providers `init` fetched before `plan`, a Terragrunt unit's included. As a map of root glob to such lists with a required `default`, each root takes the first matching glob's lists, and a root the pull request adds takes `default`. `proxies` lists Artifactory (`artifactory: <host>`) or Nexus (`nexus: <url>`) proxies, each with `repo` and optionally `upstream` and a Nexus `host`; a source written through one also matches as its upstream. Read at base; a list left out checks nothing of its kind. See [Allow only listed sources](/terragucci/guides/write-a-policy/#allow-only-listed-sources) |
 | `check.pre_commit` | `false` | `true` runs the repo's `.pre-commit-config.yaml` in `tf-check` after its own checks, over the files the change touches, with `PCT_TFPATH` set to `binary` and `terraform_fmt` skipped. `init` mentions it when it finds the file and never turns it on. The job's image needs `pre-commit` and the tools the file names. See [Run your pre-commit hooks in CI](/terragucci/guides/run-pre-commit-hooks/) |
 | `modules.path` | `modules/*` | a glob of the directories that hold your modules |
 | `modules.publish` | none | an `oci://` registry, `git-tags`, a GitLab module registry (`gitlab` for the project a GitLab CI job runs in, or `gitlab://<host>/<group>/<project>`), an HCP Terraform private registry (`hcp://<organization>`, or `hcp://<host>/<organization>` for Terraform Enterprise), an Artifactory or Nexus hosted repository (`artifactory://<host>/<repository>[/<namespace>]`, `nexus://<host>/<repository>[/<namespace>]`), or a list of them; turns on `tf-publish`; see [Publish to GitLab's module registry](/terragucci/guides/publish-modules/#publish-to-gitlabs-module-registry) and [Publish to HCP Terraform](/terragucci/guides/publish-modules/#publish-to-hcp-terraform) |
@@ -235,7 +235,7 @@ dashboards: true
 | `recheck` | none | `schedule`, a five-field cron line on which a promotion a soak holds is tried again |
 | `own_jobs` | none | jobs of your own that `init` and `reconcile` write into the generated pipeline after terragucci's, as they are: a map of job name to job in the forge's syntax, or the path of a YAML file in the repo that holds one; see [Jobs of your own](#jobs-of-your-own) |
 
-`terragucci config check` rejects a key this table does not list and names the keys it accepts. [Job triggers](/terragucci/concepts/job-triggers/) lists which keys start a scheduled job and what each job starts on.
+`terragucci config check` rejects a key this table does not list and names the keys it accepts. [Job triggers](/terragucci/concepts/job-triggers/) lists which keys start a scheduled job and the trigger of each job.
 
 ## A version per root
 
@@ -363,7 +363,7 @@ apply:
 | `merge: auto` | `pr-merge` merges once every wave applied, never after a partial apply | `when: pull-request` only |
 | `merge_token_env` | the secret the merge is made with; only `pr-merge`, which runs no pull request code, gets it; on GitLab the `comments` job too, which starts the apply pipeline with it | required on Forgejo with `merge: auto`, and on GitLab with either `merge` |
 | `merge_method` | how `merge: auto` merges: `merge`, `squash` or `rebase`; unset, the forge's own default. Name one the repository allows | `merge: auto` only; on GitLab `merge` or `squash` |
-| `requires` | what an open pull request needs before `/terragucci apply` applies it; see the next table | `when: pull-request` only; with `merge: auto` it must list `approved` |
+| `requires` | the checks an open pull request passes before `/terragucci apply` applies it; see the next table | `when: pull-request` only; with `merge: auto` it must list `approved` |
 
 | `requires` entry | The open pull request needs |
 |---|---|
@@ -407,7 +407,7 @@ On GitHub, `mergeable` reads `mergeable_state: blocked`, so a required status th
 
 Everything that decides an apply (gate, approval mode, signers, this file) comes from the default branch. [When a comment runs nothing](/terragucci/reference/pipeline/#ignored-comments) lists every check an apply comment must pass.
 
-Unmerged pull request code is planned with the plan role, and runs with the apply role once its wave passed the gate. Forks never apply; require reviews in branch protection. [What the pull request's code can reach](/terragucci/reference/pipeline/#pull-request-code-access).
+Unmerged pull request code is planned with the plan role, and runs with the apply role once its wave passed the gate. Forks never apply; require reviews in branch protection. [Pull request code access](/terragucci/reference/pipeline/#pull-request-code-access) lists the reach of that code.
 
 ## Apply from other branches
 
@@ -526,7 +526,7 @@ ephemeral:
 
 Each open pull request gets its own copy of the roots `roots` matches and applies it from its head. A copy's state is the root's own backend with `-pr-<n>` added to the key: `envs/preview/app/terraform.tfstate` becomes `envs/preview/app/terraform-pr-12.tfstate`, and a `gcs` prefix `preview/app` becomes `preview/app-pr-12`. The root keeps its own state, and its own plan and apply waves, as before.
 
-| Event | What happens |
+| Event | Result |
 |---|---|
 | a pull request opens, reopens or gets a push | its copy plans; a plan that changes something waits at gate `pr-env` of op `pr-<n>` for an approval, whatever `gate` says, then applies; the copy expires `ttl` after its last apply |
 | the pull request closes or merges | its copy is destroyed: a `plan -destroy` of each root, applied in reverse order, from the commit the copy applied; on GitLab, which starts no pipeline when a merge request closes, at the next sweep |
@@ -608,7 +608,7 @@ promotion: [dev, staging, prod]
 
 ## Stages
 
-With `promotion`, each environment it lists is a stage of chant's pipeline, in that order. `terragucci init` and `terragucci ci` write the declaration to `.chant/pipeline.ts` with chant's helper, and `terragucci ci --check` exits 1 while the committed file differs from what `terragucci.yml` writes. chant folds the file at each promote and reads the stage keys there, so a pull request that changes them takes effect once it merges.
+With `promotion`, each environment it lists is a stage of chant's pipeline, in that order. `terragucci init` and `terragucci ci` write the declaration to `.chant/pipeline.ts` with chant's helper, and `terragucci ci --check` exits 1 while the committed file differs from the one `terragucci.yml` gives. chant folds the file at each promote and reads the stage keys there, so a pull request that changes them takes effect once it merges.
 
 ```yaml
 promotion: [dev, staging, prod]
@@ -760,15 +760,15 @@ runner:
 
 A job runs on its stage's runner, or `default` when its stage has none; [Runners](/terragucci/reference/pipeline/#runners) lists the jobs in each stage. `runner: self-hosted` puts every job on one label. A list asks for a runner that carries every label in it.
 
-| Forge | What `init` writes | Not accepted |
+| Forge | `init` writes | Not accepted |
 |---|---|---|
 | GitHub | `runs-on`: the label, the list, or `group` and `labels` | |
 | Forgejo | `runs-on`: the label or the list as given; GitHub's hosted labels, such as `ubuntu-latest`, become `docker` | `group` |
 | GitLab | `tags`: the label or the list | `group` |
 
-`runner.apply` on runners of its own keeps the apply role, and the network those runners reach, away from pull request code: [Runners](/terragucci/reference/threat-model/#runners) in the threat model says what each runner setup leaves between jobs and who else can run a job on the apply runners. [`apply.runtime`](#apply-on-a-runtime) starts a machine for each apply in place of a runner you keep.
+`runner.apply` on runners of its own keeps the apply role, and the network those runners reach, away from pull request code: [Runners](/terragucci/reference/threat-model/#runners) in the threat model lists the files each runner setup leaves between jobs and who else can run a job on the apply runners. [`apply.runtime`](#apply-on-a-runtime) starts a machine for each apply in place of a runner you keep.
 
-A project's `runner` in a control repo replaces the defaults' whole. Run `npx terragucci init` after a change; [Self-hosted runners](/terragucci/guides/add-to-a-repo/#self-hosted-runners) covers what the runner needs.
+A project's `runner` in a control repo replaces the defaults' whole. Run `npx terragucci init` after a change; [Self-hosted runners](/terragucci/guides/add-to-a-repo/#self-hosted-runners) covers the runner's requirements.
 
 ### A runner started for the job
 
@@ -850,7 +850,7 @@ secrets:
       TF_VAR_db_password: dev/app/db#password
 ```
 
-The stage that runs a root reads each of its values from the store with the identity the root runs with in that job, its plan identity to plan and check drift and its apply identity to apply, and sets each in that root's binary environment alone. No other root, no step and no other job gets it, and the forge holds neither the value nor a copy to keep in sync. A prod root's password is then readable by the prod roles alone, not by every job that can name a forge secret. [Secrets from a cloud's store](/terragucci/reference/environment/#secrets-from-a-clouds-store) has what each store is read as, and how the values are kept out of the plan, the note, the report and the log.
+The stage that runs a root reads each of its values from the store with the identity the root runs with in that job, its plan identity to plan and check drift and its apply identity to apply, and sets each in that root's binary environment alone. No other root, no step and no other job gets it, and the forge holds neither the value nor a copy to keep in sync. A prod root's password is then readable by the prod roles alone, not by every job that can name a forge secret. [Secrets from a cloud's store](/terragucci/reference/environment/#secrets-from-a-clouds-store) has the format each store is read in, and how the values are kept out of the plan, the note, the report and the log.
 
 | `from` | A value's path | Example |
 |---|---|---|
@@ -905,7 +905,7 @@ locks:
 | `locks: apply` | when `/terragucci apply` decides its head before merge | every forge |
 | `locks: plan` | from its first plan, and again on each push or `/terragucci plan` | GitHub and Forgejo, with either `apply.when`; `init` and `config check` refuse it on GitLab, where no merge request event runs a job from the default branch |
 
-With `locks: plan`, `init` adds the `pr-lock` job ([the generated pipeline](/terragucci/reference/pipeline/#plan-locks)). A second pull request that reaches a locked root gets a failing `terragucci/lock` status, and branch protection can require that status. [Locks](/terragucci/guides/apply-before-merge/#locks) lists what takes and releases a lock.
+With `locks: plan`, `init` adds the `pr-lock` job ([the generated pipeline](/terragucci/reference/pipeline/#plan-locks)). A second pull request that reaches a locked root gets a failing `terragucci/lock` status, and branch protection can require that status. [Locks](/terragucci/guides/apply-before-merge/#locks) lists the events that take and release a lock.
 
 ## A TypeScript file
 
@@ -928,7 +928,7 @@ terragrunt:
 | `version` | the version `terragrunt_version_constraint` pins exactly, or terragucci's | the Terragrunt release the jobs run |
 | `exclude` | none | unit globs to leave out; `catalog/**` and `.terragrunt-cache` are always left out |
 | `parallelism` | 3 for GitLab-managed state, else 16 | how many units one `run --all` runs at once; each unit running starts its own providers, about 800 MB each with the AWS provider, so 16 need about 13 GB: set 4 on a 7 GB runner |
-| `dependents` | `plan` | `plan` previews a changed unit's dependents in the pull request, on the planned outputs of the units they read, provisional and undigested; `follow` leaves them to plan once what they read applies |
+| `dependents` | `plan` | `plan` previews a changed unit's dependents in the pull request, on the planned outputs of the units they read, provisional and undigested; `follow` leaves them to plan once the units they read have applied |
 | `credentials` | none | AWS roles by unit glob; see [Credentials](/terragucci/reference/pipeline/#terragrunt) |
 
 Terragrunt 1.1 or later is required; see [Use Terragrunt](/terragucci/guides/use-terragrunt/).
@@ -964,7 +964,7 @@ No approval by `agent.login` counts, on any pull request, whether the agent touc
 | `command` | Claude Code in print mode | run in the checkout, prompt on stdin |
 | `key_secret` | `ANTHROPIC_API_KEY` | the secret holding the model's API key, given to the agent's step alone |
 | `max_turns` | 30 | the turn limit, passed to the command as `TG_AGENT_MAX_TURNS` |
-| `max_cost_usd` | none | the most the agent may spend, in US dollars, passed to the command as `TG_AGENT_MAX_COST_USD`; [what it stops](/terragucci/guides/send-traces-and-metrics/#a-money-limit) |
+| `max_cost_usd` | none | the most the agent may spend, in US dollars, passed to the command as `TG_AGENT_MAX_COST_USD`; [a money limit](/terragucci/guides/send-traces-and-metrics/#a-money-limit) |
 | `timeout` | 30 | minutes before the agent's job is stopped |
 
 The agent's jobs get no cloud credentials. On GitLab it needs `comments`, whose job starts the agent's pipeline on the default branch. [The jobs](/terragucci/reference/pipeline/#the-agent-comment).
@@ -973,7 +973,7 @@ The agent's commit carries a `Requested-by: <login>` trailer naming who asked, a
 
 ## The drift agent
 
-`agent.drift` runs an agent when the drift job opens the drift issue, and opens a pull request with what it changed; GitHub and Forgejo only. [Have an agent fix drift](/terragucci/guides/agent-fix-drift/) sets it up.
+`agent.drift` runs an agent when the drift job opens the drift issue, and opens a pull request with its changes; GitHub and Forgejo only. [Have an agent fix drift](/terragucci/guides/agent-fix-drift/) sets it up.
 
 ```yaml
 drift:
@@ -1017,7 +1017,7 @@ Each takes the keys of [the agent comment](#the-agent-comment) (`command`, `key_
 | `window` | 15 | the minutes, from 1 to 1440, in which one member's alerts, failed applies or scheduled runs join one run |
 | `relay_key_secret` | `CHANT_RELAY_KEY` | `alert`, `apply-failed` and `verify-failed`: the secret holding the relay key the facts are signed and checked with |
 | `cron` | required | `schedule`: when the agent runs, a five-field cron |
-| `task` | required | `schedule`: what the agent does on each run, at most 4000 characters |
+| `task` | required | `schedule`: the agent's task on each run, at most 4000 characters |
 
 `alert: true` and `apply-failed: true` take every default. `max_cost_usd` is the most the agent's runs may cost per day. `agent.apply-failed` turns on the apply waves' failed-apply facts and leaves the triage comment as it is. With `apply.when: pull-request` the gate and record jobs of the split waves record the facts. `agent.verify-failed` adds a wave's failing soak checks to the same facts, and `terragucci promote` records a failed verify or soak; with both set, `relay_key_secret` is one secret for the two. [The jobs](/terragucci/reference/pipeline/#agents-from-alerts-failed-applies-and-schedules).
 
@@ -1035,7 +1035,7 @@ agent:
     max_cost_usd: 5
 ```
 
-| Key | Default | What it does |
+| Key | Default | Effect |
 |---|---|---|
 | `command` | chant's review command with `--output-format json` | the model's command line; it reads the prompt on stdin and prints the summary |
 | `key_secret` | `ANTHROPIC_API_KEY` | the secret (GitHub, Forgejo) or CI/CD variable (GitLab) holding the model's key, the one secret the command gets |
@@ -1061,7 +1061,7 @@ review:
 | Key | Default | Meaning |
 |---|---|---|
 | `agent` | `false` | `true` turns the review on; the other keys need it |
-| `command` | Claude Code in print mode with no tools | run in the default branch's files with the prompt on stdin; what it prints is the review |
+| `command` | Claude Code in print mode with no tools | run in the default branch's files with the prompt on stdin; its output is the review |
 | `key_secret` | `ANTHROPIC_API_KEY` | the secret holding the model's API key, given to the command's step alone |
 | `instructions` | `.chant/review.md` | the instructions file, read from the default branch only. With the key unset, `.terragucci/review.md` is read while `.chant/review.md` is missing there |
 | `timeout` | 10 | minutes before the review job is stopped |
@@ -1097,4 +1097,4 @@ None. [`terragucci approve`](/terragucci/reference/cli/#approve) writes approval
 terragucci plan --project github.com/acme/infra --root envs/dev/core
 ```
 
-Nothing that changes what an approval covers can be passed at run time.
+A setting that changes the scope of an approval cannot be passed at run time.

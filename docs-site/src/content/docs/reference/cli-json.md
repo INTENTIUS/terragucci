@@ -31,7 +31,7 @@ With `--json`, these commands print only one JSON object on stdout.
 | `exitCode` | The process exit code. A usage or config error exits 1. |
 | `exit` | The same number, under its earlier name. |
 | `status` | The exit code's name: `ok` for 0, `failed` for 1, `drift` for 2, `waiting` for 3, `moved` for 4, `held` for 5, `superseded` for 6, `denied` for 7, `declined` for 8, `misplaced` for 9. |
-| `results` | What the command found or did, as below. `null` when the command could not run. |
+| `results` | The command's findings or actions, as below. `null` when the command could not run. |
 | `error` | Present when `results` is `null`: why it could not run. |
 
 `--json` leaves the [exit codes](/terragucci/reference/cli/#exit-codes) as they are, code 9 (`check-job` refused) included; `check-job` takes no `--json`. `apply` refuses `--json` and writes [its outcome](#the-apply-outcome) to a file instead, so no envelope carries code 4.
@@ -129,7 +129,7 @@ On every exit but a usage error, `apply` writes its wave's outcome to the file `
 | `status`, `exit` | `applied` (0), `waiting` (3), `refused` (4; 5 when another run's apply holds a resource it changes; 6 when a newer push superseded it; 8 when a decision point was answered with an answer the gate does not pass on) or `failed` (1; 7 when chant's policy denied the plan) |
 | `wave`, `roots` | the wave and its roots (units in a Terragrunt repo); `roots` is empty when the repo has no such wave |
 | `line` | the line the job's `terragucci/apply` status carries, when the wave wrote one (`TG_OUTCOME`) |
-| `set_digest` | the set digest over the roots that change: what an approval binds |
+| `set_digest` | the set digest over the roots that change, which an approval binds |
 | `gate` | when a gate held the wave: its `name` and the `branch` and `path` of its ledger |
 | `approval` | `waiting`, `approved` or `not-required` |
 | `approval_mode` | with a gate: `ledger`, `pr-review` or `sealed`, the mode in force at base |
@@ -187,7 +187,7 @@ Exit 0 when handled, and 1 when a rollout `respond rollout` continued could not 
 
 ## config identities
 
-`terragucci config identities --json` prints what each job presents to a cloud, per environment and stage, and the trust that accepts those jobs and no other. The [Terraform provider](/terragucci/guides/manage-the-control-repo-with-terraform/#read-the-environments-trust) reads this output, so the trust it writes is the trust this command prints.
+`terragucci config identities --json` prints the identity each job presents to a cloud, per environment and stage, and the trust that accepts those jobs and no other. The [Terraform provider](/terragucci/guides/manage-the-control-repo-with-terraform/#read-the-environments-trust) reads this output, so the trust it writes is the trust this command prints.
 
 | `results` field | Holds |
 |---|---|

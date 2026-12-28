@@ -1,6 +1,6 @@
 ---
 title: Read terragucci's trust with Terraform
-description: Give Terraform and OpenTofu what each environment's jobs present to a cloud, and check the live setup, with the terragucci provider's data sources.
+description: Give Terraform and OpenTofu the identity each environment's jobs present to a cloud, and check the live setup, with the terragucci provider's data sources.
 prompt: |
   Read https://intentius.io/terragucci/guides/manage-the-control-repo-with-terraform/.
   Read the terragucci.yml of the repo I name and write a Terraform configuration that reads its environments' trust with the terragucci provider's data sources, and run `tofu plan` with the provider built as the page shows. Show me the plan.
@@ -9,7 +9,7 @@ prompt: |
 
 ## Result
 
-A Terraform or OpenTofu configuration that reads, from a repo's `terragucci.yml`, what its jobs present to a cloud, and checks the live forge and cloud setup against it. The provider writes nothing: a [control repo](/terragucci/concepts/control-repo/) keeps its projects and defaults as [chant](/terragucci/concepts/glossary/#chant)'s entries on its [`chant/lifecycle`](/terragucci/concepts/glossary/#chantlifecycle), which `terragucci control put` writes.
+A Terraform or OpenTofu configuration that reads, from a repo's `terragucci.yml`, the identity its jobs present to a cloud, and checks the live forge and cloud setup against it. The provider writes nothing: a [control repo](/terragucci/concepts/control-repo/) keeps its projects and defaults as [chant](/terragucci/concepts/glossary/#chant)'s entries on its [`chant/lifecycle`](/terragucci/concepts/glossary/#chantlifecycle), which `terragucci control put` writes.
 
 ## Before you start
 
@@ -54,7 +54,7 @@ The provider block takes one attribute, `terragucci_path`, the command [the data
 
 ## Read the environments' trust
 
-Two data sources read a `terragucci.yml` and give back what each environment's jobs present to a cloud. They run [`terragucci config identities --json`](/terragucci/reference/cli-json/#config-identities) and pass its values through, so they say what terragucci itself prints. They need the `terragucci` command on the machine that plans: install it with `npm install -g @intentius/terragucci`, or set `terragucci_path = "npx -y @intentius/terragucci"` in the provider block.
+Two data sources read a `terragucci.yml` and give back the identity each environment's jobs present to a cloud. They run [`terragucci config identities --json`](/terragucci/reference/cli-json/#config-identities) and pass its values through, so they match terragucci's own output. They need the `terragucci` command on the machine that plans: install it with `npm install -g @intentius/terragucci`, or set `terragucci_path = "npx -y @intentius/terragucci"` in the provider block.
 
 | Data source | Gives |
 |---|---|
@@ -202,7 +202,7 @@ A GitLab plan job's subject is a pattern, since a merge request pipeline's token
 
 ## Check the live setup
 
-The `terragucci_forge_check` data source runs [`terragucci forge check --json`](/terragucci/reference/cli/#forge-check) and returns its rows: each setting the contract expects of the forge and the clouds, what it found, and `status` (`match`, `mismatch`, `unknown` or `not-checked`). It takes the same `path`, `project`, `repository` and `default_branch` as the other data sources, and `require_clouds`. It reads with the forge and cloud credentials in the environment Terraform runs in, and needs only [read-only scopes](/terragucci/reference/cli/#read-only-credentials). A `check` block reports a mismatch as a warning on every plan and apply, without stopping it:
+The `terragucci_forge_check` data source runs [`terragucci forge check --json`](/terragucci/reference/cli/#forge-check) and returns its rows: each setting the contract expects of the forge and the clouds, the value it found, and `status` (`match`, `mismatch`, `unknown` or `not-checked`). It takes the same `path`, `project`, `repository` and `default_branch` as the other data sources, and `require_clouds`. It reads with the forge and cloud credentials in the environment Terraform runs in, and needs only [read-only scopes](/terragucci/reference/cli/#read-only-credentials). A `check` block reports a mismatch as a warning on every plan and apply, without stopping it:
 
 ```hcl
 check "forge_setup" {
@@ -225,4 +225,4 @@ check "forge_setup" {
 
 ## Next
 
-- [Govern many repos from one place](/terragucci/guides/govern-many-repos/) covers what `reconcile` does with each project.
+- [Govern many repos from one place](/terragucci/guides/govern-many-repos/) covers `reconcile` and each project's pull request.

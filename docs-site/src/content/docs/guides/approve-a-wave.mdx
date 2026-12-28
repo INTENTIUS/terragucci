@@ -1,6 +1,6 @@
 ---
 title: Approve a waiting wave
-description: Read what a wave will do, record your approval, and let the apply carry on.
+description: Read a wave's plans, record your approval, and let the apply carry on.
 claims: [waves/tofu, approval/sealed, comment/apply, report/wave, approval/ledger, approval/at-base, approval/pr-review, refuse/pr-review, approval/pr-review-status, note/approve-command, approval/signer-trust, notify/chat, approval/resume, approval/resume-schedule]
 prompt: |
   Read https://intentius.io/terragucci/guides/approve-a-wave/.
@@ -29,7 +29,7 @@ One wave applied, with an approval recorded in your repo that names the exact pl
 
 ## Approval modes
 
-`approval` in `terragucci.yml` picks one of three modes, `ledger` (the default), `pr-review` and `sealed`; [Approval modes](/terragucci/standards/access-and-identity/#approval-modes) has what each counts, its setup and what it proves. Every mode binds the wave's set digest: an approval of other plans is refused as changed.
+`approval` in `terragucci.yml` picks one of three modes, `ledger` (the default), `pr-review` and `sealed`; [Approval modes](/terragucci/standards/access-and-identity/#approval-modes) has the approvals each counts, its setup and its proof. Every mode binds the wave's set digest: an approval of other plans is refused as changed.
 
 A wave reads the mode at base, like the signers file ([Rule commit](#rule-commit)). `terragucci config check` prints the mode in force and its source.
 
@@ -102,7 +102,7 @@ approval_rules:
 
 With `approval_rules` set and `approval` left out, the mode is [`pr-review`](#approve-by-review-approval-pr-review): the pull request's review is the approval, and it proves its reviewer. A Prow flow has no review to read and keeps `ledger`.
 
-A wave takes every rule a root of it matches and applies once each is met by approvals of its set digest. A root no rule matches needs what the approval mode needs. The rules decide who approves a wave its gate holds: a wave its gate lets through applies as before. An approval of another digest counts toward nothing, and once a wave applies, every approval of its digest it counted is spent.
+A wave takes every rule a root of it matches and applies once each is met by approvals of its set digest. A root no rule matches needs the approval its mode asks for. The rules decide who approves a wave its gate holds: a wave its gate lets through applies as before. An approval of another digest counts toward nothing, and once a wave applies, every approval of its digest it counted is spent.
 
 Roles come from `roles` in `.chant/trust.json` at base, which maps a role to the principals that hold it:
 
@@ -120,7 +120,7 @@ A wave that has fewer approvals than a rule asks for waits, and says where each 
 wave 2 of 3: approval_rules: envs/prod/**: 1 of 2 approvals (alice), needs 1 more from platform
 ```
 
-`terragucci approve` prints where each rule stood when the wave recorded the pending fact it waits on, and the plan note says what each wave's approval will take. After the first approval the wave runs again, records a new pending fact and waits; approve it again, as a second person, and it applies. The wave's report lists each rule and the approvers it counted in `approval_rules`, and its `apply` entry in the [audit trail](/terragucci/guides/read-the-audit-trail/) lists every approval it applied under.
+`terragucci approve` prints where each rule stood when the wave recorded the pending fact it waits on, and the plan note lists the approvals each wave needs. After the first approval the wave runs again, records a new pending fact and waits; approve it again, as a second person, and it applies. The wave's report lists each rule and the approvers it counted in `approval_rules`, and its `apply` entry in the [audit trail](/terragucci/guides/read-the-audit-trail/) lists every approval it applied under.
 
 ### Rules that combine
 
@@ -163,7 +163,7 @@ Works on every forge. GitLab's merge request approvals name no commit, so there 
 
 <Steps>
 
-1. Open the pull request's plan note. Its waves table gives each wave's change digest (what the apply compares against) and whether the gate will hold it.
+1. Open the pull request's plan note. Its waves table gives each wave's change digest (the digest the apply compares against) and whether the gate will hold it.
 
 2. Read the plans, then approve the pull request on its head.
 
@@ -191,7 +191,7 @@ Works on every forge. GitLab's merge request approvals name no commit, so there 
 
 4. Merge. After that, each gated wave plans the merge commit and checks its change digest against the one the note recorded for the reviewed head.
 
-   | Digest at merge | What the wave does |
+   | Digest at merge | The wave |
    |---|---|
    | same digest | records the approval on `chant/lifecycle` (`via: pr-review`, the pull request, its head and the reviewers) and applies |
    | another digest (the plans moved after the review) | applies nothing, exits 4 and prints the `terragucci approve` command for the new digest |
@@ -209,7 +209,7 @@ Works on every forge. GitLab's merge request approvals name no commit, so there 
 
 1. Find the waiting wave and its command.
 
-   | Where | What it gives |
+   | Where | Gives |
    |---|---|
    | the pull request's plan note, before the merge | each wave the gate will hold, with `terragucci approve wave-<k> --plan <digest>`; after the merge the wave asks for that digest unless its plans moved |
    | `terragucci/apply` on the commit | the waiting wave's command, as the status's description: pending on GitHub and Forgejo, failed on GitLab, which cannot move a running status back to pending |
@@ -235,7 +235,7 @@ Works on every forge. GitLab's merge request approvals name no commit, so there 
    </TabItem>
    </Tabs>
 
-2. Read what the wave will do.
+2. Read the wave's plans.
 
    The wave waits because a plan destroys or replaces something, or because `gate` is `always`. Destroys and replacements are never grouped, so they sit at the top of the report, where you read each one.
 
@@ -263,7 +263,7 @@ Works on every forge. GitLab's merge request approvals name no commit, so there 
    | `--plan <digest>` | the digest you read: approves only a wave waiting for exactly it, and otherwise approves nothing and exits 1, naming the digest waiting. Use it whenever you read the plans somewhere other than this command's own output, such as a chat message or the plan note. |
    | `--actor` | the name the approval records; pass it on your own machine, where it would otherwise record `$USER` |
    | `--sign` | seals the approval; the default under `approval: sealed` |
-   | `--dry-run` | prints what it would approve and records nothing |
+   | `--dry-run` | prints the approval it would record and records nothing |
    | `--no-resume` | records the approval and starts nothing |
 
    The approval is one line appended to `_gates/tf-apply.jsonl` on `chant/lifecycle` in its own commit. The example runs `approval: sealed`, so its line is sealed.
@@ -296,7 +296,7 @@ Works on every forge. GitLab's merge request approvals name no commit, so there 
    | an approved wave | applies, resuming where it stopped |
    | a comment that fails a check | runs nothing; the reply names the check ([the checks](/terragucci/reference/pipeline/#ignored-comments)) |
 
-   [Apply a merged pull request](/terragucci/guides/re-plan-from-a-comment/#apply-a-merged-pull-request) and [Apply before merge](/terragucci/reference/pipeline/#apply-before-merge) list what each refuses.
+   [Apply a merged pull request](/terragucci/guides/re-plan-from-a-comment/#apply-a-merged-pull-request) and [Apply before merge](/terragucci/reference/pipeline/#apply-before-merge) list the refusals of each.
 
    In [the tutorial's example](/terragucci/tutorial/changed-wave/) (`approval: sealed`), the module bump's wave 4 was refused and its new plans approved. Then `/terragucci apply` on the merged pull request resumed the waves and wave 4 applied.
 
@@ -383,12 +383,12 @@ Give those changes the same review as the signers file; the [agent comment](/ter
 
 ## Push access to `chant/lifecycle`
 
-| Who pushes | What | With |
+| Who pushes | Records | With |
 |---|---|---|
 | an approver | approval records, as fast-forwards | their own credentials |
 | the apply job | pending records | its token (`github.token`, or `GITLAB_TOKEN` on GitLab); on GitHub no rule can tell it from another workflow |
 
-| Mode | What a pushed line counts for |
+| Mode | A pushed line counts for |
 |---|---|
 | `sealed` | nothing, unless its seal verifies against the signers file at base |
 | `ledger` and `pr-review` | every line of the digest counts, so who can push here is who can approve |
@@ -426,7 +426,7 @@ The point is declared in the workspace's points file, and must declare `gate.pla
 }
 ```
 
-| Step | What happens |
+| Step | Result |
 |---|---|
 | The wave reaches its gate | it asks the point with `gate.component` `tf-apply`, `gate.name` `wave-<k>` and `gate.planDigest`, keeps the question on `chant/lifecycle`, and waits (exit 3), printing `chant workspace points answer <id> --answer true --by <name>` |
 | Someone clicks Approve | the relay answers the question yes as the clicker's principal, with `--relayed-by` the relay, from the default branch's tip. The relay never counts toward the quorum |

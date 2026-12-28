@@ -14,7 +14,7 @@ A control repo is optional. One repo works on its own, with its own `terragucci.
 
 ## Contents
 
-The control repo's `terragucci.yml` lists the projects and what they share.
+The control repo's `terragucci.yml` lists the projects and their shared settings.
 
 ```yaml
 defaults:
@@ -40,11 +40,11 @@ A project's settings are terragucci's built-in defaults, then `defaults`, then t
 
 ### Environments in the hierarchy
 
-Each level below takes the one above it as its default, and sets only what differs:
+Each level below takes the one above it as its default, and sets only its differences:
 
 | Level | Set in | Holds |
 |---|---|---|
-| every project | `defaults` | what all the repos share |
+| every project | `defaults` | the settings all the repos share |
 | one project | `projects.<host>/<owner>/<name>`, or a repo's own `terragucci.yml` | that repo's settings |
 | one environment | `environments.<name>` in either | the root globs of the environment, and its `gate`, `oidc` and `parallelism` |
 | one root | the root's own files | its backend, providers and version pins |
@@ -60,7 +60,7 @@ projects:
       dev: { roots: ["envs/dev/**"], gate: never }
 ```
 
-`github.com/acme/infra` gets `prod` with its roots and `gate: always`, and `dev` as written; `config check` names an environment left with no `roots` once a project's block is merged over the defaults'. A root in no environment takes the project's own keys. [Environments](/terragucci/reference/config/#environments) lists the keys and what `config check` refuses. `config check` refuses a top-level key outside `defaults` and `projects`, and `defaults` with no `projects`. [Keys](/terragucci/reference/config/#keys) lists each one, and [Manage the control repo with Terraform](/terragucci/guides/manage-the-control-repo-with-terraform/) writes the file with a provider instead.
+`github.com/acme/infra` gets `prod` with its roots and `gate: always`, and `dev` as written; `config check` names an environment left with no `roots` once a project's block is merged over the defaults'. A root in no environment takes the project's own keys. [Environments](/terragucci/reference/config/#environments) lists the keys and the combinations `config check` refuses. `config check` refuses a top-level key outside `defaults` and `projects`, and `defaults` with no `projects`. [Keys](/terragucci/reference/config/#keys) lists each one, and [Manage the control repo with Terraform](/terragucci/guides/manage-the-control-repo-with-terraform/) writes the file with a provider instead.
 
 ## Reconcile
 
@@ -96,7 +96,7 @@ The pull request carries:
 
 `state unlock` and `ephemeral` run in a project's checkout, never in the control repo.
 
-Each plan reads the control repo's entries for estate ownership. The plan job runs chant's read step ([chant#4619](https://github.com/INTENTIUS/chant/issues/4619)), which fetches only the control repo's `chant/lifecycle` and sets `CHANT_CONTROL_DIR`, and the plan reads the entries from it.
+Each plan reads the control repo's entries for estate ownership. The plan job runs chant's read step, which fetches only the control repo's `chant/lifecycle` and sets `CHANT_CONTROL_DIR`, and the plan reads the entries from it.
 
 ## Across projects
 

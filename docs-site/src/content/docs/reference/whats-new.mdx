@@ -41,7 +41,7 @@ Release `0.4.67` is on npm as `@intentius/terragucci@0.4.67`, and its [GitHub re
 
 It warns about `promote.approval` without `apply.when: release`, and about an apply identity that `apply.runtime` leaves unused.
 
-**New jobs in the pipeline.** Code from a pull request runs in jobs that hold no token that writes. `init` writes them:
+**New jobs in the pipeline.** Work that needs a forge token or a cloud trade runs apart from a pull request's code. `init` writes these jobs:
 
 | Forge | Jobs |
 |---|---|

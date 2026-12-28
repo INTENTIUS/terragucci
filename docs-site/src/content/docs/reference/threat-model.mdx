@@ -1,10 +1,10 @@
 ---
 title: Threat model
-description: What each forge's jobs can reach, what approval modes and policy overrides allow, the trust apply before merge and the chat relay need, where the forge-token scrub ends, and the branch protection each forge relies on.
+description: The reach of each forge's jobs, the actions approval modes and policy overrides allow, the trust apply before merge and the chat relay need, where the forge-token scrub ends, and the branch protection each forge relies on.
 prompt: |
   Read https://intentius.io/terragucci/reference/threat-model/.
   For this repo's forge, compare the branch protection, the merge methods and the apply role's trust policy with the page's "Branch protection" tab, reading them through the forge's API or CLI.
-  List each setting that differs and what it leaves open; do not change settings, tokens or trust policies yourself.
+  List each setting that differs and the access it leaves open; do not change settings, tokens or trust policies yourself.
   Then read `runner` in terragucci.yml and the forge's runner settings, and say whether a plan job and an apply job can run on the same machine, and which other jobs can run on the apply runners (the page's "Runners" section).
   Do not run `terragucci override`.
   Never apply, approve (a pull request review or `terragucci approve`), override a policy denial (`terragucci override`), use `--mode apply`, or merge; never touch `.chant/allowed_signers` or `chant/lifecycle`.
@@ -30,7 +30,7 @@ Branch protection and your roles' trust policies complete the setup. The section
 
 ## Each job's reach
 
-| Guard | What it keeps apart | Section |
+| Guard | Keeps apart | Section |
 |---|---|---|
 | The plan job holds no apply role, and on GitHub and Forgejo no forge token in the steps that run the change's code | a pull request's code from the apply role and, in those steps, from the forge token | [Job access](#job-access) |
 | Forks get no plan job | an outside author's code from every cloud role | [Job access](#job-access) |
@@ -45,7 +45,7 @@ Branch protection and your roles' trust policies complete the setup. The section
 | Who | Trusted to | Kept in check by |
 |---|---|---|
 | Anyone with write access | run CI jobs, and the plan role through a pull request | the plan role is read-only; its trust names your repo |
-| Reviewers | decide what reaches the default branch | branch protection |
+| Reviewers | decide which changes reach the default branch | branch protection |
 | Approvers: under `approval: ledger` anyone who can push to `chant/lifecycle`, under `sealed` the people `.chant/allowed_signers` lists | release a gated wave | the plan digest the approval names, and under `sealed` its seal |
 | Overriders: the people `policy.override` lists at base | let one denied plan of one root through `tf-apply` | the root, plan digest and rules the override names, and under `sealed` its seal |
 | The default branch's pipeline | apply with the apply role | the apply role's trust, which accepts an apply job's own token: on GitHub by its forge environment, on GitLab and Forgejo by its audience ([The apply job's token](#the-apply-jobs-token)) |
@@ -53,7 +53,7 @@ Branch protection and your roles' trust policies complete the setup. The section
 | The review command, with `review.agent` | read a change and write a note about it | no forge token and no cloud role in its step; the note approves nothing ([The review](#the-review)) |
 | The drift agent's command, with `agent.drift` | edit files after the drift job opens the drift issue | no forge token and no cloud role in its step; its change comes back as a pull request, refused when it touches a guarded path, that plans and applies like any other |
 | An agent connected to `terragucci mcp` | read the estate, reports, state versions, audit trail and DORA figures | the server's tools only read, and it holds the reports bucket's read credentials from its own environment, never from the agent |
-| An agent connected to `terragucci mcp --propose` | push a branch other than the default branch, `chant/lifecycle` and the `apply.branches` branches, open a pull request from it, and comment `/terragucci plan` | the pull request plans and goes through the gate like any other; no tool approves, applies, overrides or merges; the forge token is the server's, and what it can do is what the token can do |
+| An agent connected to `terragucci mcp --propose` | push a branch other than the default branch, `chant/lifecycle` and the `apply.branches` branches, open a pull request from it, and comment `/terragucci plan` | the pull request plans and goes through the gate like any other; no tool approves, applies, overrides or merges; the forge token is the server's, and the token's rights are the server's limit |
 | An agent in a checkout with cloud credentials in its shell | whatever those credentials allow: an apply, a destroy or a state edit outside the pipeline | `terragucci guard install` puts a guard in front that refuses the binaries' apply, destroy, import, state edits and `-auto-approve` in a pipeline root, and a hook refuses them in Claude Code's Bash tool; it does not stop a binary run by a path the hook does not see, from a script, or after the agent edits the hook or `PATH`. The control is the credentials: a plan role that cannot write, per-environment state roles (`identity.roles`), and approvals bound to the plan digest |
 | A fork's author | nothing | forks get no plan job and never apply |
 | The [chat relay](#the-chat-relay), in your cloud | under `ledger` and `pr-review`, record an approval of a waiting digest in the name of a chat user the signers file lists | Slack's or Teams' signature on each request, the signers file on the default branch, the digest waiting, and an approve-only token |
@@ -175,7 +175,7 @@ Branch protection and your roles' trust policies complete the setup. The section
 | `pr-merge` | after the last wave, with `apply.merge: auto` | none of the change's | the merge token | none |
 | `confirm` | a push, with `apply.when: pull-request` | merged code | `GITLAB_TOKEN` | plan role |
 
-| GitLab fact | What it means |
+| GitLab fact | Effect |
 |---|---|
 | the jobs that push to a merge request's branch | `fmt-push`, and from a pipeline of the default branch `terragucci-agent-push` and `terragucci-commit-push`; each applies a patch and runs none of the branch's code |
 | a CI/CD variable reaches every job unless it has an environment scope | scope `GITLAB_TOKEN`, the merge token and the refused-wave summary's model key to the environment `terragucci-forge`, and the review's and the agent's model key to `terragucci-model`. The jobs that use one name its environment. Jobs that run in an environment of your own (`environments`, `promotion`) need `GITLAB_TOKEN` added for that scope too. With `apply.runtime`, scope the start secret to `terragucci-apply`, or to the environment's own, and add `GITLAB_TOKEN` there when waves apply after a merge |
@@ -304,10 +304,10 @@ With `apply.runtime`, the apply identity belongs to a machine started for that a
 <Tabs syncKey="forge">
 <TabItem label="GitHub">
 
-| Runner | What a plan job can leave for a later apply | Kept apart by |
+| Runner | A plan job can leave for a later apply | Kept apart by |
 |---|---|---|
 | GitHub-hosted (`ubuntu-latest` and the other hosted labels) | nothing: each job gets a new virtual machine | the forge |
-| Self-hosted, one job per runner (registered with `--ephemeral`, or a scale set of Actions Runner Controller) | nothing on the runner; only what its host keeps outside it, such as a mounted volume or the Docker daemon's images | a runner per job, started from a clean image |
+| Self-hosted, one job per runner (registered with `--ephemeral`, or a scale set of Actions Runner Controller) | nothing on the runner; only data its host keeps outside it, such as a mounted volume or the Docker daemon's images | a runner per job, started from a clean image |
 | Self-hosted, kept between jobs, taking plan and apply jobs | files in the runner's work and home directories, a cache directory a job sets, Docker images, containers and volumes, and processes the runner does not stop | `runner.plan` and `runner.apply` on different labels or [runner groups](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/manage-access), or one job per runner |
 
 Who can run a job on the apply runner: any workflow in the repository, unless its runner group is limited to selected workflows. A label in `runner.apply` keeps terragucci's own plan jobs off the runner and nothing more, since a branch can edit its workflow to ask for the label.
@@ -315,7 +315,7 @@ Who can run a job on the apply runner: any workflow in the repository, unless it
 </TabItem>
 <TabItem label="GitLab">
 
-| Runner | What a plan job can leave for a later apply | Kept apart by |
+| Runner | A plan job can leave for a later apply | Kept apart by |
 |---|---|---|
 | GitLab.com's hosted runners (`saas-` tags) | nothing: each job gets a new virtual machine | the forge |
 | Self-managed, one job per machine (an autoscaler with `max_use_count = 1`) | nothing on the machine | a machine per job, started from a clean image |
@@ -326,9 +326,9 @@ Who can run a job on the apply runner: any job of the project, unless the runner
 </TabItem>
 <TabItem label="Forgejo">
 
-| Runner | What a plan job can leave for a later apply | Kept apart by |
+| Runner | A plan job can leave for a later apply | Kept apart by |
 |---|---|---|
-| A runner you register, one job per runner ([ephemeral](https://forgejo.org/docs/latest/admin/actions/security/#ephemeral-runners)) | nothing on the runner; only what its host keeps outside it, such as a mounted volume or the Docker daemon's images | a runner per job |
+| A runner you register, one job per runner ([ephemeral](https://forgejo.org/docs/latest/admin/actions/security/#ephemeral-runners)) | nothing on the runner; only data its host keeps outside it, such as a mounted volume or the Docker daemon's images | a runner per job |
 | Kept between jobs, with `docker://` labels, taking plan and apply jobs | each job's container is new; the Docker daemon's images and volumes, and anything `container.valid_volumes` lets a job mount, stay | `runner.plan` and `runner.apply` on different labels, or one job per runner |
 | Kept between jobs, with host labels | everything the runner's user can write, and processes the runner does not stop | as above |
 
@@ -359,7 +359,7 @@ With [`oidc.roles`](/terragucci/reference/pipeline/#credentials) (or `terragrunt
 |---|---|---|
 | a pair per environment, scoped to its state keys | a root reading or writing another environment's state with the identity it runs as | code that reads the job's token file and assumes another role itself: one job's token is good for every role whose trust names the job's subject and audience |
 | one apply job per pair ([per identity](/terragucci/concepts/waves-and-approvals/#one-apply-job-per-identity)), each carrying only its own roles | a role's ARN reaching another environment's job through its login's roles by glob | a role whose trust names only the default branch's subject, which every apply job carries |
-| with `environments`, each apply job [checking its forge environment, ref and runner](/terragucci/reference/environment/#the-apply-jobs-own-check) before it takes a token | a hand edit, a renamed job, a dropped `environment:` or a mistyped runner label that would run an environment's apply somewhere else | someone who can edit the workflow and removes the check: the forge's environment, branch and runner settings and each role's trust are what keep such a job out |
+| with `environments`, each apply job [checking its forge environment, ref and runner](/terragucci/reference/environment/#the-apply-jobs-own-check) before it takes a token | a hand edit, a renamed job, a dropped `environment:` or a mistyped runner label that would run an environment's apply somewhere else | someone who can edit the workflow and removes the check: the forge's environment, branch and runner settings and each role's trust keep such a job out |
 | with `environments`, each apply role trusting its environment's claims (below) | a root's code in one environment's apply job assuming another environment's apply role with its job's token | Forgejo, whose token cannot tell environments apart on one ref; the wave's deciding job, which plans every root with every environment's plan role (never an apply role, and on the plan audience), so a root's code planned there can read every state a plan role reaches |
 | `config check` | warns when one role is two environments' role, when a root reads another environment's state through `terraform_remote_state` (its roles must reach that state), and when a root is left with no role; lists each role's roots and the state keys it needs | the IAM policy itself: `config check` reads the roots' code, never the cloud, so a policy wider than the keys it lists goes unseen |
 | state contents never in the reports bucket | reports, `states.json`, `edges.json` and the estate page hold version ids and root paths only | a provider or step that prints state values into a job log |
@@ -488,7 +488,7 @@ With `apply.when: pull-request`, the open change's head is planned with the plan
 | Waves, gate, signers, policy, config and `ci.hooks` come from the default branch | a change loosening its own gate, or adding a hook that runs with the apply role |
 | No other open pull request holds a lock on its roots | two changes applying the same root |
 
-After the checks the change's providers, modules and external data sources run with the plan role in the plan job. After the gate they run with the apply role, in the applying job or on the machine `apply.runtime` starts. chant splits each wave so they never run beside a write token; review them before approving the head ([what they can reach](/terragucci/reference/pipeline/#pull-request-code-access)).
+After the checks the change's providers, modules and external data sources run with the plan role in the plan job. After the gate they run with the apply role, in the applying job or on the machine `apply.runtime` starts. chant splits each wave so they never run beside a write token; review them before approving the head ([their reach](/terragucci/reference/pipeline/#pull-request-code-access)).
 
 ## The chat relay
 
@@ -526,7 +526,7 @@ The relay's token pushes `chant/lifecycle` like any approver's, so it is one mor
 
 If the base's declaration cannot be read, the stage fails when the checkout names hooks and runs none otherwise; it never runs the change's. An edit to `ci.hooks` takes effect for the changes after it merges.
 
-This does not stop a hook from running whatever its command runs at the time: a hook that calls a script in the repo runs the change's copy. Keep what a hook runs out of the roots a change can edit, or call a pinned tool. A change can still run code with the plan role through its providers, modules and external data sources, as without hooks. An `onFailure: "approve"` hook holds a wave at the same gate as the gate policy, so the [approval mode](#approval-modes) decides who can release it.
+This does not stop a hook from running whatever its command runs at the time: a hook that calls a script in the repo runs the change's copy. Keep a hook's scripts out of the roots a change can edit, or call a pinned tool. A change can still run code with the plan role through its providers, modules and external data sources, as without hooks. An `onFailure: "approve"` hook holds a wave at the same gate as the gate policy, so the [approval mode](#approval-modes) decides who can release it.
 
 ## Actions in the workflows
 
@@ -550,7 +550,7 @@ A tag can be moved to other code; a commit SHA cannot. On Forgejo the same commi
 |---|---|
 | jobs you add yourself (`ci/own-jobs.yml` and the like) | they keep the refs you wrote; pin them the same way |
 | a workflow written by an earlier terragucci | its refs are tags until `terragucci init` writes it again |
-| what a pinned action fetches when it runs | an action that downloads a tool at run time gets whatever the tool's source serves |
+| the downloads a pinned action makes when it runs | an action that downloads a tool at run time gets whatever the tool's source serves |
 
 GitLab jobs run terragucci's image and use no actions.
 
@@ -566,7 +566,7 @@ Policy reads the plan, so a change's modules and providers have run by the time 
 | the remote `source` of the stack `unit` block that generates a unit | before the unit's `init` |
 | each module call inside a module `init` downloaded (`.terraform/modules/modules.json`), as written in the module that makes it | after `init`, before `plan` |
 | each provider in `.terraform.lock.hcl`, named by the module that uses it | after `init`, before `plan` |
-| in a Terragrunt repo, the same two files in each unit's working directory, the unit's source and what it calls | after Terragrunt inits the unit, before it plans it |
+| in a Terragrunt repo, the same two files in each unit's working directory, the unit's source and the modules it calls | after Terragrunt inits the unit, before it plans it |
 
 In a Terragrunt repo, a wave inits and plans its units in one `run --all`. With `sources` set, terragucci points the run's `TG_TF_PATH` at a wrapper. When Terragrunt asks the binary to plan a unit, the wrapper first has the stage check that unit's working directory, and a refused unit exits before its `plan` runs. A `plan` call the wrapper cannot tie to a unit does not run, and a unit that planned without being checked fails, so a check that did not run never lets a plan through. The check job runs `terragucci check-sources --units` before `hcl validate` fetches any unit's source.
 
@@ -589,12 +589,12 @@ With no `sources` key, nothing is checked and nothing is read for it.
 
 A provider is a program the binary starts, so whatever a root's providers do, they do in `plan`, with the plan job's identity and the pull request's code. `sources.providers` decides which providers a root may use. Two data sources make that concrete:
 
-| In the root | When | What it does | Stopped by `sources` |
+| In the root | When | Effect | Stopped by `sources` |
 |---|---|---|---|
 | `data "external"` (`hashicorp/external`) | each plan | runs a program the root names | yes, when `providers` does not list `hashicorp/external` for the root |
 | `data "http"` (`hashicorp/http`) | each plan | makes an HTTP request from the runner | yes, when `providers` does not list `hashicorp/http` for the root |
 | `provisioner "local-exec"` or `"remote-exec"`, on `terraform_data` or another resource | `apply`, when the resource is created or destroyed | runs a command on the runner, or on the resource | no: `sources` reads module sources and provider addresses, and a provisioner uses the binary's own `terraform_data` or a provider already allowed |
-| a module `source` | `init` | downloads the module's code, which then runs as part of the plan | yes, before `init` for the sources written in the root and its local modules, and after `init` for what `init` fetched |
+| a module `source` | `init` | downloads the module's code, which then runs as part of the plan | yes, before `init` for the sources written in the root and its local modules, and after `init` for the modules `init` fetched |
 
 The check reads provider addresses, so it stops a data source by stopping its provider: a root that may use `hashicorp/http` may use every `data "http"` in it. To allow a provider for one root and refuse it elsewhere, give `sources` [a list per root glob](/terragucci/guides/write-a-policy/#sources-by-root-glob). A root the pull request adds takes `default`, so a new `data "http"` block in a new root is refused when `default` leaves the provider out. A pull request that adds a block to a root that already may use the provider is a change to review, and the plan note shows the data source's address.
 
@@ -602,17 +602,17 @@ The check reads provider addresses, so it stops a data source by stopping its pr
 
 The review command reads text the change's author wrote: the title, the description and the diff. A model can follow an instruction hidden in them.
 
-| Guard | What it stops |
+| Guard | Stops |
 |---|---|
 | the review jobs are a workflow of their own, which the forge runs from the default branch: GitHub on `workflow_run`, Forgejo on `pull_request_target`; the head is checked out without credentials and nothing in it runs | a pull request editing the review jobs it gets |
 | the command's step holds the model's key and no forge token: the step clears the runner's token variables, and on GitHub the job's token only reads | the model posting, pushing or approving anything itself |
 | neither review job has a cloud role | the model reaching the cloud through the pipeline |
-| the instructions are read from the default branch with `git show`, and the command runs in the default branch's files | a pull request rewriting what the model is told, or the script the command names |
+| the instructions are read from the default branch with `git show`, and the command runs in the default branch's files | a pull request rewriting the model's instructions, or the script the command names |
 | `review-note` posts one issue comment, with every HTML comment in the review turned into text | a review that approves, or that carries a marker another job reads, such as the plan note's waves |
 | `input.review` is read from the `terragucci-review-<head>` artifact only when the forge says a run of the default branch's review workflow kept it: on GitHub a `workflow_run` run of `terragucci-review.yml`; on Forgejo a `pull_request_target` run of it whose event names the default branch as base and the merged pull request and head. The artifact must also say it reviewed that pull request and head against the default branch | an artifact of the same name kept by any other run, the pull request's own pipeline or its edited copy of the review workflow included; a review of the head against another base |
 | no note is read for `input.review` | a note, posted by any user or by any run's token (another branch's run included), setting the risk a policy reads |
 
-A hidden instruction can still steer the note, such as risk `low` for a risky change. The note informs reviewers and never approves. A policy on `input.review.risk` holds back what the model flags and cannot vouch for what the model misses. The plan note and policy results in the prompt come from the plan job of the pull request's own run, which the pull request can edit so it shows a plan it does not make, as for every job in [Job access](#job-access). Git itself supplies the review job's diff, so such an edit shows in what the model reads and in the merged head's diff, where reviewers see it. On Forgejo the review waits up to 30 minutes for that plan before reviewing without it. Anything posted with the pipeline's token from any run changes what people read on the pull request and leaves the policy's input alone.
+A hidden instruction can still steer the note, such as risk `low` for a risky change. The note informs reviewers and never approves. A policy on `input.review.risk` holds back the changes the model flags and cannot vouch for the ones it misses. The plan note and policy results in the prompt come from the plan job of the pull request's own run, which the pull request can edit so it shows a plan it does not make, as for every job in [Job access](#job-access). Git itself supplies the review job's diff, so such an edit shows in the model's prompt and in the merged head's diff, where reviewers see it. On Forgejo the review waits up to 30 minutes for that plan before reviewing without it. Anything posted with the pipeline's token from any run changes the text people read on the pull request and leaves the policy's input alone.
 
 The review job keeps the verdict as the command's output plus the pull request, head and base that the previous step wrote. A review command that runs tools could rewrite them in the job; the default command runs no tools.
 

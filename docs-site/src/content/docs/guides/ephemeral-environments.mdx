@@ -15,7 +15,7 @@ import { Steps } from '@astrojs/starlight/components';
 
 With `ephemeral` set, each open pull request gets an environment of its own to try the change in before it merges: the roots you name, applied from its head under state keys nothing else uses.
 
-| When | What terragucci does |
+| When | terragucci |
 |---|---|
 | the pull request opens, or gets a push | plans the environment, waits for an approval of a plan that changes something, and applies it |
 | the pull request closes or merges | plans the environment's destroy and applies it |
@@ -40,7 +40,7 @@ The state key is the root's own with `-pr-<n>` added: `envs/preview/app/terrafor
 
 3. Let the plan role read the environments' states: the keys `-pr-` is in. The apply role reads and writes them.
 
-4. Run `npx terragucci init` and commit what it writes: the `ephemeral-plan`, `ephemeral-check`, `ephemeral` and `ephemeral-record` jobs, and on GitHub and Forgejo the `ephemeral-down` job and the sweep workflow `terragucci-ephemeral.yml`.
+4. Run `npx terragucci init` and commit the files it writes, with the `ephemeral-plan`, `ephemeral-check`, `ephemeral` and `ephemeral-record` jobs, and on GitHub and Forgejo the `ephemeral-down` job and the sweep workflow `terragucci-ephemeral.yml`.
 
 5. Open a pull request. The `ephemeral-plan` job runs from the default branch's workflow with the plan role. It checks out the pull request's head apart, plans the environment there, and prints the command that approves it (see [The gate](#the-gate)):
 
