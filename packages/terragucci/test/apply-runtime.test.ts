@@ -202,12 +202,12 @@ describe("the machine's identity", () => {
     expect(c.environments.map((e) => e.stages.apply!.token.subject)).toEqual(machines.map((m) => `acme:acme-apply:${m.machine}`));
     const apply = c.environments[1]!.stages.apply!;
     expect(apply.token.issuer).toBe("https://oidc.fly.io/acme");
-    expect(JSON.parse(apply.aws!.assume_role_policy).Statement).toEqual([
+    // dev and prod take one role here, and a role has one policy: it names both machines, and no job of the forge.
+    expect(JSON.parse(apply.aws!.assume_role_policy).Statement).toEqual(machines.map((m) =>
       expect.objectContaining({
         Principal: { Federated: "arn:aws:iam::111111111111:oidc-provider/oidc.fly.io/acme" },
-        Condition: { StringEquals: { "oidc.fly.io/acme:aud": "sts.amazonaws.com", "oidc.fly.io/acme:sub": `acme:acme-apply:${machines[1]!.machine}` } },
-      }),
-    ]);
+        Condition: { StringEquals: { "oidc.fly.io/acme:aud": "sts.amazonaws.com", "oidc.fly.io/acme:sub": `acme:acme-apply:${m.machine}` } },
+      })));
     expect(describeIdentities(c)).toContain(`(wave 2 prod): sub acme:acme-apply:${machines[1]!.machine}`);
     // forge check compares the apply role's trust with the machine, and the plan role's with the forge's jobs.
     const jobs = forgeCheckContract(c, resolveRepo(await loadConfig(join(dir, "terragucci.yml")))).jobs;
@@ -235,7 +235,7 @@ describe("the machine's identity", () => {
     const { dir } = await rendered("github", IDENTITY + issuer(FLY).replace("apply:\n", "apply:\n  when: pull-request\n"), { profiles: { name: "fly", settings: FLY_PROFILE } });
     const { decide, apply } = (await ids(dir)).environments[0]!.stages;
     expect(decide!.token.subject).toBe("repo:acme/infra:ref:refs/heads/main");
-    expect(decide!.aws).toMatchObject({ role: PLAN, trusts: ["plan", "decide", "confirm"] });
+    expect(decide!.aws).toMatchObject({ role: PLAN, trusts: ["plan", "replan", "decide", "confirm"] });
     expect(apply!.token.subject).toMatch(/^acme:acme-apply:/);
     expect(apply!.aws).toMatchObject({ role: APPLY, trusts: ["apply"] });
     expect(apply!.aws!.assume_role_policy).not.toContain("repo:acme/infra");
@@ -287,7 +287,12 @@ describe("the machine's identity", () => {
     const c = await ids(dir);
     const apply = c.environments[0]!.stages.apply!;
     expect(apply.runtime).toMatchObject({ name: "aws", project: "infra-apply" });
-    expect(apply.token.subject).toBe("repo:acme/infra:ref:refs/heads/main");
+    expect(apply.token.subject).toBe("repo:acme/infra:environment:terragucci-apply");
+    // The rendered job that starts the build runs in the environment its role's trust names.
+    const workflow = parseYAML(readFileSync(join(dir, ".github/workflows/terragucci.yml"), "utf-8").split("\n").filter((l) => !l.startsWith("#")).join("\n")) as { jobs: Record<string, { environment?: unknown }> };
+    const starts = Object.entries(workflow.jobs).filter(([, j]) => JSON.stringify(j).includes(start));
+    expect(starts.length).toBeGreaterThan(0);
+    for (const [name, job] of starts) expect(job.environment, name).toEqual({ name: "terragucci-apply" });
     expect(apply.aws).toMatchObject({ role: start });
     expect(describeIdentities(c)).toContain("service role of CodeBuild project infra-apply");
     // The service role's own policy, in the text and the JSON.

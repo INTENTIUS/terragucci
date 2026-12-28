@@ -103,7 +103,8 @@ describe.each(FORGES)("%s: the jobs that run the change's code end with the step
     const doc = render(forge);
     for (const [job, needs, artifact] of [["plan-note", "plan", "terragucci-report"], ["replan-note", "replan", "terragucci-report-replan"], ["check-report", "check", "terragucci-check"]] as const) {
       const steps = doc.jobs[job].steps as Step[];
-      expect([doc.jobs[job].needs].flat(), job).toEqual([needs]);
+      // plan-note waits for the job that posted the pending status too.
+      expect([doc.jobs[job].needs].flat(), job).toEqual(job === "plan-note" ? ["plan", "plan-start"] : [needs]);
       expect(doc.jobs[job].if, job).toContain(`needs.${needs}.result == 'success' || needs.${needs}.result == 'failure'`);
       const take = steps.find((s) => s.name?.startsWith("Take the"))!;
       for (const k of handoverKeys(forge)) expect(take.run, job).toContain(`\${{ toJSON(needs.${needs}.outputs.${k}) }}`);

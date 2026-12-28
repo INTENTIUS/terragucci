@@ -54,8 +54,9 @@ describe("chant's job guard in an environment's apply jobs", () => {
     expect(guard(jobs["apply-wave-1-dev"])).toMatchObject({ forgeEnvironment: "development", defaultBranch: true });
     expect(guard(jobs["apply-wave-1-dev"]).selfHosted).toBeUndefined();
     expect(jobs["apply-wave-1-prod"].environment).toEqual({ name: "prod" });
-    // The roots in no environment, and the deciding job, name no forge environment.
-    expect(guard(jobs["apply-wave-1-default"]).forgeEnvironment).toBeUndefined();
+    // The roots in no environment apply in terragucci-apply; the deciding job names no forge environment.
+    expect(guard(jobs["apply-wave-1-default"]).forgeEnvironment).toBe("terragucci-apply");
+    expect(jobs["apply-wave-1-default"].environment).toEqual({ name: "terragucci-apply" });
     expect(guard(jobs["apply-wave-1"]).forgeEnvironment).toBeUndefined();
   });
 
@@ -86,13 +87,14 @@ describe("chant's job guard in an environment's apply jobs", () => {
     expect(jobs["apply-wave-1-prod"].environment).toEqual({ name: "prod" });
   });
 
-  it("no environments: no guard names a forge environment, identity groups included", () => {
+  it("no environments: a guard names the environment its job declares, terragucci-apply on GitHub and none elsewhere, identity groups included", () => {
     const identity = { oidc: { ...TOP, roles: { "envs/prod/**": { plan: PROD.plan_role, apply: PROD.apply_role }, "envs/dev/**": { plan: DEV.plan_role, apply: DEV.apply_role } } } };
     for (const forge of ["github", "gitlab", "forgejo"] as const) {
       for (const settings of [{ oidc: TOP }, identity]) {
         const jobs = Object.entries(jobsOf(renderPipeline(input(forge, settings)).content)).filter(([n]) => /^apply-wave-\d+(-[a-z]+)?$/.test(n) && !/-status$/.test(n));
         expect(jobs.length).toBeGreaterThan(0);
-        for (const [, job] of jobs) expect(guard(job).forgeEnvironment).toBeUndefined();
+        for (const [name, job] of jobs) expect(guard(job).forgeEnvironment, `${forge} ${name}`).toBe(job.environment?.name);
+        expect([...new Set(jobs.map(([, job]) => job.environment?.name).filter(Boolean))]).toEqual(forge === "github" ? ["terragucci-apply"] : []);
       }
     }
   });

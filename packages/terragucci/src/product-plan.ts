@@ -155,6 +155,7 @@ export function githubPlanJobs(input: PlanJobsInput): Array<[string, Record<stri
   const jobs = doc.jobsDoc as Record<string, Record<string, unknown>>;
   const names = PLAN_NAMES.jobNames;
   const out = new Map<string, Record<string, unknown>>();
+  const named = [names.plan, names.note, names.replan, names.replanNote] as string[];
   // Each with the jobs it needs before it: `plan-start` and `replan-start` hold the token that writes, and run none of the change's code.
   const take = (name: string): void => {
     if (out.has(name)) return;
@@ -162,9 +163,12 @@ export function githubPlanJobs(input: PlanJobsInput): Array<[string, Record<stri
     if (!job) throw new Error(`chant's product plan wrote no ${name} job`);
     for (const need of [job.needs ?? []].flat() as string[]) take(need);
     const container = typeof job.container === "string" ? { image: job.container } : job.container;
-    out.set(name, { ...job, container });
+    const written: Record<string, unknown> = { ...job, container };
+    // The start jobs plan nothing, and their steps name each variable they read: they get none of the plan's, `pass`'s secrets among them.
+    if (!named.includes(name)) delete written.env;
+    out.set(name, written);
   };
-  for (const name of [names.plan, names.note, names.replan, names.replanNote]) take(name);
+  for (const name of named) take(name);
   return [...out];
 }
 

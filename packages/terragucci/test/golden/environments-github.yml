@@ -281,9 +281,6 @@ jobs:
       contents: read
       pull-requests: write
       statuses: write
-    env:
-      TG_SHA: '${{ github.event.pull_request.head.sha }}'
-      TG_PR: '${{ github.event.pull_request.number }}'
     outputs:
       go: '${{ steps.decide.outputs.go }}'
       pr: '${{ steps.decide.outputs.pr }}'
