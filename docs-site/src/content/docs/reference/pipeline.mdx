@@ -171,11 +171,13 @@ With [`ephemeral`](/terragucci/reference/config/#ephemeral-environments), `init`
 | `sweep` in `terragucci-ephemeral.yml` | yes, for the destroy | `contents: read` and `pull-requests: read`; gone before the code starts |
 | `sweep-record` in the same workflow | no | `contents: write` |
 
+`ephemeral-plan` takes the plan identity. `ephemeral`, `ephemeral-down` and the sweep take [`identity.ephemeral`](/terragucci/reference/threat-model/#ephemeral-environments), and on GitHub they run in the environment `terragucci-review`.
+
 On GitLab the sweep's jobs are `ephemeral-sweep` and `ephemeral-sweep-record`, closing a merge request leaves its copy to them, and each job that runs the code unsets `GITLAB_TOKEN` and the job token first. Forgejo gives every job the run's own token, so the step that runs the code starts its shell again without it.
 
 ## Jobs from the default branch
 
-These jobs run none of a pull request's code, except `terragucci-commit`, whose command reads its files. Each comes from the default branch's workflow or pipeline.
+These jobs run none of a pull request's code, except `terragucci-commit`, whose command reads its files. Each comes from the default branch's workflow or pipeline. On GitLab that command runs in the merge request's own pipeline: `terragucci-commit` starts it with `GITLAB_TOKEN`, plays its manual job `terragucci-commit-run`, and takes the files. Give the token the `api` scope and a user who may start merge request pipelines and play their jobs. A branch opened before `init` wrote this job needs a rebase first.
 
 | Job | Written with | Runs on | Holds |
 |---|---|---|---|
@@ -253,23 +255,26 @@ A job takes its identity in one of two ways.
 | Traded keys | short-lived cloud keys or an access token. The job trades the forge's token once, before any of the change's code runs; on GitHub and Forgejo that is before the checkout |
 | Token file | the forge's token in a file, which the cloud's tools trade as they need it. The job logs in after the checkout and before the change's code runs. Code that the step runs can read the file and trade the token again, for any role whose trust admits its subject and audience |
 
-With `identity.azure` every job that takes an identity keeps a token file, for every cloud in the config: the azurerm provider takes only the token.
+With `identity.azure` every job that takes an identity keeps a token file, for every cloud in the config: the azurerm provider takes only the token. The jobs of an ephemeral environment keep one for Azure, and trade the other clouds' tokens.
+
+On GitHub a job that takes the apply identities names a forge environment in its subject: `terragucci-apply`, or the environment's own with `environments`. On GitLab and Forgejo it carries the apply audience, `<audience>/apply`. The apply identity's trust accepts that token alone ([The apply job's token](/terragucci/reference/threat-model/#the-apply-jobs-token)).
 
 | Job | Identity | How it takes it | Subject the job carries |
 |---|---|---|---|
 | `plan` | plan | traded keys | the pull request's on GitHub and Forgejo, the source branch's on GitLab |
 | `replan` (GitHub, Forgejo) | plan | traded keys | the default branch's |
-| `apply-wave-<k>` and its share and group jobs | apply | traded keys | the default branch's; on GitHub, a job in a forge environment carries that environment's |
+| `plan-start`, `replan-start` (GitHub, Forgejo) | none | | |
+| `apply-wave-<k>` and its share and group jobs | apply | traded keys | on GitHub, its forge environment's; elsewhere the default branch's |
 | `apply-wave-<k>` that only decides, with [one apply job per identity](/terragucci/concepts/waves-and-approvals/#one-apply-job-per-identity) | plan | traded keys | the default branch's |
 | `apply-wave-<k>-plan` with `apply.when: pull-request` | plan | traded keys | the default branch's |
-| `apply-wave-<k>` with `apply.when: pull-request`, after its gate | apply | traded keys | the default branch's |
+| `apply-wave-<k>` with `apply.when: pull-request`, after its gate | apply | traded keys | on GitHub, its forge environment's; elsewhere the default branch's |
 | `apply-wave-<k>-share-1` with `apply.when: pull-request` and `apply.runtime` | none, or with `aws` the role that starts the build; the machine has the apply identity | the machine's profile | the default branch's |
 | `drift` | plan | token file | the default branch's |
 | `confirm` | plan | token file | the default branch's |
-| `action` in `terragucci-action.yml` and `terragucci-resume.yml` (GitHub, Forgejo) | apply | token file | the default branch's |
-| `ephemeral-plan` | plan | token file | on GitHub and Forgejo, a `pull_request_target` run's; on GitLab, the merge request's source branch |
-| `ephemeral`, and `ephemeral-down` (GitHub, Forgejo) | apply | token file | the same |
-| the ephemeral sweep | apply | token file | the default branch's |
+| `action` in `terragucci-action.yml` and `terragucci-resume.yml` (GitHub, Forgejo) | apply | token file | on GitHub, `terragucci-apply`'s; on Forgejo the default branch's |
+| `ephemeral-plan` | plan | traded keys | on GitHub and Forgejo, a `pull_request_target` run's; on GitLab, the merge request's source branch |
+| `ephemeral`, and `ephemeral-down` (GitHub, Forgejo) | `identity.ephemeral`, or apply without it | traded keys | on GitHub, `terragucci-review`'s; elsewhere as `ephemeral-plan` |
+| the ephemeral sweep | as `ephemeral` | traded keys | on GitHub, `terragucci-review`'s; elsewhere the default branch's |
 | `promote-<env>` and `recheck-<env>` | apply | traded keys | the default branch's; on GitHub, the environment's |
 | `promote-<env>` and its `-decide` jobs, with `apply.runtime` | plan | traded keys | the same |
 | `promote-<env>-…-share-<s>`, with `apply.runtime` | none: the machine it starts holds the apply identity | | |
@@ -311,10 +316,10 @@ identity:
 
 | Item | Value |
 |---|---|
-| Token audience | `sts.amazonaws.com`, or `identity.audience`: one for every job, or one per stage ([Audience per stage](/terragucci/reference/environment/#audience-per-stage)) |
+| Token audience | `sts.amazonaws.com`, or `identity.audience`: one for every job, or one per stage ([Audience per stage](/terragucci/reference/environment/#audience-per-stage)). On GitLab and Forgejo an apply job's ends in `/apply` |
 | A job with traded keys sets | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` |
 | A job with a token file sets | `AWS_ROLE_ARN` and `AWS_WEB_IDENTITY_TOKEN_FILE` |
-| Trust | an IAM OIDC provider for the issuer; each role allows `sts:AssumeRoleWithWebIdentity` on `aud` and `sub`: the pull-request and default branch subjects for plan, the default branch's alone for apply |
+| Trust | an IAM OIDC provider for the issuer; each role allows `sts:AssumeRoleWithWebIdentity` on `aud` and `sub`: the pull-request and default branch subjects for plan, the apply job's own token alone for apply. `terragucci config identities` prints each policy |
 
 Root globs give each environment its own pair of roles:
 
@@ -348,10 +353,10 @@ identity:
 
 | Item | Value |
 |---|---|
-| Token audience | `https://iam.googleapis.com/` followed by `workload_identity_provider` |
+| Token audience | `https://iam.googleapis.com/` followed by `workload_identity_provider`; on GitLab and Forgejo an apply job's ends in `/apply`, so list both in the provider's allowed audiences |
 | A job with traded keys sets | `GOOGLE_OAUTH_ACCESS_TOKEN` and `CLOUDSDK_AUTH_ACCESS_TOKEN` |
 | A job with a token file sets | `GOOGLE_APPLICATION_CREDENTIALS`, an `external_account` file that reads the token from `credential_source.file` and exchanges it at `gcp.token_url` (default `https://sts.googleapis.com/v1/token`) for the stage's service account |
-| Trust | a pool and OIDC provider mapping `google.subject=assertion.sub`, admitting only your repo; grant `roles/iam.workloadIdentityUser` on each service account to `principal://iam.googleapis.com/projects/<number>/locations/global/workloadIdentityPools/<pool>/subject/<subject>`: pull-request and default branch for plan, default branch alone for apply |
+| Trust | a pool and OIDC provider with the attribute mapping and condition `terragucci config identities` prints. The mapping gives each token an `attribute.chant_stage` of `plan` or `apply`. Grant `roles/iam.workloadIdentityUser` on each service account to the member it prints, which ends in `/attribute.chant_stage/plan` or `/attribute.chant_stage/apply`, and remove the pool's other members |
 
 </TabItem>
 <TabItem label="Azure">
@@ -368,9 +373,9 @@ identity:
 
 | Item | Value |
 |---|---|
-| Token audience | `api://AzureADTokenExchange`, or `azure.audience`: `api://AzureADTokenExchangeUSGov` for Azure US Government, `api://AzureADTokenExchangeChina` for Azure China |
+| Token audience | `api://AzureADTokenExchange`, or `azure.audience`: `api://AzureADTokenExchangeUSGov` for Azure US Government, `api://AzureADTokenExchangeChina` for Azure China; on GitLab and Forgejo an apply job's ends in `/apply` |
 | The job sets, with a token file | `ARM_USE_OIDC=true` with `ARM_CLIENT_ID`, `ARM_TENANT_ID`, `ARM_SUBSCRIPTION_ID` and `ARM_OIDC_TOKEN_FILE_PATH` |
-| Trust | a federated credential on each app registration or user-assigned managed identity for the issuer, the audience and the exact subject: one for the pull request and one for the default branch on plan, the default branch alone on apply |
+| Trust | a federated credential on each app registration or user-assigned managed identity for the issuer, the audience and the exact subject: one for the pull request and one for the default branch on plan, the apply job's own token alone on apply |
 
 </TabItem>
 </Tabs>
@@ -385,7 +390,7 @@ The job asks the forge for one token per cloud. The state backend of each cloud 
 
 Each identity trusts the forge's issuer and checks the token's `sub` claim; [Environment variables and credentials](/terragucci/reference/environment/#cloud-roles-over-oidc) lists the issuer and the exact subjects each role trusts on each forge.
 
-Keep the apply role's trust to the default branch's subject. On GitLab a trust on `ref:*` lets any branch assume it. The waves an open pull request's `/terragucci apply` dispatches run the default branch's workflow and carry its subject, so apply before merge needs no trust change.
+Give the apply role the trust `terragucci config identities` prints. On GitLab a trust on `ref:*` lets any branch assume it. The waves an open pull request's `/terragucci apply` dispatches run the default branch's workflow and present the same token, so one trust serves both. After an upgrade, [write the pipeline and update the trust together](/terragucci/reference/threat-model/#update-the-trust-after-an-upgrade).
 
 With `reports.bucket` set, the report upload's credentials come from:
 

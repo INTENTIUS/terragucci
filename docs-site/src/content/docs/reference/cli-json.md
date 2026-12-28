@@ -50,6 +50,7 @@ With `--json`, these commands print only one JSON object on stdout.
 | `files` | Each file as `path`, `status` (`created`, `updated` or `unchanged`) and `content`. |
 | `notes` | Settings the pipeline does not act on, and flags the config overrides. |
 | `movedDefaults` | Present when there are some: each default that changed since the committed pipeline was written, as text, with the setting that keeps the earlier one. |
+| `applyTrust` | Present until `identity.apply_trust` is `separate`, when a job applies with a cloud identity: the trust to give each apply identity, as text. |
 | `delivery` | Present when the new pipeline delivers another way than the committed one: `from`, `to` and `keep`, the setting that keeps the committed way. |
 | `configNote` | Whether a `terragucci.yml` was used or written. |
 
@@ -195,6 +196,7 @@ Exit 0 when handled, and 1 when a rollout `respond rollout` continued could not 
 | `forge` | `github`, `gitlab` or `forgejo` |
 | `repository` | `host`, `path` (`owner/name`, or a GitLab project's full path) and `default_branch`; on Forgejo, `owner_id` and `repo_id` when given |
 | `environments` | one entry per environment, in the config's order, then `default` for the roots in no environment when there are any, or when the roots were not read |
+| `trust` | the trust each identity needs, whole: `aws` (`role`, `jobs` and `policy`, a JSON string), `gcp` (`provider`, `audiences`, `jobs`, `condition`, `mapping` and `bindings`, each a `serviceAccount` and its `members`), `azure` (`clientId`, `jobs` and `credentials`), `pulumi`, and `placeholders` to fill in |
 
 Each entry:
 
@@ -204,17 +206,17 @@ Each entry:
 | `environment` | `false` for `default` |
 | `root_globs` | the environment's `roots`; for `default`, the top-level `roots`, or `null` when roots are detected |
 | `roots` | the repo's roots in the entry, found as `config check` finds them; `null` for a [control repo](/terragucci/concepts/control-repo/)'s project, or with `--no-roots` |
-| `stages` | `plan` (the pull request's plan job), `decide` (each wave's deciding job, as below), `confirm` (with `apply.when: pull-request`, the job the push after a merge runs; `null` otherwise), `apply` (the default branch's apply jobs) and `drift` (the scheduled drift job, `null` when `drift` is off) |
+| `stages` | `plan` (the pull request's plan job), `replan` (GitHub and Forgejo; `null` on GitLab), `ephemeral-plan`, `ephemeral` and `ephemeral-sweep` (with `ephemeral`; `null` otherwise), `decide` (each wave's deciding job, as below), `confirm` (with `apply.when: pull-request`, the job the push after a merge runs; `null` otherwise), `apply` (the default branch's apply jobs) and `drift` (the scheduled drift job, `null` when `drift` is off) |
 
 Each stage:
 
 | Field | Holds |
 |---|---|
 | `runner` | `labels` and `group` (a GitHub runner group, or `null`); `null` when `runner` gives the stage none. For `apply`, the environment's `runner` (its `apply`) over the top-level one; `decide` runs on the top-level apply runner |
-| `forge_environment` | for `apply` on GitHub and GitLab, the environment's `forge_environment`, which defaults to its name; `null` for the other stages, on Forgejo, for `default`, and in a Terragrunt repo |
+| `forge_environment` | for `apply` on GitHub and GitLab, the environment's `forge_environment`, which defaults to its name. On GitHub, `terragucci-apply` for `default` and in a Terragrunt repo, and `terragucci-review` for `ephemeral` and `ephemeral-sweep`. `null` otherwise |
 | `token` | `issuer`, `subject` (the `sub` claim), `subject_pattern`, `claims` and `placeholders`, as below |
 | `aws` | `role` (`null` when only `oidc.roles` names roles), `root_roles` (roots whose role is another, by `oidc.roles`), `audience` (for `apply`, the environment's `oidc.audience` over `oidc.audience`), `trusts`, and `assume_role_policy`, the role's trust policy as a JSON string with a statement for each stage in `trusts`; `null` without AWS roles |
-| `gcp` | `service_account`, `root_service_accounts`, `workload_identity_provider`, `audience` (the provider's full name), `trusts`, and `attribute_condition`, a CEL condition for the provider that holds for each stage in `trusts`; `null` without `oidc.gcp` |
+| `gcp` | `service_account`, `root_service_accounts`, `workload_identity_provider`, `audience` (the provider's full name), `trusts`, and `attribute_condition`, a CEL condition for the provider that holds for each stage in `trusts`; `null` without `oidc.gcp`. The provider's attribute mapping and the accounts' bindings are in `trust.gcp` |
 | `azure` | `client_id`, `root_client_ids`, `tenant_id`, and a federated credential's `issuer`, `subject` and `audiences` (`oidc.azure.audience`, by default `api://AzureADTokenExchange`); for a subject pattern, `subject` is `null` and `claims_matching_expression` holds a flexible federated credential's expression; `null` without `oidc.azure` |
 | `runtime` | on `apply` with [`apply.runtime`](/terragucci/reference/config/#apply-on-a-runtime), and absent otherwise: `name`, `profile`, `machines` (each `wave`, `group`, `share`, `name` and `subject`) and `project`, the CodeBuild project on `aws`. `token` is then the first machine's and the trust fields accept every machine's; on `aws` they are for `apply.runtime.role`, which the forge's job takes |
 
@@ -222,17 +224,17 @@ The plan, decide, confirm and drift stages take the plan identities, and apply t
 
 `decide` is set when each environment's roots apply in jobs of their own, or when roles by glob tell the roots apart: each wave then has a job on the default branch that plans every root with the plan identities, on the plan audience, and decides the wave's gate, before each group's apply job. With `apply.when: pull-request` it is set too, for each wave's plan job. Otherwise it is `null` when a wave applies in one job, as in a Terragrunt repo. With the roots not read, an entry has `decide` whenever the config has environments.
 
-A role has one trust policy, so `trusts` lists every stage of the entry whose jobs take the same identity, and `assume_role_policy` and `attribute_condition` accept each of them: the plan role's names the plan, deciding, confirm and drift jobs. An Azure client takes a federated credential per subject: give it one for each of those stages' `subject`.
+A role has one trust policy, so `trusts` lists every stage of the entry whose jobs take the same identity, and `assume_role_policy` and `attribute_condition` accept each of them: the plan role's names the plan, re-plan, deciding, confirm and drift jobs. An Azure client takes a federated credential per subject: give it one for each of those stages' `subject`.
 
 The subject, by forge:
 
 | Forge | `plan` | `apply` | `decide`, `confirm` and `drift` |
 |---|---|---|---|
-| GitHub | `repo:<owner>/<repo>:pull_request` | `repo:<owner>/<repo>:environment:<forge environment>`; for `default`, `repo:<owner>/<repo>:ref:refs/heads/<default branch>` | `repo:<owner>/<repo>:ref:refs/heads/<default branch>` |
+| GitHub | `repo:<owner>/<repo>:pull_request` | `repo:<owner>/<repo>:environment:<forge environment>`; for `default`, `repo:<owner>/<repo>:environment:terragucci-apply` | `repo:<owner>/<repo>:ref:refs/heads/<default branch>` |
 | GitLab | `project_path:<path>:ref_type:branch:ref:*`, a pattern, since a merge request pipeline's token names its source branch | `project_path:<path>:ref_type:branch:ref:<default branch>` | the same as `apply` |
 | Forgejo | `repo:<owner>-<owner id>/<repo>-<repo id>:pull_request` | `repo:<owner>-<owner id>/<repo>-<repo id>:ref:refs/heads/<default branch>` | the same as `apply` |
 
-On GitLab an apply job with a forge environment also carries `environment`, `environment_protected` and `ref_protected`, which `claims` lists with the values the trust expects (`"true"` for both protections). AWS reads no claim of a GitLab token but `sub` and `aud`, so an AWS role on GitLab tells jobs apart by their subject and their audience alone. GCP's `attribute_condition` checks `environment`, `environment_protected` and `ref_protected` as well as `sub`. Forgejo has no deployment environments: every apply job on the default branch presents the same subject.
+On GitLab an apply job with a forge environment also carries `environment`, `environment_protected` and `ref_protected`, which `claims` lists with the values the trust expects (`"true"` for both protections). AWS reads no claim of a GitLab token but `sub` and `aud`, so an AWS role on GitLab tells jobs apart by their subject and their audience alone. GCP's `attribute_condition` checks `environment`, `environment_protected` and `ref_protected` as well as `sub`. Forgejo has no deployment environments: every apply job on the default branch presents the same subject. On GitLab and Forgejo an apply job's `audience` ends in `/apply`, unless the config names one for the apply alone. On GitHub `claims` holds the default branch in `ref`, which the AWS and GCP trust check.
 
 The issuer is `https://token.actions.githubusercontent.com` on github.com and `https://<host>/_services/token` on GitHub Enterprise Server, the instance's URL on GitLab, and `https://<host>/api/actions` on Forgejo. The AWS trust policy names the OIDC provider `arn:<partition>:iam::<account>:oidc-provider/<issuer without https://>` in the role's own account, and checks `aud` and `sub` with `StringEquals`, or `sub` with `StringLike` for a pattern.
 
@@ -260,6 +262,9 @@ The issuer is `https://token.actions.githubusercontent.com` on github.com and `h
 | `variable` | a GitLab variable in an environment, as `<name> in <environment>` |
 | `protected-branch` | a Forgejo branch |
 | `trust` | an AWS role ARN, a GCP provider's resource name, or an Azure app's client id |
+| `stage-mapping` | a GCP provider's resource name, whose attribute mapping tells an apply job's token from a plan job's |
+| `apply-trust` | `identity.apply_trust`, a `mismatch` until it is `separate` |
+| `separate-identity` | an identity both the apply and a plan or an ephemeral environment take |
 
 ## query
 

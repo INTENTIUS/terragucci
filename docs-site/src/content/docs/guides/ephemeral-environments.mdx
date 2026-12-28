@@ -83,6 +83,8 @@ It records the approval at chant's gate `pr-env` of op `pr-12`, in `_gates/pr-12
 | `ephemeral-down`, the sweep | its roots, for the destroy | apply | reads, and is gone before the code starts |
 | `ephemeral-record`, and the sweep's record job | no | none | pushes the records to `chant/lifecycle` |
 
+Here "apply" is the identity [`identity.ephemeral`](/terragucci/reference/threat-model/#ephemeral-environments) names. Give it these environments' resources and states alone, since the pull request's code runs with it. Without it these jobs take your environments' own apply identity, and `terragucci forge check` fails.
+
 On GitLab every job uses the project token, whose scopes are the ones you gave it. A job that runs the merge request's code unsets it first.
 
 With `identity: apply` under `ephemeral`, one `ephemeral` job plans, waits and applies, all with the apply role. `ephemeral-record` follows it. An approval there names the plan's digest alone, so it also covers a later push that plans the same, and a plan with nothing to change restarts the TTL.

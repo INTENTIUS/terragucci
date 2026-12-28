@@ -1001,7 +1001,8 @@ The flags are those of `config identities`, and:
 | GitLab | each forge environment is protected; every runner of the project that carries an apply runner's tags runs on protected refs only (`ref_protected`); each variable the apply jobs read (`pass.secrets`, `pass.vars`, the `cost` key, the `notify` secrets) has a definition scoped to the environment and protected |
 | Forgejo | the default branch and each [`apply.branches`](/terragucci/reference/config/#apply-from-other-branches) branch is protected |
 | AWS | each role's trust admits each job the contract names, and no other: a `sub` or `aud` the contract does not name, a wildcard wider than its pattern, a statement with no `sub` or `aud` condition, another OIDC provider or account is a mismatch |
-| GCP | the workload identity provider's `attribute_condition` is the contract's or narrower: each of its `\|\|` terms holds every `&&` part of a term of the contract's |
+| GCP | the workload identity provider's `attribute_condition` is the contract's or narrower: each of its `\|\|` terms holds every `&&` part of a term of the contract's. Its attribute mapping tells an apply job's token from a plan job's |
+| `terragucci.yml` | `identity.apply_trust` is `separate`, and the apply shares no identity with a plan or an [ephemeral environment](/terragucci/reference/threat-model/#ephemeral-environments); fails until both hold |
 | Azure | each app's federated credentials are the contract's issuer, subject (or expression) and audiences; a credential the contract does not name is a mismatch |
 
 Each row's status is one of these.

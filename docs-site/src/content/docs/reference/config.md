@@ -194,7 +194,7 @@ dashboards: true
 | `telemetry` | none | `endpoint`, the collector's OTLP/HTTP base URL, which every job gets as `OTEL_EXPORTER_OTLP_ENDPOINT` unless `env` sets that; `headers_secret`, the secret holding `OTEL_EXPORTER_OTLP_HEADERS`; `trace_url`, a trace link with `{trace_id}` |
 | `token_env` | `GITHUB_TOKEN`, `GITLAB_TOKEN` or `FORGEJO_TOKEN`, by forge | the forge token `control reconcile`, `rollout` and `respond --mode apply` use |
 | `oidc` | none | the earlier spelling of `identity`, still read |
-| `identity` | none | `identity.plan.<cloud>` and `identity.apply.<cloud>`, the read-only and the write identity in each cloud: `aws` a role ARN, `gcp` a service account, `azure` a client id. `plan_role` and `apply_role`, `gcp.plan_service_account` and `azure.plan_client_id`, with their `apply_` pairs, say the same. `identity.gcp` holds the workload identity provider, `identity.azure` the tenant and subscription, and `identity.roles` AWS roles by root glob; see [Cloud roles over OIDC](/terragucci/reference/environment/#cloud-roles-over-oidc) |
+| `identity` | none | `identity.plan.<cloud>` and `identity.apply.<cloud>`, the read-only and the write identity in each cloud: `aws` a role ARN, `gcp` a service account, `azure` a client id. `plan_role` and `apply_role`, `gcp.plan_service_account` and `azure.plan_client_id`, with their `apply_` pairs, say the same. `identity.gcp` holds the workload identity provider, `identity.azure` the tenant and subscription, and `identity.roles` AWS roles by root glob. `identity.ephemeral.<cloud>` is the identity an [ephemeral environment](#ephemeral-environments) applies with, and `identity.apply_trust: separate` says your clouds hold the trust `config identities` prints; see [Cloud roles over OIDC](/terragucci/reference/environment/#cloud-roles-over-oidc) |
 | `parallelism` | 3 for GitLab-managed state, else 4 | roots planned at once, and planned and applied at once in a wave, with their inits taking turns on the provider cache; Terragrunt uses `terragrunt.parallelism`. Each root running starts its own providers: with the AWS provider, about 800 MB each, so 4 fit a 7 GB runner and 16 need about 13 GB |
 | `terragrunt` | detected | Terragrunt settings: `version`, `exclude`, `parallelism`, `dependents`, `credentials` |
 | `atmos` | detected | Atmos settings: `version`, the Atmos release every job installs (default: the one this terragucci release pins). Set only in a repo with `atmos.yaml` at its root, and never beside `terragrunt`; see [Use Atmos](/terragucci/guides/use-atmos/) |
@@ -523,6 +523,8 @@ Every apply and destroy is a line in `_pr-envs/records.jsonl` on [`chant/lifecyc
 |---|---|---|
 | `plan-then-apply` (default) | `ephemeral-plan` runs the pull request's code with the plan identity. `ephemeral-check` holds no cloud identity and runs none of that code. `ephemeral` starts with the apply identity once the check finds the approval | the head commit with its plan |
 | `apply` | `ephemeral` plans and applies with the apply identity | the plan |
+
+The apply identity of these jobs is `identity.ephemeral.<cloud>`. Without it they take your environments' own apply identity, and `forge check` fails ([Ephemeral environments](/terragucci/reference/threat-model/#ephemeral-environments)).
 
 The jobs that run the pull request's code hold no forge token that can write. `ephemeral-record` pushes the record of an apply or a destroy to `chant/lifecycle`, and it runs none of that code; `sweep-record` does the same for the sweep.
 

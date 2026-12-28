@@ -229,6 +229,8 @@ identity:
 | `azure.tenant_id`, `azure.subscription_id` | the Entra ID tenant and the subscription the jobs work in |
 | `azure.plan_client_id`, `azure.apply_client_id` | the identities plan and apply sign in as |
 | `azure.roles` | client IDs by root glob, `{ plan, apply }` each; a root no glob matches takes `azure.plan_client_id` and `azure.apply_client_id`. Plain roots only |
+| `ephemeral.aws`, `ephemeral.gcp`, `ephemeral.azure` | the role ARN, service account or client id an [ephemeral environment](/terragucci/reference/threat-model/#ephemeral-environments) applies and is destroyed with; one neither plan nor apply takes |
+| `apply_trust` | `separate` once your clouds hold the trust `config identities` prints ([Update the trust after an upgrade](/terragucci/reference/threat-model/#update-the-trust-after-an-upgrade)) |
 
 Plan runs the pull request's code, so it gets the read-only role. The config rejects one role for both. Forks get no plan job, so nothing reaches their pull requests.
 
@@ -244,15 +246,15 @@ Your role's trust policy must accept the forge's issuer and your repo. Forgejo n
 | GitLab | your GitLab URL |
 | Forgejo | your Forgejo URL followed by `/api/actions` |
 
-The plan role is used on the pull request and on the default branch: re-plan, drift and `confirm` run the default branch's workflow. Trust both subjects for plan, and only the default branch's for apply. A re-plan trades its token for the plan role before the pull request's code runs, so that code never holds a token the apply role trusts. With `oidc.azure` it does not: the azurerm provider takes only the token ([Re-plan](/terragucci/reference/threat-model/#re-plan)).
+The plan role is used on the pull request and on the default branch: re-plan, drift and `confirm` run the default branch's workflow. Trust both subjects for plan, and an apply job's own token for apply. A re-plan trades its token for the plan role before the pull request's code runs. With `oidc.azure` the azurerm provider takes only the token, so that code can read it, and the apply identity's trust refuses it ([Re-plan](/terragucci/reference/threat-model/#re-plan)).
 
 | Forge | Plan role trusts | Apply role trusts |
 |---|---|---|
-| GitHub | `repo:<owner>/<repo>:pull_request` and `repo:<owner>/<repo>:ref:refs/heads/<default branch>` | `repo:<owner>/<repo>:ref:refs/heads/<default branch>` |
-| GitLab | `project_path:<group>/<project>:ref_type:branch:ref:*` | `project_path:<group>/<project>:ref_type:branch:ref:<default branch>` |
-| Forgejo | `repo:<owner>-<owner id>/<repo>-<repo id>:pull_request` and `repo:<owner>-<owner id>/<repo>-<repo id>:ref:refs/heads/<default branch>` | `repo:<owner>-<owner id>/<repo>-<repo id>:ref:refs/heads/<default branch>` |
+| GitHub | `repo:<owner>/<repo>:pull_request` and `repo:<owner>/<repo>:ref:refs/heads/<default branch>` | `repo:<owner>/<repo>:environment:terragucci-apply` |
+| GitLab | `project_path:<group>/<project>:ref_type:branch:ref:*` | `project_path:<group>/<project>:ref_type:branch:ref:<default branch>`, with the audience `<audience>/apply` |
+| Forgejo | `repo:<owner>-<owner id>/<repo>-<repo id>:pull_request` and `repo:<owner>-<owner id>/<repo>-<repo id>:ref:refs/heads/<default branch>` | `repo:<owner>-<owner id>/<repo>-<repo id>:ref:refs/heads/<default branch>`, with the audience `<audience>/apply` |
 
-With [`environments`](/terragucci/reference/config/#environments), an environment's apply jobs on GitHub run in its forge environment, so their subject is `repo:<owner>/<repo>:environment:<name>` in place of the ref's, and the environment's apply role trusts that subject alone ([Trust per environment](#trust-per-environment)). Plan jobs run in no forge environment and keep the subjects above.
+With [`environments`](/terragucci/reference/config/#environments), an environment's apply jobs on GitHub run in its forge environment, so their subject is `repo:<owner>/<repo>:environment:<name>` in place of `terragucci-apply`'s, and the environment's apply role trusts that subject alone ([Trust per environment](#trust-per-environment)). Plan jobs run in no forge environment and keep the subjects above.
 
 On GitLab a merge request's plan job carries its source branch in the subject, so the plan role trusts every branch of the project. Anyone who can push a branch can assume it; keep it read-only. Azure matches a federated credential's subject exactly, so on GitLab the plan identity needs a credential that matches on a claims expression instead.
 
@@ -264,7 +266,7 @@ In a Terragrunt repo, roles can follow unit paths ([The generated pipeline](/ter
 
 ### Audience per stage
 
-A string `audience`, or none, gives every job's AWS token the same audience. A map gives each stage's jobs their own, so a role's trust can tell a plan job's token from an apply job's even when both carry the default branch's subject:
+A string `audience`, or none, gives every job's AWS token the same audience, and on GitLab and Forgejo an apply job's token that audience with `/apply` added. A map names each stage's audience, and an apply job's token carries the `apply` one as written:
 
 ```yaml
 identity:
@@ -279,12 +281,12 @@ identity:
 | Key | Jobs whose AWS token carries it |
 |---|---|
 | `plan` | `plan`, `replan`, and with `apply.when: pull-request` each `apply-wave-<k>-plan` |
-| `apply` | the apply waves and their share and group jobs (an environment's `oidc.audience` replaces it for its group's jobs), `confirm`, `ephemeral`, `ephemeral-down` and the ephemeral sweep. `ephemeral-plan` carries the plan audience, and so does the deciding job of a wave split into a job per identity. A wave split into a job per identity decides in a job that carries the plan audience |
+| `apply` | the apply waves and their share and group jobs (an environment's `oidc.audience` replaces it for its group's jobs), and `confirm`. On GitHub `ephemeral`, `ephemeral-down` and the ephemeral sweep carry it too; on GitLab and Forgejo they carry it with `/review` added. `ephemeral-plan` carries the plan audience, and so does the deciding job of a wave split into a job per identity. A wave split into a job per identity decides in a job that carries the plan audience |
 | `drift` | `drift` |
 
 A stage the map leaves out keeps `sts.amazonaws.com`. `config check` refuses any other key and an empty audience.
 
-Each role's trust condition on `aud` lists the audiences of the jobs that assume it. The apply role lists the apply audience alone. The plan role lists the plan audience, the drift audience when `drift` is set, and the apply audience when `apply.when: pull-request` is set: `confirm` is an apply job that plans with the plan role. GCP and Azure tokens keep their audiences.
+Each role's trust condition on `aud` lists the audiences of the jobs that assume it. The apply role lists the apply audience alone. The plan role lists the plan audience, the drift audience when `drift` is set, and the apply audience when `apply.when: pull-request` is set: `confirm` is an apply job that plans with the plan role. The map names AWS audiences; GCP and Azure tokens take their cloud's.
 
 On GitHub and Forgejo, a step that takes the job's cloud identity logs in first with chant's login, then starts again without `ACTIONS_ID_TOKEN_REQUEST_URL` and `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, map or not, so nothing the step runs can ask for another audience. On Forgejo `ACTIONS_ID_TOKEN_REQUEST_TOKEN` is the same token as the run's `ACTIONS_RUNTIME_TOKEN`, which the forge accepts as the run's token. On GitLab, each job's `id_tokens` declares its stage's audience alone, and the login unsets them once each is in its file ([Token audiences per stage](/terragucci/reference/threat-model/#token-audiences-per-stage)).
 
@@ -313,7 +315,7 @@ A role's trust tells one environment's apply job from another's on the default b
 | GitLab | the environment's `oidc.audience` in the role's `aud` condition, with `sub` limited to the default branch's ref; AWS cannot read GitLab's environment claims | an attribute condition on `assertion.environment`, `assertion.environment_protected` and `assertion.ref_protected` | a federated credential that matches on the same claims with a claims expression |
 | Forgejo | one ref's jobs carry the same subject, so a role cannot tell environments apart: keep them apart with a repo per environment, or a protected branch per environment | the same | the same |
 
-On GitHub the environment's subject no longer names the ref, so set the environment's deployment branch rule to the default branch alone; it is what keeps another branch's job out. A job in no environment (the wave's deciding job, and the `default` group's job) keeps the ref's subject, so the plan roles and the top-level apply role keep trusting it. On GitLab, protect the environment so that only those who may deploy to it can run its jobs. With an environment's `audience`, every group's job and the deciding job on GitHub and Forgejo fetch their tokens first and drop the token-request variables, as with the audience map.
+On GitHub the environment's subject no longer names the ref, so set the environment's deployment branch rule to the default branch alone; it is what keeps another branch's job out. The wave's deciding job runs in no environment and keeps the ref's subject, which the plan roles trust. The `default` group's job runs in `terragucci-apply`, which the top-level apply role trusts. On GitLab, protect the environment so that only those who may deploy to it can run its jobs. With an environment's `audience`, every group's job and the deciding job on GitHub and Forgejo fetch their tokens first and drop the token-request variables, as with the audience map.
 
 ### The apply job's own check
 

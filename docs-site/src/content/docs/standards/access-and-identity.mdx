@@ -37,10 +37,10 @@ Each row names who may take the action, what enforces it, and the key that chang
 | Answer a decision point, with `apply.point` | the point's deciders, to its quorum; a relayed click counts as the clicker, and an agent counts for nobody | chant's points | `apply.point` and the workspace's points file, at base |
 | Approve from Slack or Teams | the chat platform's sign-in, the user's line in the signers file, and a relay token that can only approve; under `sealed` the relay records nothing ([relay checks](/terragucci/reference/threat-model/#the-chat-relay)) | the relay, in your cloud | `notify.relay` |
 | Approve a state migration | `terragucci approve <name>` from a checkout, signed under `sealed`; a pull request review and a chat click never count | wave 1's job | `approval`, at base |
-| Approve a pull request's ephemeral environment | `terragucci approve ephemeral <n>`, signed under `sealed` | the `ephemeral-check` job, before the job with the apply identity starts | `ephemeral` and `approval`, at base |
+| Approve a pull request's ephemeral environment | `terragucci approve ephemeral <n>`, signed under `sealed` | the `ephemeral-check` job, before the job that applies starts. That job takes `identity.ephemeral`, an identity for these environments alone | `ephemeral`, `identity.ephemeral` and `approval`, at base |
 | Override a policy denial | the people `policy.override` lists, or an entry for the root and the rules that denied it; a role in an entry counts only under `sealed` ([scoped overriders](/terragucci/reference/policy/#scoped-overriders)) | the wave's job | `policy.override`, at base |
 | Change what the policy holds, releases or denies | whoever merges the change: a pull request's own policy edits take effect once it merges | branch protection | `policy` and the policy directory, at base |
-| Apply | the apply role, whose trust names the default branch alone; with `environments` or `oidc.roles`, a role per environment ([Scoping by environment](#scoping-by-environment)) | the cloud's trust | `oidc` |
+| Apply | the apply role, whose trust accepts an apply job's own token and refuses a plan job's ([The apply job's token](/terragucci/reference/threat-model/#the-apply-jobs-token)); with `environments` or `oidc.roles`, a role per environment ([Scoping by environment](#scoping-by-environment)) | the cloud's trust | `oidc` |
 | Read or write a state | cloud IAM on each role's state keys; `config check` warns when one role reaches two environments | the cloud | the roles' policies |
 | Release a state lock a killed job left | anyone whose own cloud identity can reach the lock, once an approval the mode counts names its ID | `state unlock`, which first checks that no run older than the lock is alive | `approval` |
 | Export a state version | anyone whose own cloud identity can read the state, once someone other than the requester approved the request ([export](/terragucci/guides/export-a-state-version/)) | `state export` | `approval` |
@@ -86,10 +86,22 @@ The mode is read at base, as are the signers file and [`chant.workspace.json`](/
 | `environments` on GitHub, each apply role trusting its environment's subject | kept apart: the job's token names its forge environment, whose deployment branch rule keeps other branches out |
 | `environments` on GitLab | kept apart on AWS by each environment's `oidc.audience`, and on GCP and Azure by the token's environment claims |
 | `environments` on Forgejo | not kept apart: every job of one ref carries the same subject; use a repo or a protected branch per environment |
-| `oidc.roles` without `environments`, on any forge | not kept apart: the groups' jobs run in no forge environment and carry the default branch's subject. A role per environment keeps a root from using another environment's identity by accident; it does not stop code in one group's job from assuming another group's role. `config check` names the groups ([`terragucci-shared-subject`](/terragucci/reference/tips/#terragucci-shared-subject)) |
+| `oidc.roles` without `environments`, on any forge | not kept apart: the groups' jobs carry the same token: on GitHub the environment `terragucci-apply`, on GitLab and Forgejo the default branch's subject and the apply audience. A role per environment keeps a root from using another environment's identity by accident; it does not stop code in one group's job from assuming another group's role. `config check` names the groups ([`terragucci-shared-subject`](/terragucci/reference/tips/#terragucci-shared-subject)) |
 | a Terragrunt repo | one job per wave, holding every unit's roles |
 
 The wave's deciding job holds every environment's plan identities and no apply identity. [Separate environments](/terragucci/guides/separate-environments/) has the forge and cloud settings for each row, and `terragucci forge check` reads them back.
+
+## Cloud trust
+
+Each cloud decides which jobs may take an identity, by the claims of the job's OIDC token:
+
+| Identity | Its trust accepts |
+|---|---|
+| plan | the pull request's plan job, and on the default branch the re-plan, deciding, `confirm` and drift jobs |
+| apply | an apply job's own token: on GitHub the environment `terragucci-apply` or the one `environments` names, on GitLab and Forgejo the apply audience |
+| `identity.ephemeral` | the jobs that apply and destroy a pull request's copy: on GitHub the environment `terragucci-review`, on GitLab and Forgejo the review audience |
+
+`terragucci config identities` prints each trust in full, and `terragucci forge check` compares it with your cloud's. A pull request's code never starts with a token the apply trust accepts. The [threat model](/terragucci/reference/threat-model/#pull-request-code) says how each forge holds that, with its limits on GitLab and Forgejo. After an upgrade, [write the pipeline and update the trust together](/terragucci/reference/threat-model/#update-the-trust-after-an-upgrade).
 
 ## Next
 

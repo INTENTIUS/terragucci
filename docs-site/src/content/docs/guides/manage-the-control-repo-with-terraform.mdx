@@ -59,7 +59,7 @@ Two data sources read a `terragucci.yml` and give back what each environment's j
 | Data source | Gives |
 |---|---|
 | `terragucci_environments` | `environments`: each environment by name, and `default` for the roots in none, with its `roots` and its `plan`, `decide`, `confirm`, `apply` and `drift` stages. Each stage has `runner_labels`, `runner_group`, `forge_environment`, `issuer`, `subject`, `claims`, and `aws`, `gcp` and `azure` with each identity, its audience and its trust. |
-| `terragucci_trust_policy` | for one `environment`, `stage` and `cloud`: `aws_assume_role_policy` (JSON), `gcp_attribute_condition` (CEL), or `azure_issuer`, `azure_subject` and `azure_audiences`. The AWS policy and the GCP condition accept every job that takes the stage's role or service account, which `trusts` lists: a plan role's accepts the plan, deciding, confirm and drift jobs |
+| `terragucci_trust_policy` | for one `environment`, `stage` and `cloud`: `aws_assume_role_policy` (JSON), `gcp_attribute_condition` (CEL), or `azure_issuer`, `azure_subject` and `azure_audiences`. The AWS policy and the GCP condition accept every job that takes the stage's role or service account, which `trusts` lists: a plan role's accepts the plan, re-plan, deciding, confirm and drift jobs |
 
 Both take `path`, a local `terragucci.yml`, and read the roots beside it. `project` names one of its projects when it lists projects. `repository` and `default_branch` say which repository the jobs run in when the project key or the origin remote does not; `default_branch` defaults to `main`.
 
@@ -148,10 +148,13 @@ resource "google_iam_workload_identity_pool_provider" "prod_apply" {
   attribute_mapping                  = { "google.subject" = "assertion.sub" }
   attribute_condition                = data.terragucci_trust_policy.prod_apply.gcp_attribute_condition
   oidc {
-    issuer_uri = data.terragucci_trust_policy.prod_apply.issuer
+    issuer_uri        = data.terragucci_trust_policy.prod_apply.issuer
+    allowed_audiences = [data.terragucci_trust_policy.prod_apply.audience]
   }
 }
 ```
+
+This provider serves the apply alone. A provider that serves both stages needs the trust under `trust.gcp` in `terragucci config identities --json`.
 
 On GitLab, AWS reads only a token's `sub` and `aud`, so `aws_assume_role_policy` checks those two.
 
