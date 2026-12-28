@@ -15,7 +15,8 @@ import { CHANT_CONFIG, chantConfigObject, chantConfigText, chantConfigWrittenByT
 import { applyRuntimeOf, runtimeNotes, waveRuntime } from "./apply-runtime";
 import { foldPipelineSource, PIPELINE_FILE } from "@intentius/chant/pipeline";
 import { settingsProblems, unreadSettings } from "./settings-check";
-import { delivery, deliveryChange, NO_PROMOTION_NOTE } from "./delivery";
+import { delivery, NO_PROMOTION_NOTE, type DeliveryChange } from "./delivery";
+import { movedNotices } from "./moved-defaults";
 import { RECHECK_SCHEDULE, RELEASE_PATHS, releaseFiles } from "./render-release";
 import { environmentSetsOf, pipelineTextFromSpec, pipelineWrittenByTerragucci } from "./pipeline";
 import { PROMOTION_COMPONENTS, promotionComponentsText, promotionComponentsWrittenByTerragucci, promotionPlan } from "./promotion";
@@ -130,6 +131,8 @@ export interface InitOptions {
   env?: NodeJS.ProcessEnv;
   /** The digests of terragucci's images, keyed by `<repository>:<tag>`. Default: the table this release's build carries, which a checkout has none of. */
   imageDigests?: Record<string, string>;
+  /** Called once with the defaults and the delivery that change for this repo, before any file is written. */
+  announce?: (lines: string[], files: PlannedFile[]) => void;
 }
 
 /** A live root's record store and estate, as choudoufu resolved them, and what chant's bucket check found. */
@@ -197,6 +200,10 @@ export interface InitResult {
   files: PlannedFile[];
   /** Settings the pipeline does not act on yet, with why. */
   notes: string[];
+  /** The defaults that moved for this repo and the change of delivery, as `announce` was given them. */
+  moved: string[];
+  /** Set when the files written here deliver another way than the committed ones. */
+  delivery?: DeliveryChange;
   configNote: string;
 }
 
@@ -466,9 +473,9 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
   if (delivered.problems.length) throw new ConfigError(delivered.problems.join("; "), delivered.problems);
   notes.push(...delivered.kept, ...unreadSettings(delivered.settings));
   const applyWhen = applyWhenOf(delivered.settings);
-  const change = options.settings ? undefined : deliveryChange(repo, delivered.settings);
-  if (change) notes.push(...change.lines);
-  else if (settings.apply?.when === undefined && !settings.promotion?.length && settings.environments) notes.push(NO_PROMOTION_NOTE);
+  const own: ProjectSettings = { ...(options.settings ?? loaded), ...(approval.explicit && !configured ? { approval: approval.value } : {}) };
+  const moved = movedNotices(repo, own, delivered.settings, { control: options.settings !== undefined });
+  if (!moved.delivery && settings.apply?.when === undefined && !settings.promotion?.length && settings.environments) notes.push(NO_PROMOTION_NOTE);
   if (applyWhen === "release" && evidence) notes.push("evidence: a promote's waves sign no plan and policy checks of their own; the pull request's plan and policy checks are signed as before");
   const pipeline = prowJobs ?? renderPipeline({
     ...(applyWhen === "release" ? { release: settings.promotion! } : {}),
@@ -804,8 +811,9 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
   });
   files.push(planFile(componentsPath, componentsJson(components)));
 
+  if (moved.lines.length > 0) options.announce?.(moved.lines, files);
   if (!options.dryRun) writePlannedFiles(files);
-  return { roots, rootReasons, layers, ...(terragrunt ? { terragrunt } : {}), ...(atmos ? { atmos } : {}), ...(terramate ? { terramate } : {}), binary, image: imageName(settings.image) ?? imageReference(ref), version, pins, rangeConflicts: conflicts, forge: forgeChoice, records, files, notes, configNote };
+  return { roots, rootReasons, layers, ...(terragrunt ? { terragrunt } : {}), ...(atmos ? { atmos } : {}), ...(terramate ? { terramate } : {}), binary, image: imageName(settings.image) ?? imageReference(ref), version, pins, rangeConflicts: conflicts, forge: forgeChoice, records, files, notes, moved: moved.lines, ...(moved.delivery ? { delivery: moved.delivery } : {}), configNote };
 }
 
 /**
@@ -1053,6 +1061,8 @@ export function initJson(repo: string, r: InitResult, dryRun: boolean): Record<s
     image: r.image,
     files: r.files.map((f) => ({ path: relative(repo, f.path), status: f.status, content: f.content })),
     notes: r.notes,
+    ...(r.moved.length > 0 ? { movedDefaults: r.moved } : {}),
+    ...(r.delivery ? { delivery: { from: r.delivery.from, to: r.delivery.to, keep: r.delivery.keep } } : {}),
     configNote: r.configNote,
   };
 }

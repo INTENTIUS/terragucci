@@ -30,6 +30,8 @@ export const MOVE_GUIDE = "https://intentius.io/terragucci/guides/choose-when-to
 export interface DeliveryChange {
   from: "merge" | "release";
   to: "merge" | "release";
+  /** The setting that keeps the committed mode. */
+  keep: string;
   /** The lines to print, the first one naming the change. */
   lines: string[];
 }
@@ -43,8 +45,15 @@ export function committedDelivery(repo: string): "merge" | "release" | undefined
   return deliversByRelease(committedPipeline(repo)) ? "release" : "merge";
 }
 
-/** The change the config makes to how the committed files deliver, or undefined when they agree. An apply before merge is a mode of its own and no part of this. */
-export function deliveryChange(repo: string, settings: Pick<ProjectSettings, "apply" | "promotion">): DeliveryChange | undefined {
+/**
+ * The change the config makes to how the committed files deliver, or undefined
+ * when they agree. An apply before merge is a mode of its own and no part of
+ * this. With `control` the settings are a control repo's for the project
+ * checked out at `repo`, and the lines say so.
+ */
+export function deliveryChange(repo: string, settings: Pick<ProjectSettings, "apply" | "promotion">, o: { control?: boolean } = {}): DeliveryChange | undefined {
+  const config = o.control ? "the control repo" : "terragucci.yml";
+  const place = o.control ? "for this project in the control repo" : "in terragucci.yml";
   const to = applyWhenOf(settings);
   const from = committedDelivery(repo);
   if (!from || to === "pull-request" || from === to) return undefined;
@@ -53,20 +62,22 @@ export function deliveryChange(repo: string, settings: Pick<ProjectSettings, "ap
     return {
       from,
       to,
+      keep: "apply: { when: merge }",
       lines: [
-        "delivery changes from merge to release: the committed workflows apply on merge, and terragucci.yml now applies each environment from a release",
+        `delivery changes from merge to release: the committed workflows apply on merge, and ${config} now applies each environment from a release`,
         `  a merge then cuts a release and applies nothing, and terragucci promote --to ${first} --release <label> applies it to ${first}`,
-        `  ${settings.apply?.when === undefined ? "apply.when is not set, and with promotion it is release; to" : "to"} keep the apply on merge, set apply: { when: merge } in terragucci.yml`,
-        `  to take releases, let the running waves finish, run terragucci init and commit every file it writes together: ${MOVE_GUIDE}`,
+        `  ${settings.apply?.when === undefined ? "apply.when is not set, and with promotion it is release; to" : "to"} keep the apply on merge, set apply: { when: merge } ${place}`,
+        `  to take releases, let the running waves finish, then ${o.control ? "merge the pull request that changes these files" : "commit every file terragucci init writes together"}: ${MOVE_GUIDE}`,
       ],
     };
   }
   return {
     from,
     to,
+    keep: first === undefined ? "promotion" : "apply: { when: release }",
     lines: [
-      `delivery changes from release to merge: the committed workflows apply each environment from a release, and terragucci.yml now applies ${first ? "every environment" : "every root"} on merge`,
-      `  to keep releases, ${first === undefined ? "list the environments in order under promotion" : "set apply: { when: release }"} in terragucci.yml`,
+      `delivery changes from release to merge: the committed workflows apply each environment from a release, and ${config} now applies ${first ? "every environment" : "every root"} on merge`,
+      `  to keep releases, ${first === undefined ? "list the environments in order under promotion" : "set apply: { when: release }"} ${place}`,
     ],
   };
 }

@@ -159,7 +159,7 @@ import { decidePlanLock, reached } from "./comment-apply";
 import { pushAgentChange, writePrompt } from "./agent-comment";
 import { checkCostLimit, recordOutcome, recordPushOutcome, AGENT_FEATURES, type AgentFeature, type AgentRunRecord } from "./agent-record";
 import { detectForge as detectPrForge } from "@intentius/chant/pr-forge";
-import { movedDefaults } from "./moved-defaults";
+import { movedDefaults, movedNotices, printMoved } from "./moved-defaults";
 import { artifactBytes, defaultBranchQuestions, fetchPlanReport, postReview, reviewSubject, writeReviewPrompt, REVIEW_INSTRUCTIONS } from "./review-agent";
 import { addressWarnings, detectForge, findRoots, modulesLeftOut, type WavesAfter } from "./detect";
 import { rootConfigOf, rootsInputProblems } from "./root-config";
@@ -637,7 +637,7 @@ async function run(argv: string[]): Promise<number> {
         const approval = approvalFlag(str(flags, "approval"));
         const gate = gateFlag(str(flags, "gate"));
         const signer = str(flags, "signer");
-        const result = await init(cwd, { forge: forge as ForgeName, binary: binary as Binary, ...(gate ? { gate } : {}), ...(approval ? { approval } : {}), ...(signer ? { signer } : {}), ...(flags["no-bucket-check"] === true ? { bucketCheck: false } : {}), force: flags.force === true, dryRun: flags["dry-run"] === true });
+        const result = await init(cwd, { forge: forge as ForgeName, binary: binary as Binary, ...(gate ? { gate } : {}), ...(approval ? { approval } : {}), ...(signer ? { signer } : {}), ...(flags["no-bucket-check"] === true ? { bucketCheck: false } : {}), force: flags.force === true, dryRun: flags["dry-run"] === true, announce: (lines) => printMoved(lines) });
         if (json) return emit(envelope("init", 0, initJson(cwd, result, flags["dry-run"] === true)));
         console.log(describeInit(cwd, result, flags["dry-run"] === true));
         if (flags["dry-run"] === true) console.log("dry run: nothing was written");
@@ -1620,16 +1620,18 @@ async function run(argv: string[]): Promise<number> {
         if (args.length === 0) {
           const path = str(flags, "config") ?? findConfig(cwd);
           if (!path) throw new ConfigError("terragucci ci writes the CI files from terragucci.yml, and there is none here; run terragucci init first");
-          const settings = resolveRepo(await loadConfig(resolve(path)));
-          const delivered = delivery(cwd, settings, pipelineRoots(cwd));
+          const own = await loadConfig(resolve(path));
+          const delivered = delivery(cwd, resolveRepo(own), pipelineRoots(cwd));
           if (delivered.problems.length) throw new ConfigError(delivered.problems.join("; "), delivered.problems);
-          // How the committed workflows deliver changes with these settings, or what keeps them on merge: said before the file is written or checked.
-          for (const l of [...delivered.kept, ...(deliveryChange(cwd, delivered.settings)?.lines ?? [])]) console.log(`terragucci ci: ${l}`);
+          // What keeps the repo on merge, and what changes with these settings: said before a file is written or checked. A check changes no default.
+          for (const l of delivered.kept) console.log(`terragucci ci: ${l}`);
+          const moved = movedNotices(cwd, own, delivered.settings);
+          printMoved(flags.check === true ? (moved.delivery?.lines ?? []) : moved.lines, "terragucci ci");
           const code = pipelineCommand(cwd, delivered.settings, { check: flags.check === true });
           if (flags.check === true || code !== 0) return code;
           // init reads the repository's own config, so a file --config names elsewhere writes the declaration alone.
-          const own = findConfig(cwd);
-          if (own === undefined || resolve(own) !== resolve(path)) {
+          const found = findConfig(cwd);
+          if (found === undefined || resolve(found) !== resolve(path)) {
             console.log(`terragucci ci: the workflows come from the repository's own terragucci.yml, so --config ${path} wrote none`);
             return 0;
           }
