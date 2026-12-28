@@ -14,7 +14,7 @@ import { applyWaves, waveGate } from "./apply";
 import { CHANT_CONFIG, chantConfigObject, chantConfigText, chantConfigWrittenByTerragucci } from "./chant-config";
 import { applyRuntimeOf, runtimeNotes, waveRuntime } from "./apply-runtime";
 import { foldPipelineSource, PIPELINE_FILE } from "@intentius/chant/pipeline";
-import { settingsProblems } from "./settings-check";
+import { settingsProblems, unreadSettings } from "./settings-check";
 import { delivery, deliveryChange, NO_PROMOTION_NOTE } from "./delivery";
 import { RECHECK_SCHEDULE, RELEASE_PATHS, releaseFiles } from "./render-release";
 import { environmentSetsOf, pipelineTextFromSpec, pipelineWrittenByTerragucci } from "./pipeline";
@@ -464,7 +464,7 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
   // With the key unset, something only a merge carries keeps the repo on merge (./delivery.ts).
   const delivered = delivery(repo, settings, layers.flat(), { force: options.force });
   if (delivered.problems.length) throw new ConfigError(delivered.problems.join("; "), delivered.problems);
-  notes.push(...delivered.kept);
+  notes.push(...delivered.kept, ...unreadSettings(delivered.settings));
   const applyWhen = applyWhenOf(delivered.settings);
   const change = options.settings ? undefined : deliveryChange(repo, delivered.settings);
   if (change) notes.push(...change.lines);

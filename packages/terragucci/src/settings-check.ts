@@ -5,7 +5,7 @@
  * from the file, the flag or the remote, and so is the shape of the roots.
  */
 import { applyRuntimeRepoProblems } from "./apply-runtime";
-import { wholeSettingsProblems, type ForgeName, type ProjectSettings } from "./config";
+import { applyWhenOf, wholeSettingsProblems, type ForgeName, type ProjectSettings } from "./config";
 import { migrationFiles } from "./migrate";
 
 export interface SettingsContext {
@@ -26,4 +26,25 @@ export function settingsProblems(settings: ProjectSettings, o: SettingsContext):
       ...(o.repo ? applyRuntimeRepoProblems(own, { kind: o.repo.kind, migrations: migrationFiles(o.repo.dir).length > 0 }, where) : []),
     ]),
   ];
+}
+
+/**
+ * The settings a config holds that no job reads, each with the setting that
+ * does its work: `promote.approval` where a merge or a pull request applies,
+ * and the apply identities beside `apply.runtime`. `settings` are the ones the
+ * repo delivers with (./delivery.ts).
+ */
+export function unreadSettings(settings: ProjectSettings): string[] {
+  const out: string[] = [];
+  const when = applyWhenOf(settings);
+  if (settings.promote?.approval !== undefined && when !== "release") {
+    out.push(`promote.approval is set and nothing reads it: it is for the promotes of a release, and apply.when is ${when}; ${when === "merge" ? "apply.approval says which waves of a merge one approval covers, and " : ""}promotion with apply.when: release turns promotes on`);
+  }
+  const runtime = settings.apply?.runtime;
+  if (runtime) {
+    const at = (key: string, oidc: { apply_role?: string; gcp?: { apply_service_account?: string } } | undefined): string[] => [...(oidc?.apply_role ? [`${key}.apply.aws`] : []), ...(oidc?.gcp?.apply_service_account ? [`${key}.apply.gcp`] : [])];
+    const unread = [...at("identity", settings.oidc), ...Object.entries(settings.environments ?? {}).flatMap(([name, e]) => at(`environments.${name}.identity`, e.oidc))];
+    if (unread.length > 0) out.push(`${unread.join(", ")} ${unread.length === 1 ? "is" : "are"} set and no job takes ${unread.length === 1 ? "it" : "them"}: with apply.runtime the machine applies with ${runtime.on === "aws" ? "the service role of the CodeBuild project" : "the identity"} its profile names under ${runtime.on}.profiles in chant.config.ts`);
+  }
+  return out;
 }

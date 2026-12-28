@@ -208,7 +208,7 @@ import type { Fetch } from "./forge";
 import { renderText } from "./report/views";
 import { parseLayers, runStage } from "./report/stage";
 import { migrationPipelineProblems, runMigrations, writeRevert } from "./migrate";
-import { settingsProblems } from "./settings-check";
+import { settingsProblems, unreadSettings } from "./settings-check";
 import { exportState } from "./export";
 import { StoreError } from "@intentius/chant/object-store";
 import { StateSourceError } from "@intentius/chant-lexicon-terraform/state";
@@ -1838,6 +1838,7 @@ async function run(argv: string[]): Promise<number> {
           for (const key of Object.keys(config.projects ?? {})) {
             try {
               const settings = resolveProject(config, key);
+              warnings.push(...unreadSettings(settings).map((l) => `projects["${key}"]: ${l}`));
               problems.push(...settingsProblems(settings, { forge: settings.forge ?? forgeFromHost(parseProjectKey(key).host), where: `projects["${key}"]` }));
             } catch (e) {
               if (!(e instanceof ConfigError)) throw e;
@@ -1927,7 +1928,7 @@ async function run(argv: string[]): Promise<number> {
             const delivered = delivery(repoDir, resolveRepo(config), plain ? findRoots(repoDir, config.roots) : undefined);
             problems.push(...delivered.problems);
             const change = deliveryChange(repoDir, delivered.settings);
-            warnings.push(...[...delivered.kept, ...(change?.lines ?? [])].map((l) => l.trim()));
+            warnings.push(...[...delivered.kept, ...(change?.lines ?? [])].map((l) => l.trim()), ...unreadSettings(delivered.settings));
           }
           // The approval mode this checkout holds, and where it comes from; a wave reads it at base.
           approval = checkoutApproval(dirname(resolve(path)), config);
