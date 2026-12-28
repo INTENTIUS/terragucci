@@ -68,8 +68,8 @@ The mode is read at base, as are the signers file and [`chant.workspace.json`](/
 
 | Secret | Held by | Never held by |
 |---|---|---|
-| the forge token `token_env` names | the rollout job and `respond --mode apply` on GitHub and Forgejo, whose other jobs use the run's own token; on GitLab, every generated job, as `TG_TOKEN`, and the wave jobs as `CHANT_FORGE_TOKEN` | the steps that run a pull request's code ([forge tokens](/terragucci/reference/environment/#forge-tokens)) |
-| the merge token, `apply.merge_token_env` | the `pr-merge` job; on GitLab also the comments job, in the `terragucci-merge` environment | every job that runs a pull request's code |
+| the forge token `token_env` names | the rollout job and `respond --mode apply` on GitHub and Forgejo, whose other jobs use the run's own token; on GitLab, scoped to the environment `terragucci-forge`, the jobs that name it, as `TG_TOKEN`, and the wave jobs as `CHANT_FORGE_TOKEN` | the steps that run a pull request's code ([forge tokens](/terragucci/reference/environment/#forge-tokens)) |
+| the merge token, `apply.merge_token_env` | the `pr-merge` job; on GitLab also the comments job, and any other job in the environment `terragucci-forge` | every job that runs a pull request's code |
 | `agent.token_env` | the agent's push jobs | the agent's own step |
 | the relay token | the relay, in your cloud, which refuses one that administers the repo, may push to the default branch or, on GitLab, has the `api` scope | every generated job |
 | an approver's signing key | the approver's own machine | every job and the relay |

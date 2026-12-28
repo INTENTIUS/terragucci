@@ -55,7 +55,9 @@ An open change that applies from its head in the same waves and gates as a merge
    | Key | the name `merge_token_env` gives, such as `TERRAGUCCI_MERGE_TOKEN` |
    | Value | a project access token with the `api` scope and a role the default branch's protection allows to merge |
    | Protected, Masked | on: only default-branch pipelines read it |
-   | Environment scope | `terragucci-merge`: only `comments` and `pr-merge` name that environment, and neither runs the change's code |
+   | Environment scope | `terragucci-forge`: the jobs that name it run none of the change's code |
+
+   Scope `GITLAB_TOKEN` to `terragucci-forge` too. Scope the review's and the agent's model key to `terragucci-model`, and the refused-wave summary's to `terragucci-forge`; a key they share is added once for each scope. `apply-wave-<k>` runs the change's code in a pipeline of the default branch, so it ends with exit 9 when one of these variables reaches it, and names the variable. With `environments`, the jobs of a promote or a wave after a merge run in your own environments: add `GITLAB_TOKEN` once more for each of those scopes.
 
    Under Settings, CI/CD, Variables, the minimum role allowed to use pipeline variables must include that token's role: the apply pipeline is started with variables naming the merge request.
    </TabItem>

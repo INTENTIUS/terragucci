@@ -112,7 +112,7 @@ On GitLab a merge request's pipeline is built from its own `.gitlab-ci.yml`, so 
 | Job | Runs on | Does |
 |---|---|---|
 | `comments` | the comments schedule, with a checkout of the default branch | hands `/terragucci apply` on an open merge request to chant's decision, which checks the open-PR column, takes the locks, and records the decision on `chant/lifecycle`; then starts the waves' pipeline on the default branch with the merge token and `CHANT_BEFORE_MERGE_PR`, `CHANT_BEFORE_MERGE_HEAD` and `CHANT_BEFORE_MERGE_DIGEST` |
-| `apply-wave-<k>-plan`, `apply-wave-<k>-gate`, `apply-wave-<k>`, `apply-wave-<k>-record` | that pipeline alone | as on GitHub; each job fetches the merge request's head again and applies nothing if it moved |
+| `apply-wave-<k>-plan`, `apply-wave-<k>-gate`, `apply-wave-<k>`, `apply-wave-<k>-record` | that pipeline alone | as on GitHub; each job fetches the merge request's head again and applies nothing if it moved. `apply-wave-<k>-plan` plays the manual job `apply-wave-<k>-plan-run` in the merge request's own pipeline, which plans the head |
 | `apply-wave-<k>-status`, `apply-done` | that pipeline | post `terragucci/apply` on the head |
 | `pr-merge` | with `apply.merge: auto`, after the last wave | as on GitHub, with the merge token |
 | `confirm` | each push to the default branch | as above |
@@ -173,7 +173,7 @@ With [`ephemeral`](/terragucci/reference/config/#ephemeral-environments), `init`
 
 `ephemeral-plan` takes the plan identity. `ephemeral`, `ephemeral-down` and the sweep take [`identity.ephemeral`](/terragucci/reference/threat-model/#ephemeral-environments), and on GitHub they run in the environment `terragucci-review`.
 
-On GitLab the sweep's jobs are `ephemeral-sweep` and `ephemeral-sweep-record`, closing a merge request leaves its copy to them, and each job that runs the code unsets `GITLAB_TOKEN` and the job token first. Forgejo gives every job the run's own token, so the step that runs the code starts its shell again without it.
+On GitLab the sweep's jobs are `ephemeral-sweep-prepare`, `ephemeral-sweep` and `ephemeral-sweep-record`, and closing a merge request leaves its copy to them. `ephemeral-plan` and `ephemeral` unset `GITLAB_TOKEN` and the job token before the code runs. `ephemeral-sweep` ends with exit 9 when a project secret reaches it. Forgejo gives every job the run's own token, so the step that runs the code starts its shell again without it.
 
 ## Jobs from the default branch
 
@@ -242,7 +242,9 @@ With [`evidence`](/terragucci/reference/config/#keys) set, the jobs sign chant c
 | `default` | every other job: check, the note jobs, `fmt`, `tips`, `version-bump`, `publish`, the rollout, `request`, `apply-comment`, `reject-comment`, comments, review and commit jobs, `ephemeral-check`, and the jobs that record an ephemeral environment |
 | none | `terragucci-agent` and `terragucci-agent-push` keep the forge's default runner |
 
-A job whose stage `runner` leaves out runs on `default`, and with no `default` keeps the forge's: `ubuntu-latest` on GitHub, `docker` on Forgejo, any untagged runner on GitLab. Jobs from `own_jobs` keep the runner they name.
+A job whose stage `runner` leaves out runs on `default`, and with no `default` keeps the forge's: `ubuntu-latest` on GitHub, `docker` on Forgejo, any untagged runner on GitLab. Jobs from `own_jobs` keep the runner they name. A Forgejo identity job runs where the job after it does.
+
+`apply.runtime` applies on a machine in your own account in place of the apply runner, for every environment or for the ones `apply.runtime.environments` lists. [Choose where applies run](/terragucci/guides/choose-where-applies-run/) compares the places.
 
 ## Credentials
 
@@ -254,6 +256,8 @@ A job takes its identity in one of two ways.
 |---|---|
 | Traded keys | short-lived cloud keys or an access token. The job trades the forge's token once, before any of the change's code runs; on GitHub and Forgejo that is before the checkout |
 | Token file | the forge's token in a file, which the cloud's tools trade as they need it. The job logs in after the checkout and before the change's code runs. Code that the step runs can read the file and trade the token again, for any role whose trust admits its subject and audience |
+
+On Forgejo a job before it makes the trade for `replan`, `ephemeral-plan`, `ephemeral`, `ephemeral-down`, `sweep` and, with `apply.when: pull-request`, `apply-wave-<k>-plan`. It is named `<job>-identity`, checks nothing out, and hands on the credentials. The job that runs the change's code cannot request a token.
 
 With `identity.azure` every job that takes an identity keeps a token file, for every cloud in the config: the azurerm provider takes only the token. The jobs of an ephemeral environment keep one for Azure, and trade the other clouds' tokens.
 
@@ -277,7 +281,7 @@ On GitHub a job that takes the apply identities names a forge environment in its
 | the ephemeral sweep | as `ephemeral` | traded keys | on GitHub, `terragucci-review`'s; elsewhere the default branch's |
 | `promote-<env>` and `recheck-<env>` | apply | traded keys | the default branch's; on GitHub, the environment's |
 | `promote-<env>` and its `-decide` jobs, with `apply.runtime` | plan | traded keys | the same |
-| `promote-<env>-…-share-<s>`, with `apply.runtime` | none: the machine it starts holds the apply identity | | |
+| `promote-<env>-…-share-<s>`, with `apply.runtime` | none, or with `aws` the role that starts the build; the machine has the apply identity | the machine's profile | the default branch's; on GitHub, the environment's |
 | every other job, `apply-comment` among them | none | | |
 | a fork's pull request | none: it gets no plan job | | |
 
@@ -303,7 +307,7 @@ These jobs hold a model's key.
 | the drift agent's (GitHub, Forgejo) | `agent.drift.key_secret` | `terragucci-drift-agent`, in the agent's step |
 | the refused-wave summary's, with `respond.wave-refused: summary` | `agent.wave-refused.key_secret` | after a merge, each `apply-wave-<k>`; with `apply.when: pull-request`, `apply-wave-<k>-gate` and `apply-wave-<k>-record`, which run the default branch's code |
 
-GitLab gives a CI/CD variable to every job unless it is protected or scoped to an environment. Each job there that runs a merge request's code unsets every model key before that code starts, and `terragucci-agent` keeps its own. Mark the keys Protected as well: the jobs that use them run in pipelines of the default branch.
+GitLab gives a CI/CD variable to every job unless it is protected or scoped to an environment. Mark each model key Protected. Scope the review's and the agent's to the environment `terragucci-model`, which `review` and `terragucci-agent` name. Scope the refused-wave summary's, `GITLAB_TOKEN` and the merge token to `terragucci-forge`, which the jobs that call GitLab name. A key two of them share is added once for each scope. `apply-wave-<k>` before a merge, `terragucci-agent` and `ephemeral-sweep` run a merge request's code in a pipeline of the default branch, and end with exit 9 when another job's secret reaches them. `check` and `fmt` do the same on a protected branch other than the default.
 
 <Tabs syncKey="cloud">
 <TabItem label="AWS">

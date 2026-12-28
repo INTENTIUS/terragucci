@@ -57,7 +57,8 @@ A coding agent makes the change and terragucci commits it to the pull request's 
    |---|---|
    | Who | a bot user or project access token with the Developer role, outside `CODEOWNERS` |
    | Token scopes | `api` and `write_repository`; `terragucci-agent-push` reads the note that asked with this token, which needs `api` |
-   | Variable | `AGENT_FORGE_TOKEN`, masked; the model's key in `ANTHROPIC_API_KEY`, masked |
+   | Variable | `AGENT_FORGE_TOKEN`, protected and masked, environment scope `terragucci-agent-push`; the model's key in `ANTHROPIC_API_KEY`, protected and masked, environment scope `terragucci-model` |
+   | `GITLAB_TOKEN` | environment scope `terragucci-forge`; the agent's job ends with exit 9 when a forge token reaches it |
    | Default branch | protected, with the bot off the push and merge lists |
 
    GitLab also needs `comments:` beside the `agent` block. The `comments` job starts the agent's pipeline on the default branch with its own job token, so it runs as the user who owns the comments schedule.
