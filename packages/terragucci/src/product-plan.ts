@@ -25,6 +25,7 @@ import { buildProductPlanGithubDoc } from "@intentius/chant-lexicon-github/compo
 import { generateGitlabProductPlanPipeline } from "@intentius/chant-lexicon-gitlab/components/product-plan-pipeline";
 import type { ProductPlanOptions, ProductPlanSetupStep } from "@intentius/chant/components/product-plan";
 import { resolveCloudIdentity, type CloudIdentityDeclaration, type CloudIdentityRule, type CloudTradeSpec } from "@intentius/chant/ci-identity";
+import { splitPlanIdentity } from "@intentius/chant/ci-identity-handover";
 import type { CloudLoginSpec } from "@intentius/chant/ci-login";
 import type { ScheduledWatch } from "@intentius/chant/op/schedule-overdue";
 import type { PipelineEvidence } from "@intentius/chant/ci-evidence-jobs";
@@ -152,7 +153,8 @@ function planWords(atlantis: boolean): typeof TERRAGUCCI_WORDS {
 export function githubPlanJobs(input: PlanJobsInput): Array<[string, Record<string, unknown>]> {
   const forge = input.forge as "github" | "forgejo";
   const { doc } = buildProductPlanGithubDoc(forge, input.planEnv ?? PLAN_ENV, { words: planWords(input.atlantis === true), image: input.image, productPlan: planOptions(input), ...(input.evidence ? { evidence: input.evidence } : {}), ...commentAllowOption(input) });
-  const jobs = doc.jobsDoc as Record<string, Record<string, unknown>>;
+  // Forgejo: the re-plan's run has the default branch's subject, so `replan-identity` takes the plan identity for it (chant's ci-identity-handover).
+  const jobs = splitPlanIdentity(doc.jobsDoc as Record<string, unknown>) as Record<string, Record<string, unknown>>;
   const names = PLAN_NAMES.jobNames;
   const out = new Map<string, Record<string, unknown>>();
   const named = [names.plan, names.note, names.replan, names.replanNote] as string[];

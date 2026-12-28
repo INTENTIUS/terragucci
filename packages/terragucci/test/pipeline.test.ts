@@ -238,8 +238,14 @@ describe("the comment trigger", () => {
     // `/terragucci apply` is the apply-comment job's, never the re-plan job's.
     expect(doc.jobs["replan-start"].if).toContain("!startsWith(github.event.comment.body, '/terragucci apply')");
     // The comment-triggered run takes the plan job's read-only role, never the apply role.
-    expect(JSON.stringify(doc.jobs.replan)).toContain(OIDC.plan_role);
-    expect(JSON.stringify(doc.jobs.replan)).not.toContain(OIDC.apply_role);
+    // On Forgejo the job before it takes the role, and the job that runs the change's code may ask for no token.
+    expect(JSON.stringify(doc.jobs[forge === "github" ? "replan" : "replan-identity"])).toContain(OIDC.plan_role);
+    expect(JSON.stringify([doc.jobs.replan, doc.jobs["replan-identity"] ?? {}])).not.toContain(OIDC.apply_role);
+    if (forge === "forgejo") {
+      expect(doc.jobs["replan-identity"]).toMatchObject({ needs: ["replan-start"], "enable-openid-connect": true });
+      expect(doc.jobs["replan-identity"].env).toBeUndefined();
+      expect(doc.jobs.replan["enable-openid-connect"]).toBeUndefined();
+    }
     // Forgejo has no permissions scopes, so only github carries the read-only token.
     if (forge === "github") expect(doc.jobs.replan.permissions.contents).toBe("read");
     else expect(doc.jobs.replan.permissions?.contents).toBeUndefined();
@@ -465,26 +471,28 @@ describe("apply before merge (apply.when: pull-request)", () => {
       // The jobs that run the change's code name the merge token once, to drop it.
       for (const name of ["apply-wave-1-plan", "apply-wave-1"]) {
         expect(JSON.stringify(doc[name].variables), name).not.toContain("MERGE_TOKEN");
-        expect(doc[name].script.filter((l: string) => l.includes("MERGE_TOKEN")), name).toEqual(["unset MERGE_TOKEN"]);
+        expect(doc[name].script.filter((l: string) => l.includes("MERGE_TOKEN") && !l.startsWith("chant_held=")), name).toEqual(["unset MERGE_TOKEN"]);
       }
+      // The applying job ends before that code when a secret of the project reaches it.
+      expect(doc["apply-wave-1"].script.some((l: string) => l.startsWith("chant_held=") && l.includes("MERGE_TOKEN"))).toBe(true);
       // apply.merge manual: chant's pr-merge job says the head applied and merges nothing, so it holds no merge token.
       expect(doc["pr-merge"].script).toEqual(["terragucci run wave --op tf-apply --wave 2 --merge manual --forge gitlab --gate tf-apply"]);
       expect(JSON.stringify(doc["pr-merge"])).not.toContain("MERGE_TOKEN");
     });
 
-    it("the comments job polls with --when pull-request and holds the merge token, in the merge environment, as chant's pr-merge does", () => {
+    it("the comments job polls with --when pull-request and holds the merge token, in the forge token's environment, as chant's pr-merge does", () => {
       const doc = gl({ applyMerge: "auto", applyRequires: ["approved", "checks"] });
       expect(doc.comments.variables).toEqual({ TG_TOKEN: "$GITLAB_TOKEN", TG_MERGE_TOKEN: "$MERGE_TOKEN", GIT_DEPTH: "0", CHANT_LOCK_REACH: "terragucci reach --layers 'network;app,cache'" });
-      expect(doc.comments.environment).toEqual({ name: "terragucci-merge", action: "access" });
+      expect(doc.comments.environment).toEqual({ name: "terragucci-forge", action: "access" });
       expect(doc.comments.script.join("\n")).toContain("terragucci comment --forge gitlab --poll --layers 'network;app,cache' --when pull-request --requires approved,checks");
       const merge = doc["pr-merge"];
       expect(merge.needs).toEqual(["apply-wave-2-record"]);
-      expect(merge.environment).toEqual({ name: "terragucci-merge", action: "access" });
+      expect(merge.environment).toEqual({ name: "terragucci-forge", action: "access" });
       expect(merge.variables).toEqual({ GIT_DEPTH: "0", CHANT_MERGE_TOKEN: "$MERGE_TOKEN" });
       expect(merge.id_tokens).toBeUndefined();
       expect(merge.script).toEqual(["terragucci run wave --op tf-apply --wave 2 --merge auto --forge gitlab --gate tf-apply --merge-token-env CHANT_MERGE_TOKEN"]);
       expect(JSON.stringify(doc["apply-wave-1"].variables)).not.toContain("MERGE_TOKEN");
-      expect(doc["apply-wave-1"].script.filter((l: string) => l.includes("MERGE_TOKEN"))).toEqual(["unset MERGE_TOKEN"]);
+      expect(doc["apply-wave-1"].script.filter((l: string) => l.includes("MERGE_TOKEN") && !l.startsWith("chant_held="))).toEqual(["unset MERGE_TOKEN"]);
     });
   });
 
@@ -993,7 +1001,16 @@ describe("the plan stage", () => {
     expect(body(renderPipeline({ forge: "gitlab", binary: "tofu", version: "1.13.1", image: "img:1", layers, env: {}, tokenEnv: "FORGE_TOKEN" }).content)["plan-note"].variables.CHANT_GITLAB_TOKEN).toBe("$FORGE_TOKEN");
     // The check holds no token of its own and drops the ones GitLab hands it; chant's commit job pushes the formatting (chant#4749).
     expect(doc.check.variables.TG_TOKEN).toBeUndefined();
-    expect(doc.check.script.join("\n").split("\n")[0]).toBe(`unset ${["TG_TOKEN", "TG_MERGE_TOKEN", ...FORGE_TOKEN_VARS].join(" ")}`);
+    expect(doc.check.script[1].split("\n")[0]).toBe(`unset ${["TG_TOKEN", "TG_MERGE_TOKEN", ...FORGE_TOKEN_VARS].join(" ")}`);
+    // A protected branch's pipeline holds the protected variables, and its code is not reviewed: check and fmt end there when one reaches them.
+    for (const job of [doc.check, doc.fmt]) {
+      const ran = (env: Record<string, string>): number | null => spawnSync("bash", ["-c", job.script[0]], { env: { PATH: process.env.PATH!, CI_DEFAULT_BRANCH: "main", ...env } }).status;
+      expect(ran({ CI_COMMIT_REF_PROTECTED: "true", CI_COMMIT_BRANCH: "release", GITLAB_TOKEN: "x" })).toBe(9);
+      expect(ran({ CI_COMMIT_REF_PROTECTED: "true", CI_COMMIT_BRANCH: "release" })).toBe(0);
+      expect(ran({ CI_COMMIT_REF_PROTECTED: "true", CI_COMMIT_BRANCH: "main", GITLAB_TOKEN: "x" })).toBe(0);
+      expect(ran({ CI_COMMIT_REF_PROTECTED: "false", CI_COMMIT_BRANCH: "topic", GITLAB_TOKEN: "x" })).toBe(0);
+    }
+    expect(doc["fmt-push"].environment).toEqual({ name: "terragucci-forge", action: "access" });
     expect(doc.check.after_script).toBeUndefined();
     expect(doc.fmt).toMatchObject({ stage: "check", needs: [{ job: "check", artifacts: true }] });
     expect(doc["fmt-push"].script.join("\n")).toContain('export CHANT_GITLAB_TOKEN="$GITLAB_TOKEN"');
@@ -1839,7 +1856,7 @@ describe("GCP and Azure credentials", () => {
   it.each(["github", "forgejo"] as const)("%s: one token request per audience, with the job's id-token permission", (forge) => {
     const text = renderWith(forge, CLOUDS);
     const doc = body(text);
-    for (const j of ["plan", "replan", "apply-wave-1", "apply-wave-2"]) {
+    for (const j of ["plan", forge === "github" ? "replan" : "replan-identity", "apply-wave-1", "apply-wave-2"]) {
       expect(doc.jobs[j].permissions["id-token"]).toBe("write");
       if (forge === "forgejo") expect(doc.jobs[j]["enable-openid-connect"]).toBe(true);
     }

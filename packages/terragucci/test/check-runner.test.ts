@@ -80,7 +80,9 @@ describe("the rendered jobs", () => {
     const jobs = everyJob(forge, { runner: REQUIRED, ephemeral: { sweep: 30 }, drift: "0 6 * * *", resume: 10, waveJobs: 2 });
     const with_ = Object.entries(jobs).filter(([, j]) => checked(j)).map(([n]) => n).sort();
     const own = forge === "gitlab" ? ["ephemeral", "ephemeral-sweep"] : ["action/action", "ephemeral", "ephemeral-down", "ephemeral/sweep", "resume/action"];
-    expect(with_).toEqual([...own, "apply-wave-1", "apply-wave-2", "apply-wave-2-share-1", "apply-wave-2-share-2"].sort());
+    // Forgejo: a job of its own takes the identity of each job that runs a copy's code.
+    const taking = forge === "forgejo" ? ["ephemeral-down-identity", "ephemeral-identity", "ephemeral/sweep-identity"] : [];
+    expect(with_).toEqual([...own, ...taking, "apply-wave-1", "apply-wave-2", "apply-wave-2-share-1", "apply-wave-2-share-2"].sort());
     // Every job that names the apply role is among them, and each runs where runner.apply says.
     for (const [name, job] of Object.entries(jobs)) {
       if (JSON.stringify(job).includes("role/apply")) expect(with_, name).toContain(name);

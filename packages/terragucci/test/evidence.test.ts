@@ -1,7 +1,8 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { parseYAML } from "@intentius/chant/yaml";
+import { main } from "../src/cli";
 import { ConfigError, pipelineEvidence, validateConfig } from "../src/config";
 import { configSchemaProblems } from "../src/config-schema";
 import { init } from "../src/init";
@@ -95,6 +96,21 @@ describe("evidence: the plan note job signs plan and policy", () => {
       expect(text, forge).not.toContain("CHANT_RUNNER");
     }
   });
+});
+
+it("ci merge-request-job, the line a GitLab job of the default branch starts the merge request's own job with, is chant's", async () => {
+  for (const v of ["CHANT_FORGE_TOKEN", "CHANT_GITLAB_TOKEN", "GITLAB_TOKEN", "CI_JOB_TOKEN"]) vi.stubEnv(v, "");
+  const said: string[] = [];
+  for (const m of ["log", "error"] as const) vi.spyOn(console, m).mockImplementation((...a: unknown[]) => void said.push(a.join(" ")));
+  vi.spyOn(process.stderr, "write").mockImplementation((t) => (said.push(String(t)), true));
+  try {
+    expect(await main(["ci", "merge-request-job"])).not.toBe(0);
+    expect(said.join("\n")).toMatch(/merge.request/i);
+    expect(said.join("\n")).not.toContain("terragucci.yml");
+  } finally {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  }
 });
 
 describe("evidence: the waves sign plan:<wave> and policy:<wave>", () => {

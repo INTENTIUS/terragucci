@@ -14,7 +14,8 @@
  *              `<audience>/review`, with `identity.ephemeral`'s identities
  */
 import { applyStage } from "@intentius/chant/ci-apply-stage";
-import type { CloudTradeSpec } from "@intentius/chant/ci-identity";
+import { TRADE_SPEC_ENV, type CloudTradeSpec } from "@intentius/chant/ci-identity";
+import { PLAN_IDENTITY_KEY, splitPlanIdentity } from "@intentius/chant/ci-identity-handover";
 import { cloudLogin, type CloudLoginSpec } from "@intentius/chant/ci-login";
 import type { OpEnvironment } from "@intentius/chant/lexicon";
 import { TERRAGUCCI_WORDS } from "./ci-words";
@@ -204,6 +205,8 @@ export interface EphemeralLogin {
   /** A Terragrunt repo's unit roles the step sets up its auth provider with, and whether they are traded already. */
   credentials?: Record<string, RolePair>;
   traded: boolean;
+  /** Forgejo: what the job before this one trades for or asks for, since this job may ask for no token ({@link splitIdentity}). */
+  handed?: { trade?: CloudTradeSpec; idTokens?: Record<string, string> };
 }
 
 /**
@@ -212,6 +215,11 @@ export interface EphemeralLogin {
  * no file holds a token while the pull request's code runs. With
  * `oidc.azure` the azurerm provider reads the token from a file, so Azure's
  * stays in one: the apply identity's trust refuses that token.
+ *
+ * Forgejo's token names no job, and a job that may ask for one picks its
+ * audience, so there the job before it takes the identity
+ * ({@link splitIdentity}): it trades, or with `oidc.azure` hands on tokens of
+ * this stage's audience, which the login here reads in place of asking.
  */
 export function ephemeralLogin(forge: ForgeName, stage: "plan" | "ephemeral", o: { oidc: OidcSettings | undefined; credentials?: Record<string, RolePair>; env: Record<string, string> }): EphemeralLogin {
   const plans = stage === "plan";
@@ -230,6 +238,31 @@ export function ephemeralLogin(forge: ForgeName, stage: "plan" | "ephemeral", o:
     keys = (["aws", "gcp"] as const).filter((c) => spec[c] !== undefined && !(shares && spec[c]!.targets?.length) && !(c === "aws" && !spec.aws!.role && !spec.aws!.targets?.length));
     if (keys.includes("aws") && spec.aws!.targets?.length) spec.aws = { ...spec.aws!, region: o.env.AWS_REGION || o.env.AWS_DEFAULT_REGION || "us-east-1" };
   }
-  const lines = cloudLogin(forge, spec, forge === "gitlab" ? { sameStep: true, keys } : { restart: true, keys }).steps.flatMap((s) => s.run);
-  return { lines, idTokens: forge === "gitlab" ? idTokensOf(spec) : {}, traded: trade !== undefined, ...(credentials ? { credentials } : {}) };
+  const rest = { traded: trade !== undefined, ...(credentials ? { credentials } : {}) };
+  if (forge === "forgejo" && trade) {
+    const { aws, ...others } = spec;
+    const { sessionName: _, ...own } = aws ?? {};
+    return { lines: [], idTokens: {}, handed: { trade: { ...others, ...(aws ? { aws: own } : {}) } as CloudTradeSpec }, ...rest };
+  }
+  const handed = forge === "forgejo" ? { handed: { idTokens: cloudLogin("gitlab", spec).idTokens } } : {};
+  const restart = handed.handed ? { also: Object.keys(handed.handed.idTokens) } : true;
+  const lines = cloudLogin(forge, spec, forge === "gitlab" ? { sameStep: true, keys } : { restart, keys }).steps.flatMap((s) => s.run);
+  return { lines, idTokens: forge === "gitlab" ? idTokensOf(spec) : {}, ...handed, ...rest };
+}
+
+/**
+ * A Forgejo job that runs a pull request's code, as chant's two
+ * (`@intentius/chant/ci-identity-handover`): `<job>-identity`, which may ask
+ * for tokens, checks nothing out and hands the credentials on, and the job,
+ * which may ask for none. `job` has plain steps. The identity job gets none
+ * of the job's variables.
+ */
+export function splitIdentity(name: string, job: Record<string, unknown>, handed: NonNullable<EphemeralLogin["handed"]>): Array<[string, Record<string, unknown>]> {
+  const trade = handed.trade ? [{ env: { [TRADE_SPEC_ENV]: JSON.stringify(handed.trade) } }] : [];
+  const both = splitPlanIdentity({ [name]: { ...job, steps: [...trade, ...(job.steps as unknown[])], [PLAN_IDENTITY_KEY]: { ...(handed.idTokens ? { idTokens: handed.idTokens } : {}) } } });
+  return Object.entries(both).map(([n, j]) => {
+    if (n === name) return [n, j as Record<string, unknown>];
+    const { env: _, ...identity } = j as Record<string, unknown>;
+    return [n, { ...identity, "enable-openid-connect": true }];
+  });
 }

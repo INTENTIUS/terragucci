@@ -72,6 +72,14 @@
         "status": "unknown"
       },
       {
+        "where": "github",
+        "check": "oidc-subject",
+        "subject": "acme/infra",
+        "expected": "subjects start repo:acme/infra",
+        "found": "subjects start repo:acme/infra",
+        "status": "match"
+      },
+      {
         "where": "aws",
         "check": "trust",
         "subject": "arn:aws:iam::222222222222:role/prod-plan",
@@ -129,7 +137,7 @@
       }
     ],
     "counts": {
-      "match": 6,
+      "match": 7,
       "mismatch": 1,
       "unknown": 1,
       "not-checked": 6

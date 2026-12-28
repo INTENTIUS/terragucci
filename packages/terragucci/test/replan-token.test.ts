@@ -28,7 +28,10 @@ const render = (forge: "github" | "forgejo", extra: Partial<PipelineInput> = {})
 type Step = { name?: string; uses?: string; run?: string; id?: string; if?: string; env?: Record<string, string> };
 const steps = (doc: Record<string, any>, job: string): Step[] => doc.jobs[job].steps as Step[];
 const planStep = (s: Step[]): Step => s.find((x) => typeof x.run === "string" && x.run.includes("terragucci plan --out"))!;
-const tradeStep = (s: Step[]): Step | undefined => s.find((x) => x.name === "Trade the job's OIDC token for the plan identities");
+const tradeStep = (s: Step[]): Step | undefined => s.find((x) => x.env?.[TRADE_SPEC_ENV] !== undefined);
+/** The job that trades for `job`: itself, or on Forgejo, where the re-plan's token would be the apply's too, the one before it. */
+const tradingJob = (forge: string, job: string): string => (forge === "forgejo" && job === "replan" ? "replan-identity" : job);
+const TAKE = "Take the cloud credentials the job before this one traded for";
 const traded = (s: Step[]): CloudTradeSpec => JSON.parse(tradeStep(s)!.env![TRADE_SPEC_ENV]!) as CloudTradeSpec;
 /** The last checkout of a job: the checkout script's step. */
 const lastCheckout = (s: Step[]): number => s.map((x) => (x.name ?? "").startsWith("Check out")).lastIndexOf(true);
@@ -40,17 +43,25 @@ describe("the re-plan's rendered steps", () => {
   it.each(["github", "forgejo"] as const)("%s: the token is traded before the head's checkout, and the plan step holds none", (forge) => {
     const doc = render(forge, { oidc: OIDC });
     const s = steps(doc, "replan");
-    const t = tradeStep(s)!;
+    const from = steps(doc, tradingJob(forge, "replan"));
+    const t = tradeStep(from)!;
     expect(t, "the re-plan has a trade step").toBeDefined();
     const head = s.findIndex((x) => x.name === "Check out the pull request's head");
     expect(head).toBeGreaterThanOrEqual(0);
-    expect(s.indexOf(t)).toBeLessThan(head);
-    expect(s.indexOf(t)).toBeLessThan(s.indexOf(planStep(s)));
+    // On Forgejo the re-plan's first step takes the credentials, and its job may ask for no token.
+    const gets = forge === "github" ? s.indexOf(t) : s.findIndex((x) => x.name === TAKE);
+    expect(gets).toBeGreaterThanOrEqual(0);
+    expect(gets).toBeLessThan(head);
+    expect(gets).toBeLessThan(s.indexOf(planStep(s)));
     // The job itself starts only where the start job decided so.
     expect(t.if).toBeUndefined();
-    expect(doc.jobs.replan.if).toBe("needs.replan-start.outputs.go == '1'");
+    expect(doc.jobs[tradingJob(forge, "replan")].if).toBe("needs.replan-start.outputs.go == '1'");
+    if (forge === "forgejo") {
+      expect(doc.jobs.replan["enable-openid-connect"]).toBeUndefined();
+      expect(doc.jobs.replan.if).toContain("(needs.replan-start.outputs.go == '1')");
+    }
     // chant's trade, for the plan identities alone.
-    expect(traded(s)).toEqual({ aws: { role: PLAN, region: "us-east-1", audience: "sts.amazonaws.com", targets: [{ targets: [], role: PLAN }] } });
+    expect(traded(from)).toEqual({ aws: { role: PLAN, region: "us-east-1", audience: "sts.amazonaws.com", targets: [{ targets: [], role: PLAN }] } });
     expect(JSON.stringify(t)).not.toContain(APPLY);
     expect(t.run).not.toMatch(/terragucci stage|synth|tofu |terragrunt /);
     // The plan step restarts without the forge tokens and the token-request variables, and asks for no token.
@@ -63,10 +74,10 @@ describe("the re-plan's rendered steps", () => {
   it.each(["github", "forgejo"] as const)("%s: the pull request's own plan job trades too, and no other job does", (forge) => {
     const doc = render(forge, { oidc: OIDC });
     const s = steps(doc, "plan");
-    expect(traded(s)).toEqual(traded(steps(doc, "replan")));
+    expect(traded(s)).toEqual(traded(steps(doc, tradingJob(forge, "replan"))));
     expect(s.indexOf(tradeStep(s)!)).toBeLessThan(s.findIndex((x) => x.name === "Check out the change"));
     for (const [name, job] of Object.entries(doc.jobs) as [string, { steps?: Step[] }][]) {
-      if (name === "replan" || name === "plan") continue;
+      if (name === tradingJob(forge, "replan") || name === "plan" || /^apply-/.test(name)) continue;
       expect(tradeStep(job.steps ?? []), name).toBeUndefined();
     }
   });
@@ -87,7 +98,7 @@ describe("the re-plan's rendered steps", () => {
 
   it("gcp: the trade takes the plan service account at the provider", () => {
     const gcp = { workload_identity_provider: "projects/1/locations/global/workloadIdentityPools/p/providers/f", plan_service_account: "plan@p.iam.gserviceaccount.com", apply_service_account: "apply@p.iam.gserviceaccount.com" };
-    const s = steps(render("forgejo", { oidc: { gcp } }), "replan");
+    const s = steps(render("forgejo", { oidc: { gcp } }), "replan-identity");
     expect(traded(s).gcp).toMatchObject({ provider: "projects/1/locations/global/workloadIdentityPools/p/providers/f", serviceAccount: "plan@p.iam.gserviceaccount.com" });
     expect(JSON.stringify(s)).not.toContain("apply@");
   });
@@ -99,7 +110,12 @@ describe("the re-plan's rendered steps", () => {
     expect(tradeStep(s)).toBeUndefined();
     expect(JSON.stringify(s)).toContain('\\"azure\\":{\\"tenantId\\":\\"t\\",\\"clientId\\":\\"p\\",\\"subscriptionId\\":\\"s\\"');
     if (forge === "github") expect(doc.jobs.replan.permissions["id-token"]).toBe("write");
-    else expect(doc.jobs.replan["enable-openid-connect"]).toBe(true);
+    else {
+      // The job before it asks for the token, with the audience the plan names, and the re-plan may ask for none.
+      expect(doc.jobs.replan["enable-openid-connect"]).toBeUndefined();
+      expect(doc.jobs["replan-identity"]["enable-openid-connect"]).toBe(true);
+      expect(JSON.stringify(doc.jobs["replan-identity"].steps)).toContain("api://AzureADTokenExchange");
+    }
   });
 
   it("Terragrunt credentials: the trade takes the units' plan roles; the plan step's prelude names no token", () => {
@@ -234,7 +250,9 @@ describe("the re-plan's Terragrunt cache", () => {
     // Restored after the trade and the head's checkout, and before the plan.
     expect(lastCheckout(s)).toBeGreaterThanOrEqual(0);
     expect(lastCheckout(s)).toBeLessThan(s.indexOf(caches[0]!));
-    expect(s.indexOf(tradeStep(s)!)).toBeLessThan(s.indexOf(caches[0]!));
+    const gets = forge === "github" ? s.indexOf(tradeStep(s)!) : s.findIndex((x) => x.name === TAKE);
+    expect(gets).toBeGreaterThanOrEqual(0);
+    expect(gets).toBeLessThan(s.indexOf(caches[0]!));
     expect(s.indexOf(caches[0]!)).toBeLessThan(s.indexOf(planStep(s)));
     // Nothing else in the job writes to a cache.
     expect(JSON.stringify(s)).not.toMatch(/actions\/cache@|actions\/cache\/save/);

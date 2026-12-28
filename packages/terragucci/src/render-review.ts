@@ -45,18 +45,31 @@ export function reviewRunScript(command: string): string {
 }
 
 /**
- * The GitLab review job's script (gitlab-agent.ts): read the merge request and
- * its plan report and write the prompt, drop the job token from the remote,
- * then run the review command in the default branch's tree with a cleared
- * environment, since GitLab hands every job the project's variables. The
- * review, its exit code and what was reviewed go to the job's artifact.
+ * The script of GitLab's job before the review (gitlab-agent.ts), which holds
+ * the forge token and no model's key: read the merge request and its plan
+ * report, write the prompt, and keep it and what the note says of it in
+ * `prompt`, for the review job.
  */
-export function gitlabReviewScript(review: ReviewInput, artifact: string): string {
+export function gitlabReviewPrepareScript(review: ReviewInput, prompt: string): string {
   return [
     READS_EXIT,
     `terragucci review prompt --forge gitlab --report ${REVIEW_REPORT} --instructions ${sh(review.instructions)} || exit 1`,
+    `mkdir -p ${prompt} && cp ${REVIEW_DIR}/prompt.md ${prompt}/ && cp -R ${REVIEW_OUT} ${prompt}/out`,
+  ].join("\n");
+}
+
+/**
+ * The GitLab review job's script, which holds the model's key and no forge
+ * token: take the prompt the job before it wrote, drop the job token from the
+ * remote, then run the review command in the default branch's tree with a
+ * cleared environment. The review, its exit code and what was reviewed go to
+ * the job's artifact.
+ */
+export function gitlabReviewScript(review: ReviewInput, prompt: string, artifact: string): string {
+  return [
+    READS_EXIT,
+    `mkdir -p ${REVIEW_OUT} ${REVIEW_WORK} && cp ${prompt}/prompt.md ${REVIEW_DIR}/ && cp -R ${prompt}/out/. ${REVIEW_OUT}/ && git archive --format=tar -o ${REVIEW_DIR}/default.tar HEAD && tar -xf ${REVIEW_DIR}/default.tar -C ${REVIEW_WORK} || exit 1`,
     'git remote set-url origin "$CI_SERVER_URL/$CI_PROJECT_PATH.git"',
-    `mkdir -p ${REVIEW_OUT}`,
     `cd ${REVIEW_WORK} || exit 1`,
     `export TG_REVIEW_PROMPT=${REVIEW_DIR}/prompt.md`,
     `export TG_AGENT_USAGE=${REVIEW_OUT}/usage.json`,

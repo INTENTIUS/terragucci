@@ -58,6 +58,8 @@ const RUNS_CHANGE: Record<string, { code: RegExp; own?: string }> = {
   fmt: { code: /terragucci commit run/ },
   plan: { code: /terragucci plan --out/ },
   "apply-wave-1-plan": { code: /terragucci run wave/ },
+  // The merge request's own pipeline's, which apply-wave-1-plan starts.
+  "apply-wave-1-plan-run": { code: /terragucci run wave/ },
   "apply-wave-1": { code: /terragucci run wave/ },
   "ephemeral-plan": { code: /terragucci ephemeral up/ },
   ephemeral: { code: /terragucci ephemeral up/ },
@@ -71,8 +73,8 @@ const RUNS_CHANGE: Record<string, { code: RegExp; own?: string }> = {
 const RUNS_NONE = [
   "fmt-push", "plan-note", "comments", "review", "review-note", "tips", "terragucci-drift",
   "stale-notes", "apply-wave-1-gate", "apply-wave-1-record", "apply-wave-1-status", "apply-done", "pr-merge",
-  "ephemeral-check", "ephemeral-record", "ephemeral-sweep-record",
-  "terragucci-commit-push", "terragucci-agent-push",
+  "ephemeral-check", "ephemeral-record", "ephemeral-sweep-prepare", "ephemeral-sweep-record",
+  "review-prepare", "terragucci-agent-prepare", "terragucci-commit-push", "terragucci-agent-push",
   // Starts the merge request's own pipeline, which runs terragucci-commit-run.
   "terragucci-commit",
 ];
@@ -161,6 +163,7 @@ const CHANGE: Record<string, { code: RegExp; role?: string; gate?: string; appli
   plan: { code: /terragucci plan --out/, role: PLAN_ROLE },
   replan: { code: /terragucci plan --out/, role: PLAN_ROLE },
   "apply-wave-1-plan": { code: /terragucci run wave .*--phase plan/, role: PLAN_ROLE },
+  "apply-wave-1-plan-run": { code: /terragucci run wave .*--phase plan/, role: PLAN_ROLE },
   "apply-wave-1": { code: /terragucci run wave .*--phase apply/, role: APPLY_ROLE, gate: "apply-wave-1-gate" },
   "ephemeral-plan": { code: /terragucci ephemeral up --plan-only/, role: PLAN_ROLE },
   ephemeral: { code: /terragucci ephemeral up/, role: APPLY_ROLE, gate: "ephemeral-check" },
@@ -190,7 +193,9 @@ describe.each(["github", "forgejo", "gitlab"] as const)("apply before merge on %
     const files = await written(forge, onRuntime ? { ephemeral: undefined, apply: { ...apply, runtime: { on: "fly", secrets: ["FLY_API_TOKEN"] } } } : { apply });
     const jobs = everyJob(forge, files);
     const named = (name: string): AnyJob => jobs.find((j) => j.name === name)!.job;
-    expect(jobs.map((j) => j.name).filter((n) => !(n in CHANGE) && !DEFAULT_BRANCH.includes(n) && !(onRuntime && n === STARTER)), "a job this test does not know: say whether it runs a pull request's code").toEqual([]);
+    // Forgejo: the job that takes the identity of a job that runs the change's code, and hands on its short-lived credentials.
+    const takes = (n: string): string | undefined => (forge === "forgejo" && n.endsWith("-identity") && n.replace(/-identity$/, "") in CHANGE ? n.replace(/-identity$/, "") : undefined);
+    expect(jobs.map((j) => j.name).filter((n) => !(n in CHANGE) && takes(n) === undefined && !DEFAULT_BRANCH.includes(n) &&!(onRuntime && n === STARTER)), "a job this test does not know: say whether it runs a pull request's code").toEqual([]);
     const applying = onRuntime ? STARTER : "apply-wave-1";
     for (const n of ["plan", "apply-wave-1-plan", "apply-wave-1-gate", applying]) expect(jobs.map((j) => j.name)).toContain(n);
 
@@ -198,12 +203,22 @@ describe.each(["github", "forgejo", "gitlab"] as const)("apply before merge on %
       // On GitLab terragucci-commit starts the merge request's pipeline, and terragucci-commit-run runs the code there.
       const known = forge === "gitlab" && name === "terragucci-commit" ? undefined : CHANGE[name];
       const text = JSON.stringify(job) + Object.entries(files).filter(([f]) => f.endsWith(".sh") && JSON.stringify(job).includes(f)).map(([, t]) => t).join("\n");
+      if (takes(name) !== undefined) {
+        const { role } = CHANGE[takes(name)!]!;
+        for (const r of [PLAN_ROLE, APPLY_ROLE]) expect(text.includes(r), `${name} takes ${r}`).toBe(r === role);
+        // chant's own check of the run, the first step, reads the forge with the job's token.
+        const steps = (job.steps as { name?: string }[]).filter((s, i) => !(i === 0 && s.name?.startsWith("Check the job runs where")));
+        expect(JSON.stringify(steps), `${name} runs none of the change's code`).not.toMatch(/git (clone|fetch|checkout)|terragucci (plan|run|ephemeral)|\{\{ *(github\.token|secrets\.)/);
+        continue;
+      }
       if (!known) {
         expect(text, `${name} takes the apply role`).not.toContain(APPLY_ROLE);
         expect(text, `${name} checks the change out`).not.toMatch(/git checkout [^"\\]*\\"\$(HEAD_SHA|CHANT_BEFORE_MERGE_HEAD)\\"/);
         continue;
       }
-      for (const role of [PLAN_ROLE, APPLY_ROLE]) expect(text.includes(role), `${name} takes ${role}`).toBe(role === known.role);
+      const handed = jobs.some((j) => takes(j.name) === name);
+      if (handed) expect(JSON.stringify(job), name).not.toContain("enable-openid-connect");
+      for (const role of [PLAN_ROLE, APPLY_ROLE]) expect(text.includes(role), `${name} takes ${role}`).toBe(role === known.role && !handed);
       if (known.role === APPLY_ROLE && !known.applied) {
         expect(needsOf(job), name).toContain(known.gate!);
         expect(known.gate! in CHANGE, `${known.gate} runs the default branch's code`).toBe(false);
@@ -267,7 +282,7 @@ describe.each(["github", "forgejo", "gitlab"] as const)("apply before merge on %
   });
 });
 
-/** The jobs that hold the refused-wave summary's key: those whose block names it, `unset` lines aside. */
+/** The jobs that hold the refused-wave summary's key: those whose block names it, the lines that drop or refuse it aside. */
 const summaryJobs = (files: Record<string, string>): string[] =>
   Object.entries(files)
     .filter(([f]) => /(^|\/)\.?(github\/workflows|forgejo\/workflows|gitlab)\/.*\.ya?ml$/.test(f))
@@ -275,7 +290,7 @@ const summaryJobs = (files: Record<string, string>): string[] =>
       const doc = parseYAML(text) as Record<string, unknown>;
       return Object.entries((f.startsWith(".gitlab/") ? doc : doc.jobs) as Record<string, unknown>);
     })
-    .filter(([, job]) => JSON.stringify(job).replace(/unset [^"\\]*/g, "").includes("SUMMARY_KEY"))
+    .filter(([, job]) => JSON.stringify(job).replace(/unset [^"\\]*/g, "").replaceAll("${SUMMARY_KEY:+ SUMMARY_KEY}", "").includes("SUMMARY_KEY"))
     .map(([name]) => name)
     .sort();
 

@@ -43,6 +43,7 @@ import { liveRoots } from "@intentius/chant-lexicon-terraform/live-roots";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { computePlanDigest, samePlanDigest } from "@intentius/chant/lifecycle/plan-digest";
+import { planIdentityJobName } from "@intentius/chant/ci-identity-handover";
 import { runStateMigration, writeStateMigration, type MigrationRootPlan, type MigrationSource, type StateMigrationEngine, type StateMigrationResult } from "@intentius/chant/state-migration";
 import { parseYAML } from "@intentius/chant/yaml";
 import { actorOf } from "@intentius/chant/actor";
@@ -311,7 +312,8 @@ export function beforeMergePipeline(repo: string): string | undefined {
     const jobs = (forge === "gitlab" ? doc : (doc as { jobs?: unknown } | undefined)?.jobs) as Record<string, Record<string, unknown>> | undefined;
     const plan = jobs?.["apply-wave-1-plan"];
     if (!plan) continue;
-    if (plan.id_tokens !== undefined || plan["enable-openid-connect"] === true || (plan.permissions as Record<string, unknown> | undefined)?.["id-token"] === "write") return rel;
+    // On Forgejo a job of its own takes the plan job's identity, and hands it on.
+    if (jobs![planIdentityJobName("apply-wave-1-plan")] || plan.id_tokens !== undefined || plan["enable-openid-connect"] === true || (plan.permissions as Record<string, unknown> | undefined)?.["id-token"] === "write") return rel;
   }
   return undefined;
 }

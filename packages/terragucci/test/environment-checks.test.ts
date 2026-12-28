@@ -93,8 +93,10 @@ describe("chant's job guard in an environment's apply jobs", () => {
       for (const settings of [{ oidc: TOP }, identity]) {
         const jobs = Object.entries(jobsOf(renderPipeline(input(forge, settings)).content)).filter(([n]) => /^apply-wave-\d+(-[a-z]+)?$/.test(n) && !/-status$/.test(n));
         expect(jobs.length).toBeGreaterThan(0);
-        for (const [name, job] of jobs) expect(guard(job).forgeEnvironment, `${forge} ${name}`).toBe(job.environment?.name);
-        expect([...new Set(jobs.map(([, job]) => job.environment?.name).filter(Boolean))]).toEqual(forge === "github" ? ["terragucci-apply"] : []);
+        // GitLab's jobs name the environment of the project's forge token to read it (`action: access`), and apply in none.
+        const applyingIn = (job: { environment?: { name: string; action?: string } }): string | undefined => (job.environment?.action === "access" ? undefined : job.environment?.name);
+        for (const [name, job] of jobs) expect(guard(job).forgeEnvironment, `${forge} ${name}`).toBe(applyingIn(job));
+        expect([...new Set(jobs.map(([, job]) => applyingIn(job)).filter(Boolean))]).toEqual(forge === "github" ? ["terragucci-apply"] : []);
       }
     }
   });

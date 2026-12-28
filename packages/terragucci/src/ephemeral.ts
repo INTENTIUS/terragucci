@@ -632,7 +632,9 @@ export async function ephemeralPrepare(repo: string, options: PrepareOptions): P
   if (options.pr !== undefined) fetchPull(repo, r.forge, options.pr, options.head);
   for (const e of live) fetchPull(repo, r.forge, e.pr, e.commit || undefined);
   const states: Prepared["states"] = {};
-  if (options.pr === undefined) {
+  // GitLab's sweep: the job before it asked the forge with the project's token, and this one fetches with its own.
+  if (r.prepared) Object.assign(states, r.prepared.states);
+  else if (options.pr === undefined) {
     for (const e of live) {
       try {
         states[String(e.pr)] = await pullState(options.fetch ?? globalThis.fetch, r, e.pr);

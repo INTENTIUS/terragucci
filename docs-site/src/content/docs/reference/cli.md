@@ -960,7 +960,7 @@ Prints, for each environment in `environments` and for the roots in none, what e
 | `--forge` | the forge, when neither the config, the project key nor the origin remote names it |
 | `--repo` | the repository the jobs run in, as `owner/name` or a GitLab project's full path; default: the project key's, or the origin remote's |
 | `--default-branch` | the branch the apply and drift jobs run on; default `main` |
-| `--owner-id`, `--repo-id` | Forgejo: the owner's and the repository's numeric ids, which Forgejo puts in the subject; without them the subject holds `<owner-id>` and `<repo-id>` |
+| `--owner-id`, `--repo-id` | Forgejo: the owner's and the repository's numeric ids, which Forgejo puts in the subject; without them the subject holds `<owner-id>` and `<repo-id>`. github.com: the same ids, for a repository created, renamed or transferred after 2026-07-15, whose subject starts `repo:<owner>@<owner id>/<repo>@<repo id>` |
 | `--no-roots` | does not read the repo's roots, for a config read away from its repo |
 
 ```text

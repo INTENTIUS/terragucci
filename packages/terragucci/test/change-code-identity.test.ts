@@ -100,16 +100,14 @@ const MERGED = (name: string, delivery: string): boolean => name === "confirm" |
 /** A job that applies the pull request's commit and plan once its gate, on the default branch's code, approved them. */
 const gateOf = (name: string): string | undefined => (/^apply-wave-\d+$/.test(name) ? `${name}-gate` : undefined);
 
-/** GitLab: the jobs that run a merge request's code in a pipeline of the default branch, where the project's protected variables are. */
-const GITLAB_ON_DEFAULT = /^(apply-wave-\d+(-plan)?|terragucci-agent|ephemeral-sweep)$/;
-/** GitLab: the jobs of a branch's push pipeline, which holds protected variables where the branch itself is protected. */
-const GITLAB_ON_PUSH = ["check", "fmt"];
 /**
- * Forgejo: the jobs whose token has the default branch's subject. No claim
- * names the job, and a job picks its audience, so the trust cannot refuse a
- * token one mints. Each drops the variables a token is requested with first.
+ * GitLab: a line that ends the job when one of the project's secrets reaches
+ * it, before its code runs. `check` and `fmt` do so on a protected branch that
+ * is not the default one, whose pipelines alone hold protected variables.
  */
-const FORGEJO_ON_DEFAULT = /^(replan|ephemeral-plan|ephemeral|ephemeral-down|sweep|apply-wave-\d+-plan)$/;
+const refuses = (before: string[], secrets: string[]): string[] => secrets.filter((v) => !before.some((l) => l.includes("chant_held=") && l.includes(`\${${v}:+ ${v}}`)));
+/** GitLab: the wave's plan job on the default branch plays its `-run` job in the merge request's pipeline and ends there. */
+const plays = (before: string[]): boolean => /if \[ -n "\$\{CHANT_BEFORE_MERGE_HEAD:-\}" \]; then\n[^]*?terragucci ci merge-request-job \|\| code=\$\?; exit "\$code"\nfi/.test(before.join("\n"));
 
 type Claims = { aud: string; sub: string; ref: string };
 const AUD = "sts.amazonaws.com";
@@ -178,14 +176,28 @@ describe.each(FORGES)("a job that runs a pull request's code on %s", (forge) => 
           continue;
         }
         expect(JSON.stringify(j.job), j.name).not.toContain(APPLY);
-        const admitted = tokensOf(forge, jobs, j).filter(admits);
-        if (forge === "forgejo" && FORGEJO_ON_DEFAULT.test(j.name)) {
-          const lines = linesOf(j.job);
-          const code = lines.findIndex((l) => RUNS_CODE.test(l));
-          for (const v of ID_REQUEST) expect(dropped(lines.slice(0, code), v), `${j.name} drops ${v}`).toBe(true);
-        } else expect(admitted, j.name).toEqual([]);
+        expect(tokensOf(forge, jobs, j).filter(admits), j.name).toEqual([]);
       }
     });
+
+    if (forge === "forgejo") {
+      it("a job that may ask for a token beside the default branch's subject checks nothing out and hands on one identity", async () => {
+        const jobs = await found;
+        const taking = jobs.filter((j) => j.name.endsWith("-identity"));
+        expect(taking.map((j) => j.name)).toContain("replan-identity");
+        for (const { name, job } of taking) {
+          const runs = jobs.find((j) => `${j.name}-identity` === name)!.job;
+          expect(runs["enable-openid-connect"], name).toBeUndefined();
+          expect(needsOf(runs), name).toContain(name);
+          expect(linesOf(job).join("\n"), name).not.toMatch(/git (clone|fetch|checkout)|\bterragucci /);
+          expect(job.steps!.filter((s) => s.uses), name).toEqual([]);
+          // chant's own check of the run reads the forge with the job's token; it runs before any step of the trade.
+          const steps = job.steps!.filter((s, i) => !(i === 0 && s.name?.startsWith("Check the job runs where")));
+          expect(JSON.stringify([job.env ?? {}, steps]), name).not.toMatch(/\{\{ *(secrets\.|github\.token)/);
+          expect(JSON.stringify(job), name).not.toContain(APPLY);
+        }
+      });
+    }
 
     it("the trust admits the token of each job that applies", async () => {
       const admits = await applyTrust(forge, delivery);
@@ -221,12 +233,33 @@ describe.each(FORGES)("a job that runs a pull request's code on %s", (forge) => 
     });
 
     if (forge === "gitlab") {
-      it("runs in the merge request's own pipeline or its branch's, the listed ones aside", async () => {
+      it("runs in the merge request's own pipeline, or ends before the code when a secret reaches it", async () => {
+        const secrets = ["GITLAB_TOKEN", ...WRITERS, ...(delivery.startsWith("before merge") ? ["MERGE_TOKEN"] : [])];
         for (const { name, job } of await running()) {
-          if (GITLAB_ON_DEFAULT.test(name) || GITLAB_ON_PUSH.includes(name)) continue;
           expect(job.rules!.length, name).toBeGreaterThan(0);
-          for (const r of job.rules!) expect(r.if, name).toContain('$CI_PIPELINE_SOURCE == "merge_request_event"');
+          if (job.rules!.every((r) => r.if!.includes('$CI_PIPELINE_SOURCE == "merge_request_event"'))) continue;
+          const lines = linesOf(job);
+          const before = lines.slice(0, lines.findIndex((l) => RUNS_CODE.test(l)));
+          if (/^apply-wave-\d+-plan$/.test(name)) {
+            expect(plays(before), name).toBe(true);
+            continue;
+          }
+          // The agent's own model runs in its job, beside the other models' keys, which share its environment and are dropped.
+          expect(refuses(before, [...secrets, ...(name === "terragucci-agent" ? [] : KEYS)]), name).toEqual([]);
         }
+      });
+
+      it("a job that reads a secret names the environment the secret is scoped to, and runs none of a merge request's code", async () => {
+        const reading = (await found).filter(({ name, job }) => !name.startsWith("promote-") && /\$(GITLAB_TOKEN|MERGE_TOKEN)\b/.test(JSON.stringify([job.variables ?? {}, linesOf(job)]).replace(/chant_held=[^;]*/g, "")));
+        const ran = (await running()).map((j) => j.name);
+        for (const n of ["comments", "review-prepare", "review-note", "fmt-push"]) expect(reading.map((j) => j.name)).toContain(n);
+        for (const { name, job } of reading) {
+          expect(ran, name).not.toContain(name);
+          expect(job.environment, name).toEqual({ name: "terragucci-forge", action: "access" });
+        }
+        const review = (await found).find((j) => j.name === "review")!.job;
+        expect(review.environment).toEqual({ name: "terragucci-model", action: "access" });
+        expect(JSON.stringify(review)).not.toMatch(/GITLAB_TOKEN|TG_TOKEN/);
       });
     }
   });
@@ -237,7 +270,7 @@ describe.each(FORGES)("a pull request's copy on Google Cloud, %s", (forge) => {
     const jobs = await jobsOf(forge, { identity: { gcp: { ...GCP, plan_service_account: "plan@p.iam.gserviceaccount.com", apply_service_account: "apply@p.iam.gserviceaccount.com" }, ephemeral: { gcp: "copies@p.iam.gserviceaccount.com" } } });
     for (const [name, sa] of [["ephemeral-plan", "plan@"], ["ephemeral", "copies@"]] as const) {
       const { job } = jobs.find((j) => j.name === name)!;
-      const text = JSON.stringify(job);
+      const text = JSON.stringify(jobs.find((j) => j.name === (forge === "forgejo" ? `${name}-identity` : name))!.job);
       expect(text).toContain(sa);
       expect(text).not.toContain("apply@");
       const lines = linesOf(job);

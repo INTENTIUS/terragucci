@@ -74,6 +74,7 @@ async function githubSetup(dir: string): Promise<Record<string, Answer>> {
   const policies = await contractPolicies(dir, { repo: "acme/infra", defaultBranch: "main" });
   return {
     [`${GH}/repos/acme/infra`]: ok({ id: 1, full_name: "acme/infra", default_branch: "main" }),
+    [`${GH}/repos/acme/infra/actions/oidc/customization/sub`]: ok({ use_default: true, sub_claim_prefix: "repo:acme/infra" }),
     [`${GH}/repos/acme/infra/environments/production`]: ok({ name: "production", deployment_branch_policy: { protected_branches: true, custom_branch_policies: false } }),
     // The roots in no environment apply in chant's.
     [`${GH}/repos/acme/infra/environments/terragucci-apply`]: ok({ name: "terragucci-apply", deployment_branch_policy: { protected_branches: true, custom_branch_policies: false } }),
@@ -117,6 +118,13 @@ describe("forge check on GitHub and AWS", () => {
     expect(row(r.rows, "aws", "trust", "arn:aws:iam::222222222222:role/prod-apply").expected).toBe("sub repo:acme/infra:environment:production aud terragucci-prod-apply ref refs/heads/main");
     expect(row(r.rows, "github", "apply-trust", "identity.apply_trust")).toMatchObject({ expected: "separate", found: "separate" });
     expect(r.rows.filter((x) => x.where === "aws")).toHaveLength(6);
+  });
+
+  it("writes the numeric ids in the subjects of a repository whose tokens hold them", async () => {
+    const dir = fixture("github-aws");
+    const c = await configIdentities(join(dir, "terragucci.yml"), "terragucci.yml", { repo: "acme/infra", ownerId: "3", repoId: "17" });
+    expect(c.environments.find((e) => e.name === "prod")!.stages.apply!.token.subject).toBe("repo:acme@3/infra@17:environment:production");
+    expect(c.trust.aws.map((r) => r.policy).join("\n")).not.toContain("repo:acme/infra:");
   });
 
   it("fails until the config says the apply identities' trust is separate", async () => {
@@ -268,6 +276,22 @@ describe("forge check on GitLab and GCP", () => {
     expect((r.repository as { default_branch?: string }).default_branch).toBe("trunk");
   });
 
+  it("asks each secret a merge request's code may never read to be protected and scoped", async () => {
+    const dir = config(fixture("gitlab-gcp"));
+    const path = join(dir, "terragucci.yml");
+    writeFileSync(path, `${readFileSync(path, "utf-8")}comments: "*/5 * * * *"\ngitlab: { token: protected }\nagent:\n  via: forge\n  token_env: AGENT_TOKEN\n  comment: { key_secret: MODEL_KEY }\n`);
+    const a = await setup(dir);
+    a[`${GL}/variables?per_page=100&page=1`] = ok([
+      { key: "MODEL_KEY", protected: true, environment_scope: "terragucci-model" },
+      { key: "GITLAB_TOKEN", protected: true, environment_scope: "terragucci-forge" },
+      { key: "AGENT_TOKEN", protected: false, environment_scope: "*" },
+    ]);
+    const rows = (await run(dir, a)).rows;
+    expect(row(rows, "gitlab", "secret-variable", "MODEL_KEY").status).toBe("match");
+    expect(row(rows, "gitlab", "secret-variable", "GITLAB_TOKEN").status).toBe("match");
+    expect(row(rows, "gitlab", "secret-variable", "AGENT_TOKEN")).toMatchObject({ expected: "protected, and scoped to an environment", found: "scope *, not protected", status: "mismatch" });
+  });
+
   it("reports an unprotected environment, a runner open to any ref, and a variable scoped to every environment", async () => {
     const dir = config(fixture("gitlab-gcp"));
     const a = await setup(dir);
@@ -413,7 +437,7 @@ describe("forge check --json", () => {
     const e = JSON.parse(out);
     expect(e).toMatchObject({ schema: 1, command: "forge check", exit: 1, status: "failed" });
     expect(e.results.schema).toBe("terragucci.forge-check/v1");
-    expect(e.results.counts).toEqual({ match: 6, mismatch: 1, unknown: 1, "not-checked": 6 });
+    expect(e.results.counts).toEqual({ match: 7, mismatch: 1, unknown: 1, "not-checked": 6 });
     golden("github-aws", out);
   });
 
@@ -432,7 +456,7 @@ describe("forge check --json", () => {
     expect(code).toBe(0);
     expect(out).toMatch(/^WHERE +CHECK +SUBJECT +EXPECTED +FOUND +MATCH$/m);
     expect(out).toMatch(/^github +environment +production +exists +exists +yes$/m);
-    expect(out).toContain("8 match, 0 mismatch, 0 could not be read, 6 not checked");
+    expect(out).toContain("9 match, 0 mismatch, 0 could not be read, 6 not checked");
   });
 
   it("refuses an unknown forge subcommand with a usage exit", async () => {

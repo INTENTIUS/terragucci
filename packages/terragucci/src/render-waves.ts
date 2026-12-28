@@ -26,6 +26,7 @@ import { dropOidcRequest, gitlabHeldIdTokens } from "@intentius/chant/ci-handove
 import { cloudLogin, type CloudLoginSpec } from "@intentius/chant/ci-login";
 import type { OpWavesSpec, ProductPipelineJobs, ProductWavesBeforeMerge } from "@intentius/chant/product/api";
 import type { OpSetupStep } from "@intentius/chant/lexicon";
+import { gitlabForgeEnvironment } from "@intentius/chant/ci-gitlab-secrets";
 import type { CloudTradeSpec } from "@intentius/chant/ci-identity";
 import type { PipelineEvidence } from "@intentius/chant/ci-evidence-jobs";
 import type { WaveSummarySpec } from "@intentius/chant/ci-product";
@@ -46,8 +47,8 @@ export const CONTROL_STATUS = "terragucci/control";
 const REPORT_DIR = "terragucci-report";
 /** The agent's input of `respond.apply-failed: agent`, kept in the report's artifact. */
 const RESPOND_DIR = "terragucci-respond";
-/** The GitLab forge environment the merge token is scoped to. */
-export const MERGE_ENVIRONMENT = "terragucci-merge";
+/** The GitLab environment the merge token is scoped to: the forge token's, since the jobs that read it (`comments`, `pr-merge`) need both. */
+const MERGE_ENVIRONMENT = gitlabForgeEnvironment(TERRAGUCCI_WORDS.product);
 
 /** The dispatch inputs of the waves on GitHub and Forgejo, beside the re-plan's `pr` and `root`. */
 export const WAVES_DISPATCH_INPUTS = { pr: "apply_pr", head: "apply_head", digest: "apply_digest", wave: "apply_wave", commit: "apply_commit" } as const;

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { AGENT_COMMAND, agentCommentInput } from "../src/agent-comment";
 import { activeProductWords } from "@intentius/chant/ci-product-words";
+import { parseYAML } from "@intentius/chant/yaml";
 import { validateConfig } from "../src/config";
 import { CHANT_CONTROL_DIR_ENV, CONTROL_DIR_ENV, controlClaimsAt } from "../src/estate-ownership";
 import { doneMigrations, finishedMigrationLines as chantFinishedLines } from "@intentius/chant-lexicon-terraform/migration-history";
@@ -66,11 +67,19 @@ describe("agent.comment on chant's agent job", () => {
     expect(yaml()).not.toContain("export CHANT_GITLAB_TOKEN=\"$TG_");
     expect(yaml("GITLAB_TOKEN")).toBe(yaml());
     const own = yaml("TG_FORGE");
-    const [read, prepare, drop, run] = ['export CHANT_GITLAB_TOKEN="$TG_FORGE"', "agent prepare", "unset ", "agent run"].map((s) => own.indexOf(s));
-    expect(read).toBeGreaterThan(0);
-    expect(prepare).toBeGreaterThan(read!);
-    expect(drop).toBeGreaterThan(prepare!);
-    expect(run).toBeGreaterThan(drop!);
+    const jobs = parseYAML(own.split("\n").filter((l) => !l.startsWith("#")).join("\n")) as Record<string, { script: string[]; environment?: { name: string } }>;
+    // A job of its own reads the note with the token, and the agent's job drops it before the model runs.
+    const prepares = jobs["terragucci-agent-prepare"]!;
+    const lines = prepares.script.join("\n");
+    expect(lines.indexOf('export CHANT_GITLAB_TOKEN="$TG_FORGE"')).toBeGreaterThanOrEqual(0);
+    expect(lines.indexOf("agent prepare")).toBeGreaterThan(lines.indexOf('export CHANT_GITLAB_TOKEN="$TG_FORGE"'));
+    expect(prepares.environment!.name).toBe("terragucci-forge");
+    const runs = jobs["terragucci-agent"]!;
+    const agentLines = runs.script.join("\n");
+    expect(agentLines).toMatch(/\nunset [^\n]*\bCHANT_GITLAB_TOKEN\b/);
+    expect(agentLines.indexOf("\nunset ")).toBeGreaterThan(agentLines.lastIndexOf('"$TG_FORGE"'));
+    expect(agentLines.indexOf("agent run")).toBeGreaterThan(agentLines.indexOf("\nunset "));
+    expect(runs.environment!.name).toBe("terragucci-model");
     // The push job reads it with the push token, which its own export sets last.
     expect(own.lastIndexOf('export CHANT_GITLAB_TOKEN="$AGENT_FORGE_TOKEN"')).toBeGreaterThan(own.lastIndexOf('export CHANT_GITLAB_TOKEN="$TG_FORGE"'));
   });

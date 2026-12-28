@@ -66,6 +66,9 @@ export const REVIEW_HEAD_VAR = "TERRAGUCCI_REVIEW_HEAD";
 /** Where the agent job keeps the change, and the review job the review, for the job after it: GitLab keeps artifacts from inside the project directory only. */
 export const GL_AGENT_ARTIFACT = "terragucci-agent";
 export const GL_REVIEW_ARTIFACT = "terragucci-review";
+/** Where the job before the review keeps the prompt it wrote with the forge token. */
+export const GL_REVIEW_PROMPT = "terragucci-review-prompt";
+export const REVIEW_PREPARE_JOB = "review-prepare";
 
 /** The job names a wave checks a review's pointer against, and the poll and the jobs agree on. */
 export const REVIEW_JOB = "review";

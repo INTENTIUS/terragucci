@@ -106,6 +106,9 @@ import type { ForgeTarget as ChantForgeTarget } from "@intentius/chant/pr-forge"
 import { APPLY_TRUST_SETTING, applyTrustValue } from "./apply-trust";
 import { productWords } from "./ci-words";
 import { DEFAULT_TOKEN_ENV, targetAt, type Fetch } from "./forge";
+import { agentCommentInput } from "./agent-comment";
+import { COMMIT_TOKEN } from "./render-commit";
+import { reviewInput } from "./review-agent";
 import { detectShape } from "./shape";
 import { detectTerragrunt, walkUnits } from "./terragrunt";
 
@@ -377,8 +380,9 @@ export function repositoryOf(settings: ProjectSettings, opts: IdentitiesOptions)
       host,
       path,
       default_branch: opts.defaultBranch ?? "main",
-      ...(forge === "forgejo" && opts.ownerId ? { owner_id: opts.ownerId } : {}),
-      ...(forge === "forgejo" && opts.repoId ? { repo_id: opts.repoId } : {}),
+      // Forgejo's subjects hold both ids, and github.com's those of a repository with an immutable subject.
+      ...(forge !== "gitlab" && opts.ownerId ? { owner_id: opts.ownerId } : {}),
+      ...(forge !== "gitlab" && opts.repoId ? { repo_id: opts.repoId } : {}),
     },
   };
 }
@@ -841,8 +845,26 @@ export function forgeCheckContract(c: Identities, s: ProjectSettings): ForgeChec
     jobs,
     protectedBranches: c.forge === "github" ? [] : unique([r.default_branch, ...Object.keys(s.apply?.branches ?? {})]),
     requiredStatuses: [],
-    ...(c.forge === "gitlab" ? { gitlabVariables: applyVariables(s) } : {}),
+    ...(c.forge === "gitlab" ? { gitlabVariables: applyVariables(s), gitlabSecrets: gitlabSecretVariables(s) } : {}),
   });
+}
+
+/**
+ * GitLab: the CI/CD variables a merge request's code may never read, each of
+ * which should be protected and scoped to the environment of the jobs that
+ * read it: the models' keys, the tokens that push and merge, and what starts
+ * a machine. The project's forge token is one of them where the project keeps
+ * it protected (`gitlab.token: protected`): a branch's `fmt-push` and a merge
+ * request's copies read it unprotected otherwise.
+ */
+export function gitlabSecretVariables(s: ProjectSettings): string[] {
+  const comment = agentCommentInput(s);
+  const summary = s.respond?.["wave-refused"] === "summary" ? (s.agent?.["wave-refused"]?.key_secret ?? "ANTHROPIC_API_KEY") : undefined;
+  return unique([
+    ...(s.gitlab?.token === "protected" ? [s.token_env ?? DEFAULT_TOKEN_ENV.gitlab] : []),
+    ...[reviewInput(s)?.keySecret, comment?.keySecret, summary, comment?.tokenSecret, s.apply?.merge_token_env, s.respond?.commit ? COMMIT_TOKEN : undefined].filter((v): v is string => v !== undefined),
+    ...(s.apply?.runtime?.secrets ?? []),
+  ]);
 }
 
 /** A row for each apply identity `forge check` cannot compare: a machine's subject has a part neither the settings nor chant.config.ts names, or a CodeBuild project's own role applies. */

@@ -142,8 +142,9 @@ describe.each(["github", "forgejo"] as const)("oidc.audience as a map: %s", (for
   it("each job's step logs in for its stage's audience, and restarts without the token-request variables", () => {
     const doc = rendered(forge, MAP, { ephemeral: { roots: ["app"] } as never });
     // The plan and re-plan jobs are chant's product plan, which trades the plan audience's token before the checkout (terragucci issue 1411).
+    // On Forgejo a job of its own trades for the re-plan, whose job may ask for no token.
     for (const job of ["plan", "replan"]) {
-      const trade = (doc.jobs[job].steps as (Step & { env?: Record<string, string> })[]).find((s) => s.name === "Trade the job's OIDC token for the plan identities")!;
+      const trade = (doc.jobs[forge === "forgejo" && job === "replan" ? "replan-identity" : job].steps as (Step & { env?: Record<string, string> })[]).find((s) => s.env?.CHANT_CLOUD_TRADE)!;
       expect(JSON.parse(trade.env!.CHANT_CLOUD_TRADE!).aws.audience, job).toBe(AUD.plan);
       expect(runs(doc, job), job).toEqual([]);
     }
@@ -158,7 +159,13 @@ describe.each(["github", "forgejo"] as const)("oidc.audience as a map: %s", (for
     }
     expect(doc.jobs["apply-comment"].permissions?.["id-token"]).toBeUndefined();
     expect(doc.jobs["apply-comment"]["enable-openid-connect"]).toBeUndefined();
-    const want: Record<string, string> = { ephemeral: review, drift: AUD.drift };
+    const want: Record<string, string> = { ...(forge === "github" ? { ephemeral: review } : {}), drift: AUD.drift };
+    if (forge === "forgejo") {
+      const trade = (doc.jobs["ephemeral-identity"].steps as (Step & { env?: Record<string, string> })[]).find((s) => s.env?.CHANT_CLOUD_TRADE)!;
+      expect(JSON.parse(trade.env!.CHANT_CLOUD_TRADE!).aws.audience).toBe(review);
+      expect(runs(doc, "ephemeral")).toEqual([]);
+      expect(doc.jobs.ephemeral["enable-openid-connect"]).toBeUndefined();
+    }
     // The drift job is chant's Op (terragucci#1305): its login is in the script the Op's step runs.
     const driftScript = renderPipeline(input(forge, MAP, { ephemeral: { roots: ["app"] } as never })).extra!.find((e) => e.path === ".chant/ops/terragucci-drift.sh")!.content;
     for (const [job, aud] of Object.entries(want)) {
@@ -183,6 +190,12 @@ describe.each(["github", "forgejo"] as const)("oidc.audience as a map: %s", (for
     const r = renderPipeline(input(forge, MAP, { resume: 15, ephemeral: { roots: ["app"] } as never }));
     // The resume and the sweep workflows; the drift Op's files, which take the drift audience, are tested above.
     const extra = (r.extra ?? []).filter((e) => !e.path.includes("terragucci-drift")).map((e) => e.content).join("\n");
+    if (forge === "forgejo") {
+      const trades = [...extra.matchAll(/CHANT_CLOUD_TRADE: '(\{.*\})'/g)].map((m) => JSON.parse(m[1]!) as { aws: { audience: string } });
+      expect([...new Set(trades.map((t) => t.aws.audience))]).toEqual([review]);
+      expect(logins(extra)).toEqual([]);
+      return;
+    }
     expect([...new Set(logins(extra).map((l) => l.audience))].sort()).toEqual([review]);
     expect(extra).toContain(`${LOGIN_RESTART_MARKER}=1`);
   });

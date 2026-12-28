@@ -1614,7 +1614,8 @@ async function runLine(argv: string[]): Promise<number> {
       case "ci": {
         const rest = argv.slice(argv.indexOf("ci") + 1);
         // evidence (terragucci issue 1413): the signing lines chant's plan note, plan-evidence and wave evidence jobs run.
-        if (args[0] === "evidence") return runChantInProcess(["ci", ...rest], TERRAGUCCI_WORDS);
+        // merge-request-job: GitLab's jobs of the default branch start the merge request's own pipeline, whose jobs run its code.
+        if (args[0] === "evidence" || args[0] === "merge-request-job") return runChantInProcess(["ci", ...rest], TERRAGUCCI_WORDS);
         // The CI files init writes, and `.chant/pipeline.ts` with them (./pipeline.ts), which `--check` compares.
         if (args.length === 0) {
           const path = str(flags, "config") ?? findConfig(cwd);
