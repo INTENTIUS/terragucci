@@ -29,17 +29,23 @@ const WRITERS = ["AGENT_TOKEN", "TERRAGUCCI_COMMIT_TOKEN"];
 const IDENTITY = { plan_role: role("plan"), apply_role: APPLY, ephemeral: { aws: role("copies") } };
 const GCP = { workload_identity_provider: "projects/1/locations/global/workloadIdentityPools/p/providers/f" };
 
+const BY_ENVIRONMENT = { ephemeral: undefined, environments: { dev: { roots: ["network"], oidc: { plan_role: role("plan"), apply_role: APPLY } }, prod: { roots: ["app"], oidc: { plan_role: role("plan"), apply_role: APPLY } } } };
+/** `apply.runtime.environments`: prod alone applies on a machine, and dev in the forge's job. */
+const PROD_ON_A_MACHINE = { on: "fly", environments: ["prod"], profile: "prod", secrets: ["FLY_API_TOKEN"] };
+
 /** Every delivery, with a pull request's copies, drift, a review, an agent and the comment commit on in each that takes them. */
 const DELIVERIES: Record<string, (forge: ForgeName) => Record<string, unknown>> = {
   "after merge": () => ({}),
   "before merge": (forge) => ({ apply: early(forge) }),
   "after merge, on a runtime": () => ({ ephemeral: undefined, apply: { runtime: { on: "fly", secrets: ["FLY_API_TOKEN"] } } }),
   "before merge, on a runtime": (forge) => ({ ephemeral: undefined, apply: { ...early(forge), runtime: { on: "fly", secrets: ["FLY_API_TOKEN"] } } }),
-  "by environment": () => ({ ephemeral: undefined, environments: { dev: { roots: ["network"], oidc: { plan_role: role("plan"), apply_role: APPLY } }, prod: { roots: ["app"], oidc: { plan_role: role("plan"), apply_role: APPLY } } }, promotion: ["dev", "prod"] }),
+  "by environment": () => ({ ...BY_ENVIRONMENT, promotion: ["dev", "prod"] }),
+  "by environment after merge, prod on a machine": () => ({ ...BY_ENVIRONMENT, apply: { when: "merge", runtime: PROD_ON_A_MACHINE } }),
+  "by environment on a release, prod on a machine": () => ({ ...BY_ENVIRONMENT, promotion: ["dev", "prod"], apply: { when: "release", runtime: PROD_ON_A_MACHINE } }),
 };
 const early = (forge: ForgeName): Record<string, unknown> => ({ when: "pull-request", ...(forge === "gitlab" ? { merge_token_env: "MERGE_TOKEN" } : {}) });
 
-type Step = { uses?: string; run?: string; env?: Record<string, string>; with?: Record<string, unknown> };
+type Step = { name?: string; uses?: string; run?: string; env?: Record<string, string>; with?: Record<string, unknown> };
 interface Job {
   if?: string;
   needs?: string | (string | { job: string })[];
@@ -208,7 +214,7 @@ describe.each(FORGES)("a job that runs a pull request's code on %s", (forge) => 
         const asked = /\\"audience\\":\\"([^"\\]+)/.exec(JSON.stringify(j.job).replaceAll('\\\\\\"', '\\"'))![1]!;
         const tokens = tokensOf(forge, jobs, j).filter((t) => t.aud === asked && /^(refs\/heads\/)?main$/.test(t.ref));
         expect(tokens.length, j.name).toBeGreaterThan(0);
-        if (delivery !== "by environment") expect(tokens.every(admits), `${j.name} ${JSON.stringify(tokens)}`).toBe(true);
+        if (!delivery.startsWith("by environment")) expect(tokens.every(admits), `${j.name} ${JSON.stringify(tokens)}`).toBe(true);
       }
     });
 
@@ -220,7 +226,7 @@ describe.each(FORGES)("a job that runs a pull request's code on %s", (forge) => 
         for (const v of FORGE_TOKEN_VARS) expect(dropped(before, v), `${name} drops ${v}`).toBe(true);
         const own = name.startsWith("terragucci-agent") ? "AGENT_KEY" : undefined;
         if (forge === "gitlab") {
-          for (const v of [...KEYS.filter((k) => k !== own), ...WRITERS, ...Object.keys(job.id_tokens ?? {}), ...(delivery.startsWith("before merge") ? ["MERGE_TOKEN"] : []), ...(delivery.endsWith("runtime") ? ["FLY_API_TOKEN"] : [])]) expect(dropped(before, v), `${name} drops ${v}`).toBe(true);
+          for (const v of [...KEYS.filter((k) => k !== own), ...WRITERS, ...Object.keys(job.id_tokens ?? {}), ...(delivery.startsWith("before merge") ? ["MERGE_TOKEN"] : []), ...(/(runtime|machine)$/.test(delivery) ? ["FLY_API_TOKEN"] : [])]) expect(dropped(before, v), `${name} drops ${v}`).toBe(true);
           continue;
         }
         if (job.permissions?.["id-token"] === "write" || job["enable-openid-connect"]) for (const v of ID_REQUEST) expect(dropped(before, v), `${name} drops ${v}`).toBe(true);
@@ -255,7 +261,8 @@ describe.each(FORGES)("a job that runs a pull request's code on %s", (forge) => 
         for (const n of ["comments", "review-prepare", "review-note", "fmt-push"]) expect(reading.map((j) => j.name)).toContain(n);
         for (const { name, job } of reading) {
           expect(ran, name).not.toContain(name);
-          expect(job.environment, name).toEqual({ name: "terragucci-forge", action: "access" });
+          // A job that starts prod's machine runs in prod, and hands the machine the token to clone with.
+          expect(job.environment, name).toEqual(name === "apply-wave-2-prod" ? { name: "prod" } : { name: "terragucci-forge", action: "access" });
         }
         const review = (await found).find((j) => j.name === "review")!.job;
         expect(review.environment).toEqual({ name: "terragucci-model", action: "access" });

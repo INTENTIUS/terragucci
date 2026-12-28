@@ -21,9 +21,16 @@
  * This file holds the key's shape, what it does not go with, and what the
  * applying jobs are given to start a machine. It imports types only from
  * config.ts, which uses it.
+ *
+ * `apply.runtime.environments` keeps the machines to the environments it
+ * names. A wave is on a machine or in the forge's jobs as a whole, since
+ * chant's `runtime` belongs to the wave, so a wave with roots of both kinds
+ * is refused ({@link mixedWaveProblems}).
  */
 import { FORGE_TOKEN_VARS, GIT_READ_TOKEN_ENV } from "@intentius/chant/ci-handover";
 import type { ForgeName, ProjectSettings } from "./config";
+import { globMatch } from "./detect";
+import { environmentOf } from "./environments";
 
 /** chant's runtimes that run a wave, each a machine of its own per run. */
 export const APPLY_RUNTIMES = ["fly", "k8s", "aws"] as const;
@@ -32,6 +39,12 @@ export type ApplyRuntimeName = (typeof APPLY_RUNTIMES)[number];
 export interface ApplyRuntimeSettings {
   /** The lexicon whose runtime starts the machines, one `chant.config.ts` lists. */
   on: ApplyRuntimeName;
+  /**
+   * The environments whose waves apply on a machine, by name or glob. The
+   * others, and the roots in no environment, apply in the forge's jobs as
+   * with no runtime. Unset: every wave applies on a machine.
+   */
+  environments?: string[];
   /**
    * The runtime's profile in `chant.config.ts`: the machine's identity, image
    * and region. One name for every wave, or a map from each environment to
@@ -54,7 +67,7 @@ export interface ApplyRuntimeSettings {
   issuer?: string;
 }
 
-export const APPLY_RUNTIME_KEYS = ["on", "profile", "secrets", "issuer", "role"] as const;
+export const APPLY_RUNTIME_KEYS = ["on", "environments", "profile", "secrets", "issuer", "role"] as const;
 /** The issuer of a machine's token: an https URL. */
 export const RUNTIME_ISSUER = /^https:\/\/[^\s/?#]+(\/[^\s?#]*)?$/;
 /** Fly's issuer, which ends in the organization a token's subject starts with. */
@@ -77,6 +90,11 @@ export function applyRuntimeProblems(v: unknown, where: string): string[] {
   const out: string[] = [];
   for (const k of Object.keys(v)) if (!(APPLY_RUNTIME_KEYS as readonly string[]).includes(k)) out.push(`${where}.${k} is not a setting (settings: ${APPLY_RUNTIME_KEYS.join(", ")})`);
   if (!(APPLY_RUNTIMES as readonly unknown[]).includes(v.on)) out.push(`${where}.on must be one of ${APPLY_RUNTIMES.join(", ")}`);
+  if (v.environments !== undefined) {
+    const names = v.environments;
+    if (!Array.isArray(names) || names.length === 0 || !names.every((n) => typeof n === "string" && n.trim() !== "")) out.push(`${where}.environments must list the environments whose waves apply on a machine, by name or glob, such as [prod]; leave it out for every environment`);
+    else if (new Set(names).size !== names.length) out.push(`${where}.environments names an environment twice`);
+  }
   if (v.profile !== undefined) {
     const names = isMap(v.profile) ? Object.values(v.profile) : [v.profile];
     if (names.length === 0 || !names.every((p) => typeof p === "string" && RUNTIME_PROFILE.test(p))) out.push(`${where}.profile must name a profile of chant.config.ts: letters, digits, ".", "_" and "-", or map each environment to one`);
@@ -184,8 +202,51 @@ export function applyRuntimeNeeds(s: ProjectSettings, where: string): string[] {
   // Before a merge the machine runs the change's code, so it is handed at most a token that reads.
   const writes = s.apply.when === "pull-request" ? start.filter((n) => WRITE_TOKENS.includes(n) || n === s.token_env || n === s.apply?.merge_token_env) : [];
   if (writes.length > 0) out.push(`${at}.secrets: ${writes.join(", ")} can write to the repository, and with apply.when: pull-request the machine runs the change's code; name a token that only reads the repository, as ${GIT_READ_TOKEN_ENV}`);
+  out.push(...coverProblems(s, at));
   out.push(...profileProblems(s, at));
   return out;
+}
+
+/** The names and globs of `apply.runtime.environments`, or undefined when it is not set or not a list. */
+const namedEnvironments = (r: unknown): string[] | undefined => {
+  const v = isMap(r) ? r.environments : undefined;
+  return Array.isArray(v) ? v.filter((n): n is string => typeof n === "string") : undefined;
+};
+
+/** Whether the waves of `environment` apply on a machine. A root in no environment does only when the runtime covers every one. */
+export function runtimeCovers(r: Pick<ApplyRuntimeSettings, "environments">, environment: string | undefined): boolean {
+  const named = namedEnvironments(r);
+  return named === undefined || (environment !== undefined && named.some((g) => g === environment || globMatch(g, environment)));
+}
+
+/** `apply.runtime.environments` against the settings: each entry matches an environment, and each environment applies in jobs of its own. */
+function coverProblems(s: ProjectSettings, at: string): string[] {
+  const named = namedEnvironments(s.apply!.runtime);
+  if (named === undefined) return [];
+  if (s.apply!.when === "pull-request") return [`${at}.environments: apply.when: pull-request applies every root in one job per wave, whatever its environment; drop environments, or set apply.when to merge or release`];
+  const names = Object.keys(isMap(s.environments) ? s.environments : {});
+  const none = named.filter((g) => !names.some((n) => n === g || globMatch(g, n)));
+  return none.length > 0 ? [`${at}.environments: ${none.join(", ")} ${none.length === 1 ? "matches" : "match"} none of environments (${names.length ? names.join(", ") : "none is set"})`] : [];
+}
+
+/** Whether the wave of `roots` applies on a machine: every root of it is in an environment the runtime covers. */
+export function waveOnRuntime(s: Pick<ProjectSettings, "apply" | "environments">, roots: readonly string[]): boolean {
+  const r = s.apply?.runtime;
+  if (!r) return false;
+  return r.environments === undefined || (roots.length > 0 && roots.every((root) => runtimeCovers(r, environmentOf(root, s))));
+}
+
+/** The waves with roots on both sides of `apply.runtime.environments`, each a problem that names the wave and its roots. */
+export function mixedWaveProblems(s: Pick<ProjectSettings, "apply" | "environments">, waves: readonly (readonly string[])[], where: string): string[] {
+  const r = s.apply?.runtime;
+  if (!r?.environments) return [];
+  return waves.flatMap((roots, i) => {
+    const on = roots.filter((root) => runtimeCovers(r, environmentOf(root, s)));
+    const off = roots.filter((root) => !on.includes(root));
+    return on.length > 0 && off.length > 0
+      ? [`${where}.apply.runtime.environments: wave ${i + 1} has roots that apply on a machine (${on.join(", ")}) and roots that apply on the forge's runner (${off.join(", ")}), and a wave applies in one place; put every root in one of environments, and let no root read the state of a root in a later one`]
+      : [];
+  });
 }
 
 /** `apply.when` as set, else a release where `promotion` orders the environments (config.ts `applyWhenOf`, which this file cannot import). */
@@ -193,17 +254,23 @@ const byRelease = (s: Pick<ProjectSettings, "apply" | "promotion">): boolean => 
 
 /** `apply.runtime.profile` against the environments: a map names each one, and two environments with identities of their own never share a machine's. */
 function profileProblems(s: ProjectSettings, at: string): string[] {
-  const environments = isMap(s.environments) ? Object.entries(s.environments) : [];
+  const every = isMap(s.environments) ? Object.entries(s.environments) : [];
+  // apply.runtime.environments: the machine applies the covered environments alone.
+  const environments = every.filter(([n]) => runtimeCovers(s.apply!.runtime!, n));
   const profile = (s.apply!.runtime as { profile?: unknown }).profile;
   const own = environments.filter(([, e]) => isMap(e) && e.oidc !== undefined).map(([n]) => n);
   const named = (names: readonly string[]): string => names.map((n) => `environments.${n}`).join(", ");
-  if (!isMap(profile)) return own.length > 0 ? [`${at}.profile: ${named(own)} ${own.length === 1 ? "has an identity of its own" : "have identities of their own"}, and the machine applies with its profile's; map each environment to a profile, such as { ${own[0]}: ${own[0]} }`] : [];
+  // One covered environment has the one profile to itself.
+  const alone = namedEnvironments(s.apply!.runtime) !== undefined && environments.length === 1;
+  if (!isMap(profile)) return own.length > 0 && !alone ? [`${at}.profile: ${named(own)} ${own.length === 1 ? "has an identity of its own" : "have identities of their own"}, and the machine applies with its profile's; map each environment to a profile, such as { ${own[0]}: ${own[0]} }`] : [];
   const names = environments.map(([n]) => n);
   const out: string[] = [];
-  const unknown = Object.keys(profile).filter((n) => !names.includes(n));
+  const uncovered = Object.keys(profile).filter((n) => !names.includes(n) && every.some(([e]) => e === n));
+  if (uncovered.length > 0) out.push(`${at}.profile names ${uncovered.join(", ")}, which ${at}.environments leaves on the forge's runner; name the profiles of the environments it covers`);
+  const unknown = Object.keys(profile).filter((n) => !names.includes(n) && !uncovered.includes(n));
   if (unknown.length > 0) out.push(`${at}.profile names ${unknown.join(", ")}, which ${unknown.length === 1 ? "is" : "are"} not one of environments${names.length ? ` (${names.join(", ")})` : ""}`);
   const missing = names.filter((n) => !(n in profile));
-  if (missing.length > 0) out.push(`${at}.profile names no profile for ${named(missing)}; a map names one for every environment`);
+  if (missing.length > 0) out.push(`${at}.profile names no profile for ${named(missing)}; a map names one for every environment${names.length < every.length ? " the runtime covers" : ""}`);
   const holder = new Map<unknown, [string, string]>();
   for (const [name, e] of environments) {
     if (!(name in profile)) continue;

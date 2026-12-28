@@ -169,6 +169,8 @@ export interface WavesInput {
    * which the deciding job plans with; an applying job trades `cloud` alone, and gets `variables` beside its own.
    */
   runtime?: { name: string; profile?: string; cloud?: CloudTradeSpec; variables?: Record<string, string> };
+  /** With `runtime` and `apply.runtime.environments`: whether a group applies on a machine. Unset: each does. */
+  onRuntime?: (g: ApplyGroup) => boolean;
   /** With `runtime` and a profile per environment: a group's profile. */
   groupProfile?: (g: ApplyGroup) => string | undefined;
   /** oidc.azure: the login in the command's step, and the job's token. */
@@ -240,13 +242,21 @@ export function wavesShape(input: WavesInput): OpWavesSpec {
   const forge = input.forge;
   const groups = input.groups;
   const waves = input.waves.map((roots, i): OpWave => {
-    const own = groups
-      ? groups.filter((g) => roots.some((r) => g.roots.includes(r))).map((g) => {
+    const held = groups?.filter((g) => roots.some((r) => g.roots.includes(r)));
+    // chant's runtime belongs to the whole wave, so a wave applies on machines or in the forge's jobs.
+    const covered = input.onRuntime ? (held ?? []).filter(input.onRuntime) : undefined;
+    if (covered && covered.length > 0 && covered.length < held!.length) {
+      const on = roots.filter((r) => covered.some((g) => g.roots.includes(r)));
+      throw new Error(`apply.runtime.environments: wave ${i + 1} has roots that apply on a machine (${on.join(", ")}) and roots that apply on the forge's runner (${roots.filter((r) => !on.includes(r)).join(", ")}), and a wave applies in one place`);
+    }
+    const runtime = covered && covered.length === 0 ? undefined : input.runtime;
+    const own = held
+      ? held.map((g) => {
           const mine = roots.filter((r) => g.roots.includes(r));
           const n = input.shares(i) > 1 ? Math.min(input.shares(i), mine.length) : 1;
           // On a runtime the machine's profile holds the apply identity, so a group's job names none.
-          const cloud = input.runtime ? undefined : input.groupTrade?.(g);
-          const profile = input.runtime ? input.groupProfile?.(g) : undefined;
+          const cloud = runtime ? undefined : input.groupTrade?.(g);
+          const profile = runtime ? input.groupProfile?.(g) : undefined;
           return {
             name: g.name,
             runs: mine,
@@ -277,7 +287,7 @@ export function wavesShape(input: WavesInput): OpWavesSpec {
       // The generators give a job that trades a `cloud` its environment. This one logs in itself, so it is given here.
       ...(input.azureLogin ? { idTokens: azureIdTokens(forge, input.azureLogin), ...environmentOfJob(forge) } : {}),
       ...(plan?.azureLogin ? { planIdTokens: azureIdTokens(forge, plan.azureLogin) } : {}),
-      ...(input.runtime ? { runtime: input.runtime } : {}),
+      ...(runtime ? { runtime } : {}),
     };
   });
   const notify = input.notify

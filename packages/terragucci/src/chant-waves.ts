@@ -71,6 +71,8 @@ export interface WavesSpecInput {
   point?: string;
   /** `apply.runtime`: the op runtime every wave's applying jobs start a machine on, with its profile (./apply-runtime.ts). */
   runtime?: { name: string; profile?: string };
+  /** `apply.runtime.environments`: whether each wave, in order, applies on the runtime. Unset: each does. */
+  onRuntime?: readonly boolean[];
 }
 
 /** The op-waves spec of a repo's apply. */
@@ -91,7 +93,7 @@ export function wavesSpec(input: WavesSpecInput): OpWavesSpec {
       ...(input.shares?.wave === k ? { shares: input.shares.shares } : {}),
       // A deciding job plans every run and decides the gate; each group's job applies its runs (chant#3914).
       ...(input.jobs?.wave === k ? { jobs: input.jobs.groups.map((g) => ({ name: g.name, runs: g.runs, ...(g.shares !== undefined && g.shares > 1 ? { shares: g.shares } : {}) })) } : {}),
-      ...(input.runtime ? { runtime: { ...input.runtime } } : {}),
+      ...(input.runtime && (input.onRuntime?.[k - 1] ?? true) ? { runtime: { ...input.runtime } } : {}),
       // A state migration in the change runs before wave 1 plans, behind its own gate: proved first, then held on that gate.
       ...(k === 1 && input.migrations ? { hooks: { before: { plan: [hook("migrations", "migrate-check"), hook("migration gate", "migrate", "approve")] } } } : {}),
     });

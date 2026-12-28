@@ -12,7 +12,7 @@ import { planFile, planRemoval, staleGeneratedFiles, writePlannedFiles, type Pla
 import { emitYAML, parseYAMLDocument } from "@intentius/chant/yaml";
 import { applyWaves, waveGate } from "./apply";
 import { CHANT_CONFIG, chantConfigObject, chantConfigText, chantConfigWrittenByTerragucci } from "./chant-config";
-import { applyRuntimeOf, runtimeNotes, waveRuntime } from "./apply-runtime";
+import { applyRuntimeOf, mixedWaveProblems, runtimeNotes, waveOnRuntime, waveRuntime } from "./apply-runtime";
 import { foldPipelineSource, PIPELINE_FILE } from "@intentius/chant/pipeline";
 import { settingsProblems, unreadSettings } from "./settings-check";
 import { delivery, NO_PROMOTION_NOTE, type DeliveryChange } from "./delivery";
@@ -428,6 +428,9 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
   // and the step's spec is written once beside the pipeline, where each wave job reads its rules at base.
   const plainRoots = !tgMode && !atmos && !terramate;
   const applyRuntime = applyRuntimeOf(settings);
+  // A promote's waves are cut per environment, so only a merge's can hold roots of both kinds.
+  const mixed = applyWhenOf(settings) === "release" ? [] : mixedWaveProblems(settings, applyWaves(layers, settings.waves?.canary), "terragucci.yml");
+  if (mixed.length) throw new ConfigError(mixed.join("; "), mixed);
   // terragucci issue 1411: every repo's apply is chant's wave jobs, which render their rules from this spec at base
   // (`terragucci waves-spec`), so every shape commits it: a Terragrunt repo's waves find their units when they plan.
   const stepSpec = wavesSpecText(wavesStepSpec({
@@ -438,7 +441,7 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
     migrations: existsSync(join(repo, MIGRATIONS_DIR)),
     ...(settings.apply?.point ? { point: settings.apply.point } : {}),
     // apply.runtime: each wave names the runtime its applying jobs start a machine on (./apply-runtime.ts).
-    ...(applyRuntime ? { runtime: waveRuntime(applyRuntime) } : {}),
+    ...(applyRuntime ? { runtime: waveRuntime(applyRuntime), ...(applyRuntime.environments ? { onRuntime: applyWaves(layers, settings.waves?.canary).map((w) => waveOnRuntime(settings, w)) } : {}) } : {}),
     ...(tgMode && tgInput ? { terragrunt: { layers: layers.filter((l) => l.length > 0), exclude: tgInput.exclude, binary: binary.value, terragrunt: "terragrunt" } } : {}),
   }));
   const evidence = pipelineEvidence(settings.evidence);

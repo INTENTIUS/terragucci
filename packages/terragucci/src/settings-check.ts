@@ -4,7 +4,7 @@
  * it is read (./config.ts), where the forge may be unnamed; here it is known,
  * from the file, the flag or the remote, and so is the shape of the roots.
  */
-import { applyRuntimeRepoProblems } from "./apply-runtime";
+import { applyRuntimeRepoProblems, runtimeCovers } from "./apply-runtime";
 import { applyWhenOf, wholeSettingsProblems, type ForgeName, type ProjectSettings } from "./config";
 import { migrationFiles } from "./migrate";
 
@@ -43,7 +43,9 @@ export function unreadSettings(settings: ProjectSettings): string[] {
   const runtime = settings.apply?.runtime;
   if (runtime) {
     const at = (key: string, oidc: { apply_role?: string; gcp?: { apply_service_account?: string } } | undefined): string[] => [...(oidc?.apply_role ? [`${key}.apply.aws`] : []), ...(oidc?.gcp?.apply_service_account ? [`${key}.apply.gcp`] : [])];
-    const unread = [...at("identity", settings.oidc), ...Object.entries(settings.environments ?? {}).flatMap(([name, e]) => at(`environments.${name}.identity`, e.oidc))];
+    // With apply.runtime.environments the other environments' jobs still take the top-level identity where they have none of their own.
+    const covered = Object.entries(settings.environments ?? {}).filter(([name]) => runtimeCovers(runtime, name));
+    const unread = [...(runtime.environments ? [] : at("identity", settings.oidc)), ...covered.flatMap(([name, e]) => at(`environments.${name}.identity`, e.oidc))];
     if (unread.length > 0) out.push(`${unread.join(", ")} ${unread.length === 1 ? "is" : "are"} set and no job takes ${unread.length === 1 ? "it" : "them"}: with apply.runtime the machine applies with ${runtime.on === "aws" ? "the service role of the CodeBuild project" : "the identity"} its profile names under ${runtime.on}.profiles in chant.config.ts`);
   }
   return out;

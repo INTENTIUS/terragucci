@@ -2101,7 +2101,7 @@ function checkSettings(s: unknown, where: string, problems: string[]): void {
   problems.push(...shapeProblems(declaredKind(s as ProjectSettings), s as ProjectSettings, where));
   if (s.own_jobs !== undefined) problems.push(...ownJobsProblems(s.own_jobs, `${where}.own_jobs`));
   if (s.ephemeral !== undefined) checkEphemeral(s.ephemeral, `${where}.ephemeral`, problems, s);
-  if (s.runner !== undefined) problems.push(...runnerProblems(s.runner, `${where}.runner`, s.forge, isObject(s.apply) && s.apply.runtime !== undefined));
+  if (s.runner !== undefined) problems.push(...runnerProblems(s.runner, `${where}.runner`, s.forge, isObject(s.apply) && s.apply.runtime !== undefined && !(isObject(s.apply.runtime) && s.apply.runtime.environments !== undefined)));
   if (s.pass !== undefined) problems.push(...passProblems(s.pass, `${where}.pass`, s.env));
   if (s.secrets !== undefined) problems.push(...secretsProblems(s.secrets, `${where}.secrets`, s as ProjectSettings, where === "config"));
   if (s.image !== undefined) problems.push(...imageProblems(s.image, `${where}.image`));

@@ -136,7 +136,7 @@ import { SHARED_SUBJECT_TIP, sharedSubjectTip } from "./environment-tips";
 import { runCheckJob, type JobExpectation } from "./check-job";
 import { checkRunner } from "./check-runner";
 import { environmentTips, planApplyRunnerTip } from "./environment-tips";
-import { agentLoginWarning, configWarnings, APPLY_REQUIRES, APPLY_WHEN, APPROVALS, BINARIES, checkMode, ConfigError, FORGES, findConfig, forgeFromHost, GATES, imageBase, imageMirror, loadConfig, normalizeGate, parseProjectKey, resolveProject, resolveRepo, responseTo, type ApplyRequire, type ApplyWhen, type Approval, type Binary, type ForgeName, type Gate, type GateName, type ProjectSettings, type TerragucciConfig } from "./config";
+import { agentLoginWarning, applyWhenOf, configWarnings, APPLY_REQUIRES, APPLY_WHEN, APPROVALS, BINARIES, checkMode, ConfigError, FORGES, findConfig, forgeFromHost, GATES, imageBase, imageMirror, loadConfig, normalizeGate, parseProjectKey, resolveProject, resolveRepo, responseTo, type ApplyRequire, type ApplyWhen, type Approval, type Binary, type ForgeName, type Gate, type GateName, type ProjectSettings, type TerragucciConfig } from "./config";
 import { ownedByChant, parseLine as parse, unknownFlags } from "./command-line";
 import { configDirectory } from "./config-lookup";
 import { configSchemaProblems } from "./config-schema";
@@ -189,7 +189,8 @@ import { describeEstate, estate } from "./estate";
 import { registrySources } from "./rollout/releases";
 import { audit, describeAudit } from "./audit";
 import { RenderError } from "./render";
-import { applyWave, branchRootProblems, parseBranches, parseGroups } from "./apply";
+import { applyWave, applyWaves, branchRootProblems, parseBranches, parseGroups } from "./apply";
+import { mixedWaveProblems } from "./apply-runtime";
 import { checkPolicyTests, checkRoot, checkSourcesResult, checkUnitPins, emitCheck } from "./check";
 import { ciBaseRef } from "@intentius/chant/ci-base";
 import { checkMirror, describeRecipe, planRecipe } from "./image-recipe";
@@ -1857,6 +1858,10 @@ async function runLine(argv: string[]): Promise<number> {
                 : shape.kind === "atmos" ? atmosInstances(await describeStacks(repoDir)).map((i) => i.path)
                   : findRoots(repoDir, config.roots);
             problems.push(...environmentRootProblems(found, config));
+          }
+          // apply.runtime.environments: a merge's wave applies on a machine or in the forge's jobs as a whole.
+          if (shape && problems.length === 0 && config.apply?.runtime?.environments && applyWhenOf(config) !== "release" && shape.kind === "roots") {
+            problems.push(...mixedWaveProblems(config, applyWaves((await shape.discover()).layers, config.waves?.canary), "config"));
           }
           // A root two secrets entries give the same variable, read from the roots found (a Terragrunt repo refuses secrets).
           if (shape && problems.length === 0 && config.secrets && shape.kind !== "terragrunt") {

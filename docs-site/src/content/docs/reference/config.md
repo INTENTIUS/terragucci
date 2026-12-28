@@ -446,21 +446,38 @@ apply:
     issuer: https://oidc.fly.io/acme
 ```
 
-With `apply.runtime`, each applying job of a merge, of a [pull request before its merge](#apply-before-merge) or of a [promote](#apply-from-a-release) starts a machine in your own account, and the machine applies with the identity of its profile. No job of the forge takes an apply identity, and `config check` and `init` warn about an AWS or GCP one that is set. Unset, the waves apply in the forge's jobs. [Choose where applies run](/terragucci/guides/choose-where-applies-run/) compares the places and has the steps.
+With `apply.runtime`, each applying job of a merge, of a [pull request before its merge](#apply-before-merge) or of a [promote](#apply-from-a-release) starts a machine in your own account, and the machine applies with the identity of its profile. The job that starts a machine takes no apply identity, and `config check` and `init` warn about an AWS or GCP one that is set for it. With `environments`, the other environments apply in the forge's jobs with their own identities. Unset, the waves apply in the forge's jobs. [Choose where applies run](/terragucci/guides/choose-where-applies-run/) compares the places and has the steps.
 
 | Key | Default | Meaning |
 |---|---|---|
 | `on` | required | `fly` (a Fly machine), `k8s` (a Kubernetes job) or `aws` (a CodeBuild build). `name` is the earlier spelling, still read |
-| `profile` | the runtime's `defaultProfile` | the profile in `chant.config.ts`, under the key `on` gives: the machine's image, place and identity. A map of environment to profile, such as `{ dev: apply-dev, prod: apply-prod }`, gives each environment's roots a machine with an identity of its own; it names every environment, and environments with different identities take different profiles |
+| `environments` | every environment | the [environments](/terragucci/guides/separate-environments/) whose waves apply on a machine, by name or glob, such as `[prod]`. The others, and the roots in none, apply on the forge's runner |
+| `profile` | the runtime's `defaultProfile` | the profile in `chant.config.ts`, under the key `on` gives: the machine's image, place and identity. A map of environment to profile, such as `{ dev: apply-dev, prod: apply-prod }`, gives each environment's roots a machine with an identity of its own; it names every environment the runtime covers, and environments with different identities take different profiles |
 | `secrets` | none | the CI secrets the applying jobs alone get to start a machine, each under its own name, such as `FLY_API_TOKEN`. On GitLab every job has the variables already, so scope the variable to the applying jobs' environment |
 | `role` | none | with `aws`: the role the applying jobs take to start the build |
 | `issuer` | none | with `fly` and `k8s`: the issuer of the machine's token, `https://oidc.fly.io/<organization>` or the cluster's. `config identities` and `forge check` read it; without it they cannot settle the subject |
 
-Each run starts a machine of its own and ends it with the run, so `runner.apply.require: ephemeral` is accepted beside `apply.runtime` on a forge's hosted runners, with no provisioner. The applying jobs then run no `check-runner`; on runners of your own they keep it.
+Each run starts a machine of its own and ends it with the run, so `runner.apply.require: ephemeral` is accepted beside `apply.runtime` on a forge's hosted runners, with no provisioner. The applying jobs then run no `check-runner`; on runners of your own they keep it. With `environments`, some waves apply on the forge's runner, so `runner.apply.require: ephemeral` needs runners of your own as it does with no runtime.
+
+This applies `prod` on a machine and the rest on the runner:
+
+```yaml
+environments:
+  dev: { roots: ["envs/dev/*"] }
+  prod: { roots: ["envs/prod/*"] }
+apply:
+  runtime:
+    on: fly
+    environments: [prod]
+    profile: prod
+    secrets: [FLY_API_TOKEN]
+```
+
+A wave applies in one place. `init` and `config check` refuse a wave that mixes roots of both kinds, and name the wave and its roots. With two or more environments the waves go by environment, so this happens when a root reads the state of a root in a later one. An entry of `environments` that matches no environment is refused too.
 
 With `apply.when: pull-request`, the job that starts the machine runs the default branch's code, and the machine runs the change's approved head. It gets at most a token that reads the repository, `CHANT_GIT_READ_TOKEN`; `config check` refuses a token that writes in `secrets`. [Apply on a machine of your own](/terragucci/guides/apply-before-merge/#apply-on-a-machine-of-your-own) says where the token comes from on each forge.
 
-With `apply.when: release`, a promote of `prod` runs these jobs on every forge:
+With `apply.when: release`, an environment outside `environments` keeps its one `promote-<env>` job, which applies. A promote of an environment the runtime covers, such as `prod`, runs these jobs on every forge:
 
 | Job | Work | Holds |
 |---|---|---|
@@ -475,7 +492,7 @@ All but the last run in the environment's forge environment, so the plan identit
 
 | Setting | With a machine | Refused |
 |---|---|---|
-| `apply.when` | `merge`, `pull-request`, `release` | |
+| `apply.when` | `merge`, `pull-request`, `release` | `pull-request` with `environments` |
 | Roots | plain roots, committed as they are applied | Terragrunt, Atmos and Terramate, whose units a command lists |
 | `synth` | with `apply.when: release` | with `merge` and `pull-request`, where the machine applies the committed roots |
 | Identities | one for every root, or one per environment with a map under `profile` | `identity.roles` by glob, and `identity.azure`, which signs in inside each job |

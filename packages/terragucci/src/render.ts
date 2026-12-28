@@ -208,7 +208,7 @@ import { ATMOS_WRITE } from "./atmos";
 import { ATMOS_DRIFT_PR, ATMOS_DRIFT_PR_SHORT, ATMOS_ROLLOUTS } from "./refusals";
 import { AGENT_LOGIN, APPLY_REQUIRES, AUTO_MERGE_NEEDS_TOKEN, notOnGitlab, beforeMergePlanProblems, BRANCHES_NOT_PR_APPLY, COMMENTS_GITLAB_ONLY, SYNTH_DRIFT_PR, SYNTH_DRIFT_PR_SHORT, SYNTH_ROLLOUTS, WAVE_JOBS_NOT_PR_APPLY, PR_APPLY_NEEDS_ON_GITLAB, NEEDS_COMMENTS_ON_GITLAB, NO_GITLAB_PLAN_LOCKS, ENVIRONMENTS_PR_APPLY, ENVIRONMENTS_RESUME, ENVIRONMENTS_EPHEMERAL, opensDriftPr, responseTo, type ApplyMerge, type ApplyMergeMethod, type ApplyRequire, type ApplyWhen, type Approval, type Binary, type ForgeName, type Gate, type GitLabToken, type OidcSettings, type RespondEvent, type RolePair, AGENT_DRIFT_RESPOND, EPHEMERAL_APPROVED_VAR, EPHEMERAL_UNRECORDED, EPHEMERAL_NOT_PROTECTED, ephemeralIdentity, type EphemeralIdentity, passProblems, checksRunnerStart, requiresStartedRunner, runnerByStage, runnerProblems, type PassSettings, type RunnerSettings, type RunnerSpec, type RunnerStage, type AudienceStage } from "./config";
 import { DEFAULT_TOKEN_ENV } from "./forge";
-import { profileFor, RUNTIME_REFUSALS, runtimeVariables, waveRuntime, type ApplyRuntimeSettings } from "./apply-runtime";
+import { profileFor, RUNTIME_REFUSALS, runtimeCovers, runtimeVariables, waveRuntime, type ApplyRuntimeSettings } from "./apply-runtime";
 import type { ResolvedControl } from "./control-repo";
 import { applyAudiences, cloudLoginLines, ephemeralLogin, jobEnvironment, loginIdTokens, splitIdentity, stageAudience, stageLogin, withTerragruntToken, type EphemeralLogin, type LoginOidc } from "./cloud-login";
 import { LOGIN_RESTART_MARKER } from "@intentius/chant/ci-login";
@@ -1494,10 +1494,11 @@ function releaseJobs(promotion: readonly string[], waves: WavesInput, own: { ins
     const groups = (waves.groups ?? []).filter((g) => g.environment === env && g.roots.length > 0);
     if (groups.length > 1) throw new RenderError(`apply.when: release applies an environment in one promote job, and the roots of ${env} take ${groups.length} identities (${groups.map((g) => g.name).join(", ")}); give the environment one oidc pair, or set apply.when to merge`);
     const [group] = groups;
-    // On a runtime waves.trade is the plan identities' already.
-    const cloud = group ? (waves.runtime ? own.planTrade(group) : waves.groupTrade?.(group)) : waves.trade;
+    // The machine's start credentials, for an environment the runtime covers. waves.trade is the plan identities' already there.
+    const runtime = waves.runtime && (!waves.onRuntime || (group !== undefined && waves.onRuntime(group))) ? waves.runtime : undefined;
+    const cloud = group ? (runtime ? own.planTrade(group) : waves.groupTrade?.(group)) : waves.trade;
     roots.set(env, group ? [...group.roots] : all);
-    const environment = jobEnvironment(waves.forge, false, cloud !== undefined || waves.azureLogin !== undefined || waves.runtime?.cloud !== undefined, group?.forgeEnvironment);
+    const environment = jobEnvironment(waves.forge, false, cloud !== undefined || waves.azureLogin !== undefined || runtime?.cloud !== undefined, group?.forgeEnvironment);
     stages[env] = {
       // The wave jobs' forge environment, which a cloud's trust policy names. Forgejo has none.
       ...(environment ? { environment } : {}),
@@ -1506,7 +1507,7 @@ function releaseJobs(promotion: readonly string[], waves: WavesInput, own: { ins
       ...(waves.azureLogin ? { idTokens: azureIdTokens(waves.forge, waves.azureLogin) } : {}),
       setup: [...preludeOf(waves), ...own.installs],
       variables: own.variables,
-      ...(waves.runtime ? { start: { ...(waves.runtime.cloud ? { cloud: waves.runtime.cloud } : {}), variables: waves.runtime.variables ?? {} } } : {}),
+      ...(runtime ? { start: { ...(runtime.cloud ? { cloud: runtime.cloud } : {}), variables: runtime.variables ?? {} } } : {}),
     };
   }
   return { jobs: { image: waves.image, ...(waves.runner !== undefined ? { runner: waves.runner } : {}), ...(own.started ? { started: true } : {}), ...(own.synth ? { synth: own.synth } : {}), stages, ...(waves.agentFacts?.triggers?.includes("verify-failed") ? { relayKeyEnv: waves.agentFacts.relayKeyEnv } : {}), header: own.header }, roots };
@@ -1516,7 +1517,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
   const { forge, binary, image, install, layers, env, tokenEnv, headersSecret } = input;
   const tg = input.terragrunt;
   // init validates both keys with the config; this holds for a pipeline input built another way, and for the forge init settled on.
-  const keyProblems = [...(input.runner !== undefined ? runnerProblems(input.runner, "runner", forge, input.applyRuntime !== undefined) : []), ...(input.pass !== undefined ? passProblems(input.pass, "pass", env) : [])];
+  const keyProblems = [...(input.runner !== undefined ? runnerProblems(input.runner, "runner", forge, input.applyRuntime !== undefined && input.applyRuntime.environments === undefined) : []), ...(input.pass !== undefined ? passProblems(input.pass, "pass", env) : [])];
   if (keyProblems.length > 0) throw new RenderError(keyProblems.join("; "));
   // pass: the named secrets and variables, in the jobs that plan, apply and check drift, under terragucci's own keys so those win.
   const passed = passEnv(input.pass, forge);
@@ -1537,10 +1538,13 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
     if (tg || input.atmos || input.terramate) throw new RenderError(`apply.runtime: ${RUNTIME_REFUSALS.shape}`);
     // A promote's machine runs synth on the release's commit; a merge's has no such step.
     if (input.synth && !input.release?.length) throw new RenderError(`apply.runtime: ${RUNTIME_REFUSALS.synth}`);
-    const unnamed = typeof applyRuntime.profile === "object" ? (input.applyGroups ?? []).filter((g) => g.environment === undefined).flatMap((g) => g.roots) : [];
+    const unnamed = typeof applyRuntime.profile === "object" && !applyRuntime.environments ? (input.applyGroups ?? []).filter((g) => g.environment === undefined).flatMap((g) => g.roots) : [];
     if (unnamed.length > 0) throw new RenderError(`apply.runtime.profile names a profile per environment, and ${unnamed.join(", ")} ${unnamed.length === 1 ? "is" : "are"} in none; put ${unnamed.length === 1 ? "it" : "them"} in an environment`);
     if (input.oidc?.azure) throw new RenderError(`apply.runtime: ${RUNTIME_REFUSALS.azure}`);
   }
+  // apply.runtime.environments: the waves of the other environments apply in the forge's jobs, each with its own apply identity.
+  const everyOnRuntime = applyRuntime !== undefined && applyRuntime.environments === undefined;
+  const onRuntime = (environment: string | undefined): boolean => applyRuntime !== undefined && runtimeCovers(applyRuntime, environment);
   const ownRecheck = applyRuntime !== undefined && Boolean(input.release?.length);
   const ephemeral = input.ephemeral;
   // ephemeral in a Terragrunt repo: the jobs prepare units through Terragrunt, with the caches and the apply roles every apply job has.
@@ -1549,7 +1553,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
   const copyLogin = (step: EphemeralStep): EphemeralLogin => ephemeralLogin(forge, step === "plan" ? "plan" : "ephemeral", { oidc: input.oidc, ...(credentials ? { credentials } : {}), env });
   const ephemeralSplit = ephemeral !== undefined && ephemeralIdentity(ephemeral) === "plan-then-apply";
   // runner.apply.require: ephemeral: each wave job checks its runner before it does anything else. placeJobs adds the check to terragucci's own applying jobs.
-  const waveJob = (job: Record<string, unknown>): Record<string, unknown> => (checksRunnerStart(input.runner, forge, applyRuntime !== undefined) && runsWave(job) ? requireRunnerStart(job, forge) : job);
+  const waveJob = (job: Record<string, unknown>): Record<string, unknown> => (checksRunnerStart(input.runner, forge, everyOnRuntime) && runsWave(job) ? requireRunnerStart(job, forge) : job);
   if (ephemeral && forge === "gitlab" && input.gitlabToken === "protected") throw new RenderError(`ephemeral: ${EPHEMERAL_NOT_PROTECTED}`);
   // approval: pr-review posts terragucci/approval from the plan job and a review job on GitHub and Forgejo; GitLab's approval rules do that there.
   const prReview = input.prReview === true && forge !== "gitlab";
@@ -1667,7 +1671,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
     }
     const n = sharesOf(i);
     // On a runtime a wave's one applying job is a share's too: the wave's own job plans and decides.
-    if (n > 1 || applyRuntime) for (let s = 1; s <= n; s++) applyJobs.push({ name: `${name}-share-${s}`, wave, applies: shareRoots(cut[i]!, s, n) });
+    if (n > 1 || everyOnRuntime) for (let s = 1; s <= n; s++) applyJobs.push({ name: `${name}-share-${s}`, wave, applies: shareRoots(cut[i]!, s, n) });
     else applyJobs.push({ name, wave, applies: [...cut[i]!] });
   }
   // Forgejo pushes a merge as the user who asked for it, and refuses a push to a branch from the job's own token.
@@ -1705,10 +1709,11 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
     ...(runnerOf(input.runner, "apply") !== undefined ? { runner: runnerOf(input.runner, "apply") } : {}),
     // On a runtime the deciding job alone takes a cloud identity, the plan's: the machine applies with its profile's.
     ...(needsToken && !azure
-      ? { trade: applyRuntime ? planTradeSpec : applyTrade(input.oidc, credentials, input.reports?.role, env, applyAudience, ownAudience) }
+      ? { trade: everyOnRuntime || (applyRuntime && groups) ? planTradeSpec : applyTrade(input.oidc, credentials, input.reports?.role, env, applyAudience, ownAudience) }
       : {}),
-    ...(applyRuntime
+    ...(applyRuntime && (everyOnRuntime || groups)
       ? {
+          ...(everyOnRuntime ? {} : { onRuntime: (g: ApplyGroup) => onRuntime(g.environment) }),
           runtime: {
             ...waveRuntime(applyRuntime),
             // aws: the role that starts a CodeBuild build, on the apply jobs' audience.
@@ -1761,7 +1766,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
   const release = input.release?.length ? releaseJobs(input.release, wavesInput, {
     installs: [...installs.map((i) => installScript(i.tool, i.version, forge, true)), ...(costInstall ? [installScript("infracost", INFRACOST_VERSION, forge, true)] : [])],
     variables: forge === "gitlab" ? { ...wavesInput.variables, ...(wavesInput.pipelineVariables ?? {}) } : definedEnv({ ...jobEnv, ...wavesInput.variables }),
-    started: checksRunnerStart(input.runner, forge, applyRuntime !== undefined),
+    started: checksRunnerStart(input.runner, forge, everyOnRuntime),
     ...(input.synth ? { synth: input.synth } : {}),
     header: header(image, input.imageFromConfig),
     planTrade: (g) => (g.oidc ? planTrade(g.oidc, credentials, undefined, env, stageAudience(oidc, "plan")) : undefined),
@@ -1771,7 +1776,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
     input.release!.forEach((env) => cut.map((wave) => wave.filter((r) => release.roots.get(env)!.includes(r))).reduce((k, mine, i) => {
       if (mine.length === 0) return k;
       // On a runtime the wave's applying job is one of the promote's chain, named after the environment's own wave k.
-      applyJobs.push({ name: applyRuntime ? `promote-${env}-wave-${k}-${waveName(k)}-share-1` : `promote-${env}`, wave: i + 1, applies: mine });
+      applyJobs.push({ name: onRuntime(env) ? `promote-${env}-wave-${k}-${waveName(k)}-share-1` : `promote-${env}`, wave: i + 1, applies: mine });
       return k + 1;
     }, 1));
   }

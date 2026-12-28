@@ -76,7 +76,7 @@ import { opWaveKeptMachines, opWaveMachines, type OpWaveKeptMachines } from "@in
 import type { OpWavesSpec } from "@intentius/chant/op";
 import { shareCount } from "./apply";
 import { stageRunSpec } from "@intentius/chant/pipeline";
-import { applyRuntimeOf, profileFor, runtimeIdentity, runtimeProfile, waveRuntime, type ApplyRuntimeSettings, type RuntimeMachine } from "./apply-runtime";
+import { applyRuntimeOf, profileFor, runtimeCovers, runtimeIdentity, runtimeProfile, waveOnRuntime, waveRuntime, type ApplyRuntimeSettings, type RuntimeMachine } from "./apply-runtime";
 import { atmosInstances, describeStacks } from "./atmos";
 import { CHANT_CONFIG, chantConfigObject } from "./chant-config";
 import { WAVES_SPEC } from "./chant-waves";
@@ -420,7 +420,8 @@ function stageOf(stage: IdentityStage, forge: ForgeName, repository: Repository,
   const units = isCopy(stage) && settings.oidc?.ephemeral?.aws ? undefined : credentials;
   // An environment's apply jobs run in its forge environment (./cloud-identity.ts), when the waves apply by group; Forgejo has none.
   // Every job of a promote runs in it, so on a runtime the jobs that decide a promote's waves present its subject too.
-  const inEnvironment = stage === "apply" || (stage === "decide" && applyRuntimeOf(settings) !== undefined && applyWhenOf(settings) === "release");
+  const machines = applyRuntimeOf(settings);
+  const inEnvironment = stage === "apply" || (stage === "decide" && machines !== undefined && runtimeCovers(machines, name) && applyWhenOf(settings) === "release");
   const named = inEnvironment && grouped && forge !== "forgejo" ? own.forge_environment : undefined;
   const hasCloud = Boolean((oidc?.plan_role && oidc.apply_role) || (folded?.roles && Object.keys(folded.roles).length > 0) || oidc?.gcp || oidc?.azure || units);
   const forgeEnvironment = (inEnvironment || isCopy(stage) ? jobEnvironment(forge, isCopy(stage), hasCloud, named)?.name : undefined) ?? null;
@@ -520,9 +521,10 @@ function runtimeMachines(runtime: ApplyRuntimeSettings, settings: ProjectSetting
     const targets = (w.runs ?? []).map((r) => r.target);
     const { jobs: _jobs, shares: _shares, ...rest } = w;
     const split = groups?.map((g) => ({ name: g.name, runs: targets.filter((t) => g.roots.includes(t)) })).filter((g) => g.runs.length > 0);
+    const { runtime: _runtime, ...own } = rest;
     return {
-      ...rest,
-      runtime: waveRuntime(runtime),
+      ...own,
+      ...(waveOnRuntime(settings, targets) ? { runtime: waveRuntime(runtime) } : {}),
       ...(split ? { jobs: split.map((g) => ({ ...g, ...(shareCount(g.runs, jobs) > 1 ? { shares: shareCount(g.runs, jobs) } : {}) })) } : { shares: shareCount(targets, jobs) }),
     };
   });
@@ -636,7 +638,7 @@ export function identities(settings: ProjectSettings & { drift?: string | false 
   function entry(name: string, environment: boolean, root_globs: string[] | null, mine: string[] | null): EnvironmentIdentities {
     const env = environment ? name : undefined;
     const stages = Object.fromEntries(IDENTITY_STAGES.map((s) => [s, stageOf(s, forge, repository, settings, env, mine, grouped, settings.terragrunt?.credentials)])) as Record<IdentityStage, StageIdentities | null>;
-    if (runtime && stages.apply) {
+    if (runtime && stages.apply && runtimeCovers(runtime, env)) {
       const mineOf = groupOf(env);
       const profile = runtimeProfile(runtime, profiles, env);
       const profileRepo = [profile?.repo, (profile?.run as { repo?: unknown } | undefined)?.repo].find((v): v is string => typeof v === "string");
