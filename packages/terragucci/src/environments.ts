@@ -28,7 +28,7 @@
  */
 import { orderTargetWaves } from "@intentius/chant/pipeline";
 import { globMatch } from "./detect";
-import { normalizeGate, type EnvironmentSettings, type Gate, type OidcSettings, type ProjectSettings, type RolePair, type RunnerSettings } from "./config";
+import { normalizeGate, trustAlone, type EnvironmentSettings, type Gate, type OidcSettings, type ProjectSettings, type RolePair, type RunnerSettings } from "./config";
 
 type WithEnvironments = Pick<ProjectSettings, "environments">;
 
@@ -179,7 +179,8 @@ function addRoles(roles: Record<string, RolePair> | undefined, globs: readonly s
  */
 export function withEnvironmentRoles(oidc: OidcSettings | undefined, environments: ProjectSettings["environments"]): OidcSettings | undefined {
   const named = Object.values(environments ?? {}).filter((e) => e.oidc && (e.oidc.plan_role || e.oidc.gcp || e.oidc.azure));
-  if (named.length === 0) return oidc;
+  // apply_trust alone names no identity, so no job asks for a token.
+  if (named.length === 0) return oidc && trustAlone(oidc) ? undefined : oidc;
   const out: OidcSettings = { ...(oidc ?? {}) };
   for (const e of named) {
     const o = e.oidc!;

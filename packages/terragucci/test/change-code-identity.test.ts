@@ -262,7 +262,7 @@ describe.each(FORGES)("a job that runs a pull request's code on %s", (forge) => 
         for (const { name, job } of reading) {
           expect(ran, name).not.toContain(name);
           // A job that starts a machine runs in its environment's own or terragucci-apply, and hands the machine the token to clone with.
-          expect(job.environment, name).toEqual(name === "apply-wave-2-prod" ? { name: "prod" } : name === "apply-wave-1-share-1" ? { name: "terragucci-apply" } : { name: "terragucci-forge", action: "access" });
+          expect(job.environment, name).toEqual(name === "apply-wave-2-prod" ? { name: "prod" } : name === "apply-wave-1-share-1" ? { name: "terragucci-apply", action: "access" } : { name: "terragucci-forge", action: "access" });
         }
         const review = (await found).find((j) => j.name === "review")!.job;
         expect(review.environment).toEqual({ name: "terragucci-model", action: "access" });
@@ -296,15 +296,21 @@ describe.each(FORGES)("the credential that starts a machine on %s", (forge) => {
     const holds = (j: Found): boolean => new RegExp(`secrets\\.FLY_API_TOKEN|${role("start")}`).test(JSON.stringify([j.env, j.job]));
     if (delivery.endsWith("on aws") || forge !== "gitlab") expect(names(jobs.filter(holds))).toEqual(names(starting));
     const environmentOf = ({ job }: Found): string | undefined => (typeof job.environment === "string" ? job.environment : job.environment?.name);
+    // A GitLab promote's deciding jobs run in the environment's own, so its starting job runs beside it.
+    const expected = forge === "forgejo" ? undefined : own ? (forge === "gitlab" && delivery.includes("on a release") ? "prod-apply" : "prod") : "terragucci-apply";
+    if (forge === "gitlab" && !delivery.endsWith("on aws")) {
+      const refusing = jobs.filter(({ job }) => job.script!.some((s) => s.includes('chant_start="${FLY_API_TOKEN:+ FLY_API_TOKEN}"') && s.includes(`FLY_API_TOKEN to the environment ${expected}`)));
+      expect(names(refusing), "every job but the starting ones ends when the token reaches it").toEqual(names(jobs.filter((j) => !starting.includes(j))));
+    }
     for (const j of starting) {
-      expect(environmentOf(j), j.name).toBe(forge === "forgejo" ? undefined : own ? "prod" : "terragucci-apply");
+      expect(environmentOf(j), j.name).toBe(expected);
       expect(needsOf(j.job).some((n) => (delivery.startsWith("before merge") ? /-gate$/ : /^apply-wave-\d+$|-decide$/).test(n)), j.name).toBe(true);
       expect(linesOf(j.job).some((l) => RUNS_CODE.test(l)), j.name).toBe(false);
     }
-    // No job that runs code nobody approved is in the environment, and off a promote the applying jobs are alone in it.
+    // No job that runs code nobody approved is in the environment, and the applying jobs are alone in it but in a GitHub promote.
     const inside = jobs.filter((j) => starting.some((s) => environmentOf(s) !== undefined && environmentOf(s) === environmentOf(j)));
     expect(inside.filter((j) => !MERGED(j.name, delivery) && !starting.includes(j) && linesOf(j.job).some((l) => RUNS_CODE.test(l))).map((j) => j.name)).toEqual([]);
-    if (forge !== "forgejo" && !delivery.includes("on a release")) expect(names(inside)).toEqual(names(starting));
+    if (forge === "gitlab" || (forge === "github" && !delivery.includes("on a release"))) expect(names(inside)).toEqual(names(starting));
   });
 });
 

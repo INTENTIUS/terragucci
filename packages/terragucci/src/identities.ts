@@ -76,7 +76,7 @@ import { opWaveKeptMachines, opWaveMachines, type OpWaveKeptMachines } from "@in
 import type { OpWavesSpec } from "@intentius/chant/op";
 import { shareCount } from "./apply";
 import { stageRunSpec } from "@intentius/chant/pipeline";
-import { applyRuntimeOf, profileFor, runtimeCovers, runtimeIdentity, runtimeProfile, waveOnRuntime, waveRuntime, type ApplyRuntimeSettings, type RuntimeMachine } from "./apply-runtime";
+import { applyRuntimeOf, profileFor, runtimeCovers, runtimeIdentity, runtimeProfile, startNames, waveOnRuntime, waveRuntime, type ApplyRuntimeSettings, type RuntimeMachine } from "./apply-runtime";
 import { atmosInstances, describeStacks } from "./atmos";
 import { CHANT_CONFIG, chantConfigObject } from "./chant-config";
 import { WAVES_SPEC } from "./chant-waves";
@@ -194,7 +194,7 @@ export interface PodIdentity {
 
 export interface StageIdentities {
   runner: Runner | null;
-  /** The forge environment the jobs run in: an environment's own on GitHub and GitLab, else on GitHub `terragucci-apply` for an apply job with a cloud identity and `terragucci-review` for an ephemeral one. On GitHub and GitLab a job that starts a machine (`apply.runtime`) runs in `terragucci-apply` too. Null for every other job, and on Forgejo. */
+  /** The forge environment the jobs run in: an environment's own on GitHub and GitLab, else on GitHub `terragucci-apply` for an apply job with a cloud identity and `terragucci-review` for an ephemeral one. On GitHub and GitLab a job that starts a machine (`apply.runtime`) runs in `terragucci-apply` too, and a GitLab promote's in `<environment>-apply`. Null for every other job, and on Forgejo. */
   forge_environment: string | null;
   token: Token;
   aws: AwsIdentity | null;
@@ -425,8 +425,8 @@ function stageOf(stage: IdentityStage, forge: ForgeName, repository: Repository,
   const named = inEnvironment && grouped && forge !== "forgejo" ? own.forge_environment : undefined;
   const hasCloud = Boolean((oidc?.plan_role && oidc.apply_role) || (folded?.roles && Object.keys(folded.roles).length > 0) || oidc?.gcp || oidc?.azure || units);
   // A job that starts a machine runs in an environment whether or not it takes a cloud identity.
-  const starts = inEnvironment && machines !== undefined && runtimeCovers(machines, name) ? startEnvironment(forge)?.name : undefined;
-  const forgeEnvironment = (inEnvironment || isCopy(stage) ? jobEnvironment(forge, isCopy(stage), hasCloud, named)?.name : undefined) ?? starts ?? null;
+  const starts = stage === "apply" && machines !== undefined && runtimeCovers(machines, name);
+  const forgeEnvironment = (starts ? startEnvironment(forge, named, applyWhenOf(settings) === "release") : inEnvironment || isCopy(stage) ? jobEnvironment(forge, isCopy(stage), hasCloud, named)?.name : undefined) ?? null;
   const token = tokenOf(forge, repository, stage, forgeEnvironment);
   const idStage = identityStage(stage);
 
@@ -836,6 +836,14 @@ function contractJobs(c: Pick<Identities, "environments">): ForgeCheckJob[] {
   });
 }
 
+/** `apply.runtime`: what starts a machine, once per forge environment of the jobs that start one. */
+function startSecrets(c: Pick<Identities, "environments">, s: ProjectSettings): Array<{ names: string[]; environment?: string }> {
+  const names = startNames(applyRuntimeOf(s));
+  if (names.length === 0) return [];
+  const starting = c.environments.flatMap((e) => (e.stages.apply?.runtime ? [e.stages.apply.forge_environment] : []));
+  return unique(starting).map((environment) => ({ names, ...(environment !== null ? { environment } : {}) }));
+}
+
 /** The contract chant's check reads (contractJobs), with the branches and variables the forge guards. */
 export function forgeCheckContract(c: Identities, s: ProjectSettings): ForgeCheckContract {
   const jobs = contractJobs(c);
@@ -849,6 +857,7 @@ export function forgeCheckContract(c: Identities, s: ProjectSettings): ForgeChec
     jobs,
     protectedBranches: c.forge === "github" ? [] : unique([r.default_branch, ...Object.keys(s.apply?.branches ?? {})]),
     requiredStatuses: [],
+    startSecrets: startSecrets(c, s),
     ...(c.forge === "gitlab" ? { gitlabVariables: applyVariables(s), gitlabSecrets: gitlabSecretVariables(s) } : {}),
   });
 }

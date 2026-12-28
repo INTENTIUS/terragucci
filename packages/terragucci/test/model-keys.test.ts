@@ -127,6 +127,13 @@ describe("the models' keys on GitLab", () => {
     expect(plan.slice(0, plan.findIndex((l) => RUNS_CHANGE.plan!.code.test(l))).some((l) => drops(l, "ANTHROPIC_API_KEY"))).toBe(true);
   });
 
+  it("a job that refuses the summary's key names the environment its wave jobs read it in", async () => {
+    const check = gitlabJobs(await written("gitlab")).find(([n]) => n === "check")![1].script.join("\n");
+    expect(check).toContain('chant_held_summaries="${SUMMARY_KEY:+ SUMMARY_KEY}"');
+    expect(/chant_held_models="([^"]*)"/.exec(check)![1]).toBe("${REVIEW_KEY:+ REVIEW_KEY}${AGENT_KEY:+ AGENT_KEY}");
+    expect(check).toMatch(/environment terragucci-forge, [^\n]*:\$chant_held_summaries/);
+  });
+
   it("a config with no model names no key", async () => {
     const files = await written("gitlab", { review: undefined, agent: undefined, respond: undefined });
     const unset = Object.values(files).join("\n").split("\n").filter((l) => /\bunset /.test(l)).join("\n");

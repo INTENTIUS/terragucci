@@ -26,6 +26,7 @@
  */
 import type { PipelineSpec } from "@intentius/chant/pipeline";
 import { generatePipeline } from "@intentius/chant/pipeline/generate";
+import { gitlabRefuseStartCredentials, withGitlabStartCredentials, type GitlabStart } from "@intentius/chant/ci-gitlab-secrets";
 import type { CloudTradeSpec } from "@intentius/chant/ci-identity";
 import type { EnvironmentSets } from "@intentius/chant/components";
 import type { LexiconPlugin } from "@intentius/chant/lexicon";
@@ -39,6 +40,8 @@ import { generateForgejoPipelineReleaseCut } from "@intentius/chant-lexicon-forg
 import { requireRunnerStartInPromotes } from "./check-runner";
 import { TERRAGUCCI_WORDS } from "./ci-words";
 import type { ForgeName, RunnerSpec } from "./config";
+import { startEnvironment } from "./cloud-login";
+import { mapGitlabEntries, refusingStarts } from "./render-waves";
 
 /** The release cut's and the promotes' files on each forge. On GitLab the pipeline includes both. */
 export const RELEASE_PATHS: Record<ForgeName, { release: string; promote: string }> = {
@@ -85,6 +88,8 @@ export interface ReleaseJobs {
   synth?: string;
   /** Each environment of `promotion`, by name. */
   stages: Record<string, ReleaseStageJob>;
+  /** GitLab, with `apply.runtime`: the CI/CD variables that start a machine. */
+  startNames?: string[];
   /** `agent.verify-failed`: the relay key's secret, for a failed verify or soak check of a promote. */
   relayKeyEnv?: string;
 }
@@ -170,6 +175,22 @@ export async function releaseFiles(forge: ForgeName, spec: PipelineSpec, jobs: R
   if (!made.success) throw new Error(made.error);
   return (made.files ?? []).map((f) => {
     const promote = f.name.includes("-promote.");
-    return { path: RELEASE_PATHS[forge][promote ? "promote" : "release"], content: `${o.header}${promote && jobs.started ? requireRunnerStartInPromotes(f.yaml, forge) : f.yaml}` };
+    const yaml = forge !== "gitlab" || !jobs.startNames?.length ? f.yaml : promote ? refuseStartSecrets(f.yaml, jobs.startNames) : refusingStarts(f.yaml, gitlabRefuseStartCredentials(TERRAGUCCI_WORDS.product, releaseStarts(jobs)));
+    return { path: RELEASE_PATHS[forge][promote ? "promote" : "release"], content: `${o.header}${promote && jobs.started ? requireRunnerStartInPromotes(yaml, forge) : yaml}` };
   });
 }
+
+/** GitLab: the names that start a machine, once per environment a promoted stage's starting job runs in; none without them. */
+export function releaseStarts(jobs: ReleaseJobs): GitlabStart[] {
+  const names = jobs.startNames ?? [];
+  if (names.length === 0) return [];
+  const environments = Object.values(jobs.stages).flatMap((s) => (s.start ? [startEnvironment("gitlab", s.environment?.name, true)!] : []));
+  return [...new Set(environments)].map((environment) => ({ names: [...names], environment }));
+}
+
+/** GitLab: each promote job but the ones that start a machine ends when a variable that starts one reaches it (chant's withGitlabStartCredentials). */
+const refuseStartSecrets = (yaml: string, names: readonly string[]): string =>
+  mapGitlabEntries(yaml, (entries) => withGitlabStartCredentials(entries, TERRAGUCCI_WORDS.product, new Map(entries.filter(([, job]) => STARTS_MACHINE.test(JSON.stringify(job))).map(([name]) => [name, names]))));
+
+/** The line of a promote job that starts a machine. */
+const STARTS_MACHINE = /terragucci run wave [^"\\]*--on /;

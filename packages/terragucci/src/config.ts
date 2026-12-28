@@ -2193,7 +2193,7 @@ function checkSettings(s: unknown, where: string, problems: string[]): void {
       }
     }
   }
-  if (s.oidc !== undefined) checkOidc(s.oidc, `${where}.oidc`, problems, (isObject(s.terragrunt) && s.terragrunt.credentials !== undefined) || (isObject(s.environments) && Object.values(s.environments).some((e) => isObject(e) && isObject(e.oidc))));
+  if (s.oidc !== undefined) checkOidc(s.oidc, `${where}.oidc`, problems, (isObject(s.terragrunt) && s.terragrunt.credentials !== undefined) || (isObject(s.environments) && Object.values(s.environments).some((e) => isObject(e) && isObject(e.oidc))), isObject(s.apply) && isObject(s.apply.runtime) && Array.isArray(s.apply.runtime.secrets) && s.apply.runtime.secrets.length > 0);
   if (isObject(s.apply) && s.apply.when === "pull-request") problems.push(...beforeMergePlanProblems(s.oidc).map((p) => `${where}.apply.when: ${p}`));
   // A repo's own file holds whole environments; a control repo's defaults and projects may each hold part of one, merged by name (resolveProject).
   if (s.environments !== undefined) checkEnvironments(s.environments, `${where}.environments`, problems, s);
@@ -3341,11 +3341,17 @@ export function beforeMergePlanProblems(oidc: unknown): string[] {
     .map(([cloud]) => `an apply before merge plans with the plan identity, and identity.plan.${cloud} names none; set identity.plan.${cloud} to a read-only identity (the apply identity serves an approved plan)`);
 }
 
+/** Whether `oidc` holds `apply_trust` and no identity. */
+export const trustAlone = (o: object): boolean => Object.keys(o).length === 1 && "apply_trust" in o;
+
 /** The GCP Workload Identity Federation provider's resource name. */
 export const WIF_PROVIDER = /^projects\/[0-9]+\/locations\/global\/workloadIdentityPools\/[^/\s]+\/providers\/[^/\s]+$/;
 
-/** `credentialed`: `terragrunt.credentials` or an environment names the roles, so `oidc` may hold what goes beside them alone. */
-function checkOidc(o: unknown, where: string, problems: string[], credentialed = false): void {
+/**
+ * `credentialed`: `terragrunt.credentials` or an environment names the roles, so `oidc` may hold what goes beside them alone.
+ * `starts`: a secret of `apply.runtime` starts the machine that applies, so `apply_trust` may stand alone.
+ */
+function checkOidc(o: unknown, where: string, problems: string[], credentialed = false, starts = false): void {
   if (!isObject(o)) {
     problems.push(`${where} must be a map with plan_role and apply_role (AWS), gcp, azure, or several`);
     return;
@@ -3355,7 +3361,7 @@ function checkOidc(o: unknown, where: string, problems: string[], credentialed =
   }
   const pairSet = o.plan_role !== undefined || o.apply_role !== undefined;
   const aws = pairSet || o.audience !== undefined || o.roles !== undefined;
-  if (!aws && o.gcp === undefined && o.azure === undefined && !credentialed) problems.push(`${where} must set plan_role and apply_role (AWS), gcp, azure, or several`);
+  if (!aws && o.gcp === undefined && o.azure === undefined && !credentialed && !(starts && trustAlone(o))) problems.push(`${where} must set plan_role and apply_role (AWS), gcp, azure, or several`);
   if (o.roles !== undefined) checkRoles(o.roles, `${where}.roles`, problems);
   if (isObject(o.audience)) {
     for (const [k, v] of Object.entries(o.audience)) {

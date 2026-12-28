@@ -60,6 +60,31 @@ describe("the notice", () => {
     expect(r.err).not.toContain("identity.apply_trust");
   });
 
+  it.each([
+    ["github", "", "Create the GitHub environment terragucci-apply"],
+    ["gitlab", "", "Scope it to the environment terragucci-apply"],
+    ["gitlab", "environments: { dev: { roots: [dev] }, prod: { roots: [app] } }\npromotion: [dev, prod]\n", "Scope it to the environment prod-apply"],
+    ["forgejo", "", "a repository secret, which the workflow of any branch pushed to this repository can read"],
+  ])("on %s names the token that starts a machine, with no cloud identity in the config %s", async (forge, more, step) => {
+    const config = `forge: ${forge}\n${more}apply:\n  runtime: { on: fly, secrets: [FLY_API_TOKEN, CHANT_GIT_TOKEN] }\n`;
+    const dir = write(tmp(), { "terragucci.yml": config, "app/main.tf": TF });
+    git(dir, "init", "-q", "-b", "main");
+    const r = await cli(dir, ["config", "check"]);
+    expect(`${r.out}\n${r.err}`).toContain("FLY_API_TOKEN starts the machine that applies.");
+    expect(`${r.out}\n${r.err}`).toContain(step);
+    write(dir, { "terragucci.yml": `${config}identity: { apply_trust: separate }\n` });
+    const done = await cli(dir, ["config", "check"]);
+    expect(done.code, done.err).toBe(0);
+    expect(`${done.out}\n${done.err}`).not.toContain("starts the machine that applies.");
+  });
+
+  it("apply_trust with no identity and no token that starts a machine is refused", async () => {
+    const dir = write(tmp(), { "terragucci.yml": "forge: github\nidentity: { apply_trust: separate }\n", "app/main.tf": TF });
+    const r = await cli(dir, ["config", "check"]);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("must set plan_role and apply_role (AWS), gcp, azure, or several");
+  });
+
   it("is left out of a repo whose jobs take no cloud identity", async () => {
     const dir = write(tmp(), { "terragucci.yml": "forge: github\n", "app/main.tf": TF });
     git(dir, "init", "-q", "-b", "main");

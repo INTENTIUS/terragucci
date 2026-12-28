@@ -80,7 +80,15 @@ async function problemsOf(config: string): Promise<string> {
   }
 }
 
+/** A job's text without the lines that end it when a variable that starts a machine reaches it. */
+const unrefused = (job: string): string => job.replace(/chant_start=[\s\S]*?exit 9(?:\\n|\s)+fi/g, "");
+
 describe("apply.runtime in the pipeline", () => {
+  it("renders the same pipeline once identity.apply_trust stands alone", async () => {
+    const [plain, confirmed] = [await rendered("github", FLY), await rendered("github", `identity: { apply_trust: separate }\n${FLY}`)];
+    expect(confirmed.pipeline).toBe(plain.pipeline);
+  });
+
   for (const forge of ["github", "gitlab", "forgejo"] as const) {
     it(`gives the machine's job no apply identity on ${forge}`, async () => {
       const { pipeline, job } = await rendered(forge, IDENTITY + FLY);
@@ -88,7 +96,8 @@ describe("apply.runtime in the pipeline", () => {
       const decide = job("apply-wave-1");
       expect(decide).toContain(PLAN);
       expect(decide).toContain("--decide");
-      expect(decide).not.toContain("FLY_API_TOKEN");
+      expect(unrefused(decide)).not.toContain("FLY_API_TOKEN");
+      expect(decide.includes("chant_start=")).toBe(forge === "gitlab");
       const share = job("apply-wave-1-share-1");
       expect(share).toContain("run wave --spec .chant/op-waves/tf-apply.spec.json --wave 1 --render-spec --on fly --profile prod --share 1");
       expect(share).not.toMatch(TAKES_IDENTITY);
@@ -329,7 +338,7 @@ describe("apply.runtime.environments: prod on a machine, dev on the forge's runn
       const { dir, job, pipeline, result } = await rendered(forge, SPLIT + PROD, { profiles });
       const dev = job("apply-wave-1-dev");
       expect(dev).toContain(role("dev", "apply"));
-      expect(dev).not.toMatch(/--on fly|FLY_API_TOKEN/);
+      expect(unrefused(dev)).not.toMatch(/--on fly|FLY_API_TOKEN/);
       const prod = job("apply-wave-2-prod");
       expect(prod).toContain("--on fly --profile prod --group prod");
       expect(prod).not.toMatch(TAKES_IDENTITY);
@@ -354,7 +363,7 @@ describe("apply.runtime.environments: prod on a machine, dev on the forge's runn
       expect(share).not.toContain("arn:aws");
       for (const [name, text] of Object.entries(jobs)) {
         expect(text, name).not.toContain(role("prod", "apply"));
-        if (!name.startsWith("promote-prod-wave-1-wave-1-share")) expect(text, name).not.toContain("FLY_API_TOKEN");
+        if (!name.startsWith("promote-prod-wave-1-wave-1-share")) expect(unrefused(text), name).not.toContain("FLY_API_TOKEN");
       }
       expect(committedPipeline(dir)!.stages.map((s) => s.waves.map((w) => w.runtime?.name))).toEqual([[undefined], ["fly"]]);
     });
@@ -528,7 +537,7 @@ describe("a promote's waves on a machine", () => {
     const doc = parseYAML(readFileSync(join(dir, RELEASE_PATHS[forge].promote), "utf-8")) as Record<string, unknown>;
     return Object.fromEntries(Object.entries((forge === "gitlab" ? doc : doc.jobs) as Record<string, unknown>).map(([n, j]) => [n, JSON.stringify(j)]));
   };
-  const holds = (job: string) => [...new Set([...job.matchAll(/role\/[a-z-]+|FLY_API_TOKEN|CHANT_GIT_TOKEN/g)].map(String))].sort();
+  const holds = (job: string) => [...new Set([...unrefused(job).matchAll(/role\/[a-z-]+|FLY_API_TOKEN|CHANT_GIT_TOKEN/g)].map(String))].sort();
 
   it.each(["github", "gitlab", "forgejo"] as const)("decides with the environment's plan identity and starts the machine with its own profile on %s", async (forge) => {
     const { dir } = await rendered(forge, RELEASED + PROFILES);

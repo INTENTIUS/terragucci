@@ -3,8 +3,8 @@
  * (`@intentius/chant/ci-apply-stage`) gives a job that takes an identity a
  * pull request's plan must not: on GitHub the deployment environment it
  * declares, and on GitLab and Forgejo the audience of its token. Every call
- * of applyStage in terragucci is here ({@link appliedLogin} and
- * {@link jobEnvironment}); the wave and promote jobs get theirs from chant's
+ * of applyStage in terragucci is here ({@link appliedLogin},
+ * {@link jobEnvironment} and {@link startEnvironment}); the wave and promote jobs get theirs from chant's
  * generators, which call it themselves. ./identities.ts builds each job's
  * trust from the same two functions.
  *
@@ -18,6 +18,7 @@ import { TRADE_SPEC_ENV, type CloudTradeSpec } from "@intentius/chant/ci-identit
 import { PLAN_IDENTITY_KEY, splitPlanIdentity } from "@intentius/chant/ci-identity-handover";
 import { cloudLogin, type CloudLoginSpec } from "@intentius/chant/ci-login";
 import type { OpEnvironment } from "@intentius/chant/lexicon";
+import { gitlabStartEnvironment } from "@intentius/chant-lexicon-gitlab/components/generate-pipeline-promote";
 import { TERRAGUCCI_WORDS } from "./ci-words";
 import { rootRoles } from "./cloud-identity";
 import type { AudienceStage, ForgeName, OidcSettings, RolePair } from "./config";
@@ -127,12 +128,14 @@ export function jobEnvironment(forge: ForgeName, review: boolean, cloud: boolean
 }
 
 /**
- * `apply.runtime`: the forge environment of a job that starts a machine and
- * has none of its own, `terragucci-apply`. What starts the machine is scoped
- * to it, so no job that plans a change can read it. Forgejo has none.
+ * `apply.runtime`: the forge environment chant's generators run a job that
+ * starts a machine in, which holds what starts it: `named`, else
+ * `terragucci-apply`. A GitLab promote's (`promotes`) is `<named>-apply`,
+ * since the jobs that decide run in `named`. Forgejo has none.
  */
-export function startEnvironment(forge: ForgeName): OpEnvironment | undefined {
-  return forge === "forgejo" ? undefined : jobEnvironment("github", false, true);
+export function startEnvironment(forge: ForgeName, named?: string, promotes = false): string | undefined {
+  if (forge === "gitlab" && promotes) return gitlabStartEnvironment(TERRAGUCCI_WORDS.product, named);
+  return applyStage(forge, undefined, { product: TERRAGUCCI_WORDS.product, starts: true, ...(named !== undefined && forge !== "forgejo" ? { environment: { name: named } } : {}) }).environment?.name;
 }
 
 /** `spec` as a job that applies on `forge` logs in with it: chant's audience for the stage. The audiences the login fills in are filled here first, since the stage's is made from them. */

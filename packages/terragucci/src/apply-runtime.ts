@@ -27,6 +27,7 @@
  * chant's `runtime` belongs to the wave, so a wave with roots of both kinds
  * is refused ({@link mixedWaveProblems}).
  */
+import { startCredentialNames } from "@intentius/chant/ci-apply-stage";
 import { FORGE_TOKEN_VARS, GIT_READ_TOKEN_ENV } from "@intentius/chant/ci-handover";
 import type { ForgeName, ProjectSettings } from "./config";
 import { globMatch } from "./detect";
@@ -332,6 +333,9 @@ export function runtimeNotes(r: ApplyRuntimeSettings, o: { mine: boolean; profil
   if (o.forge === "gitlab" && !o.beforeMerge) out.push("apply.runtime: the applying jobs use the project token, so add it for the environment they run in too, terragucci-apply or an environment's own");
   return out;
 }
+
+/** The secrets of `apply.runtime.secrets` that start a machine, by chant's rule (`startCredentialNames`): a git or forge token among them starts none. */
+export const startNames = (r: Pick<ApplyRuntimeSettings, "secrets"> | undefined): string[] => startCredentialNames(Object.fromEntries((r?.secrets ?? []).map((s) => [s, `$${s}`])));
 
 /**
  * The variables the applying jobs alone get: each secret of

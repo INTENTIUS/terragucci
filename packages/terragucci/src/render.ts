@@ -208,7 +208,7 @@ import { ATMOS_WRITE } from "./atmos";
 import { ATMOS_DRIFT_PR, ATMOS_DRIFT_PR_SHORT, ATMOS_ROLLOUTS } from "./refusals";
 import { AGENT_LOGIN, APPLY_REQUIRES, AUTO_MERGE_NEEDS_TOKEN, notOnGitlab, beforeMergePlanProblems, BRANCHES_NOT_PR_APPLY, COMMENTS_GITLAB_ONLY, SYNTH_DRIFT_PR, SYNTH_DRIFT_PR_SHORT, SYNTH_ROLLOUTS, WAVE_JOBS_NOT_PR_APPLY, PR_APPLY_NEEDS_ON_GITLAB, NEEDS_COMMENTS_ON_GITLAB, NO_GITLAB_PLAN_LOCKS, ENVIRONMENTS_PR_APPLY, ENVIRONMENTS_RESUME, ENVIRONMENTS_EPHEMERAL, opensDriftPr, responseTo, type ApplyMerge, type ApplyMergeMethod, type ApplyRequire, type ApplyWhen, type Approval, type Binary, type ForgeName, type Gate, type GitLabToken, type OidcSettings, type RespondEvent, type RolePair, AGENT_DRIFT_RESPOND, EPHEMERAL_APPROVED_VAR, EPHEMERAL_UNRECORDED, EPHEMERAL_NOT_PROTECTED, ephemeralIdentity, type EphemeralIdentity, passProblems, checksRunnerStart, requiresStartedRunner, runnerByStage, runnerProblems, type PassSettings, type RunnerSettings, type RunnerSpec, type RunnerStage, type AudienceStage } from "./config";
 import { DEFAULT_TOKEN_ENV } from "./forge";
-import { profileFor, RUNTIME_REFUSALS, runtimeCovers, runtimeVariables, waveRuntime, type ApplyRuntimeSettings } from "./apply-runtime";
+import { profileFor, RUNTIME_REFUSALS, runtimeCovers, runtimeVariables, startNames, waveRuntime, type ApplyRuntimeSettings } from "./apply-runtime";
 import type { ResolvedControl } from "./control-repo";
 import { applyAudiences, cloudLoginLines, ephemeralLogin, jobEnvironment, loginIdTokens, splitIdentity, stageAudience, stageLogin, startEnvironment, withTerragruntToken, type EphemeralLogin, type LoginOidc } from "./cloud-login";
 import { LOGIN_RESTART_MARKER } from "@intentius/chant/ci-login";
@@ -216,8 +216,8 @@ import { BEFORE_MERGE_HEAD_ENV } from "@intentius/chant/op/before-merge";
 import type { PipelineEvidence } from "@intentius/chant/ci-evidence-jobs";
 import type { CloudTradeSpec } from "@intentius/chant/ci-identity";
 import { applyTrade, githubCommentJob, githubPlanJobs, githubRejectJob, gitlabPlanJobs, PLAN_ENV, PLAN_EVIDENCE_JOB, PLAN_NOTES_SCHEDULE, PLAN_NOTES_VAR, planOptions, planTrade, REJECT_COMMENT, REJECT_JOB, type PlanJobsInput } from "./product-plan";
-import { azureIdTokens, githubWaves, gitlabWaves, preludeOf, wavesBeforeMerge, wavesJobNames, wavesShape, type WavesInput } from "./render-waves";
-import { RECHECK_SCHEDULE, RELEASE_PATHS, type ReleaseJobs, type ReleaseStageJob } from "./render-release";
+import { azureIdTokens, githubWaves, gitlabWaves, preludeOf, refusingStarts, wavesBeforeMerge, wavesJobNames, wavesShape, type WavesInput } from "./render-waves";
+import { RECHECK_SCHEDULE, RELEASE_PATHS, releaseStarts, type ReleaseJobs, type ReleaseStageJob } from "./render-release";
 import { driftWatch } from "./report/overdue";
 import type { AgentCommentInput, AgentScheduleInput, AgentTriggerInput } from "./agent-comment";
 import { GITLAB_AGENT_PR_VAR } from "@intentius/chant/ci-agent";
@@ -230,7 +230,7 @@ import { ATLANTIS_COMMENTS_ENV } from "./comment";
 import { commentLine, productPipelineJobs, type CiProductCommand, type WaveSummarySpec } from "@intentius/chant/ci-product";
 import { COMMIT_WORD, TERRAGUCCI_WORDS } from "./ci-words";
 import { waveName, WAVES_OP, WAVES_SPEC, waveCallArgv, wavesSpec } from "./chant-waves";
-import { gitlabAccess, gitlabForgeEnvironment, gitlabModelEnvironment, gitlabRefuseSecrets } from "@intentius/chant/ci-gitlab-secrets";
+import { gitlabAccess, gitlabForgeEnvironment, gitlabModelEnvironment, gitlabRefuseSecrets, gitlabRefuseStartCredentials, type GitlabStart } from "@intentius/chant/ci-gitlab-secrets";
 import { gitlabReviewPrepareScript, gitlabReviewScript, reviewWorkflow } from "./render-review";
 import { GL_REVIEW_ARTIFACT, GL_REVIEW_PROMPT, REVIEW_JOB, REVIEW_MR_VAR, REVIEW_PREPARE_JOB } from "./gitlab-agent";
 import { REVIEW_PATHS, type ReviewInput } from "./review-agent";
@@ -1469,9 +1469,12 @@ function gitlabModelKeys(input: Pick<PipelineInput, "forge" | "review" | "agentC
   return [...new Set([
     ...(input.review ? [input.review.keySecret] : []),
     ...(input.agentComment ? [input.agentComment.keySecret] : []),
-    ...(input.respond?.["wave-refused"] === "summary" ? [input.waveSummary?.keyEnv ?? "ANTHROPIC_API_KEY"] : []),
+    ...gitlabSummaryKeys(input),
   ])];
 }
+
+/** GitLab: the model key the wave jobs summarize a refused wave with, scoped to their environment, terragucci-forge. */
+const gitlabSummaryKeys = (input: Pick<PipelineInput, "respond" | "waveSummary">): string[] => (input.respond?.["wave-refused"] === "summary" ? [input.waveSummary?.keyEnv ?? "ANTHROPIC_API_KEY"] : []);
 
 /** An environment with the unset entries left out. */
 const definedEnv = (env: Record<string, string | undefined>): Record<string, string> => Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => e[1] !== undefined));
@@ -1498,9 +1501,9 @@ function releaseJobs(promotion: readonly string[], waves: WavesInput, own: { ins
     const runtime = waves.runtime && (!waves.onRuntime || (group !== undefined && waves.onRuntime(group))) ? waves.runtime : undefined;
     const cloud = group ? (runtime ? own.planTrade(group) : waves.groupTrade?.(group)) : waves.trade;
     roots.set(env, group ? [...group.roots] : all);
-    const environment = jobEnvironment(waves.forge, false, cloud !== undefined || waves.azureLogin !== undefined || runtime?.cloud !== undefined, group?.forgeEnvironment) ?? (runtime ? startEnvironment(waves.forge) : undefined);
+    const environment = jobEnvironment(waves.forge, false, cloud !== undefined || waves.azureLogin !== undefined || runtime?.cloud !== undefined, group?.forgeEnvironment);
     stages[env] = {
-      // The wave jobs' forge environment, which a cloud's trust policy names. Forgejo has none.
+      // The wave jobs' forge environment, which a cloud's trust policy names. Forgejo has none. chant names the one of a job that starts a machine.
       ...(environment ? { environment } : {}),
       ...(group?.runner !== undefined ? { runner: group.runner } : {}),
       ...(cloud ? { cloud } : {}),
@@ -1510,7 +1513,7 @@ function releaseJobs(promotion: readonly string[], waves: WavesInput, own: { ins
       ...(runtime ? { start: { ...(runtime.cloud ? { cloud: runtime.cloud } : {}), variables: runtime.variables ?? {} } } : {}),
     };
   }
-  return { jobs: { image: waves.image, ...(waves.runner !== undefined ? { runner: waves.runner } : {}), ...(own.started ? { started: true } : {}), ...(own.synth ? { synth: own.synth } : {}), stages, ...(waves.agentFacts?.triggers?.includes("verify-failed") ? { relayKeyEnv: waves.agentFacts.relayKeyEnv } : {}), header: own.header }, roots };
+  return { jobs: { image: waves.image, ...(waves.runner !== undefined ? { runner: waves.runner } : {}), ...(own.started ? { started: true } : {}), ...(own.synth ? { synth: own.synth } : {}), stages, ...(waves.startNames ? { startNames: waves.startNames } : {}), ...(waves.agentFacts?.triggers?.includes("verify-failed") ? { relayKeyEnv: waves.agentFacts.relayKeyEnv } : {}), header: own.header }, roots };
 }
 
 export function renderPipeline(input: PipelineInput): RenderedPipeline {
@@ -1696,6 +1699,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
   const planLogin = needsToken && !planTradeSpec ? stageLogin(forge, oidc, "plan", "terragucci-plan") : undefined;
   // GitLab hands every job the project's variables, those that start a machine among them: the jobs that run a change's code drop them.
   const startSecrets = forge === "gitlab" ? (applyRuntime?.secrets ?? []) : [];
+  const gitlabStartNames = forge === "gitlab" ? startNames(applyRuntime) : [];
   // The tokens the merge and the push jobs write with. Each is scoped to its job's environment, and dropped for a project that left it unscoped.
   const pushTokens = forge === "gitlab" ? [input.applyMergeTokenEnv, input.agentComment?.tokenSecret, input.commitComment ? COMMIT_TOKEN : undefined].filter((v): v is string => v !== undefined) : [];
   const wavesInput: WavesInput = {
@@ -1746,6 +1750,7 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
         }
       : {}),
     ...(pushTokens.length > 0 ? { pushTokens } : {}),
+    ...(gitlabStartNames.length > 0 ? { startNames: gitlabStartNames } : {}),
     ...(input.synth ? { synth: synthScript(input.synth) } : {}),
     variables: forge === "gitlab" ? definedEnv({ ...jobEnv, ...headersEnv, ...glCostEnv }) : definedEnv({ ...passed, ...headersEnv, ...costEnv }),
     ...(forge === "gitlab" && tokenEnv && tokenEnv !== "GITLAB_TOKEN" ? { pipelineVariables: { CHANT_FORGE_TOKEN: `$${tokenEnv}` } } : {}),
@@ -1920,8 +1925,12 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
     // name the forge token's (FORGE_ACCESS), and the review its model's. A job that runs such code beside the protected
     // variables ends when one of them reaches it.
     const glToken = tokenEnv ?? DEFAULT_TOKEN_ENV.gitlab;
-    const glSecrets = [glToken, ...codeDrops.filter((v) => !modelKeys.includes(v))];
-    const refuse = gitlabRefuseSecrets({ product: TERRAGUCCI_WORDS.product, secrets: glSecrets, models: modelKeys });
+    const glSecrets = [glToken, ...codeDrops.filter((v) => !modelKeys.includes(v) && !gitlabStartNames.includes(v))];
+    // What starts a machine is scoped to the environment of each job that starts one, and every other job ends when it arrives.
+    const startsIn = applyRuntime ? (groups ?? [undefined]).flatMap((g) => (g === undefined || onRuntime(g.environment) ? [startEnvironment(forge, g?.forgeEnvironment)!] : [])) : [];
+    const starts: GitlabStart[] = release ? releaseStarts(release.jobs) : gitlabStartNames.length > 0 ? [...new Set(startsIn)].map((environment) => ({ names: gitlabStartNames, environment })) : [];
+    const refuseStarts = starts.length > 0 ? gitlabRefuseStartCredentials(TERRAGUCCI_WORDS.product, starts) : undefined;
+    const refuse = gitlabRefuseSecrets({ product: TERRAGUCCI_WORDS.product, secrets: glSecrets, models: modelKeys, summaries: gitlabSummaryKeys(input), starts });
     const guardProtected = refuseOnProtected(branchNames, refuse);
     // A branch's pipeline is built from the branch's files too, and with gitlab.token: protected it never sees the
     // token: then there is no fmt job, and nothing commits formatting.
@@ -1990,6 +1999,8 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
     const glWaves = gitlabWaves({
       ...wavesInput,
       forge: "gitlab",
+      // With a release the machines start in the promotes, whose environments name the refusal below.
+      ...(release ? { startNames: [] } : {}),
       ...(tokenEnv ? { tokenEnv } : {}),
       gitlabRunIf: `($CI_PIPELINE_SOURCE != "schedule" || $${SCHEDULE_VAR} == "resume")${notOthers}${prApply ? ' && $CI_PIPELINE_SOURCE != "push"' : ""}`,
     }, wavesPipeline);
@@ -2207,6 +2218,13 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
         script: [bash("RECORD", gitlabEphemeralScript("sweep-record"))],
       }));
     }
+    // The waves' jobs refuse the start secrets already (./render-waves.ts; with a release its promotes hold them), and check and fmt on a protected branch, before the change's code.
+    if (refuseStarts !== undefined) {
+      for (const [name, job] of jobs) {
+        const { props } = job as unknown as { props: { script?: string[] } };
+        if ((release || !chantJobs.has(name)) && props.script && !props.script.some((l) => l.includes("chant_start="))) props.script = [refuseStarts, ...props.script];
+      }
+    }
     // chant's jobs run where the spec's runner and job groups put them.
     placeJobs(new Map([...jobs].filter(([n]) => !chantJobs.has(n))), input.runner, forge);
     const out = text(gitlabSerializer.serialize(jobs)).replace(/^stages:\n((?: {2}- .*\n)+)/, (_, list: string) => {
@@ -2221,8 +2239,9 @@ export function renderPipeline(input: PipelineInput): RenderedPipeline {
     const included = [...(chantAgent ? [CHANT_AGENT_PATHS.gitlab] : []), ...(input.commitComment ? [COMMIT_PATHS.gitlab] : []), ...(glDrift ? [CHANT_DRIFT_PATHS.gitlab] : []), ...delivery.map((f) => f.path), ...(release ? [...(input.releaseCut ? [RELEASE_PATHS.gitlab.release] : []), RELEASE_PATHS.gitlab.promote] : [])];
     const agentInclude = included.length ? `include:\n${included.map((f) => `  - local: ${f}\n`).join("")}` : "";
     // The waves' spec, which every wave job reads at base: without it committed a merge has nothing to run and exits 1.
+    const noStarts = (yaml: string): string => (refuseStarts === undefined ? yaml : refusingStarts(yaml, refuseStarts));
     const agentFiles = (chantAgent?.files ?? []).map((f) => (f.path === CHANT_AGENT_PATHS.gitlab ? { ...f, content: refuseMore(f.content, glSecrets) } : f));
-    const glExtra = [...(input.wavesSpec ? [{ path: WAVES_SPEC, content: input.wavesSpec }] : []), ...agentFiles, ...commitFiles, ...(glDrift ?? []), ...delivery];
+    const glExtra = [...(input.wavesSpec ? [{ path: WAVES_SPEC, content: input.wavesSpec }] : []), ...[...agentFiles, ...commitFiles, ...(glDrift ?? []), ...delivery].map((f) => (/^\.gitlab\/.*\.yml$/.test(f.path) ? { ...f, content: noStarts(f.content) } : f))];
     const glNeeds = new Map(glWaves.jobs.map(([n, j]) => [n, needsOf(j.needs)]));
     const glApplyJobs = applyJobs.map((j) => ({ name: j.name, needs: glNeeds.get(j.name) ?? [], wave: j.wave, applies: j.applies }));
     return { path: PIPELINE_PATHS.gitlab, content: header(image, input.imageFromConfig) + agentInclude + out + ownJobsYAML(input.ownJobs, [...jobs.keys()], forge), applyJobs: glApplyJobs, ...(glExtra.length ? { extra: glExtra } : {}), ...(release ? { release: release.jobs } : {}) };

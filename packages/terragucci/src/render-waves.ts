@@ -26,17 +26,17 @@ import { dropOidcRequest, gitlabHeldIdTokens } from "@intentius/chant/ci-handove
 import { cloudLogin, type CloudLoginSpec } from "@intentius/chant/ci-login";
 import type { OpWavesSpec, ProductPipelineJobs, ProductWavesBeforeMerge } from "@intentius/chant/product/api";
 import type { OpSetupStep } from "@intentius/chant/lexicon";
-import { gitlabForgeEnvironment } from "@intentius/chant/ci-gitlab-secrets";
+import { gitlabForgeEnvironment, withGitlabStartCredentials } from "@intentius/chant/ci-gitlab-secrets";
 import type { CloudTradeSpec } from "@intentius/chant/ci-identity";
 import type { PipelineEvidence } from "@intentius/chant/ci-evidence-jobs";
 import type { WaveSummarySpec } from "@intentius/chant/ci-product";
 import { releaseCutOwnRunJobs } from "@intentius/chant/pipeline/stages";
-import { parseYAML } from "@intentius/chant/yaml";
+import { emitYAMLEntry, parseYAML } from "@intentius/chant/yaml";
 import { WAVES_OP, WAVES_SPEC } from "./chant-waves";
 import { TERRAGUCCI_WORDS } from "./ci-words";
 import type { ResolvedControl } from "./control-repo";
 import type { ApplyGroup } from "./cloud-identity";
-import { jobEnvironment, startEnvironment } from "./cloud-login";
+import { jobEnvironment } from "./cloud-login";
 import type { ApplyMerge, ApplyMergeMethod, ApplyRequire, ForgeName, RunnerSpec } from "./config";
 
 /** The status context the waves' status jobs post, which branch protection names. */
@@ -169,6 +169,8 @@ export interface WavesInput {
    * which the deciding job plans with; an applying job trades `cloud` alone, and gets `variables` beside its own.
    */
   runtime?: { name: string; profile?: string; cloud?: CloudTradeSpec; variables?: Record<string, string> };
+  /** GitLab, with `runtime`: the CI/CD variables that start a machine. Every wave job but the one that starts it ends when one reaches it. */
+  startNames?: string[];
   /** With `runtime` and `apply.runtime.environments`: whether a group applies on a machine. Unset: each does. */
   onRuntime?: (g: ApplyGroup) => boolean;
   /** With `runtime` and a profile per environment: a group's profile. */
@@ -250,8 +252,6 @@ export function wavesShape(input: WavesInput): OpWavesSpec {
       throw new Error(`apply.runtime.environments: wave ${i + 1} has roots that apply on a machine (${on.join(", ")}) and roots that apply on the forge's runner (${roots.filter((r) => !on.includes(r)).join(", ")}), and a wave applies in one place`);
     }
     const runtime = covered && covered.length === 0 ? undefined : input.runtime;
-    // Each job that starts a machine runs in an environment, which what starts the machine is scoped to.
-    const starts = runtime ? startEnvironment(forge) : undefined;
     const own = held
       ? held.map((g) => {
           const mine = roots.filter((r) => g.roots.includes(r));
@@ -265,8 +265,8 @@ export function wavesShape(input: WavesInput): OpWavesSpec {
             ...(profile !== undefined ? { profile } : {}),
             ...(n > 1 ? { shares: n } : {}),
             ...(g.runner !== undefined ? { runner: g.runner } : {}),
-            // Forgejo refuses a group's forge environment (init says so first).
-            ...(g.forgeEnvironment !== undefined && forge !== "forgejo" ? { environment: { name: g.forgeEnvironment } } : starts ? { environment: starts } : {}),
+            // Forgejo refuses a group's forge environment (init says so first). A job that starts a machine and names none gets chant's, terragucci-apply.
+            ...(g.forgeEnvironment !== undefined && forge !== "forgejo" ? { environment: { name: g.forgeEnvironment } } : {}),
             ...(cloud ? { cloud } : {}),
           };
         })
@@ -290,8 +290,6 @@ export function wavesShape(input: WavesInput): OpWavesSpec {
       ...(input.azureLogin ? { idTokens: azureIdTokens(forge, input.azureLogin), ...environmentOfJob(forge) } : {}),
       ...(plan?.azureLogin ? { planIdTokens: azureIdTokens(forge, plan.azureLogin) } : {}),
       ...(runtime ? { runtime } : {}),
-      // Before a merge chant puts the wave's environment on its applying job alone. After one its deciding job would take it too (inStartEnvironment).
-      ...(starts && !own && input.beforeMerge ? { environment: starts } : {}),
     };
   });
   const notify = input.notify
@@ -348,19 +346,6 @@ export function wavesShape(input: WavesInput): OpWavesSpec {
 function environmentOfJob(forge: ForgeName): Pick<OpWave, "environment"> {
   const environment = jobEnvironment(forge, false, true);
   return environment ? { environment } : {};
-}
-
-/**
- * After a merge, the share jobs that start a machine, in the environment
- * their start credential is scoped to. chant gives a wave's `environment` to
- * its deciding job as well, which plans and starts nothing, so it is put on
- * the share jobs here.
- */
-function inStartEnvironment(input: WavesInput, spec: OpWavesSpec, jobs: Array<[string, Record<string, unknown>]>): Array<[string, Record<string, unknown>]> {
-  const environment = startEnvironment(input.forge);
-  if (!environment || input.beforeMerge) return jobs;
-  const starts = new Set(spec.waves.flatMap((w, i) => (w.runtime && !w.jobs ? Array.from({ length: w.shares ?? 1 }, (_, s) => `apply-wave-${i + 1}-share-${s + 1}`) : [])));
-  return jobs.map(([name, job]) => [name, starts.has(name) ? { ...job, environment } : job]);
 }
 
 /** oidc.azure's tokens, as the login names them. */
@@ -481,7 +466,7 @@ export function githubWaves(input: WavesInput & { forge: "github" | "forgejo" },
   const resume = built.resumeDoc as { jobsDoc: Record<string, Record<string, unknown>> } | undefined;
   const asJobs = (jobs: Record<string, Record<string, unknown>>): Array<[string, Record<string, unknown>]> => Object.entries(jobs).map(([n, j]) => [n, withContainer(j)]);
   return {
-    jobs: inStartEnvironment(input, spec, asJobs(doc.jobsDoc)),
+    jobs: asJobs(doc.jobsDoc),
     inputs: doc.on?.workflow_dispatch?.inputs ?? {},
     ...(resume ? { resume: asJobs(resume.jobsDoc).map(([n, j]): [string, Record<string, unknown>] => [n, n === "resume" ? withMigrationResume(j) : j]) } : {}),
     spec,
@@ -519,6 +504,18 @@ function withGitlabMigrationResume(job: Record<string, unknown>): Record<string,
 function withContainer(job: Record<string, unknown>): Record<string, unknown> {
   return typeof job.container === "string" ? { ...job, container: { image: job.container } } : job;
 }
+
+/** A GitLab file chant wrote as text, with `change` over its entries; its opening comment stays. */
+export function mapGitlabEntries(yaml: string, change: (entries: Array<[string, unknown]>) => ReadonlyArray<readonly [string, unknown]>): string {
+  const header = /^(?:#.*\n|\n)*/.exec(yaml)![0];
+  return `${header}${change(Object.entries(parseYAML(yaml) as Record<string, unknown>)).map(([k, v]) => emitYAMLEntry(k, v)).join("\n\n")}\n`;
+}
+
+/** A GitLab file none of whose jobs starts a machine: each ends with `refusal`, chant's gitlabRefuseStartCredentials, when a variable that starts one reaches it. */
+export const refusingStarts = (yaml: string, refusal: string): string => mapGitlabEntries(yaml, (entries) => entries.map(([name, job]) => {
+  const { script } = (job ?? {}) as { script?: unknown };
+  return [name, Array.isArray(script) ? { ...(job as object), script: [refusal, ...script] } : job] as const;
+}));
 
 /** What the waves add to GitLab's pipeline. */
 export interface GitlabWaves {
@@ -558,5 +555,7 @@ export function gitlabWaves(input: WavesInput & { forge: "gitlab"; tokenEnv?: st
       const job = k === "resume" ? withGitlabMigrationResume(v as Record<string, unknown>) : (v as Record<string, unknown>);
       return [k, Object.keys(own).length ? { ...job, variables: { ...own, ...((job.variables as Record<string, string> | undefined) ?? {}) } } : job];
     });
-  return { jobs: inStartEnvironment(input, spec, jobs), stages, spec };
+  // The runtime's variables name no start secret on GitLab (runtimeVariables), so chant is told here which jobs start a machine with them.
+  const starting = new Map(gen.jobs.filter((j) => j.kind === "share" && spec.waves[j.wave - 1]?.runtime).map((j) => [j.jobName, input.startNames ?? []] as const));
+  return { jobs: withGitlabStartCredentials(jobs, TERRAGUCCI_WORDS.product, starting) as Array<[string, Record<string, unknown>]>, stages, spec };
 }
