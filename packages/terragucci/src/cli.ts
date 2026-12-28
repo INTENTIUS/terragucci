@@ -470,7 +470,7 @@ async function controlReconcile(cwd: string, flags: Record<string, string | true
   const config = await controlConfig(cwd, str(flags, "config"));
   if (!config) throw new ConfigError("control reconcile needs --config <file>");
   const mode = flags.apply === true ? "apply" : checkMode(str(flags, "mode") ?? "dry-run");
-  const outcomes = await reconcile(config, { mode, project: str(flags, "project") });
+  const outcomes = await reconcile(config, { mode, project: str(flags, "project"), announce: (key, lines) => printMoved(lines, `terragucci: ${key}`) });
   const code = outcomes.some((o) => o.status === "failed") ? 1 : 0;
   if (json) return emit(envelope("control reconcile", code, { mode, projects: outcomes }));
   console.log(describeReconcile(outcomes, mode));
