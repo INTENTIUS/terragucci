@@ -55,9 +55,12 @@ On GitLab, `terragucci-commit` and `apply-wave-<k>-plan` start a pipeline of the
 **Applies on a machine of your own.** `apply.runtime` starts a Fly Machine, a Kubernetes Job or a CodeBuild build for each apply ([Choose where applies run](/terragucci/guides/choose-where-applies-run/)).
 
 - `apply.runtime.environments` limits the machines to the environments it lists. The others apply on the forge's runner.
-- Keep the start secret in the environment `terragucci-apply`, or in the environment's own. On GitLab, add `GITLAB_TOKEN` for that scope when waves apply after a merge or in a promote.
-- The machine checks the recorded decision and its approval before it plans. It exits 3 when one is missing, and 4 when the decision differs.
-- It installs dependencies before it holds any credential. Before a merge it installs twice, the default branch's and then the change's. Put the variables an install script needs in the profile's `env`.
+- Keep the start secret in the environment `terragucci-apply`, or in the environment's own. On GitLab, add `GITLAB_TOKEN` for that scope when waves apply after a merge.
+- A GitLab promote starts its machine from `<environment>-apply`. The start secret and `GITLAB_TOKEN` need that scope too. The deciding job of a merge's wave runs in `terragucci-forge`, and the variables it plans with need that scope. Every job that starts no machine exits 9 when the start secret reaches it.
+- Forgejo has no environment secrets, so a person who can push a workflow branch can read the start credential.
+- The machine checks the recorded decision and its approval before it plans, in every delivery. A missing one is exit 3, and a decision that differs is exit 4. When the default branch, or a promoted release, has an earlier terragucci, the machine exits 125.
+- With `apply.when: pull-request`, the job `apply-wave-<k>-gate` must be able to push `chant/lifecycle`, where it records the decision.
+- The machine installs dependencies before it holds any credential. Before a merge it installs twice, the default branch's and then the change's. Put the variables an install script needs in the profile's `env`.
 - `preamble` in a profile runs after the install. Git access for the clone goes in `beforeClone`.
 
 **Also new.**

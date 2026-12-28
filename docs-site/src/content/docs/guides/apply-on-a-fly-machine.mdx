@@ -40,7 +40,7 @@ A merge plans each wave and settles its gate in the forge. Each applying job the
    fly tokens create deploy -a acme-apply --expiry 720h
    ```
 
-   The token expires after 30 days, so replace it before then. Store it as `FLY_API_TOKEN` in the applying jobs' environment, `terragucci-apply` or the environment's own. [Identities and the start access](/terragucci/guides/choose-where-applies-run/#identities-and-the-start-access) has the settings on each forge. Its holder can run any image and command in the app and take every cloud role the app's machines can take.
+   The token expires after 30 days, so replace it before then. Store it as `FLY_API_TOKEN` in the applying jobs' environment, `terragucci-apply` or the environment's own, and `<environment>-apply` for a GitLab promote. [Identities and the start access](/terragucci/guides/choose-where-applies-run/#identities-and-the-start-access) has the settings on each forge. Its holder can run any image and command in the app and take every cloud role the app's machines can take.
 
 2. Build the image and push it:
 

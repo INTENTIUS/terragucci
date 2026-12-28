@@ -453,7 +453,7 @@ With `apply.runtime`, each applying job of a merge, of a [pull request before it
 | `on` | required | `fly` (a Fly machine), `k8s` (a Kubernetes job) or `aws` (a CodeBuild build). `name` is the earlier spelling, still read |
 | `environments` | every environment | the [environments](/terragucci/guides/separate-environments/) whose waves apply on a machine, by name or glob, such as `[prod]`. The others, and the roots in none, apply on the forge's runner |
 | `profile` | the runtime's `defaultProfile` | the profile in `chant.config.ts`, under the key `on` gives: the machine's image, place and identity. A map of environment to profile, such as `{ dev: apply-dev, prod: apply-prod }`, gives each environment's roots a machine with an identity of its own; it names every environment the runtime covers, and environments with different identities take different profiles |
-| `secrets` | none | the CI secrets the applying jobs alone get to start a machine, each under its own name, such as `FLY_API_TOKEN`. Keep each in the applying jobs' environment: `terragucci-apply`, or the environment's own with `environments`. On GitLab every job has the variables already, so scope the variable to that environment, and add `GITLAB_TOKEN` for it when waves apply after a merge or in a promote |
+| `secrets` | none | the CI secrets the applying jobs alone get to start a machine, each under its own name, such as `FLY_API_TOKEN`. Keep each in the applying jobs' environment: `terragucci-apply`, or the environment's own with `environments`. On GitLab every job has the variables already, so scope the variable to that environment, or to `<environment>-apply` for a promote, and add `GITLAB_TOKEN` for it when waves apply after a merge or in a promote |
 | `role` | none | with `aws`: the role the applying jobs take to start the build |
 | `issuer` | none | with `fly` and `k8s`: the issuer of the machine's token, `https://oidc.fly.io/<organization>` or the cluster's. `config identities` and `forge check` read it; without it they cannot settle the subject |
 
@@ -486,7 +486,7 @@ With `apply.when: release`, an environment outside `environments` keeps its one 
 | `promote-prod-wave-<n>-wave-<n>-share-1` | starts the machine and waits for it | the start secret, or the `aws` start role |
 | `promote-prod-finish` | records the environment's release | the forge's job token |
 
-All but the last run in the environment's forge environment, so the plan identity's trust accepts that environment's subject; `config identities` prints it. The machine runs `synth` on the release's commit before it plans. On GitLab, give the pipeline schedule of [`recheck`](/terragucci/reference/config/) the variable `TERRAGUCCI_SCHEDULE` set to `recheck`.
+All but the last run in the environment's forge environment, and on GitLab the job that starts the machine runs in `<environment>-apply`. The plan identity's trust accepts that environment's subject; `config identities` prints it. The machine runs `synth` on the release's commit before it plans. On GitLab, give the pipeline schedule of [`recheck`](/terragucci/reference/config/) the variable `TERRAGUCCI_SCHEDULE` set to `recheck`.
 
 `config check` and `init` take `apply.runtime` with these settings, and refuse it with the ones in the last column:
 

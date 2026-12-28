@@ -63,11 +63,31 @@ A pipeline written by 0.4.67 or earlier needs these changes in your forge and cl
 | GitLab | scope `GITLAB_TOKEN`, the merge token and the refused-wave summary's model key to `terragucci-forge`, and the review's and the agent's model key to `terragucci-model`. Add `GITLAB_TOKEN` once more for each environment of your own |
 | Approvers | under `pr-review`, have someone with write access who neither wrote nor pushed the change approve it |
 | `ephemeral` | name an identity for the copies in `identity.ephemeral` |
-| `apply.runtime` | keep the start secret in `terragucci-apply` or the environment's own, and on GitLab add `GITLAB_TOKEN` for that scope when waves apply after a merge or in a promote. In a profile, move git access for the clone from `preamble` to `beforeClone` |
+| `apply.runtime` | move the start secret as [below](#applies-on-a-machine). In a profile, move git access for the clone from `preamble` to `beforeClone` |
 
-On GitLab, a job that runs a merge request's code ends with exit 9 when another job's secret reaches it. Its log names the variable and the environment to scope it to. For the start secret of `apply.runtime`, use the environment in the table.
+On GitLab, a job that runs a merge request's code ends with exit 9 when another job's secret reaches it. Its log names the variable and the environment to scope it to.
 
-With `apply.runtime`, a wave can exit 3 or 4 before it plans: the machine found no recorded decision or approval, or one that differs. [The machine's own check](/terragucci/guides/choose-where-applies-run/#the-machines-own-check) explains both.
+### Applies on a machine
+
+With `apply.runtime`, make these changes too:
+
+| Forge | Change |
+|---|---|
+| every forge, with `apply.when: pull-request` | let the job `apply-wave-<k>-gate` push [`chant/lifecycle`](/terragucci/concepts/glossary/#chantlifecycle), where it records the decision the machine checks |
+| GitHub | keep the start secret in the environment `terragucci-apply`, or in the environment's own, and delete the repository secret |
+| GitLab, waves of a merge | scope the start secret to `terragucci-apply`, or to the environment's own, and add `GITLAB_TOKEN` there. The deciding job `apply-wave-<k>` runs in `terragucci-forge`: scope the variables it plans with to that environment |
+| GitLab, promotes | scope the start secret and `GITLAB_TOKEN` to `<environment>-apply`, such as `prod-apply`, where the job that starts the machine runs |
+| Forgejo | give push access to the people you trust with the apply role. Forgejo has no environment secrets, so a person who can push a workflow branch can read the start credential |
+
+On GitLab, every job that starts no machine ends with exit 9 when the start secret reaches it.
+
+The machine checks the decision with the terragucci and [chant](/terragucci/concepts/glossary/#chant) of the default branch, and in a promote with the release's. Merge the new `package.json` and `package-lock.json` before the first apply, and cut a new release before the first promote. With an earlier version there, the machine exits 125 and applies nothing.
+
+`init`, `ci` and `config check` print where the start secret goes until `identity.apply_trust: separate` is set. A repo whose machines hold the only cloud identity sets that key alone.
+
+A wave can also exit 3 or 4 before it plans: the machine found no recorded decision or approval, or one that differs. [The machine's own check](/terragucci/guides/choose-where-applies-run/#the-machines-own-check) explains each code.
+
+### Your own scripts
 
 Scripts of your own may need a change too. A flag a command does not take now exits 1. `fmt` and a directory argument start from the folder the script runs in.
 

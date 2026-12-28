@@ -91,6 +91,7 @@ Before the machine takes its identity, the default branch's chant checks the dec
 |---|---|
 | no recorded decision for this wave and commit, or no approval that counts | 3 |
 | a decision that differs from the recorded one | 4 |
+| a chant on the default branch, or on a promoted release's commit, that has no such check | 125 |
 
 So through chant's own script, a start credential gets no unapproved plan applied. It can apply an approved wave again while the plan still has the approved digest. Its holder can also send the machine a script of their own, which runs none of these checks.
 
@@ -105,12 +106,12 @@ The start credential belongs in the applying jobs' environment alone:
 | Forge | Keep the start secret in |
 |---|---|
 | GitHub | the environment `terragucci-apply`, or each environment's [own](/terragucci/guides/separate-environments/), with deployment branches limited to the default branch |
-| GitLab | a protected, masked variable scoped to `terragucci-apply`, or to each environment's own |
+| GitLab | a protected, masked variable scoped to `terragucci-apply`, or to each environment's own. For a promote, scope it to `<environment>-apply`, such as `prod-apply` |
 | Forgejo | a repository secret, which the applying jobs alone name |
 
-On GitLab, add `GITLAB_TOKEN` for the same scope when waves apply after a merge or in a promote, since the applying jobs use it. In a GitLab promote the environment's deciding jobs run in the same environment, so the start secret reaches them too.
+On GitLab, add `GITLAB_TOKEN` for the same scope when waves apply after a merge or in a promote, since the applying jobs use it. The deciding job of a merge's wave runs in `terragucci-forge`, so the variables it plans with need that scope. Every job that starts no machine exits 9 when the start secret reaches it.
 
-On Forgejo, anyone who can push a branch can write a workflow that reads the secret: give push access to the people you trust with the apply role. `config check` refuses a start secret that `pass.secrets` also hands to the plan jobs.
+Forgejo has no environment secrets, so a person who can push a workflow branch can read the start credential: give push access to the people you trust with the apply role. `config check` refuses a start secret that `pass.secrets` also hands to the plan jobs.
 
 | Runtime | The cloud trusts | Issuer |
 |---|---|---|

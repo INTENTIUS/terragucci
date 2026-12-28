@@ -50,7 +50,7 @@ With `--json`, these commands print only one JSON object on stdout.
 | `files` | Each file as `path`, `status` (`created`, `updated` or `unchanged`) and `content`. |
 | `notes` | Settings the pipeline does not act on, and flags the config overrides. |
 | `movedDefaults` | Present when there are some: each default that changed since the committed pipeline was written, as text, with the setting that keeps the earlier one. |
-| `applyTrust` | Present until `identity.apply_trust` is `separate`, when a job applies with a cloud identity: the trust to give each apply identity, as text. |
+| `applyTrust` | Present until `identity.apply_trust` is `separate`, when a job applies with a cloud identity or a secret of `apply.runtime` starts the machine that applies: the trust to give each apply identity and the place to keep the secret, as text. |
 | `delivery` | Present when the new pipeline delivers another way than the committed one: `from`, `to` and `keep`, the setting that keeps the committed way. |
 | `configNote` | Whether a `terragucci.yml` was used or written. |
 
@@ -213,7 +213,7 @@ Each stage:
 | Field | Holds |
 |---|---|
 | `runner` | `labels` and `group` (a GitHub runner group, or `null`); `null` when `runner` gives the stage none. For `apply`, the environment's `runner` (its `apply`) over the top-level one; `decide` runs on the top-level apply runner |
-| `forge_environment` | for `apply` on GitHub and GitLab, the environment's `forge_environment`, which defaults to its name. On GitHub, `terragucci-apply` for `default` and in a Terragrunt repo, and `terragucci-review` for `ephemeral` and `ephemeral-sweep`. With `apply.runtime`, `terragucci-apply` on GitLab too for an apply with no environment of its own. `null` otherwise |
+| `forge_environment` | for `apply` on GitHub and GitLab, the environment's `forge_environment`, which defaults to its name. On GitHub, `terragucci-apply` for `default` and in a Terragrunt repo, and `terragucci-review` for `ephemeral` and `ephemeral-sweep`. With `apply.runtime`, `terragucci-apply` on GitLab too for an apply with no environment of its own, and `<environment>-apply` there for a promote. `null` otherwise |
 | `token` | `issuer`, `subject` (the `sub` claim), `subject_pattern`, `claims` and `placeholders`, as below |
 | `aws` | `role` (`null` when only `oidc.roles` names roles), `root_roles` (roots whose role is another, by `oidc.roles`), `audience` (for `apply`, the environment's `oidc.audience` over `oidc.audience`), `trusts`, and `assume_role_policy`, the role's trust policy as a JSON string with a statement for each stage in `trusts`; `null` without AWS roles |
 | `gcp` | `service_account`, `root_service_accounts`, `workload_identity_provider`, `audience` (the provider's full name), `trusts`, and `attribute_condition`, a CEL condition for the provider that holds for each stage in `trusts`; `null` without `oidc.gcp`. The provider's attribute mapping and the accounts' bindings are in `trust.gcp` |
