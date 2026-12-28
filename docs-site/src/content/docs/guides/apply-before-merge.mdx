@@ -131,7 +131,9 @@ The machine plans the head again and applies each root whose plan is the one the
 | GitLab and Forgejo, with `fly` or `k8s` | create one that reads the repository, store it under that name and add it to `apply.runtime.secrets` |
 | `aws` | name it in the profile's `secrets` |
 
-On GitLab, protect and mask the start secret, and scope it to the applying jobs' environment.
+Keep the start secret in the environment `terragucci-apply` on GitHub and GitLab, which the applying jobs run in. On GitLab, protect and mask the variable too. On Forgejo it is a repository secret the applying jobs alone name.
+
+The machine first checks the recorded decision and its approval with the default branch's code, and exits 3 or 4 when they do not hold. It installs dependencies twice, the default branch's and then the change's, before it holds any credential. [The machine's own check](/terragucci/guides/choose-where-applies-run/#the-machines-own-check) has the details.
 
 ## On GitLab
 

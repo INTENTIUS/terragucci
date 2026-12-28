@@ -12,19 +12,21 @@ import { Steps } from '@astrojs/starlight/components';
 
 terragucci applies on your CI's runners by default. `apply.runtime` moves applies to a machine started for each one in your own account. The machine takes the cloud role you already govern, so your organization's ABAC policies decide its reach.
 
+terragucci applies through chant. chant's page [Choosing Where an Apply Runs](https://intentius.io/chant/reference/security-apply-locations/) lists the threats each place stops and leaves open, the proof behind each approval mode, and the evidence kept.
+
 ## Security by place
 
 | Place | Apply identity stays off the forge's runner | A stolen start credential allows | Clean machine each run | The cloud's trust can name the applying job | Runs in your account | Measured start-up |
 |---|---|---|---|---|---|---|
 | Forge's hosted runner | no: the job holds it | there is none; the job holds the apply identity itself | yes, by the forge | by forge environment on GitHub, by audience on GitLab and Forgejo | no | not measured |
 | Self-hosted runner | no: the job holds it, on your host | there is none; the job holds the apply identity itself | depends on how the runner is registered | as on a hosted runner | yes | not measured |
-| [Fly Machine](/terragucci/guides/apply-on-a-fly-machine/) (`fly`) | yes | commands as the apply role, and reading a machine's config | yes | yes: each applying job's machine has a name of its own | your Fly organization | 56 to 64 s |
-| [AWS CodeBuild](/terragucci/guides/apply-on-aws-codebuild/) (`aws`) | yes | commands as the project's service role; the credential can be a short-lived role over OIDC | yes | the project, shared by every job that uses it | your AWS account | 45 and 71 s |
-| Kubernetes Job (`k8s`) | yes | commands as any service account in the namespace | yes | the service account, shared by every job that uses it | your cluster | not measured |
+| [Fly Machine](/terragucci/guides/apply-on-a-fly-machine/) (`fly`) | yes | any command in the app, with any cloud role its machines can take, and reading each machine's config | yes | yes: each applying job's machine has a name of its own | your Fly organization | 56 to 64 s |
+| [AWS CodeBuild](/terragucci/guides/apply-on-aws-codebuild/) (`aws`) | yes | any command as the project's service role; the credential is a short-lived role over OIDC | yes | the project, shared by every job that uses it | your AWS account | 45 and 71 s |
+| Kubernetes Job (`k8s`) | yes | any command in the namespace, with any of its service accounts and Secrets | yes | the service account, shared by every job that uses it | your cluster | not measured |
 
-**The job that starts a machine holds a credential that can run commands as the apply role, so guard that credential as you guard the role.** [Guard the start access](#identities-and-the-start-access) has the settings.
+**On every runtime, a stolen start credential can run any command with the machine's identity, so guard it as you guard the apply role.** The generated pipeline gives it to the applying jobs alone. [Identities and the start access](#identities-and-the-start-access) has the settings, and [the machine's own check](#the-machines-own-check) lists the applies chant's script refuses.
 
-The start-up times are one measurement, made on 2026-12-28 with small machines: the seconds from the command to the first step's output. Yours depend on the region, the machine size and the image.
+The start-up times are one measurement, made on 2026-12-28 with small machines: the seconds from the command to the first step's output. The runs left out the machine's check of the approval. Yours depend on the region, the machine size and the image.
 
 ## Setup by place
 
@@ -65,7 +67,7 @@ A machine from `apply.runtime` ends with its run. The role stays off the forge's
 |---|---|---|
 | `apply-wave-<n>` | plans the wave, checks the policy and settles the gate | the plan identities |
 | `apply-wave-<n>-share-<i>`, or `apply-wave-<n>-<environment>` | starts one machine and waits for it | the start access, and the job's own forge token |
-| the machine | checks out the same commit, plans again, and applies each root whose plan is the one the gate decided | the apply identity, from its profile |
+| the machine | checks the decision, plans the same commit again, and applies each root whose plan is the one the gate decided | the apply identity, from its profile |
 
 A plan that moved since the decision is refused on the machine with exit 4. With [`apply.when: release`](/terragucci/guides/promote-a-release/) a promote has the same split, under [names of its own](/terragucci/reference/config/#apply-on-a-runtime).
 
@@ -76,14 +78,39 @@ With [`apply.when: pull-request`](/terragucci/guides/apply-before-merge/#apply-o
 | `apply-wave-<n>-plan` | plans the wave and checks the policy | the change's head | the plan identities |
 | `apply-wave-<n>-gate` | settles the gate | the default branch's code | the job's own forge token |
 | `apply-wave-<n>-share-1` | starts one machine and waits for it | the default branch's code | the start access |
-| the machine | plans again, and applies each root whose plan is the one the gate decided | the change's head | the apply identity, from its profile, and for the clone a token that reads |
+| the machine | checks the decision with the default branch's code, plans again, and applies each root whose plan is the one the gate decided | the change's head | the apply identity, from its profile, and for the clone a token that reads |
 | `apply-wave-<n>-record` | records the outcome | the default branch's code | the job's own forge token |
 
 The change's code is planned with the plan identity, and takes the apply identity once its commit and plan are approved.
 
+## The machine's own check
+
+Before the machine takes its identity, the default branch's chant checks the decision against [`chant/lifecycle`](/terragucci/concepts/glossary/#chantlifecycle):
+
+| It finds | Exit |
+|---|---|
+| no recorded decision for this wave and commit, or no approval that counts | 3 |
+| a decision that differs from the recorded one | 4 |
+
+So through chant's own script, a start credential gets no unapproved plan applied. It can apply an approved wave again while the plan still has the approved digest. Its holder can also send the machine a script of their own, which runs none of these checks.
+
+The record is as strong as the push access to `chant/lifecycle`: whoever can push that branch can write a decision or a ledger approval. [The proof behind an approval](https://intentius.io/chant/reference/security-apply-locations/#the-proof-behind-an-approval) covers each mode.
+
+The machine installs the repository's dependencies before it holds any credential. An install script sees the profile's `env` and the `NODE_` and `NPM_` variables. A commit that is not on the default branch, such as a pull request's head, installs twice: the default branch's dependencies for the check, then its own. In a profile, `preamble` runs after the install, and git access for the clone goes in `beforeClone`.
+
 ## Identities and the start access
 
-Whoever holds the start access can start a machine that takes the apply role, so guard it as you guard the role. Give each environment a [forge environment](/terragucci/guides/separate-environments/) on GitHub and GitLab and keep the start secret in it. Forgejo has no environments, so the start secret is a repository secret there: give push access to the people you trust with the apply role. `config check` refuses a start secret that `pass.secrets` also hands to the plan jobs.
+The start credential belongs in the applying jobs' environment alone:
+
+| Forge | Keep the start secret in |
+|---|---|
+| GitHub | the environment `terragucci-apply`, or each environment's [own](/terragucci/guides/separate-environments/), with deployment branches limited to the default branch |
+| GitLab | a protected, masked variable scoped to `terragucci-apply`, or to each environment's own |
+| Forgejo | a repository secret, which the applying jobs alone name |
+
+On GitLab, add `GITLAB_TOKEN` for the same scope when waves apply after a merge or in a promote, since the applying jobs use it. In a GitLab promote the environment's deciding jobs run in the same environment, so the start secret reaches them too.
+
+On Forgejo, anyone who can push a branch can write a workflow that reads the secret: give push access to the people you trust with the apply role. `config check` refuses a start secret that `pass.secrets` also hands to the plan jobs.
 
 | Runtime | The cloud trusts | Issuer |
 |---|---|---|

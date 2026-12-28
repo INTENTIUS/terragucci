@@ -12,9 +12,9 @@ import { Steps } from '@astrojs/starlight/components';
 
 | Place | Apply identity stays off the forge's runner | A stolen start credential allows | Clean machine each run | The cloud's trust can name the applying job | Runs in your account | Measured start-up |
 |---|---|---|---|---|---|---|
-| AWS CodeBuild (`aws`) | yes | commands as the project's service role; the credential can be a short-lived role over OIDC | yes | the project, shared by every job that uses it | your AWS account | 45 and 71 s |
+| AWS CodeBuild (`aws`) | yes | any command as the project's service role; the credential is a short-lived role over OIDC | yes | the project, shared by every job that uses it | your AWS account | 45 and 71 s |
 
-The job that starts the build holds a role that can run commands as the service role, so guard the start role as you guard the service role. [Security by place](/terragucci/guides/choose-where-applies-run/#security-by-place) compares every choice.
+A stolen start role can run any command as the project's service role, so guard it as you guard the service role. The applying jobs alone take it. Through chant's own script it gets [no unapproved plan applied](/terragucci/guides/choose-where-applies-run/#the-machines-own-check). [Security by place](/terragucci/guides/choose-where-applies-run/#security-by-place) compares every choice.
 
 ## Result
 
@@ -53,7 +53,7 @@ A merge plans each wave and settles its gate in the forge. Each applying job the
    | `codebuild:StartBuild`, `codebuild:StopBuild`, `codebuild:BatchGetBuilds`, `codebuild:ListBuildsForProject` | the project |
    | `logs:GetLogEvents` | the project's log group |
 
-   Anyone who may start a build in the project can run commands as its service role, so guard the start role as you guard the service role.
+   Anyone who takes the start role can run any command as the project's service role. [The policy on chant's page](https://intentius.io/chant/lexicons/aws/runtime/#start-builds-from-ci) keeps it to the project, its role and its image.
 
 3. Keep a git token in Secrets Manager. The build clones the repository and pushes its record to [`chant/lifecycle`](/terragucci/concepts/glossary/#chantlifecycle) with it:
 
@@ -126,7 +126,7 @@ $ chant run wave --spec waves-aws.json --wave 1 --on aws --profile wave --share 
 
 The `as` part is the role each step ran under: the project's service role.
 
-The wave's two builds, on CodeBuild's small size, reached their first step 45 and 71 seconds after the command. This is one measurement in one region. Add the time to pull your image and download your providers.
+The wave's two builds, on CodeBuild's small size, reached their first step 45 and 71 seconds after the command. This is one measurement in one region, and leaves out the build's check of the approval. Add the time to pull your image and download your providers.
 
 ## Related
 

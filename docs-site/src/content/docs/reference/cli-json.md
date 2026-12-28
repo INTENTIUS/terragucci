@@ -213,7 +213,7 @@ Each stage:
 | Field | Holds |
 |---|---|
 | `runner` | `labels` and `group` (a GitHub runner group, or `null`); `null` when `runner` gives the stage none. For `apply`, the environment's `runner` (its `apply`) over the top-level one; `decide` runs on the top-level apply runner |
-| `forge_environment` | for `apply` on GitHub and GitLab, the environment's `forge_environment`, which defaults to its name. On GitHub, `terragucci-apply` for `default` and in a Terragrunt repo, and `terragucci-review` for `ephemeral` and `ephemeral-sweep`. `null` otherwise |
+| `forge_environment` | for `apply` on GitHub and GitLab, the environment's `forge_environment`, which defaults to its name. On GitHub, `terragucci-apply` for `default` and in a Terragrunt repo, and `terragucci-review` for `ephemeral` and `ephemeral-sweep`. With `apply.runtime`, `terragucci-apply` on GitLab too for an apply with no environment of its own. `null` otherwise |
 | `token` | `issuer`, `subject` (the `sub` claim), `subject_pattern`, `claims` and `placeholders`, as below |
 | `aws` | `role` (`null` when only `oidc.roles` names roles), `root_roles` (roots whose role is another, by `oidc.roles`), `audience` (for `apply`, the environment's `oidc.audience` over `oidc.audience`), `trusts`, and `assume_role_policy`, the role's trust policy as a JSON string with a statement for each stage in `trusts`; `null` without AWS roles |
 | `gcp` | `service_account`, `root_service_accounts`, `workload_identity_provider`, `audience` (the provider's full name), `trusts`, and `attribute_condition`, a CEL condition for the provider that holds for each stage in `trusts`; `null` without `oidc.gcp`. The provider's attribute mapping and the accounts' bindings are in `trust.gcp` |

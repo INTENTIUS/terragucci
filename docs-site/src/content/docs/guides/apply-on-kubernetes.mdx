@@ -13,9 +13,9 @@ import { Steps } from '@astrojs/starlight/components';
 
 | Place | Apply identity stays off the forge's runner | A stolen start credential allows | Clean machine each run | The cloud's trust can name the applying job | Runs in your account | Measured start-up |
 |---|---|---|---|---|---|---|
-| Kubernetes Job (`k8s`) | yes | commands as any service account in the namespace | yes | the service account, shared by every job that uses it | your cluster | not measured |
+| Kubernetes Job (`k8s`) | yes | any command in the namespace, with any of its service accounts and Secrets | yes | the service account, shared by every job that uses it | your cluster | not measured |
 
-The job that creates the Kubernetes Job holds access that can run commands as the apply role, so guard its runner as you guard the role. [Security by place](/terragucci/guides/choose-where-applies-run/#security-by-place) compares every choice.
+Stolen access to create Jobs can run any command with the apply role, so guard the applying jobs' runner as you guard the role. Through chant's own script it gets [no unapproved plan applied](/terragucci/guides/choose-where-applies-run/#the-machines-own-check). [Security by place](/terragucci/guides/choose-where-applies-run/#security-by-place) compares every choice.
 
 ## Result
 
@@ -73,7 +73,7 @@ This guide covers one route: the applying job runs on a runner inside the cluste
    kubectl apply -f apply-access.yaml
    ```
 
-   Whoever can create a Job in the namespace can use any of its service accounts. Keep the namespace for applies, and give the apply jobs runners of their own.
+   Whoever can create a Job in the namespace can run any image and command there, with any of its service accounts and Secrets. [An admission rule](https://intentius.io/chant/lexicons/k8s/op-runtime/#an-admission-rule-for-the-starter) limits that to one account and image. Keep the namespace for applies, and give the apply jobs runners of their own.
 
 2. Build the image and push it:
 
