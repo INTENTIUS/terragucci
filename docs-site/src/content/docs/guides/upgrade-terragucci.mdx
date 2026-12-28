@@ -40,7 +40,7 @@ Nothing requires an upgrade on a schedule. The pipeline is a static file that ru
 
 3. Open a pull request with `package.json`, `package-lock.json` and the files `init` wrote. The pipeline's diff shows the image moving and anything else the release changed in the jobs.
 
-4. Merge it. The jobs run the new release from the next push. Approvers update the terragucci they run `terragucci approve` with the same way.
+4. Make the [changes outside the repository](#settings-to-change-with-the-pipeline) that the new pipeline needs, then merge. The jobs run the new release from the next push. Approvers update the terragucci they run `terragucci approve` with the same way.
 
 </Steps>
 
@@ -52,6 +52,25 @@ A repo that sets [`apply.when: pull-request`](/terragucci/guides/apply-before-me
 
 In a [control repo](/terragucci/concepts/control-repo/), upgrade the control repo's own install and run `terragucci control reconcile --apply`: each project gets a pull request with its new pipeline. The preview, its `--json` output and the pull request's text list the defaults that moved for that project. To keep merge delivery in one project, set `apply: { when: merge }` under it in the control repo.
 
+## Settings to change with the pipeline
+
+A pipeline written by 0.4.67 or earlier needs these changes in your forge and clouds. Make them while no wave waits for an approval:
+
+| Where | Change |
+|---|---|
+| Each cloud | give the apply identity the trust `npx terragucci config identities` prints as you merge the pipeline, then set `identity.apply_trust: separate` ([the steps](/terragucci/reference/threat-model/#update-the-trust-after-an-upgrade)) |
+| GitHub | create the environment `terragucci-apply`, and `terragucci-review` with `ephemeral`. Limit each one's deployment branches to the default branch |
+| GitLab | scope `GITLAB_TOKEN`, the merge token and the refused-wave summary's model key to `terragucci-forge`, and the review's and the agent's model key to `terragucci-model`. Add `GITLAB_TOKEN` once more for each environment of your own |
+| Approvers | under `pr-review`, have someone with write access who neither wrote nor pushed the change approve it |
+| `ephemeral` | name an identity for the copies in `identity.ephemeral` |
+| `apply.runtime` | keep the start secret in `terragucci-apply` or the environment's own, and on GitLab add `GITLAB_TOKEN` for that scope when waves apply after a merge or in a promote. In a profile, move git access for the clone from `preamble` to `beforeClone` |
+
+On GitLab, a job that runs a merge request's code ends with exit 9 when another job's secret reaches it. Its log names the variable and the environment to scope it to. For the start secret of `apply.runtime`, use the environment in the table.
+
+With `apply.runtime`, a wave can exit 3 or 4 before it plans: the machine found no recorded decision or approval, or one that differs. [The machine's own check](/terragucci/guides/choose-where-applies-run/#the-machines-own-check) explains both.
+
+Scripts of your own may need a change too. A flag a command does not take now exits 1. `fmt` and a directory argument start from the folder the script runs in.
+
 ## Defaults that moved
 
 `init`, `ci` and `control reconcile` print these before they write, and `config check` prints them at any time.
@@ -60,7 +79,7 @@ In a [control repo](/terragucci/concepts/control-repo/), upgrade the control rep
 |---|---|---|
 | `promotion`, and no `apply.when` | a merge cuts a release, and a person promotes it | `apply: { when: merge }` |
 | `approval_rules`, and no `approval` | approvals are pull request reviews | `approval: ledger` |
-| `approval_rules` | a rule counts an approver other than the change's author | `not_author: false` on the rule |
+| `approval_rules` | a rule counts an approver other than the change's author | `not_author: false` on the rule; a review by the author still never counts |
 | `drift` | the drift job opens an issue for each root that drifted | `respond: { drift: pull-request }`, which opens a pull request |
 
 `terragucci drift` now exits 2 when it finds drift. The generated drift job stays green, and a script of your own sees the code.

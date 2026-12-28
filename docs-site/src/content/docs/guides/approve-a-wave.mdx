@@ -47,6 +47,7 @@ An approval counts only from someone who had no hand in the change it approves. 
 |---|---|
 | the pull request's author | the forge |
 | each author, co-author and committer of the commits on the head being applied | git, for the commits after the [rule commit](#rule-commit) (merge commits left out), and the forge's list of the pull request's commits, which keeps them after a squash merge |
+| under `pr-review`, each account that pushed one of those commits | the forge's record of pushes. While it ties a commit to no account and cannot say who pushed it, no review counts |
 | each person whose `/terragucci agent` comment produced one of those commits | the commit's `Requested-by: <login>` trailer, which the agent's push job writes ([agent](/terragucci/guides/agent-change-a-pull-request/)) |
 | for a drift pull request, the person who started the drift run, when a person did | the same trailer, on the drift agent's commit ([drift agent](/terragucci/guides/agent-fix-drift/)) |
 | the agent's account, on every pull request | [`agent.login`](/terragucci/reference/config/#the-agent-comment) in the config; without it, `config check` warns and the wave log and the plan note say the account isn't excluded |
