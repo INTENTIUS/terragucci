@@ -2616,9 +2616,8 @@ envs_cli() { # phase -> prints the bundle's path
   local out="$HERE/../packages/terragucci/dist/terragucci.mjs"
   if [ -n "$BREAK" ] && [ "$1" = trust-policy ]; then
     out="$WORK/identities-break.mjs"
-    # shellcheck disable=SC2016 # the find and replace are TypeScript, taken as written
     break_bundle "$out" \
-      identities.ts 'forgeEnvironment ? `${base}:environment:${forgeEnvironment}` : `${base}:ref:refs/heads/${branch}`' '`${base}:ref:refs/heads/${branch}`' \
+      identities.ts '{ on: "branch", ...(forgeEnvironment ? { forgeEnvironment } : {}) }' '{ on: "branch" }' \
       || fail "the BREAK bundle did not build"
   else
     (cd "$HERE/.." && node scripts/build-cli.mjs >/dev/null) || fail "the CLI did not build"
