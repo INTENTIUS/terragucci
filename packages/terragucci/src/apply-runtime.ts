@@ -319,7 +319,7 @@ function profileNamed(given: string | undefined, settings: unknown): Record<stri
 }
 
 /** What init says about a runtime the repo still has to set up: its profile in chant.config.ts, and the image the jobs and the machine run in. */
-export function runtimeNotes(r: ApplyRuntimeSettings, o: { mine: boolean; profiles: unknown; image: boolean; forge: ForgeName }): string[] {
+export function runtimeNotes(r: ApplyRuntimeSettings, o: { mine: boolean; profiles: unknown; image: boolean; forge: ForgeName; beforeMerge: boolean }): string[] {
   const out: string[] = [];
   for (const name of profilesOf(r)) {
     const profile = name !== undefined ? `profile ${name}` : "default profile";
@@ -327,7 +327,9 @@ export function runtimeNotes(r: ApplyRuntimeSettings, o: { mine: boolean; profil
     else if (!profileNamed(name, o.profiles)) out.push(`apply.runtime is set: write the ${profile} under ${r.on}.profiles in chant.config.ts, with the image and the identity the machine applies with; terragucci init keeps it`);
   }
   if (!o.image) out.push(`apply.runtime is set: the applying jobs load @intentius/chant-lexicon-${r.on}, so set image to one built FROM terragucci's that installs it`);
-  if (r.secrets?.length) out.push(`apply.runtime.secrets: whoever holds ${r.secrets.join(", ")} can use the machine's identity, so keep ${r.secrets.length === 1 ? "it" : "them"} ${o.forge === "github" ? "in the apply jobs' protected environment" : o.forge === "gitlab" ? "protected, masked and scoped to the apply jobs' environment" : "to this repository, with the default branch protected"}`);
+  if (r.secrets?.length) out.push(`apply.runtime.secrets: whoever holds ${r.secrets.join(", ")} can use the machine's identity, so keep ${r.secrets.length === 1 ? "it" : "them"} ${o.forge === "github" ? "in the environment the applying jobs run in, terragucci-apply or an environment's own, and nowhere else" : o.forge === "gitlab" ? "protected, masked and scoped to the environment the applying jobs run in, terragucci-apply or an environment's own" : "to this repository, with the default branch protected"}`);
+  // GitLab gives a variable scoped to terragucci-forge to that environment's jobs alone. After a merge this job reads and records with the project token, and hands it to the machine.
+  if (o.forge === "gitlab" && !o.beforeMerge) out.push("apply.runtime: the applying jobs use the project token, so add it for the environment they run in too, terragucci-apply or an environment's own");
   return out;
 }
 

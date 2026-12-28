@@ -24,6 +24,9 @@ import { TERRAGUCCI_WORDS } from "./ci-words";
 import { onReleaseCommit } from "./release-run";
 import { SPEC_RUNS_ENV, wavesSpecAt, wavesSpecReach } from "./waves-spec";
 
+/** Set while the machine checks its decision: chant's HOSTED_CHECK_ENV, spelled here because its module is no supported product entry. */
+export const MACHINE_CHECK_ENV = "CHANT_HOSTED_CHECK";
+
 /** The flags of chant's `run wave` lines that run no wave job. */
 const NO_WAVE_JOB = ["--merge", "--apply-status", "--waves-outcome", "--record-plans", "--approval-status"];
 
@@ -81,6 +84,9 @@ export async function runWave(repo: string, argv: string[], o: RunWaveOptions = 
   const chant = o.chant ?? (async (a: string[], hook: ProductWaveHook | undefined) => (await import("@intentius/chant/ci-product")).runChantInProcess(["run", "wave", ...a], TERRAGUCCI_WORDS, hook ? { wave: hook } : {}));
   const plain = () => chant(argv, undefined);
   if (argv.some((a) => NO_WAVE_JOB.includes(a.split("=")[0]!))) return plain();
+  // On a machine the line runs once before the apply, as a check of the decision it was handed (chant's op-waves-machine-check).
+  // The check is chant's alone: nothing here may end it with 0 first, write a report of it or move the checkout.
+  if ((o.env ?? process.env)[MACHINE_CHECK_ENV] !== undefined) return plain();
   const specFile = flagValue(argv, "--spec");
   const wave = whole(flagValue(argv, "--wave"));
   // chant says what such a line lacks.

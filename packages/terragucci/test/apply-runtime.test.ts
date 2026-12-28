@@ -21,7 +21,8 @@ import { committedPipeline } from "../src/pipeline";
 import { runRelease } from "../src/release-run";
 import { CHANT_DRIFT_PATHS } from "../src/render-chant-drift";
 import { RELEASE_PATHS } from "../src/render-release";
-import { runWave } from "../src/run-wave";
+import { HOSTED_CHECK_ENV } from "@intentius/chant/op/host/scripts";
+import { MACHINE_CHECK_ENV, runWave } from "../src/run-wave";
 import { wavesSpecAt } from "../src/waves-spec";
 import { git, tmp, write } from "./helpers";
 import { setup, STEP_FAKE } from "./apply-helpers";
@@ -229,6 +230,15 @@ describe("the machine's identity", () => {
     expect(apply!.gcp!.attribute_condition).toContain(subject);
     // The plan jobs still have none: nothing names an identity for them.
     expect([plan!.aws, plan!.gcp]).toEqual([null, null]);
+  });
+
+  it.each([["github", "terragucci-apply"], ["gitlab", "terragucci-apply"], ["forgejo", null]] as const)("on %s, names the environment the start secret belongs to", async (forge, environment) => {
+    const { dir, result } = await rendered(forge, issuer(FLY), { profiles: { name: "fly", settings: FLY_PROFILE } });
+    const { apply, plan } = (await ids(dir)).environments[0]!.stages;
+    expect([apply!.forge_environment, plan!.forge_environment]).toEqual([environment, null]);
+    const notes = result.notes.join("\n");
+    expect(notes.includes("terragucci-apply or an environment's own")).toBe(environment !== null);
+    expect(notes.includes("the applying jobs use the project token")).toBe(forge === "gitlab");
   });
 
   it("before a merge, prints the plan role for each wave's plan job and the apply role for the machine", async () => {
@@ -487,7 +497,26 @@ describe("a wave on a machine, end to end on chant's fake host", () => {
     expect(readFileSync(s.log, "utf-8")).toContain("applied a");
     expect(scripts.join("\n")).toContain("terragucci run wave");
     expect(scripts.join("\n")).not.toContain("--on");
+    // The machine first held the decision against the record terragucci's deciding job left on chant/lifecycle, and applied after it.
+    const said = lines.join("\n");
+    expect(said).toMatch(/the decision for \S+ is the one recorded for/);
+    expect(said.split("applied a").length).toBeLessThanOrEqual(2);
   }, 180_000);
+
+  it.each([
+    ["a wave's line", ["--spec", WAVES_SPEC, "--wave", "1", "--render-spec", "--share", "1"]],
+    ["a promote's line", ["--spec", WAVES_SPEC, "--wave", "1", "--share", "1", "--promotion", "promotion.json"]],
+  ])("leaves the machine's check of its decision to chant for %s", async (_name, argv) => {
+    expect(MACHINE_CHECK_ENV).toBe(HOSTED_CHECK_ENV);
+    const dir = tmp("tg-runtime-checked-");
+    for (const code of [0, 3, 4]) {
+      const seen: unknown[] = [];
+      const env = { ...process.env, [HOSTED_CHECK_ENV]: `run-1:${"a".repeat(40)}` };
+      expect(await runWave(dir, argv, { env, chant: async (given, hook) => (seen.push(given, hook), code) })).toBe(code);
+      expect(seen).toEqual([argv, undefined]);
+    }
+    expect(existsSync(join(dir, "terragucci-report"))).toBe(false);
+  });
 });
 
 describe("a promote's waves on a machine", () => {

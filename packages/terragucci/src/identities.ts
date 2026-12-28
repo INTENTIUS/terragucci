@@ -86,7 +86,7 @@ import { remoteRepository } from "./remote";
 import { settingsForRoot, withEnvironmentRoles, type RootSettings } from "./environments";
 import { applyWhenOf, ephemeralIdentity, ConfigError, COST_KEY_SECRET, FORGES, forgeFromHost, loadConfig, parseProjectKey, resolveProject, resolveRepo, type EnvironmentSettings, type ForgeName, type OidcSettings, type ProjectSettings, type RolePair, type RunnerSettings, type RunnerSpec } from "./config";
 import { runnerOf } from "./render";
-import { applyAudiences, appliedLogin, AZURE_AUDIENCE, ephemeralOidc, gcpAudience, jobEnvironment, stageAudience } from "./cloud-login";
+import { applyAudiences, appliedLogin, AZURE_AUDIENCE, ephemeralOidc, gcpAudience, jobEnvironment, stageAudience, startEnvironment } from "./cloud-login";
 import { awsTrustPolicy, contractTrust, federatedCredential, gcpCondition, issuerOf, jobToken, type ContractTrust, type JobEvent, type TrustToken } from "@intentius/chant/product/trust-policy";
 import { applyGroups, cloudDeclaration, environmentApplyRunner, rootIdentity, rootRoles } from "./cloud-identity";
 import type { CloudLoginSpec } from "@intentius/chant/ci-login";
@@ -194,7 +194,7 @@ export interface PodIdentity {
 
 export interface StageIdentities {
   runner: Runner | null;
-  /** The forge environment the jobs run in: an environment's own on GitHub and GitLab, else on GitHub `terragucci-apply` for an apply job with a cloud identity and `terragucci-review` for an ephemeral one. Null for every other job, and on Forgejo. */
+  /** The forge environment the jobs run in: an environment's own on GitHub and GitLab, else on GitHub `terragucci-apply` for an apply job with a cloud identity and `terragucci-review` for an ephemeral one. On GitHub and GitLab a job that starts a machine (`apply.runtime`) runs in `terragucci-apply` too. Null for every other job, and on Forgejo. */
   forge_environment: string | null;
   token: Token;
   aws: AwsIdentity | null;
@@ -424,7 +424,9 @@ function stageOf(stage: IdentityStage, forge: ForgeName, repository: Repository,
   const inEnvironment = stage === "apply" || (stage === "decide" && machines !== undefined && runtimeCovers(machines, name) && applyWhenOf(settings) === "release");
   const named = inEnvironment && grouped && forge !== "forgejo" ? own.forge_environment : undefined;
   const hasCloud = Boolean((oidc?.plan_role && oidc.apply_role) || (folded?.roles && Object.keys(folded.roles).length > 0) || oidc?.gcp || oidc?.azure || units);
-  const forgeEnvironment = (inEnvironment || isCopy(stage) ? jobEnvironment(forge, isCopy(stage), hasCloud, named)?.name : undefined) ?? null;
+  // A job that starts a machine runs in an environment whether or not it takes a cloud identity.
+  const starts = inEnvironment && machines !== undefined && runtimeCovers(machines, name) ? startEnvironment(forge)?.name : undefined;
+  const forgeEnvironment = (inEnvironment || isCopy(stage) ? jobEnvironment(forge, isCopy(stage), hasCloud, named)?.name : undefined) ?? starts ?? null;
   const token = tokenOf(forge, repository, stage, forgeEnvironment);
   const idStage = identityStage(stage);
 

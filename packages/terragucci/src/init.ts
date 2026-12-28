@@ -597,7 +597,7 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
     const mine = configText === undefined || chantConfigWrittenByTerragucci(configText);
     // apply.runtime: the runtime's lexicon, and the profiles the repo wrote under its key, which a second init keeps.
     const profiles = applyRuntime && configText !== undefined ? chantConfigObject(configText)?.[applyRuntime.on] : undefined;
-    if (applyRuntime) notes.push(...runtimeNotes(applyRuntime, { mine, profiles, image: imageName(settings.image) !== undefined, forge: forgeChoice.value }));
+    if (applyRuntime) notes.push(...runtimeNotes(applyRuntime, { mine, profiles, image: imageName(settings.image) !== undefined, forge: forgeChoice.value, beforeMerge: settings.apply?.when === "pull-request" }));
     if (mine) files.push(planFile(configFile, chantConfigText(roots, binary.value === "tofu" || binary.value === "terraform" ? binary.value : undefined, settings.promotion, applyRuntime ? { name: applyRuntime.on, settings: profiles } : undefined)));
     else notes.push(`${CHANT_CONFIG} is the repo's own, so terragucci left it; a wave applies through chant's terraform-apply step once it names every root under terraform.roots`);
     if (!mine && settings.promotion?.length) notes.push(`promotion is set and ${CHANT_CONFIG} is the repo's own: list the environments there as environments: ${JSON.stringify(settings.promotion)} and add lexicons: ["terraform"], so chant promotes in that order`);

@@ -210,7 +210,7 @@ import { AGENT_LOGIN, APPLY_REQUIRES, AUTO_MERGE_NEEDS_TOKEN, notOnGitlab, befor
 import { DEFAULT_TOKEN_ENV } from "./forge";
 import { profileFor, RUNTIME_REFUSALS, runtimeCovers, runtimeVariables, waveRuntime, type ApplyRuntimeSettings } from "./apply-runtime";
 import type { ResolvedControl } from "./control-repo";
-import { applyAudiences, cloudLoginLines, ephemeralLogin, jobEnvironment, loginIdTokens, splitIdentity, stageAudience, stageLogin, withTerragruntToken, type EphemeralLogin, type LoginOidc } from "./cloud-login";
+import { applyAudiences, cloudLoginLines, ephemeralLogin, jobEnvironment, loginIdTokens, splitIdentity, stageAudience, stageLogin, startEnvironment, withTerragruntToken, type EphemeralLogin, type LoginOidc } from "./cloud-login";
 import { LOGIN_RESTART_MARKER } from "@intentius/chant/ci-login";
 import { BEFORE_MERGE_HEAD_ENV } from "@intentius/chant/op/before-merge";
 import type { PipelineEvidence } from "@intentius/chant/ci-evidence-jobs";
@@ -1498,7 +1498,7 @@ function releaseJobs(promotion: readonly string[], waves: WavesInput, own: { ins
     const runtime = waves.runtime && (!waves.onRuntime || (group !== undefined && waves.onRuntime(group))) ? waves.runtime : undefined;
     const cloud = group ? (runtime ? own.planTrade(group) : waves.groupTrade?.(group)) : waves.trade;
     roots.set(env, group ? [...group.roots] : all);
-    const environment = jobEnvironment(waves.forge, false, cloud !== undefined || waves.azureLogin !== undefined || runtime?.cloud !== undefined, group?.forgeEnvironment);
+    const environment = jobEnvironment(waves.forge, false, cloud !== undefined || waves.azureLogin !== undefined || runtime?.cloud !== undefined, group?.forgeEnvironment) ?? (runtime ? startEnvironment(waves.forge) : undefined);
     stages[env] = {
       // The wave jobs' forge environment, which a cloud's trust policy names. Forgejo has none.
       ...(environment ? { environment } : {}),

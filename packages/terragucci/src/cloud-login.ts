@@ -126,6 +126,15 @@ export function jobEnvironment(forge: ForgeName, review: boolean, cloud: boolean
   return applyStage(forge, some, { product: TERRAGUCCI_WORDS.product, review, ...(named !== undefined && forge !== "forgejo" ? { environment: { name: named } } : {}) }).environment;
 }
 
+/**
+ * `apply.runtime`: the forge environment of a job that starts a machine and
+ * has none of its own, `terragucci-apply`. What starts the machine is scoped
+ * to it, so no job that plans a change can read it. Forgejo has none.
+ */
+export function startEnvironment(forge: ForgeName): OpEnvironment | undefined {
+  return forge === "forgejo" ? undefined : jobEnvironment("github", false, true);
+}
+
 /** `spec` as a job that applies on `forge` logs in with it: chant's audience for the stage. The audiences the login fills in are filled here first, since the stage's is made from them. */
 export function appliedLogin(forge: ForgeName, spec: CloudLoginSpec, review = false): CloudLoginSpec {
   const filled = {

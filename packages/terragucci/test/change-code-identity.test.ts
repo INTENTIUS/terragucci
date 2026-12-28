@@ -261,14 +261,50 @@ describe.each(FORGES)("a job that runs a pull request's code on %s", (forge) => 
         for (const n of ["comments", "review-prepare", "review-note", "fmt-push"]) expect(reading.map((j) => j.name)).toContain(n);
         for (const { name, job } of reading) {
           expect(ran, name).not.toContain(name);
-          // A job that starts prod's machine runs in prod, and hands the machine the token to clone with.
-          expect(job.environment, name).toEqual(name === "apply-wave-2-prod" ? { name: "prod" } : { name: "terragucci-forge", action: "access" });
+          // A job that starts a machine runs in its environment's own or terragucci-apply, and hands the machine the token to clone with.
+          expect(job.environment, name).toEqual(name === "apply-wave-2-prod" ? { name: "prod" } : name === "apply-wave-1-share-1" ? { name: "terragucci-apply" } : { name: "terragucci-forge", action: "access" });
         }
         const review = (await found).find((j) => j.name === "review")!.job;
         expect(review.environment).toEqual({ name: "terragucci-model", action: "access" });
         expect(JSON.stringify(review)).not.toMatch(/GITLAB_TOKEN|TG_TOKEN/);
       });
     }
+  });
+});
+
+/** `apply.runtime` in each delivery that takes it, with a secret and, on aws, a role that starts the machine. */
+const STARTS: Record<string, (forge: ForgeName) => Record<string, unknown>> = {
+  "after merge, on a runtime": DELIVERIES["after merge, on a runtime"]!,
+  "before merge, on a runtime": DELIVERIES["before merge, on a runtime"]!,
+  "by environment after merge, prod on a machine": DELIVERIES["by environment after merge, prod on a machine"]!,
+  "by environment on a release, prod on a machine": DELIVERIES["by environment on a release, prod on a machine"]!,
+  "after merge, two shares": () => ({ ephemeral: undefined, waves: { jobs: 2 }, apply: { runtime: { on: "fly", secrets: ["FLY_API_TOKEN"] } } }),
+  "after merge, on aws": () => ({ ephemeral: undefined, apply: { runtime: { on: "aws", role: role("start") } } }),
+  "before merge, on aws": (forge) => ({ ephemeral: undefined, apply: { ...early(forge), runtime: { on: "aws", role: role("start") } } }),
+};
+
+describe.each(FORGES)("the credential that starts a machine on %s", (forge) => {
+  it.each(Object.keys(STARTS))("%s: is in the applying jobs alone, behind their environment, and never beside a change's code", async (delivery) => {
+    const jobs = await jobsOf(forge, STARTS[delivery]!(forge));
+    const names = (l: Found[]): string[] => l.map((j) => j.name).sort();
+    const starting = jobs.filter(({ job }) => linesOf(job).some((l) => /terragucci run wave .*--on (fly|aws)\b/.test(l)));
+    const own = delivery.startsWith("by environment");
+    expect(names(starting)).toEqual(
+      delivery.includes("on a release") ? ["promote-prod-wave-1-wave-1-share-1"] : own ? ["apply-wave-2-prod"] : delivery.endsWith("two shares") ? ["apply-wave-1-share-1", "apply-wave-1-share-2"] : ["apply-wave-1-share-1"],
+    );
+    // GitLab names no variable of the project's in a job, so there the environment decides.
+    const holds = (j: Found): boolean => new RegExp(`secrets\\.FLY_API_TOKEN|${role("start")}`).test(JSON.stringify([j.env, j.job]));
+    if (delivery.endsWith("on aws") || forge !== "gitlab") expect(names(jobs.filter(holds))).toEqual(names(starting));
+    const environmentOf = ({ job }: Found): string | undefined => (typeof job.environment === "string" ? job.environment : job.environment?.name);
+    for (const j of starting) {
+      expect(environmentOf(j), j.name).toBe(forge === "forgejo" ? undefined : own ? "prod" : "terragucci-apply");
+      expect(needsOf(j.job).some((n) => (delivery.startsWith("before merge") ? /-gate$/ : /^apply-wave-\d+$|-decide$/).test(n)), j.name).toBe(true);
+      expect(linesOf(j.job).some((l) => RUNS_CODE.test(l)), j.name).toBe(false);
+    }
+    // No job that runs code nobody approved is in the environment, and off a promote the applying jobs are alone in it.
+    const inside = jobs.filter((j) => starting.some((s) => environmentOf(s) !== undefined && environmentOf(s) === environmentOf(j)));
+    expect(inside.filter((j) => !MERGED(j.name, delivery) && !starting.includes(j) && linesOf(j.job).some((l) => RUNS_CODE.test(l))).map((j) => j.name)).toEqual([]);
+    if (forge !== "forgejo" && !delivery.includes("on a release")) expect(names(inside)).toEqual(names(starting));
   });
 });
 
