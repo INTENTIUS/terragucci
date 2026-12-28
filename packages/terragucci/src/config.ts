@@ -18,6 +18,7 @@ import { assertGatePolicySource, type GatePolicySource } from "@intentius/chant/
 import { parseYAMLDocument } from "@intentius/chant/yaml";
 import { changeRiskProblems, type ChangeRiskQuestion } from "@intentius/chant/change-risk";
 import { productConfigProblems } from "@intentius/chant/ci-product";
+import { APPLY_TRUST_CONFIRMED } from "@intentius/chant/forge-check";
 import { pipelineFromConfig, type PipelineEnvironmentConfig, type StageHookConfig } from "@intentius/chant/pipeline";
 import { productApprovalSource, productDefault } from "@intentius/chant/product/defaults";
 import { type BucketRef } from "@intentius/chant/object-store";
@@ -416,7 +417,24 @@ export interface OidcSettings {
      */
     roles?: Record<string, RolePair>;
   };
+  /**
+   * The identities the jobs of a pull request's copy (`ephemeral`) apply and
+   * destroy it with, one per cloud: an AWS role, a GCP service account, an
+   * Azure client id. They run the pull request's code, so each reaches the
+   * copies alone. A cloud with none here takes the apply identity, and
+   * `forge check` fails on it.
+   */
+  ephemeral?: Partial<Record<"aws" | "gcp" | "azure", string>>;
+  /**
+   * `separate` once the clouds hold the trust `config identities` prints,
+   * which accepts an apply job's own token and refuses a plan job's. Until
+   * then `init`, `ci` and `config check` print it, and `forge check` fails.
+   */
+  apply_trust?: ApplyTrust;
 }
+
+/** `identity.apply_trust`'s one value: chant's word for a cloud that holds the new trust. */
+export type ApplyTrust = "separate";
 
 /** A plan role and an apply role, for the units under one path. */
 export interface RolePair {
@@ -2083,7 +2101,7 @@ function checkSettings(s: unknown, where: string, problems: string[]): void {
   problems.push(...shapeProblems(declaredKind(s as ProjectSettings), s as ProjectSettings, where));
   if (s.own_jobs !== undefined) problems.push(...ownJobsProblems(s.own_jobs, `${where}.own_jobs`));
   if (s.ephemeral !== undefined) checkEphemeral(s.ephemeral, `${where}.ephemeral`, problems, s);
-  if (s.runner !== undefined) problems.push(...runnerProblems(s.runner, `${where}.runner`, s.forge, isObject(s.apply) && s.apply.runtime !== undefined));
+  if (s.runner !== undefined) problems.push(...runnerProblems(s.runner, `${where}.runner`, s.forge, isObject(s.apply) && s.apply.runtime !== undefined && !(isObject(s.apply.runtime) && s.apply.runtime.environments !== undefined)));
   if (s.pass !== undefined) problems.push(...passProblems(s.pass, `${where}.pass`, s.env));
   if (s.secrets !== undefined) problems.push(...secretsProblems(s.secrets, `${where}.secrets`, s as ProjectSettings, where === "config"));
   if (s.image !== undefined) problems.push(...imageProblems(s.image, `${where}.image`));
@@ -2175,7 +2193,7 @@ function checkSettings(s: unknown, where: string, problems: string[]): void {
       }
     }
   }
-  if (s.oidc !== undefined) checkOidc(s.oidc, `${where}.oidc`, problems);
+  if (s.oidc !== undefined) checkOidc(s.oidc, `${where}.oidc`, problems, (isObject(s.terragrunt) && s.terragrunt.credentials !== undefined) || (isObject(s.environments) && Object.values(s.environments).some((e) => isObject(e) && isObject(e.oidc))), isObject(s.apply) && isObject(s.apply.runtime) && Array.isArray(s.apply.runtime.secrets) && s.apply.runtime.secrets.length > 0);
   if (isObject(s.apply) && s.apply.when === "pull-request") problems.push(...beforeMergePlanProblems(s.oidc).map((p) => `${where}.apply.when: ${p}`));
   // A repo's own file holds whole environments; a control repo's defaults and projects may each hold part of one, merged by name (resolveProject).
   if (s.environments !== undefined) checkEnvironments(s.environments, `${where}.environments`, problems, s);
@@ -2183,7 +2201,7 @@ function checkSettings(s: unknown, where: string, problems: string[]): void {
   if (where === "config") problems.push(...applyRuntimeNeeds(s as ProjectSettings, where));
   if (s.promotion !== undefined) checkPromotion(s.promotion, `${where}.promotion`, problems, s);
   if (s.promote !== undefined) checkPromote(s.promote, `${where}.promote`, problems);
-  if (where === "config" && s.promotion !== undefined) problems.push(...promotionNeeds(s as ProjectSettings, where));
+  if (where === "config") problems.push(...promotionNeeds(s as ProjectSettings, where), ...forgeNeeds(s as ProjectSettings, where));
   if (where === "config") problems.push(...stageKeyProblems(s), ...riskQuestionProblems(s, where));
   if (s.parallelism !== undefined && !(Number.isInteger(s.parallelism) && (s.parallelism as number) >= 1)) {
     problems.push(`${where}.parallelism must be a whole number of 1 or more`);
@@ -2273,7 +2291,9 @@ export const SOURCES_KEYS = ["modules", "providers", "proxies"];
 export const SOURCE_PROXY_KEYS = ["artifactory", "nexus", "repo", "upstream", "host"];
 /** One `sources` entry: a glob with no whitespace, commas, semicolons or quotes. */
 export const SOURCE_GLOB = "^[^\\s,;'\"]+$";
-export const OIDC_KEYS = ["plan_role", "apply_role", "audience", "roles", "gcp", "azure"];
+export const OIDC_KEYS = ["plan_role", "apply_role", "audience", "roles", "gcp", "azure", "ephemeral", "apply_trust"];
+/** The clouds `oidc.ephemeral` names an identity in. */
+export const EPHEMERAL_CLOUDS = ["aws", "gcp", "azure"] as const;
 /** The stages `oidc.audience` takes as a map: the jobs that plan a change, the jobs that apply (confirm among them), and drift. */
 export const AUDIENCE_STAGES = ["plan", "apply", "drift"] as const;
 export type AudienceStage = (typeof AUDIENCE_STAGES)[number];
@@ -3321,10 +3341,17 @@ export function beforeMergePlanProblems(oidc: unknown): string[] {
     .map(([cloud]) => `an apply before merge plans with the plan identity, and identity.plan.${cloud} names none; set identity.plan.${cloud} to a read-only identity (the apply identity serves an approved plan)`);
 }
 
+/** Whether `oidc` holds `apply_trust` and no identity. */
+export const trustAlone = (o: object): boolean => Object.keys(o).length === 1 && "apply_trust" in o;
+
 /** The GCP Workload Identity Federation provider's resource name. */
 export const WIF_PROVIDER = /^projects\/[0-9]+\/locations\/global\/workloadIdentityPools\/[^/\s]+\/providers\/[^/\s]+$/;
 
-function checkOidc(o: unknown, where: string, problems: string[]): void {
+/**
+ * `credentialed`: `terragrunt.credentials` or an environment names the roles, so `oidc` may hold what goes beside them alone.
+ * `starts`: a secret of `apply.runtime` starts the machine that applies, so `apply_trust` may stand alone.
+ */
+function checkOidc(o: unknown, where: string, problems: string[], credentialed = false, starts = false): void {
   if (!isObject(o)) {
     problems.push(`${where} must be a map with plan_role and apply_role (AWS), gcp, azure, or several`);
     return;
@@ -3334,7 +3361,7 @@ function checkOidc(o: unknown, where: string, problems: string[]): void {
   }
   const pairSet = o.plan_role !== undefined || o.apply_role !== undefined;
   const aws = pairSet || o.audience !== undefined || o.roles !== undefined;
-  if (!aws && o.gcp === undefined && o.azure === undefined) problems.push(`${where} must set plan_role and apply_role (AWS), gcp, azure, or several`);
+  if (!aws && o.gcp === undefined && o.azure === undefined && !credentialed && !(starts && trustAlone(o))) problems.push(`${where} must set plan_role and apply_role (AWS), gcp, azure, or several`);
   if (o.roles !== undefined) checkRoles(o.roles, `${where}.roles`, problems);
   if (isObject(o.audience)) {
     for (const [k, v] of Object.entries(o.audience)) {
@@ -3383,6 +3410,33 @@ function checkOidc(o: unknown, where: string, problems: string[]): void {
     }
   }
   if (o.azure !== undefined) pair("azure", o.azure, ["tenant_id", "subscription_id", "plan_client_id", "apply_client_id"], ["plan_client_id", "apply_client_id"], "client", ["audience"]);
+  if (o.apply_trust !== undefined && o.apply_trust !== APPLY_TRUST_CONFIRMED) problems.push(`${where}.apply_trust must be ${APPLY_TRUST_CONFIRMED}, set once the clouds hold the trust terragucci config identities prints`);
+  if (o.ephemeral !== undefined) checkEphemeralIdentities(o, `${where}.ephemeral`, problems);
+}
+
+/** `oidc.ephemeral`: an identity per cloud `oidc` configures, none of them one a plan or an apply takes. */
+function checkEphemeralIdentities(o: Record<string, unknown>, where: string, problems: string[]): void {
+  const e = o.ephemeral;
+  if (!isObject(e) || Object.keys(e).length === 0) {
+    problems.push(`${where} must map a cloud (${EPHEMERAL_CLOUDS.join(", ")}) to the identity a pull request's copy applies with there`);
+    return;
+  }
+  for (const [cloud, id] of Object.entries(e)) {
+    if (!(EPHEMERAL_CLOUDS as readonly string[]).includes(cloud)) {
+      problems.push(`${where}.${cloud} is not a cloud (clouds: ${EPHEMERAL_CLOUDS.join(", ")})`);
+      continue;
+    }
+    if (typeof id !== "string" || id === "") {
+      problems.push(`${where}.${cloud} must name an identity`);
+      continue;
+    }
+    if (cloud === "gcp" && !/^[^@\s]+@[^@\s]+$/.test(id)) problems.push(`${where}.gcp must be a service account's email`);
+    if (cloud !== "aws" && !isObject(o[cloud])) problems.push(`${where}.${cloud} needs ${where.replace(/\.ephemeral$/, "")}.${cloud}`);
+    const own = cloud === "aws" ? o : isObject(o[cloud]) ? (o[cloud] as Record<string, unknown>) : {};
+    const [plan, apply] = cloud === "aws" ? ["plan_role", "apply_role"] : cloud === "gcp" ? ["plan_service_account", "apply_service_account"] : ["plan_client_id", "apply_client_id"];
+    const taken = [own[plan!], own[apply!], ...(isObject(own.roles) ? Object.values(own.roles).flatMap((p) => (isObject(p) ? [p.plan, p.apply] : [])) : [])];
+    if (taken.includes(id)) problems.push(`${where}.${cloud} is an identity the plan or the apply takes; a copy runs a pull request's code, so give it one of its own`);
+  }
 }
 
 /** `oidc.roles`, `oidc.gcp.roles`, `oidc.azure.roles`: a plan and an apply identity per root glob, the two different. */
@@ -3560,7 +3614,7 @@ export function environmentNeeds(s: ProjectSettings, where: string): string[] {
 export const PROMOTION_PLAIN_ROOTS = "a release moves plain roots, each a terraform.roots entry of chant.config.ts, and Terragrunt units and Atmos instances are not";
 
 /** Why `apply.when: release` is refused with no `promotion`. */
-export const RELEASE_NEEDS_PROMOTION = "a release is promoted through the environments promotion lists in order; list them there, or set apply.when to merge";
+export const RELEASE_NEEDS_PROMOTION = "release needs promotion, the environments a release moves through in order; list them under promotion, or set apply.when to merge";
 
 /** `promote`: one key, `approval`, with one of its three values. */
 function checkPromote(v: unknown, where: string, problems: string[]): void {
@@ -3609,7 +3663,7 @@ function checkPromotion(v: unknown, where: string, problems: string[], s: Record
   if (s.terragrunt !== undefined || s.atmos !== undefined) problems.push(`${where}: ${PROMOTION_PLAIN_ROOTS}`);
 }
 
-/** What `promotion` needs once the settings are whole: each name a key of `environments`. */
+/** What `promotion` and `apply.when: release` need once the settings are whole: a release has a promotion order, and each name in it is a key of `environments`. */
 export function promotionNeeds(s: ProjectSettings, where: string): string[] {
   if (!Array.isArray(s.promotion)) return isObject(s.apply) && s.apply.when === "release" ? [`${where}.apply.when: ${RELEASE_NEEDS_PROMOTION}`] : [];
   const names = isObject(s.environments) ? Object.keys(s.environments) : [];
@@ -3655,6 +3709,29 @@ export function stageKeyProblems(s: Record<string, unknown>): string[] {
     }
   }
   return out;
+}
+
+/** Why the agents that a job's fact or schedule starts are refused on GitLab. */
+export const notOnGitlab = (key: string): string => `runs on GitHub and Forgejo; leave agent.${key} unset on GitLab`;
+/** Why `apply.merge: auto` on Forgejo is refused with no token of its own. */
+export const AUTO_MERGE_NEEDS_TOKEN = "auto on Forgejo needs apply.merge_token_env: Forgejo refuses a merge made with the job's own token, so name the secret holding the token of a user who may push to the default branch";
+
+/** What a repo's settings cannot ask of its forge, read once the settings are whole. */
+function forgeNeeds(s: ProjectSettings, where: string): string[] {
+  const out: string[] = [];
+  if (s.forge === "gitlab" && isObject(s.agent)) {
+    const agent = s.agent as Record<string, unknown>;
+    for (const key of ["drift", "alert", "apply-failed", "verify-failed", "schedule"]) if (agent[key] !== undefined && agent[key] !== false) out.push(`${where}.agent.${key} ${notOnGitlab(key)}`);
+  }
+  if (s.forge === "forgejo" && s.apply?.when === "pull-request" && s.apply.merge === "auto" && !s.apply.merge_token_env) out.push(`${where}.apply.merge: ${AUTO_MERGE_NEEDS_TOKEN}`);
+  return out;
+}
+
+/** The problems with one repo's whole settings, as its own config file has them or a control repo's project resolves to. */
+export function wholeSettingsProblems(s: ProjectSettings, where = "config"): string[] {
+  const problems: string[] = [];
+  checkSettings(s, "config", problems);
+  return where === "config" ? problems : problems.map((p) => (p.startsWith("config") ? `${where}${p.slice("config".length)}` : p));
 }
 
 /** Check a parsed config and return it typed, or throw with every problem listed. */
@@ -3850,7 +3927,7 @@ export function resolveProject(config: TerragucciConfig, key: string): ResolvedS
     checkEnvironments(out.environments, `projects["${key}"].environments`, needs, out as unknown as Record<string, unknown>);
     needs.push(...environmentNeeds(out, `projects["${key}"]`));
   }
-  if (out.promotion !== undefined) needs.push(...promotionNeeds(out, `projects["${key}"]`));
+  needs.push(...promotionNeeds(out, `projects["${key}"]`));
   needs.push(...applyRuntimeNeeds(out, `projects["${key}"]`));
   const choudoufu = choudoufuEngineProblem(out, `projects["${key}"]`);
   if (choudoufu) needs.push(choudoufu);

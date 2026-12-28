@@ -12,9 +12,12 @@ import { planFile, planRemoval, staleGeneratedFiles, writePlannedFiles, type Pla
 import { emitYAML, parseYAMLDocument } from "@intentius/chant/yaml";
 import { applyWaves, waveGate } from "./apply";
 import { CHANT_CONFIG, chantConfigObject, chantConfigText, chantConfigWrittenByTerragucci } from "./chant-config";
-import { applyRuntimeNeeds, applyRuntimeOf, applyRuntimeRepoProblems, runtimeNotes, waveRuntime } from "./apply-runtime";
+import { applyRuntimeOf, mixedWaveProblems, runtimeNotes, waveOnRuntime, waveRuntime } from "./apply-runtime";
 import { foldPipelineSource, PIPELINE_FILE } from "@intentius/chant/pipeline";
-import { delivery, deliveryChange, NO_PROMOTION_NOTE } from "./delivery";
+import { settingsProblems, unreadSettings } from "./settings-check";
+import { delivery, NO_PROMOTION_NOTE, type DeliveryChange } from "./delivery";
+import { applyTrustText } from "./apply-trust";
+import { movedNotices } from "./moved-defaults";
 import { RECHECK_SCHEDULE, RELEASE_PATHS, releaseFiles } from "./render-release";
 import { environmentSetsOf, pipelineTextFromSpec, pipelineWrittenByTerragucci } from "./pipeline";
 import { PROMOTION_COMPONENTS, promotionComponentsText, promotionComponentsWrittenByTerragucci, promotionPlan } from "./promotion";
@@ -34,7 +37,6 @@ import { applyWhenOf,
   FORGE_ENVIRONMENT_NOT_FORGEJO,
   PROMOTION_PLAIN_ROOTS,
   normalizeGate,
-  gitlabPrApplyProblems,
   gitlabPublishToken,
   findConfig,
   ownJobsProblems,
@@ -130,6 +132,8 @@ export interface InitOptions {
   env?: NodeJS.ProcessEnv;
   /** The digests of terragucci's images, keyed by `<repository>:<tag>`. Default: the table this release's build carries, which a checkout has none of. */
   imageDigests?: Record<string, string>;
+  /** Called once with the defaults and the delivery that change for this repo, before any file is written. */
+  announce?: (lines: string[], files: PlannedFile[]) => void;
 }
 
 /** A live root's record store and estate, as choudoufu resolved them, and what chant's bucket check found. */
@@ -197,6 +201,12 @@ export interface InitResult {
   files: PlannedFile[];
   /** Settings the pipeline does not act on yet, with why. */
   notes: string[];
+  /** The defaults that moved for this repo and the change of delivery, as `announce` was given them. */
+  moved: string[];
+  /** The trust to give the apply identities, until identity.apply_trust confirms it (./apply-trust.ts). `announce` was given it last. */
+  trust?: string;
+  /** Set when the files written here deliver another way than the committed ones. */
+  delivery?: DeliveryChange;
   configNote: string;
 }
 
@@ -349,10 +359,9 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
     throw new ConfigError("cannot tell which forge this repo is on; pass --forge github, gitlab or forgejo");
   }
 
-  if (forgeChoice.value === "gitlab") {
-    const missing = gitlabPrApplyProblems(settings as unknown as Record<string, unknown>, "config");
-    if (missing.length) throw new ConfigError(missing.join("; "));
-  }
+  // The same check `config check` makes, with the forge the pipeline is for (./settings-check.ts).
+  const refused = settingsProblems(settings, { forge: forgeChoice.value, repo: { dir: repo, kind: shape.kind } });
+  if (refused.length) throw new ConfigError(refused.join("; "), refused);
 
   // The approval mode: the config's key, then --approval; a declaration that already seals its gates keeps them sealed.
   const declPath = join(repo, "chant.workspace.json");
@@ -419,6 +428,9 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
   // and the step's spec is written once beside the pipeline, where each wave job reads its rules at base.
   const plainRoots = !tgMode && !atmos && !terramate;
   const applyRuntime = applyRuntimeOf(settings);
+  // A promote's waves are cut per environment, so only a merge's can hold roots of both kinds.
+  const mixed = applyWhenOf(settings) === "release" ? [] : mixedWaveProblems(settings, applyWaves(layers, settings.waves?.canary), "terragucci.yml");
+  if (mixed.length) throw new ConfigError(mixed.join("; "), mixed);
   // terragucci issue 1411: every repo's apply is chant's wave jobs, which render their rules from this spec at base
   // (`terragucci waves-spec`), so every shape commits it: a Terragrunt repo's waves find their units when they plan.
   const stepSpec = wavesSpecText(wavesStepSpec({
@@ -429,16 +441,9 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
     migrations: existsSync(join(repo, MIGRATIONS_DIR)),
     ...(settings.apply?.point ? { point: settings.apply.point } : {}),
     // apply.runtime: each wave names the runtime its applying jobs start a machine on (./apply-runtime.ts).
-    ...(applyRuntime ? { runtime: waveRuntime(applyRuntime) } : {}),
+    ...(applyRuntime ? { runtime: waveRuntime(applyRuntime), ...(applyRuntime.environments ? { onRuntime: applyWaves(layers, settings.waves?.canary).map((w) => waveOnRuntime(settings, w)) } : {}) } : {}),
     ...(tgMode && tgInput ? { terragrunt: { layers: layers.filter((l) => l.length > 0), exclude: tgInput.exclude, binary: binary.value, terragrunt: "terragrunt" } } : {}),
   }));
-  if (applyRuntime) {
-    const runtimeProblems = [
-      ...applyRuntimeNeeds({ ...settings, forge: forgeChoice.value }, "config"),
-      ...applyRuntimeRepoProblems(settings, { kind: shape.kind, migrations: migrationFiles(repo).length > 0 }, "config"),
-    ];
-    if (runtimeProblems.length) throw new ConfigError([...new Set(runtimeProblems)].join("; "), [...new Set(runtimeProblems)]);
-  }
   const evidence = pipelineEvidence(settings.evidence);
   // runtime: prow: the stages as Prow jobs, in one job config file in place of the workflow (./render-prow.ts).
   const prowJobs = settings.runtime === "prow"
@@ -472,11 +477,12 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
   // With the key unset, something only a merge carries keeps the repo on merge (./delivery.ts).
   const delivered = delivery(repo, settings, layers.flat(), { force: options.force });
   if (delivered.problems.length) throw new ConfigError(delivered.problems.join("; "), delivered.problems);
-  notes.push(...delivered.kept);
+  notes.push(...delivered.kept, ...unreadSettings(delivered.settings));
   const applyWhen = applyWhenOf(delivered.settings);
-  const change = options.settings ? undefined : deliveryChange(repo, delivered.settings);
-  if (change) notes.push(...change.lines);
-  else if (settings.apply?.when === undefined && !settings.promotion?.length && settings.environments) notes.push(NO_PROMOTION_NOTE);
+  const own: ProjectSettings = { ...(options.settings ?? loaded), ...(approval.explicit && !configured ? { approval: approval.value } : {}) };
+  const trust = prowJobs ? undefined : applyTrustText(delivered.settings, layers.flat(), { file: "terragucci.yml", repoDir: repo, forge: forgeChoice.value, ...(tgMode ? { terragrunt: true } : {}) });
+  const moved = movedNotices(repo, own, delivered.settings, { control: options.settings !== undefined, ...(trust !== undefined ? { trust } : {}) });
+  if (!moved.delivery && settings.apply?.when === undefined && !settings.promotion?.length && settings.environments) notes.push(NO_PROMOTION_NOTE);
   if (applyWhen === "release" && evidence) notes.push("evidence: a promote's waves sign no plan and policy checks of their own; the pull request's plan and policy checks are signed as before");
   const pipeline = prowJobs ?? renderPipeline({
     ...(applyWhen === "release" ? { release: settings.promotion! } : {}),
@@ -591,7 +597,7 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
     const mine = configText === undefined || chantConfigWrittenByTerragucci(configText);
     // apply.runtime: the runtime's lexicon, and the profiles the repo wrote under its key, which a second init keeps.
     const profiles = applyRuntime && configText !== undefined ? chantConfigObject(configText)?.[applyRuntime.on] : undefined;
-    if (applyRuntime) notes.push(...runtimeNotes(applyRuntime, { mine, profiles, image: imageName(settings.image) !== undefined, forge: forgeChoice.value }));
+    if (applyRuntime) notes.push(...runtimeNotes(applyRuntime, { mine, profiles, image: imageName(settings.image) !== undefined, forge: forgeChoice.value, beforeMerge: settings.apply?.when === "pull-request" }));
     if (mine) files.push(planFile(configFile, chantConfigText(roots, binary.value === "tofu" || binary.value === "terraform" ? binary.value : undefined, settings.promotion, applyRuntime ? { name: applyRuntime.on, settings: profiles } : undefined)));
     else notes.push(`${CHANT_CONFIG} is the repo's own, so terragucci left it; a wave applies through chant's terraform-apply step once it names every root under terraform.roots`);
     if (!mine && settings.promotion?.length) notes.push(`promotion is set and ${CHANT_CONFIG} is the repo's own: list the environments there as environments: ${JSON.stringify(settings.promotion)} and add lexicons: ["terraform"], so chant promotes in that order`);
@@ -777,6 +783,10 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
     notes.push(`respond.commit is set: give this repo a ${COMMIT_TOKEN} secret, ${forgeChoice.value === "gitlab"
       ? "a protected, masked CI/CD variable limited to the environment terragucci-commit-push, holding a project access token with write_repository and api"
       : forgeChoice.value === "forgejo" ? "a token that may push to a branch and comment in this repo" : "a fine-grained token or app token with Contents and Pull requests write on this repo alone"}; the commit /terragucci fmt pushes with it starts the new head's checks and plan`);
+    if (forgeChoice.value === "gitlab") {
+      // chant's starter reads the project token, and refuses the job token: that starts no merge request pipeline.
+      notes.push(`respond.commit is set: the command runs as the manual job terragucci-commit-run in the merge request's own pipeline, which terragucci-commit starts with ${settings.token_env ?? "GITLAB_TOKEN"}; give that token the api scope and a user who may start a merge request pipeline and play its jobs${settings.gitlab?.token === "protected" || settings.ephemeral ? "" : "; with gitlab: { token: protected } no merge request pipeline holds it"}; a branch opened before this pipeline was written needs a rebase first`);
+    }
   }
   if (settings.templates && forgeChoice.value === "gitlab") notes.push(`templates is set: a pipeline of the default branch started with CHANT_REQUEST_TEMPLATE and CHANT_REQUEST_NAME runs the request job; give ${deliverySettings(settings, "templates").token_env ?? "GITLAB_TOKEN"} the api and write_repository scopes so it can push the app's branch and open its merge request`);
   if (settings.comments && forgeChoice.value === "gitlab") {
@@ -812,8 +822,9 @@ export async function init(repo: string, options: InitOptions = {}): Promise<Ini
   });
   files.push(planFile(componentsPath, componentsJson(components)));
 
+  if (moved.lines.length > 0) options.announce?.(moved.lines, files);
   if (!options.dryRun) writePlannedFiles(files);
-  return { roots, rootReasons, layers, ...(terragrunt ? { terragrunt } : {}), ...(atmos ? { atmos } : {}), ...(terramate ? { terramate } : {}), binary, image: imageName(settings.image) ?? imageReference(ref), version, pins, rangeConflicts: conflicts, forge: forgeChoice, records, files, notes, configNote };
+  return { roots, rootReasons, layers, ...(terragrunt ? { terragrunt } : {}), ...(atmos ? { atmos } : {}), ...(terramate ? { terramate } : {}), binary, image: imageName(settings.image) ?? imageReference(ref), version, pins, rangeConflicts: conflicts, forge: forgeChoice, records, files, notes, moved: moved.lines.filter((l) => l !== moved.trust), ...(moved.trust !== undefined ? { trust: moved.trust } : {}), ...(moved.delivery ? { delivery: moved.delivery } : {}), configNote };
 }
 
 /**
@@ -1061,6 +1072,9 @@ export function initJson(repo: string, r: InitResult, dryRun: boolean): Record<s
     image: r.image,
     files: r.files.map((f) => ({ path: relative(repo, f.path), status: f.status, content: f.content })),
     notes: r.notes,
+    ...(r.moved.length > 0 ? { movedDefaults: r.moved } : {}),
+    ...(r.trust !== undefined ? { applyTrust: r.trust } : {}),
+    ...(r.delivery ? { delivery: { from: r.delivery.from, to: r.delivery.to, keep: r.delivery.keep } } : {}),
     configNote: r.configNote,
   };
 }

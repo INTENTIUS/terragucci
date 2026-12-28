@@ -15,7 +15,7 @@ import { Steps } from '@astrojs/starlight/components';
 
 With `ephemeral` set, each open pull request gets an environment of its own to try the change in before it merges: the roots you name, applied from its head under state keys nothing else uses.
 
-| When | What terragucci does |
+| When | terragucci |
 |---|---|
 | the pull request opens, or gets a push | plans the environment, waits for an approval of a plan that changes something, and applies it |
 | the pull request closes or merges | plans the environment's destroy and applies it |
@@ -40,7 +40,7 @@ The state key is the root's own with `-pr-<n>` added: `envs/preview/app/terrafor
 
 3. Let the plan role read the environments' states: the keys `-pr-` is in. The apply role reads and writes them.
 
-4. Run `npx terragucci init` and commit what it writes: the `ephemeral-plan`, `ephemeral-check`, `ephemeral` and `ephemeral-record` jobs, and on GitHub and Forgejo the `ephemeral-down` job and the sweep workflow `terragucci-ephemeral.yml`.
+4. Run `npx terragucci init` and commit the files it writes, with the `ephemeral-plan`, `ephemeral-check`, `ephemeral` and `ephemeral-record` jobs, and on GitHub and Forgejo the `ephemeral-down` job and the sweep workflow `terragucci-ephemeral.yml`.
 
 5. Open a pull request. The `ephemeral-plan` job runs from the default branch's workflow with the plan role. It checks out the pull request's head apart, plans the environment there, and prints the command that approves it (see [The gate](#the-gate)):
 
@@ -83,7 +83,9 @@ It records the approval at chant's gate `pr-env` of op `pr-12`, in `_gates/pr-12
 | `ephemeral-down`, the sweep | its roots, for the destroy | apply | reads, and is gone before the code starts |
 | `ephemeral-record`, and the sweep's record job | no | none | pushes the records to `chant/lifecycle` |
 
-On GitLab every job uses the project token, whose scopes are the ones you gave it. A job that runs the merge request's code unsets it first.
+Here "apply" is the identity [`identity.ephemeral`](/terragucci/reference/threat-model/#ephemeral-environments) names. Give it these environments' resources and states alone, since the pull request's code runs with it. Without it these jobs take your environments' own apply identity, and `terragucci forge check` fails.
+
+On GitLab the token is the project's, with the scopes you gave it. `ephemeral-plan` and `ephemeral` unset it before the merge request's code runs. `ephemeral-sweep` ends with exit 9 when a project secret reaches it, so scope `GITLAB_TOKEN` to the environment `terragucci-forge`, which the jobs that need it name.
 
 With `identity: apply` under `ephemeral`, one `ephemeral` job plans, waits and applies, all with the apply role. `ephemeral-record` follows it. An approval there names the plan's digest alone, so it also covers a later push that plans the same, and a plan with nothing to change restarts the TTL.
 

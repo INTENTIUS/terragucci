@@ -86,7 +86,7 @@ import type { ApprovalGroupConfig } from "@intentius/chant/product/api";
 import type { OpWavesSpec } from "@intentius/chant/product/api";
 import type { OpWaveHolds, OpWaveHook, OpWaveHooks } from "@intentius/chant/op";
 import { environmentSetsProblems, type EnvironmentSet, type EnvironmentSets } from "@intentius/chant/components";
-import { applyRuntimeOf, waveRuntime } from "./apply-runtime";
+import { applyRuntimeOf, runtimeCovers, waveRuntime } from "./apply-runtime";
 import { globMatch } from "./detect";
 import { PULL_REQUEST_GATE, WAVES_APPROVALS, WAVES_OP, WAVES_SPEC, waveName } from "./chant-waves";
 import { approveAbove, costHold, costHoldEnv } from "./cost";
@@ -177,7 +177,7 @@ function stageWaves(promotion: readonly string[], layers: readonly string[][], s
     empty: "drop",
     name: waveName,
     sort: true,
-    wave: (_wave, _runs, stage) => (runtime ? { runtime: waveRuntime(runtime, stage) } : {}),
+    wave: (_wave, _runs, stage) => (runtime && runtimeCovers(runtime, stage) ? { runtime: waveRuntime(runtime, stage) } : {}),
     ...(canary.length > 0 ? { canary: (root: string) => canary.some((g) => globMatch(g, root)) } : {}),
   });
 }

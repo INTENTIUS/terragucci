@@ -197,7 +197,7 @@ func TestTrustPolicyFromGoldens(t *testing.T) {
 		check                     func(t *testing.T, m trustPolicyModel)
 	}{
 		{"github-aws", "prod", "apply", "aws", func(t *testing.T, m trustPolicyModel) {
-			want := `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Federated":"arn:aws:iam::222222222222:oidc-provider/token.actions.githubusercontent.com"},"Action":"sts:AssumeRoleWithWebIdentity","Condition":{"StringEquals":{"token.actions.githubusercontent.com:aud":"terragucci-prod-apply","token.actions.githubusercontent.com:sub":"repo:acme/infra:environment:production"}}}]}`
+			want := `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Federated":"arn:aws:iam::222222222222:oidc-provider/token.actions.githubusercontent.com"},"Action":"sts:AssumeRoleWithWebIdentity","Condition":{"StringEquals":{"token.actions.githubusercontent.com:aud":"terragucci-prod-apply","token.actions.githubusercontent.com:sub":"repo:acme/infra:environment:production","token.actions.githubusercontent.com:ref":"refs/heads/main"}}}]}`
 			if m.AWSAssumeRolePolicy.ValueString() != want {
 				t.Fatalf("policy %s", m.AWSAssumeRolePolicy)
 			}
@@ -250,7 +250,7 @@ func TestTrustPolicyFromGoldens(t *testing.T) {
 			}
 		}},
 		{"no-environments", "default", "apply", "aws", func(t *testing.T, m trustPolicyModel) {
-			if m.Subject.ValueString() != "repo:acme/infra:ref:refs/heads/main" {
+			if m.Subject.ValueString() != "repo:acme/infra:environment:terragucci-apply" {
 				t.Fatalf("subject %s", m.Subject)
 			}
 		}},

@@ -21,7 +21,8 @@ import { committedPipeline } from "../src/pipeline";
 import { runRelease } from "../src/release-run";
 import { CHANT_DRIFT_PATHS } from "../src/render-chant-drift";
 import { RELEASE_PATHS } from "../src/render-release";
-import { runWave } from "../src/run-wave";
+import { HOSTED_CHECK_ENV } from "@intentius/chant/op/host/scripts";
+import { MACHINE_CHECK_ENV, runWave } from "../src/run-wave";
 import { wavesSpecAt } from "../src/waves-spec";
 import { git, tmp, write } from "./helpers";
 import { setup, STEP_FAKE } from "./apply-helpers";
@@ -79,7 +80,15 @@ async function problemsOf(config: string): Promise<string> {
   }
 }
 
+/** A job's text without the lines that end it when a variable that starts a machine reaches it. */
+const unrefused = (job: string): string => job.replace(/chant_start=[\s\S]*?exit 9(?:\\n|\s)+fi/g, "");
+
 describe("apply.runtime in the pipeline", () => {
+  it("renders the same pipeline once identity.apply_trust stands alone", async () => {
+    const [plain, confirmed] = [await rendered("github", FLY), await rendered("github", `identity: { apply_trust: separate }\n${FLY}`)];
+    expect(confirmed.pipeline).toBe(plain.pipeline);
+  });
+
   for (const forge of ["github", "gitlab", "forgejo"] as const) {
     it(`gives the machine's job no apply identity on ${forge}`, async () => {
       const { pipeline, job } = await rendered(forge, IDENTITY + FLY);
@@ -87,7 +96,8 @@ describe("apply.runtime in the pipeline", () => {
       const decide = job("apply-wave-1");
       expect(decide).toContain(PLAN);
       expect(decide).toContain("--decide");
-      expect(decide).not.toContain("FLY_API_TOKEN");
+      expect(unrefused(decide)).not.toContain("FLY_API_TOKEN");
+      expect(decide.includes("chant_start=")).toBe(forge === "gitlab");
       const share = job("apply-wave-1-share-1");
       expect(share).toContain("run wave --spec .chant/op-waves/tf-apply.spec.json --wave 1 --render-spec --on fly --profile prod --share 1");
       expect(share).not.toMatch(TAKES_IDENTITY);
@@ -202,12 +212,12 @@ describe("the machine's identity", () => {
     expect(c.environments.map((e) => e.stages.apply!.token.subject)).toEqual(machines.map((m) => `acme:acme-apply:${m.machine}`));
     const apply = c.environments[1]!.stages.apply!;
     expect(apply.token.issuer).toBe("https://oidc.fly.io/acme");
-    expect(JSON.parse(apply.aws!.assume_role_policy).Statement).toEqual([
+    // dev and prod take one role here, and a role has one policy: it names both machines, and no job of the forge.
+    expect(JSON.parse(apply.aws!.assume_role_policy).Statement).toEqual(machines.map((m) =>
       expect.objectContaining({
         Principal: { Federated: "arn:aws:iam::111111111111:oidc-provider/oidc.fly.io/acme" },
-        Condition: { StringEquals: { "oidc.fly.io/acme:aud": "sts.amazonaws.com", "oidc.fly.io/acme:sub": `acme:acme-apply:${machines[1]!.machine}` } },
-      }),
-    ]);
+        Condition: { StringEquals: { "oidc.fly.io/acme:aud": "sts.amazonaws.com", "oidc.fly.io/acme:sub": `acme:acme-apply:${m.machine}` } },
+      })));
     expect(describeIdentities(c)).toContain(`(wave 2 prod): sub acme:acme-apply:${machines[1]!.machine}`);
     // forge check compares the apply role's trust with the machine, and the plan role's with the forge's jobs.
     const jobs = forgeCheckContract(c, resolveRepo(await loadConfig(join(dir, "terragucci.yml")))).jobs;
@@ -231,11 +241,20 @@ describe("the machine's identity", () => {
     expect([plan!.aws, plan!.gcp]).toEqual([null, null]);
   });
 
+  it.each([["github", "terragucci-apply"], ["gitlab", "terragucci-apply"], ["forgejo", null]] as const)("on %s, names the environment the start secret belongs to", async (forge, environment) => {
+    const { dir, result } = await rendered(forge, issuer(FLY), { profiles: { name: "fly", settings: FLY_PROFILE } });
+    const { apply, plan } = (await ids(dir)).environments[0]!.stages;
+    expect([apply!.forge_environment, plan!.forge_environment]).toEqual([environment, null]);
+    const notes = result.notes.join("\n");
+    expect(notes.includes("terragucci-apply or an environment's own")).toBe(environment !== null);
+    expect(notes.includes("the applying jobs use the project token")).toBe(forge === "gitlab");
+  });
+
   it("before a merge, prints the plan role for each wave's plan job and the apply role for the machine", async () => {
     const { dir } = await rendered("github", IDENTITY + issuer(FLY).replace("apply:\n", "apply:\n  when: pull-request\n"), { profiles: { name: "fly", settings: FLY_PROFILE } });
     const { decide, apply } = (await ids(dir)).environments[0]!.stages;
     expect(decide!.token.subject).toBe("repo:acme/infra:ref:refs/heads/main");
-    expect(decide!.aws).toMatchObject({ role: PLAN, trusts: ["plan", "decide", "confirm"] });
+    expect(decide!.aws).toMatchObject({ role: PLAN, trusts: ["plan", "replan", "decide", "confirm"] });
     expect(apply!.token.subject).toMatch(/^acme:acme-apply:/);
     expect(apply!.aws).toMatchObject({ role: APPLY, trusts: ["apply"] });
     expect(apply!.aws!.assume_role_policy).not.toContain("repo:acme/infra");
@@ -287,7 +306,12 @@ describe("the machine's identity", () => {
     const c = await ids(dir);
     const apply = c.environments[0]!.stages.apply!;
     expect(apply.runtime).toMatchObject({ name: "aws", project: "infra-apply" });
-    expect(apply.token.subject).toBe("repo:acme/infra:ref:refs/heads/main");
+    expect(apply.token.subject).toBe("repo:acme/infra:environment:terragucci-apply");
+    // The rendered job that starts the build runs in the environment its role's trust names.
+    const workflow = parseYAML(readFileSync(join(dir, ".github/workflows/terragucci.yml"), "utf-8").split("\n").filter((l) => !l.startsWith("#")).join("\n")) as { jobs: Record<string, { environment?: unknown }> };
+    const starts = Object.entries(workflow.jobs).filter(([, j]) => JSON.stringify(j).includes(start));
+    expect(starts.length).toBeGreaterThan(0);
+    for (const [name, job] of starts) expect(job.environment, name).toEqual({ name: "terragucci-apply" });
     expect(apply.aws).toMatchObject({ role: start });
     expect(describeIdentities(c)).toContain("service role of CodeBuild project infra-apply");
     // The service role's own policy, in the text and the JSON.
@@ -295,6 +319,119 @@ describe("the machine's identity", () => {
     expect(apply.runtime!.service_role_policy).toBe(policy);
     expect(describeIdentities(c)).toContain(policy);
     expect(runtimeRows(c)).toEqual([expect.objectContaining({ subject: "CodeBuild project infra-apply", status: "unknown" })]);
+  });
+});
+
+describe("apply.runtime.environments: prod on a machine, dev on the forge's runner", () => {
+  const role = (env: string, stage: "plan" | "apply") => `arn:aws:iam::111111111111:role/${env}-${stage}`;
+  const own = (env: string) => `  ${env}:\n    roots: ["envs/${env}/*"]\n    oidc: { plan_role: "${role(env, "plan")}", apply_role: "${role(env, "apply")}" }\n`;
+  const SPLIT = `${IDENTITY}environments:\n${own("dev")}${own("prod")}`;
+  const PROD = "apply:\n  when: merge\n  runtime:\n    on: fly\n    environments: [prod]\n    profile: prod\n    issuer: https://oidc.fly.io/acme\n    secrets: [FLY_API_TOKEN]\n";
+  const profiles = { name: "fly", settings: { profiles: { prod: { ...FLY_PROFILE.profiles.prod, identity: { aws: { roleArn: role("prod", "apply") } } } } } };
+  const jobsIn = (dir: string, path: string, forge: Forge): Record<string, string> => {
+    const doc = parseYAML(readFileSync(join(dir, path), "utf-8").split("\n").filter((l) => !l.startsWith("#")).join("\n")) as Record<string, unknown>;
+    return Object.fromEntries(Object.entries((forge === "gitlab" ? doc : doc.jobs) as Record<string, unknown>).map(([n, j]) => [n, JSON.stringify(j)]));
+  };
+
+  for (const forge of ["github", "gitlab", "forgejo"] as const) {
+    it(`on ${forge}, a merge gives dev's job its apply identity and prod's job what starts a machine`, async () => {
+      const { dir, job, pipeline, result } = await rendered(forge, SPLIT + PROD, { profiles });
+      const dev = job("apply-wave-1-dev");
+      expect(dev).toContain(role("dev", "apply"));
+      expect(unrefused(dev)).not.toMatch(/--on fly|FLY_API_TOKEN/);
+      const prod = job("apply-wave-2-prod");
+      expect(prod).toContain("--on fly --profile prod --group prod");
+      expect(prod).not.toMatch(TAKES_IDENTITY);
+      if (forge !== "gitlab") {
+        expect(prod).toContain("secrets.FLY_API_TOKEN");
+        expect(pipeline.split("secrets.FLY_API_TOKEN")).toHaveLength(2);
+      }
+      // No job of the forge names prod's apply role, and the jobs that decide hold the plan identities.
+      for (const f of result.files.filter((x) => /\.ya?ml$/.test(x.path))) expect(f.content ?? "", f.path).not.toContain(role("prod", "apply"));
+      for (const wave of [1, 2]) expect(job(`apply-wave-${wave}`)).not.toMatch(/role\/\w*-?apply/);
+      const spec = JSON.parse(readFileSync(join(dir, WAVES_SPEC), "utf-8")) as OpWavesSpec;
+      expect(spec.waves.map((w) => w.runtime)).toEqual([undefined, { name: "fly", profile: "prod" }]);
+    });
+
+    it(`on ${forge}, a release promotes dev in one job and prod on a machine`, async () => {
+      const { dir } = await rendered(forge, `${SPLIT}promotion: [dev, prod]\n${PROD.replace("when: merge", "when: release")}`, { profiles });
+      const jobs = jobsIn(dir, RELEASE_PATHS[forge].promote, forge);
+      expect(jobs["promote-dev"]).toContain(role("dev", "apply"));
+      expect(Object.keys(jobs).filter((n) => n.startsWith("promote-dev-wave"))).toEqual([]);
+      const share = jobs["promote-prod-wave-1-wave-1-share-1"]!;
+      expect(share).toContain("--on fly --profile prod");
+      expect(share).not.toContain("arn:aws");
+      for (const [name, text] of Object.entries(jobs)) {
+        expect(text, name).not.toContain(role("prod", "apply"));
+        if (!name.startsWith("promote-prod-wave-1-wave-1-share")) expect(unrefused(text), name).not.toContain("FLY_API_TOKEN");
+      }
+      expect(committedPipeline(dir)!.stages.map((s) => s.waves.map((w) => w.runtime?.name))).toEqual([[undefined], ["fly"]]);
+    });
+
+    it(`on ${forge}, config identities and forge check name a machine for prod alone`, async () => {
+      const { dir } = await rendered(forge, SPLIT + PROD, { profiles });
+      const c = await configIdentities(join(dir, "terragucci.yml"), "terragucci.yml", { repo: "acme/infra", ...(forge === "forgejo" ? { ownerId: "3", repoId: "17" } : {}) });
+      const [dev, prod] = ["dev", "prod"].map((n) => c.environments.find((e) => e.name === n)!.stages);
+      expect(dev!.apply!.runtime).toBeUndefined();
+      expect(dev!.apply!.aws!.role).toBe(role("dev", "apply"));
+      expect(dev!.apply!.token.issuer).not.toContain("fly.io");
+      expect(prod!.apply!.runtime!.machines).toHaveLength(1);
+      expect(prod!.apply!.token.subject).toMatch(/^acme:acme-apply:/);
+      const jobs = forgeCheckContract(c, resolveRepo(await loadConfig(join(dir, "terragucci.yml")))).jobs.filter((j) => j.identity === "apply" && j.aws);
+      for (const j of jobs) expect(j.token.subject.startsWith("acme:acme-apply:"), j.aws!.roles.join()).toBe(j.aws!.roles.includes(role("prod", "apply")));
+      expect(new Set(jobs.flatMap((j) => j.aws!.roles))).toEqual(new Set([role("dev", "apply"), role("prod", "apply")]));
+    });
+  }
+
+  it("config check warns about prod's apply identity alone", async () => {
+    const { result } = await rendered("github", SPLIT + PROD, { profiles });
+    const unread = result.notes.filter((n) => n.includes("no job takes"));
+    expect(unread).toHaveLength(1);
+    expect(unread[0]).toContain("environments.prod.identity.apply.aws is set");
+    expect(unread[0]).not.toContain("dev");
+  });
+
+  it("refuses a list that is empty, that matches no environment, or beside an apply before merge", async () => {
+    const problems = (environments: string, more = "") => problemsOf(`${SPLIT}apply:\n${more}  runtime:\n    on: fly\n    environments: ${environments}\n    profile: prod\n`);
+    expect(await problems("[]")).toContain("apply.runtime.environments must list the environments");
+    expect(await problems("prod")).toContain("apply.runtime.environments must list the environments");
+    expect(await problems("[prod, prod]")).toContain("names an environment twice");
+    expect(await problems("[prod, 'qa-*']")).toContain("apply.runtime.environments: qa-* matches none of environments (dev, prod)");
+    expect(await problems("[prod]", "  when: pull-request\n")).toContain("apply.runtime.environments: apply.when: pull-request applies every root in one job per wave");
+    expect(await problems("['pr*']")).toBe("");
+  });
+
+  it("asks for the profiles of the environments it covers", async () => {
+    const problems = (environments: string, profile: string) => problemsOf(`${SPLIT}apply:\n  runtime:\n    on: fly\n    environments: ${environments}\n    profile: ${profile}\n`);
+    expect(await problems("[prod]", "{ prod: one }")).toBe("");
+    expect(await problems("[prod]", "{ dev: one, prod: two }")).toContain("names dev, which config.apply.runtime.environments leaves on the forge's runner");
+    expect(await problems("[dev, prod]", "one")).toContain("map each environment to a profile");
+  });
+
+  it("needs runners of its own for require: ephemeral while a wave applies on the forge's runner", async () => {
+    const runner = "forge: github\nrunner:\n  apply:\n    require: ephemeral\n";
+    expect(await problemsOf(runner + SPLIT + PROD)).toContain("needs runners of your own");
+    expect(await problemsOf(runner + SPLIT + PROD.replace("    environments: [prod]\n    profile: prod\n", "    profile: { dev: a, prod: b }\n"))).toBe("");
+  });
+
+  it("refuses a wave with roots of both kinds, naming the wave and the roots, at init and config check", async () => {
+    // With one environment the waves go by dependency alone, so a root in none shares prod's.
+    const config = `${IDENTITY}environments:\n${own("prod")}${PROD}`;
+    const why = "wave 1 has roots that apply on a machine (envs/prod/net) and roots that apply on the forge's runner (envs/dev/net)";
+    await expect(rendered("github", config)).rejects.toThrow(why);
+    const { dir } = await rendered("github", SPLIT + PROD, { profiles });
+    write(dir, { "terragucci.yml": `forge: github\n${config}` });
+    const lines: string[] = [];
+    vi.spyOn(console, "error").mockImplementation((l: unknown) => void lines.push(String(l)));
+    vi.spyOn(console, "log").mockImplementation((l: unknown) => void lines.push(String(l)));
+    const was = process.cwd();
+    process.chdir(dir);
+    try {
+      expect(await main(["config", "check"])).not.toBe(0);
+    } finally {
+      process.chdir(was);
+    }
+    expect(lines.join("\n")).toContain(why);
   });
 });
 
@@ -369,7 +506,26 @@ describe("a wave on a machine, end to end on chant's fake host", () => {
     expect(readFileSync(s.log, "utf-8")).toContain("applied a");
     expect(scripts.join("\n")).toContain("terragucci run wave");
     expect(scripts.join("\n")).not.toContain("--on");
+    // The machine first held the decision against the record terragucci's deciding job left on chant/lifecycle, and applied after it.
+    const said = lines.join("\n");
+    expect(said).toMatch(/the decision for \S+ is the one recorded for/);
+    expect(said.split("applied a").length).toBeLessThanOrEqual(2);
   }, 180_000);
+
+  it.each([
+    ["a wave's line", ["--spec", WAVES_SPEC, "--wave", "1", "--render-spec", "--share", "1"]],
+    ["a promote's line", ["--spec", WAVES_SPEC, "--wave", "1", "--share", "1", "--promotion", "promotion.json"]],
+  ])("leaves the machine's check of its decision to chant for %s", async (_name, argv) => {
+    expect(MACHINE_CHECK_ENV).toBe(HOSTED_CHECK_ENV);
+    const dir = tmp("tg-runtime-checked-");
+    for (const code of [0, 3, 4]) {
+      const seen: unknown[] = [];
+      const env = { ...process.env, [HOSTED_CHECK_ENV]: `run-1:${"a".repeat(40)}` };
+      expect(await runWave(dir, argv, { env, chant: async (given, hook) => (seen.push(given, hook), code) })).toBe(code);
+      expect(seen).toEqual([argv, undefined]);
+    }
+    expect(existsSync(join(dir, "terragucci-report"))).toBe(false);
+  });
 });
 
 describe("a promote's waves on a machine", () => {
@@ -381,7 +537,7 @@ describe("a promote's waves on a machine", () => {
     const doc = parseYAML(readFileSync(join(dir, RELEASE_PATHS[forge].promote), "utf-8")) as Record<string, unknown>;
     return Object.fromEntries(Object.entries((forge === "gitlab" ? doc : doc.jobs) as Record<string, unknown>).map(([n, j]) => [n, JSON.stringify(j)]));
   };
-  const holds = (job: string) => [...new Set([...job.matchAll(/role\/[a-z-]+|FLY_API_TOKEN|CHANT_GIT_TOKEN/g)].map(String))].sort();
+  const holds = (job: string) => [...new Set([...unrefused(job).matchAll(/role\/[a-z-]+|FLY_API_TOKEN|CHANT_GIT_TOKEN/g)].map(String))].sort();
 
   it.each(["github", "gitlab", "forgejo"] as const)("decides with the environment's plan identity and starts the machine with its own profile on %s", async (forge) => {
     const { dir } = await rendered(forge, RELEASED + PROFILES);

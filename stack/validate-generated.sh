@@ -743,16 +743,16 @@ run_comment_drift_schedule() {
 # ── GitLab apply before merge: the comments job and the mr-apply pipeline ─────
 
 # The comments fixture with apply.when: pull-request, and the merge token as a
-# variable scoped to the terragucci-merge environment, which only the
-# comments and pr-merge jobs name. The stack leaves main unprotected, so the
+# variable scoped to the terragucci-forge environment, which only
+# jobs that run none of the change's code name. The stack leaves main unprotected, so the
 # variable is not protected either.
 prepare_pr_apply() { # repo merge
   prepare_comments "$1" "apply:" "  when: pull-request" "  merge: $2" "  merge_token_env: TERRAGUCCI_MERGE_TOKEN"
   grep -q '^mr-apply:$' "$CDIR/$PIPELINE_FILE" || fail "the pipeline init wrote has no mr-apply job"
   local p="$URL/api/v4/projects/$(pid "$1")"
-  curl -s -o /dev/null -H "PRIVATE-TOKEN: $TOKEN" -X DELETE "$p/variables/TERRAGUCCI_MERGE_TOKEN?filter%5Benvironment_scope%5D=terragucci-merge" || true
+  curl -s -o /dev/null -H "PRIVATE-TOKEN: $TOKEN" -X DELETE "$p/variables/TERRAGUCCI_MERGE_TOKEN?filter%5Benvironment_scope%5D=terragucci-forge" || true
   glapi -o /dev/null -X POST "$p/variables" --data-urlencode "key=TERRAGUCCI_MERGE_TOKEN" --data-urlencode "value=$TOKEN" \
-    --data-urlencode "environment_scope=terragucci-merge" --data-urlencode "protected=false" || fail "could not set TERRAGUCCI_MERGE_TOKEN"
+    --data-urlencode "environment_scope=terragucci-forge" --data-urlencode "protected=false" || fail "could not set TERRAGUCCI_MERGE_TOKEN"
 }
 
 # A merge request from BRANCH that renames the root's bucket to BUCKET, cut

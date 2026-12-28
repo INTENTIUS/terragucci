@@ -35,7 +35,7 @@ const chantWaves = (d: ComponentsDecl): string[][] => sortWaves(resolveComponent
  */
 function applyKeys(text: string, forge: ForgeName): string[] {
   const doc = parseYAML(text.split("\n").filter((l) => !l.startsWith("#")).join("\n")) as Record<string, any>;
-  const jobs = Object.keys(forge === "gitlab" ? doc : doc.jobs).filter((k) => /^apply-wave-\d/.test(k) && !/-(status|plan|gate|record)$/.test(k));
+  const jobs = Object.keys(forge === "gitlab" ? doc : doc.jobs).filter((k) => /^apply-wave-\d/.test(k) && !/-(status|plan|plan-run|plan-identity|gate|record)$/.test(k));
   return jobs.filter((k) => !jobs.some((o) => o.startsWith(`${k}-`)));
 }
 

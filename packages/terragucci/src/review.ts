@@ -18,7 +18,7 @@
  * approve`, as under ledger. Under pr-review any `chant approve` of the
  * wave's digest counts too: a writer can still write one in anyone's name.
  *
- * Every forge counts through chant's prApproved under approverFilter. On
+ * Every forge counts through chant's approvedByOthers under approverFilter. On
  * GitLab a merge request's approvals name no commit, so chant counts an
  * approval only when it came after the newest diff version, and waits
  * (pending) until that version is of the head. The approver holds Developer
@@ -46,6 +46,7 @@ import { join } from "node:path";
 import { changeSetDigest } from "@intentius/chant/change-set";
 import { apiOf } from "./comment";
 import type { PrForge } from "@intentius/chant/pr-forge";
+import { approvedByOthers } from "@intentius/chant/pr-requires";
 import { approverFilter } from "./comment-apply";
 import { ConfigError } from "./config";
 import { changesSomething } from "./report/changing";
@@ -113,14 +114,16 @@ export async function pullOf(f: JobForge, env: NodeJS.ProcessEnv, sha: string): 
 }
 
 /**
- * Whether the pull request's head is approved, by chant's prApproved under
- * approverFilter(involved), as the apply before merge counts it. `by` is the
+ * Whether the pull request's head is approved, by chant's approvedByOthers:
+ * its authors, whoever pushed its commits, accounts without write access and
+ * those approverFilter(involved) names do not count, and nobody does while the
+ * forge cannot say who pushed a commit it ties to no account. `by` is the
  * approvers chant counted; `excluded` the ones who approved the head and did
  * not count, with chant's reason.
  */
 export async function approvedBy(forge: PrForge, pr: ReviewedPull, involved: Involved | undefined): Promise<{ by: string[]; reason: string; excluded: Excluded[] }> {
   if (!forge.prApproved) throw new Error(`this ${forge.kind} client cannot say whether a pull request is approved`);
-  const r = await forge.prApproved(pr.number, pr.head, approverFilter(involved ?? { people: [], notes: [] }));
+  const r = await approvedByOthers(forge, pr.number, pr.head, approverFilter(involved ?? { people: [], notes: [] }));
   return { by: r.passed ? r.approvers : [], reason: r.reason, excluded: r.excluded };
 }
 

@@ -435,13 +435,16 @@ describe("comment_allow for chant's jobs, from the chant release that carries it
 
   it("leaves the re-plan and the apply comment as chant wrote them without a list", () => {
     const replan = Object.fromEntries(githubPlanJobs(planInput()));
-    const decide = (replan.replan!.steps as Array<{ id?: string; env?: Record<string, string> }>).find((s) => s.id === "decide")!;
+    const decide = (replan["replan-start"]!.steps as Array<{ id?: string; env?: Record<string, string> }>).find((s) => s.id === "decide")!;
     expect(decide.env).not.toHaveProperty("CHANT_COMMENT_ALLOW");
   });
 
   it("gives the jobs the list when chant carries it: the decision's variables in the re-plan, the comment job's in apply-comment", () => {
     const input = planInput({ commentAllow: { allow: { plan: ["team:acme/release"], apply: ["alice"] }, tokenSecret: "TG_TEAM_TOKEN" } });
-    const decide = (Object.fromEntries(githubPlanJobs(input)).replan!.steps as Array<{ id?: string; env?: Record<string, string> }>).find((s) => s.id === "decide")!;
+    const jobs = Object.fromEntries(githubPlanJobs(input));
+    // The job that decides holds the team secret; the one that plans the pull request's code does not.
+    expect(JSON.stringify(jobs.replan)).not.toContain("TG_TEAM_TOKEN");
+    const decide = (jobs["replan-start"]!.steps as Array<{ id?: string; env?: Record<string, string> }>).find((s) => s.id === "decide")!;
     // An installed chant older than the floor leaves the option out; the variables are there once it carries it.
     if (chantCarriesCommentAllow()) {
       expect(JSON.parse(decide.env!.CHANT_COMMENT_ALLOW!)).toEqual({ plan: ["team:acme/release"], apply: ["alice"] });

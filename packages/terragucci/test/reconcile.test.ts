@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { validateConfig } from "../src/config";
 import type { Fetch } from "../src/forge";
 import { PROJECT_CONFIG_HEADER } from "../src/init";
-import { BRANCH, reconcile } from "../src/reconcile";
+import { BRANCH, describeReconcile, reconcile } from "../src/reconcile";
+import { cli } from "./cli-run";
 import { bareFrom, git, tmp, twoRootRepo, write } from "./helpers";
 
 interface Call {
@@ -267,6 +268,69 @@ describe("reconcile", () => {
     const { config } = controlRepo();
     const out = await reconcile(config, { mode: "dry-run", fetch: recordingFetch().fetch, env: {} });
     expect(out.flatMap((o) => o.changes.map((c) => c.path))).not.toContain("terragucci.yml");
+  });
+
+  describe("a project whose committed pipeline applies on merge", () => {
+    const TF = 'terraform {\n  backend "s3" {\n    bucket = "b"\n    region = "us-east-1"\n  }\n}\n';
+    const environments = { dev: { roots: ["envs/dev/**"] }, prod: { roots: ["envs/prod/**"] } };
+    const promotion = ["dev", "prod"];
+    const keep = "set apply: { when: merge } for this project in the control repo";
+    /** The project's bare repo, as an earlier reconcile left it, and a control repo that names it. */
+    const fleet = async (host: string, more: object = {}) => {
+      const key = `${host}/acme/infra`;
+      const url = bareFrom(write(tmp(), { "envs/dev/net/main.tf": TF, "envs/prod/net/main.tf": TF }));
+      const of = (settings: object) => validateConfig({ defaults: { binary: "tofu" }, projects: { [key]: { url, environments, promotion, ...settings } } }, "t");
+      await reconcile(of({ apply: { when: "merge" } }), { mode: "apply", fetch: recordingFetch().fetch, env });
+      git(url, "update-ref", "refs/heads/main", `refs/heads/${BRANCH}`);
+      return { key, url, config: of(more) };
+    };
+
+    it.each([["github.com", false], ["github.com", true], ["gitlab.example.com", false], ["gitlab.example.com", true], ["codeberg.org", false]])("is told its delivery changes, in the text of the pull request on %s (already open: %s)", async (host, open) => {
+      const { config, key } = await fleet(host);
+      const { fetch, calls } = recordingFetch({ "acme/infra": open, "acme%2Finfra": open });
+      const said: string[] = [];
+      const [o] = await reconcile(config, { mode: "apply", fetch, env, announce: (k, lines) => void said.push(k, ...lines) });
+      expect(o).toMatchObject({ status: "pull-request", delivery: { from: "merge", to: "release", keep: "apply: { when: merge }" } });
+      const sent = calls.find((c) => c.method === (open ? (host.startsWith("gitlab") ? "PUT" : "PATCH") : "POST"))!.body as { body?: string; description?: string };
+      const body = sent.body ?? sent.description!;
+      expect(body).toContain("terragucci-promote.yml");
+      expect(body).toContain("- delivery changes from merge to release: ");
+      expect(body).toContain(keep);
+      expect(body).toContain("- init orders the waves by environment");
+      expect(said[0]).toBe(key);
+      expect(said.join("\n")).toContain(keep);
+    });
+
+    it("is told on a dry run, in the text and the outcome", async () => {
+      const { config } = await fleet("github.com");
+      const out = await reconcile(config, { mode: "dry-run", fetch: recordingFetch().fetch, env: {} });
+      expect(out[0]!.status).toBe("would-change");
+      expect(out[0]!.movedDefaults!.join("\n")).toContain(keep);
+      expect(describeReconcile(out, "dry-run")).toContain("its pipeline moves from merge to release delivery; apply: { when: merge } for this project keeps merge");
+    });
+
+    it("hears nothing with apply.when: merge set, where its pipeline stays as it is", async () => {
+      const { config } = await fleet("github.com", { apply: { when: "merge" } });
+      const said: string[] = [];
+      const out = await reconcile(config, { mode: "dry-run", fetch: recordingFetch().fetch, env: {}, announce: (k) => void said.push(k) });
+      expect(out).toMatchObject([{ status: "unchanged" }]);
+      expect(out[0]).not.toHaveProperty("movedDefaults");
+      expect(said).toEqual([]);
+    });
+
+    it("is named by control reconcile and its envelope", async () => {
+      const { config, key } = await fleet("github.com");
+      const control = write(tmp(), { "terragucci.json": JSON.stringify(config) });
+      const text = await cli(control, ["control", "reconcile"]);
+      expect(text.code, text.err).toBe(0);
+      expect(text.err.split("delivery changes from merge to release")).toHaveLength(2);
+      expect(text.err).toContain(`terragucci: ${key}: delivery changes`);
+      expect(text.err).toContain(keep);
+      expect(text.out).toContain("apply: { when: merge } for this project keeps merge");
+      const { results } = JSON.parse((await cli(control, ["control", "reconcile", "--json"])).out);
+      expect(results.projects[0].delivery).toEqual({ from: "merge", to: "release", keep: "apply: { when: merge }" });
+      expect(results.projects[0].movedDefaults.join("\n")).toContain(keep);
+    });
   });
 
   it("refuses a config with no projects", async () => {

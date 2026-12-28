@@ -156,7 +156,8 @@ describe("the /terragucci reject comment", () => {
       expect(job.steps.find((s: any) => String(s.uses).includes("/checkout@")).with["fetch-depth"]).toBe(0);
       // Forgejo's dialect has no permissions; its job token has the repository's.
       if (forge === "github") expect(job.permissions).toEqual({ contents: "write", "pull-requests": "write" });
-      expect(jobs.replan.if).toContain("!startsWith(github.event.comment.body, '/terragucci reject')");
+      expect(jobs["replan-start"].if).toContain("!startsWith(github.event.comment.body, '/terragucci reject')");
+      expect(jobs.replan.needs).toContain("replan-start");
       expect(jobs["apply-comment"].if).not.toContain("reject");
     }
   });

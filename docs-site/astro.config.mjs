@@ -149,11 +149,13 @@ export default defineConfig({
 							],
 						},
 						{
-							// The Fly, CodeBuild and Kubernetes guides are drafts; each gets its line here when it leaves draft.
+							// The Kubernetes guide is a draft; it gets its line here when it leaves draft.
 							label: 'Where applies run',
 							collapsed: true,
 							items: [
 								{ label: 'Choose where applies run', slug: 'guides/choose-where-applies-run' },
+								{ label: 'Apply on a Fly Machine', slug: 'guides/apply-on-a-fly-machine' },
+								{ label: 'Apply on AWS CodeBuild', slug: 'guides/apply-on-aws-codebuild' },
 							],
 						},
 						{

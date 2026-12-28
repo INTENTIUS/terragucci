@@ -4129,7 +4129,7 @@ claim_oidc/audience_stages() {
   if [ -n "${BREAK:-}" ]; then
     TERRAGUCCI="$work/break.mjs"
     break_bundle "$TERRAGUCCI" \
-      render.ts 'forge === "gitlab" ? { sameStep: true } : { restart: true }' '{ sameStep: true }' \
+      cloud-login.ts 'forge === "gitlab" ? { sameStep: true } : { restart: true }' '{ sameStep: true }' \
       || { log "the BREAK bundle did not build"; drop_work "$work"; return 1; }
   fi
   fresh_repo audience-stages || { drop_work "$work"; return 1; }

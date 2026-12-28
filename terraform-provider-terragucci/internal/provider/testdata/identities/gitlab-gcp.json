@@ -57,6 +57,7 @@
             "azure": null,
             "pod": null
           },
+          "replan": null,
           "decide": {
             "runner": {
               "labels": [
@@ -115,7 +116,7 @@
               "service_account": "prod-apply@infra.iam.gserviceaccount.com",
               "root_service_accounts": {},
               "workload_identity_provider": "projects/123456789/locations/global/workloadIdentityPools/terragucci/providers/gitlab",
-              "audience": "https://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/terragucci/providers/gitlab",
+              "audience": "https://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/terragucci/providers/gitlab/apply",
               "trusts": [
                 "apply"
               ],
@@ -155,7 +156,10 @@
             },
             "azure": null,
             "pod": null
-          }
+          },
+          "ephemeral-plan": null,
+          "ephemeral": null,
+          "ephemeral-sweep": null
         }
       },
       {
@@ -200,6 +204,7 @@
             "azure": null,
             "pod": null
           },
+          "replan": null,
           "decide": {
             "runner": {
               "labels": [
@@ -258,7 +263,7 @@
               "service_account": "staging-apply@infra.iam.gserviceaccount.com",
               "root_service_accounts": {},
               "workload_identity_provider": "projects/123456789/locations/global/workloadIdentityPools/terragucci/providers/gitlab",
-              "audience": "https://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/terragucci/providers/gitlab",
+              "audience": "https://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/terragucci/providers/gitlab/apply",
               "trusts": [
                 "apply"
               ],
@@ -298,9 +303,68 @@
             },
             "azure": null,
             "pod": null
-          }
+          },
+          "ephemeral-plan": null,
+          "ephemeral": null,
+          "ephemeral-sweep": null
         }
       }
-    ]
+    ],
+    "trust": {
+      "aws": [],
+      "gcp": [
+        {
+          "provider": "projects/123456789/locations/global/workloadIdentityPools/terragucci/providers/gitlab",
+          "audiences": [
+            "https://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/terragucci/providers/gitlab",
+            "https://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/terragucci/providers/gitlab/apply"
+          ],
+          "jobs": [
+            "prod plan",
+            "prod decide",
+            "prod apply",
+            "prod drift",
+            "staging plan",
+            "staging decide",
+            "staging apply",
+            "staging drift"
+          ],
+          "condition": "(assertion.sub.startsWith('project_path:acme/platform/infra:ref_type:branch:ref:')) || (assertion.sub == 'project_path:acme/platform/infra:ref_type:branch:ref:trunk') || (assertion.sub == 'project_path:acme/platform/infra:ref_type:branch:ref:trunk' && assertion.environment == 'production' && assertion.environment_protected == 'true' && assertion.ref_protected == 'true') || (assertion.sub == 'project_path:acme/platform/infra:ref_type:branch:ref:trunk' && assertion.environment == 'staging' && assertion.environment_protected == 'true' && assertion.ref_protected == 'true')",
+          "mapping": {
+            "google.subject": "assertion.sub",
+            "attribute.chant_stage": "((assertion.sub == 'project_path:acme/platform/infra:ref_type:branch:ref:trunk' && assertion.environment == 'production' && assertion.environment_protected == 'true' && assertion.ref_protected == 'true' && assertion.aud == 'https://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/terragucci/providers/gitlab/apply') || (assertion.sub == 'project_path:acme/platform/infra:ref_type:branch:ref:trunk' && assertion.environment == 'staging' && assertion.environment_protected == 'true' && assertion.ref_protected == 'true' && assertion.aud == 'https://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/terragucci/providers/gitlab/apply')) ? 'apply' : 'plan'"
+          },
+          "bindings": [
+            {
+              "serviceAccount": "prod-plan@infra.iam.gserviceaccount.com",
+              "members": [
+                "principalSet://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/terragucci/attribute.chant_stage/plan"
+              ]
+            },
+            {
+              "serviceAccount": "prod-apply@infra.iam.gserviceaccount.com",
+              "members": [
+                "principalSet://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/terragucci/attribute.chant_stage/apply"
+              ]
+            },
+            {
+              "serviceAccount": "staging-plan@infra.iam.gserviceaccount.com",
+              "members": [
+                "principalSet://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/terragucci/attribute.chant_stage/plan"
+              ]
+            },
+            {
+              "serviceAccount": "staging-apply@infra.iam.gserviceaccount.com",
+              "members": [
+                "principalSet://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/terragucci/attribute.chant_stage/apply"
+              ]
+            }
+          ]
+        }
+      ],
+      "azure": [],
+      "pulumi": [],
+      "placeholders": []
+    }
   }
 }

@@ -25,6 +25,7 @@ import { buildProductPlanGithubDoc } from "@intentius/chant-lexicon-github/compo
 import { generateGitlabProductPlanPipeline } from "@intentius/chant-lexicon-gitlab/components/product-plan-pipeline";
 import type { ProductPlanOptions, ProductPlanSetupStep } from "@intentius/chant/components/product-plan";
 import { resolveCloudIdentity, type CloudIdentityDeclaration, type CloudIdentityRule, type CloudTradeSpec } from "@intentius/chant/ci-identity";
+import { splitPlanIdentity } from "@intentius/chant/ci-identity-handover";
 import type { CloudLoginSpec } from "@intentius/chant/ci-login";
 import type { ScheduledWatch } from "@intentius/chant/op/schedule-overdue";
 import type { PipelineEvidence } from "@intentius/chant/ci-evidence-jobs";
@@ -148,20 +149,29 @@ function planWords(atlantis: boolean): typeof TERRAGUCCI_WORDS {
   return { ...TERRAGUCCI_WORDS, commands: { plan: "plan" }, aliases: atlantis ? TERRAGUCCI_WORDS.aliases.filter((a) => a.command === "plan") : [] };
 }
 
-/** GitHub and Forgejo: chant's plan, plan-note, replan and replan-note jobs, as the workflow's jobs. */
+/** GitHub and Forgejo: chant's plan, plan-note, replan and replan-note jobs and the jobs that start them, as the workflow's jobs. */
 export function githubPlanJobs(input: PlanJobsInput): Array<[string, Record<string, unknown>]> {
   const forge = input.forge as "github" | "forgejo";
   const { doc } = buildProductPlanGithubDoc(forge, input.planEnv ?? PLAN_ENV, { words: planWords(input.atlantis === true), image: input.image, productPlan: planOptions(input), ...(input.evidence ? { evidence: input.evidence } : {}), ...commentAllowOption(input) });
-  const jobs = doc.jobsDoc as Record<string, Record<string, unknown>>;
+  // Forgejo: the re-plan's run has the default branch's subject, so `replan-identity` takes the plan identity for it (chant's ci-identity-handover).
+  const jobs = splitPlanIdentity(doc.jobsDoc as Record<string, unknown>) as Record<string, Record<string, unknown>>;
   const names = PLAN_NAMES.jobNames;
-  const out: Array<[string, Record<string, unknown>]> = [];
-  for (const name of [names.plan, names.note, names.replan, names.replanNote]) {
+  const out = new Map<string, Record<string, unknown>>();
+  const named = [names.plan, names.note, names.replan, names.replanNote] as string[];
+  // Each with the jobs it needs before it: `plan-start` and `replan-start` hold the token that writes, and run none of the change's code.
+  const take = (name: string): void => {
+    if (out.has(name)) return;
     const job = jobs[name];
     if (!job) throw new Error(`chant's product plan wrote no ${name} job`);
+    for (const need of [job.needs ?? []].flat() as string[]) take(need);
     const container = typeof job.container === "string" ? { image: job.container } : job.container;
-    out.push([name, { ...job, container }]);
-  }
-  return out;
+    const written: Record<string, unknown> = { ...job, container };
+    // The start jobs plan nothing, and their steps name each variable they read: they get none of the plan's, `pass`'s secrets among them.
+    if (!named.includes(name)) delete written.env;
+    out.set(name, written);
+  };
+  for (const name of named) take(name);
+  return [...out];
 }
 
 /**
@@ -261,13 +271,15 @@ export function planTrade(oidc: OidcSettings | undefined, credentials: Record<st
  * apply role, a Terragrunt repo's unit roles and `reports.role` (the report
  * upload), and GCP's apply service accounts. chant trades before the
  * checkout, so the wave's command holds the credentials and no OIDC token.
- * Undefined when no identity is named, and for oidc.azure.
+ * Undefined when no identity is named, and for oidc.azure. `applyAudience`:
+ * the audience the config names for the apply alone (applyAudiences in
+ * ./cloud-login.ts), which chant's applyStage asks for in place of its own.
  */
-export function applyTrade(oidc: OidcSettings | undefined, credentials: Record<string, RolePair> | undefined, reportsRole: string | undefined, env: Record<string, string>, audience: string): CloudTradeSpec | undefined {
-  return stageTrade("apply", oidc, credentials, reportsRole, env, audience);
+export function applyTrade(oidc: OidcSettings | undefined, credentials: Record<string, RolePair> | undefined, reportsRole: string | undefined, env: Record<string, string>, audience: string, applyAudience?: string): CloudTradeSpec | undefined {
+  return stageTrade("apply", oidc, credentials, reportsRole, env, audience, applyAudience);
 }
 
-function stageTrade(stage: "plan" | "apply", oidc: OidcSettings | undefined, credentials: Record<string, RolePair> | undefined, reportsRole: string | undefined, env: Record<string, string>, audience: string): CloudTradeSpec | undefined {
+function stageTrade(stage: "plan" | "apply", oidc: OidcSettings | undefined, credentials: Record<string, RolePair> | undefined, reportsRole: string | undefined, env: Record<string, string>, audience: string, applyAudience?: string): CloudTradeSpec | undefined {
   if (oidc?.azure) return undefined;
   const decl: CloudIdentityDeclaration = {};
   const byGlob = oidc?.roles && Object.keys(oidc.roles).length > 0 ? rootRoles(oidc.roles, stage) : [];
@@ -275,7 +287,7 @@ function stageTrade(stage: "plan" | "apply", oidc: OidcSettings | undefined, cre
   const own = oidc?.plan_role && oidc.apply_role ? (stage === "plan" ? oidc.plan_role : oidc.apply_role) : undefined;
   const roles = [...new Set([own, ...byGlob.map(([, r]) => r), ...units.map(([, r]) => r), reportsRole].filter((r): r is string => Boolean(r)))];
   const endpoint = env.AWS_ENDPOINT_URL_STS || env.AWS_ENDPOINT_URL;
-  if (roles.length > 0) decl.aws = { region: env.AWS_REGION || env.AWS_DEFAULT_REGION || "us-east-1", audience, ...(endpoint ? { endpoint: endpoint.replace(/\/+$/, "") } : {}), rules: rules(byGlob, own) };
+  if (roles.length > 0) decl.aws = { region: env.AWS_REGION || env.AWS_DEFAULT_REGION || "us-east-1", audience, ...(applyAudience ? { applyAudience } : {}), ...(endpoint ? { endpoint: endpoint.replace(/\/+$/, "") } : {}), rules: rules(byGlob, own) };
   const gcp = oidc?.gcp;
   const gcpByGlob = gcp?.roles && Object.keys(gcp.roles).length > 0 ? rootRoles(gcp.roles, stage) : [];
   const ownSa = stage === "plan" ? gcp?.plan_service_account : gcp?.apply_service_account;
@@ -288,7 +300,7 @@ function stageTrade(stage: "plan" | "apply", oidc: OidcSettings | undefined, cre
   const aws = plan.aws
     ? withEvery(plan.aws, "role", roles)
     : roles.length > 0
-      ? { targets: roles.map((role) => ({ targets: [], role })), region: decl.aws!.region!, audience, ...(decl.aws!.endpoint ? { endpoint: decl.aws!.endpoint } : {}) }
+      ? { targets: roles.map((role) => ({ targets: [], role })), region: decl.aws!.region!, audience, ...(applyAudience ? { applyAudience } : {}), ...(decl.aws!.endpoint ? { endpoint: decl.aws!.endpoint } : {}) }
       : undefined;
   const spec: CloudTradeSpec = { ...(aws ? { aws } : {}), ...(plan.gcp ? { gcp: withEvery(plan.gcp, "serviceAccount", sas) } : {}) };
   return Object.keys(spec).length > 0 ? spec : undefined;

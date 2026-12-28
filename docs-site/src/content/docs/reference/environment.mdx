@@ -41,7 +41,7 @@ The config names variables and never holds a value. Put secrets in your forge's 
 |---|---|
 | `TG_TOKEN`, `TG_MERGE_TOKEN`, `GITHUB_TOKEN`, `GH_TOKEN`, `GITLAB_TOKEN`, `CI_JOB_TOKEN`, `FORGEJO_TOKEN`, `GITEA_TOKEN`, `ACTIONS_RUNTIME_TOKEN` | the plan, apply, drift and respond stages, and `validate`, `live-check` and the policy engine in the check job |
 | any variable holding the value of `TG_TOKEN` or `TG_MERGE_TOKEN` | the same |
-| `TF_` variables | pass as set, so a provider's token goes in a `TF_VAR_` variable | [What this covers](/terragucci/reference/pipeline/#pull-request-code-access).
+| `TF_` variables | pass as set, so a provider's token goes in a `TF_VAR_` variable | [Pull request code access](/terragucci/reference/pipeline/#pull-request-code-access).
 
 ### Jobs that run a pull request's code
 
@@ -53,7 +53,7 @@ On GitHub and Forgejo these jobs hold no forge token while the change's code run
 | the steps that run the change's code start without `TG_TOKEN`, `GITHUB_TOKEN`, `GH_TOKEN`, `GITEA_TOKEN`, `FORGEJO_TOKEN` or `ACTIONS_RUNTIME_TOKEN` | every job below |
 | those steps start their shell again without the token | Forgejo, whose runner gives every step its token whatever `permissions:` says |
 | with `oidc` set, those steps fetch their cloud tokens first and start again without `ACTIONS_ID_TOKEN_REQUEST_URL` and `ACTIONS_ID_TOKEN_REQUEST_TOKEN` | Forgejo, where the request token is the run's own token |
-| the step that runs the change's code is the job's last: the checkout is a script with no post step, the Terragrunt cache is restored and never saved, and the report goes on as the job's outputs to a job in a fresh container, which keeps it as the same artifact | every job below: a later step would hold a token (on GitHub, the checkout action's post step has `github.token` and an upload has `ACTIONS_RUNTIME_TOKEN`) and start with what the code wrote to `GITHUB_ENV` and `GITHUB_PATH` |
+| the step that runs the change's code is the job's last: the checkout is a script with no post step, the Terragrunt cache is restored and never saved, and the report goes on as the job's outputs to a job in a fresh container, which keeps it as the same artifact | every job below: a later step would hold a token (on GitHub, the checkout action's post step has `github.token` and an upload has `ACTIONS_RUNTIME_TOKEN`) and start with the values the code wrote to `GITHUB_ENV` and `GITHUB_PATH` |
 
 | Job | The token is used by |
 |---|---|
@@ -91,7 +91,7 @@ Set these on the plan job when `reports.bucket` is set, and in the environment `
 
 ## State
 
-What reads a root's state where it is (the version an apply records, `state export`, `state unlock`, a migration) uses the credentials the backend would: those its configuration names, else these.
+A command that reads a root's state in place (the version an apply records, `state export`, `state unlock`, a migration) uses the credentials the backend would: those its configuration names, else these.
 
 | Variable | Meaning |
 |---|---|
@@ -160,13 +160,13 @@ With [`secrets`](/terragucci/reference/config/#from-a-clouds-secret-store), the 
 
 A value that cannot be read fails the root before its `init`, naming the variable, the store, the path and the identity that asked; the error the store answered follows, and no value is printed. The identity needs read access to that secret alone: `secretsmanager:GetSecretValue` on its ARN, Secret Manager Secret Accessor on the secret, or a Key Vault role or access policy that lets it get secrets.
 
-Each value read is kept out of what terragucci writes:
+Each value read is kept out of terragucci's output:
 
 | Where | How |
 |---|---|
 | The plan and its text | a value counts as one the plan marks sensitive, so it is replaced wherever it is a whole value, at any length |
 | The note, the report and its files | each value of eight characters or more is replaced wherever it appears |
-| The job's log | each value of eight characters or more is replaced in what terragucci prints; on GitHub and Forgejo, where `GITHUB_ACTIONS` is `true`, each value is also masked with `::add-mask::`, which the runner applies to the whole log |
+| The job's log | each value of eight characters or more is replaced in terragucci's own lines; on GitHub and Forgejo, where `GITHUB_ACTIONS` is `true`, each value is also masked with `::add-mask::`, which the runner applies to the whole log |
 
 No step gets a value. The binary holds it, as it holds a value from `pass.secrets`: a provider or an `external` data source in the root's code can read it, and on a pull request that is the pull request's code. The plan file the binary writes in the job's work directory holds it too, as it holds every variable's value.
 
@@ -229,6 +229,8 @@ identity:
 | `azure.tenant_id`, `azure.subscription_id` | the Entra ID tenant and the subscription the jobs work in |
 | `azure.plan_client_id`, `azure.apply_client_id` | the identities plan and apply sign in as |
 | `azure.roles` | client IDs by root glob, `{ plan, apply }` each; a root no glob matches takes `azure.plan_client_id` and `azure.apply_client_id`. Plain roots only |
+| `ephemeral.aws`, `ephemeral.gcp`, `ephemeral.azure` | the role ARN, service account or client id an [ephemeral environment](/terragucci/reference/threat-model/#ephemeral-environments) applies and is destroyed with; one neither plan nor apply takes |
+| `apply_trust` | `separate` once your clouds hold the trust `config identities` prints ([Update the trust after an upgrade](/terragucci/reference/threat-model/#update-the-trust-after-an-upgrade)) |
 
 Plan runs the pull request's code, so it gets the read-only role. The config rejects one role for both. Forks get no plan job, so nothing reaches their pull requests.
 
@@ -244,15 +246,15 @@ Your role's trust policy must accept the forge's issuer and your repo. Forgejo n
 | GitLab | your GitLab URL |
 | Forgejo | your Forgejo URL followed by `/api/actions` |
 
-The plan role is used on the pull request and on the default branch: re-plan, drift and `confirm` run the default branch's workflow. Trust both subjects for plan, and only the default branch's for apply. A re-plan trades its token for the plan role before the pull request's code runs, so that code never holds a token the apply role trusts. With `oidc.azure` it does not: the azurerm provider takes only the token ([Re-plan](/terragucci/reference/threat-model/#re-plan)).
+The plan role is used on the pull request and on the default branch: re-plan, drift and `confirm` run the default branch's workflow. Trust both subjects for plan, and an apply job's own token for apply. A re-plan trades its token for the plan role before the pull request's code runs. With `oidc.azure` the azurerm provider takes only the token, so that code can read it, and the apply identity's trust refuses it ([Re-plan](/terragucci/reference/threat-model/#re-plan)).
 
 | Forge | Plan role trusts | Apply role trusts |
 |---|---|---|
-| GitHub | `repo:<owner>/<repo>:pull_request` and `repo:<owner>/<repo>:ref:refs/heads/<default branch>` | `repo:<owner>/<repo>:ref:refs/heads/<default branch>` |
-| GitLab | `project_path:<group>/<project>:ref_type:branch:ref:*` | `project_path:<group>/<project>:ref_type:branch:ref:<default branch>` |
-| Forgejo | `repo:<owner>-<owner id>/<repo>-<repo id>:pull_request` and `repo:<owner>-<owner id>/<repo>-<repo id>:ref:refs/heads/<default branch>` | `repo:<owner>-<owner id>/<repo>-<repo id>:ref:refs/heads/<default branch>` |
+| GitHub | `repo:<owner>/<repo>:pull_request` and `repo:<owner>/<repo>:ref:refs/heads/<default branch>` | `repo:<owner>/<repo>:environment:terragucci-apply` |
+| GitLab | `project_path:<group>/<project>:ref_type:branch:ref:*` | `project_path:<group>/<project>:ref_type:branch:ref:<default branch>`, with the audience `<audience>/apply` |
+| Forgejo | `repo:<owner>-<owner id>/<repo>-<repo id>:pull_request` and `repo:<owner>-<owner id>/<repo>-<repo id>:ref:refs/heads/<default branch>` | `repo:<owner>-<owner id>/<repo>-<repo id>:ref:refs/heads/<default branch>`, with the audience `<audience>/apply` |
 
-With [`environments`](/terragucci/reference/config/#environments), an environment's apply jobs on GitHub run in its forge environment, so their subject is `repo:<owner>/<repo>:environment:<name>` in place of the ref's, and the environment's apply role trusts that subject alone ([Trust per environment](#trust-per-environment)). Plan jobs run in no forge environment and keep the subjects above.
+With [`environments`](/terragucci/reference/config/#environments), an environment's apply jobs on GitHub run in its forge environment, so their subject is `repo:<owner>/<repo>:environment:<name>` in place of `terragucci-apply`'s, and the environment's apply role trusts that subject alone ([Trust per environment](#trust-per-environment)). Plan jobs run in no forge environment and keep the subjects above.
 
 On GitLab a merge request's plan job carries its source branch in the subject, so the plan role trusts every branch of the project. Anyone who can push a branch can assume it; keep it read-only. Azure matches a federated credential's subject exactly, so on GitLab the plan identity needs a credential that matches on a claims expression instead.
 
@@ -264,7 +266,7 @@ In a Terragrunt repo, roles can follow unit paths ([The generated pipeline](/ter
 
 ### Audience per stage
 
-A string `audience`, or none, gives every job's AWS token the same audience. A map gives each stage's jobs their own, so a role's trust can tell a plan job's token from an apply job's even when both carry the default branch's subject:
+A string `audience`, or none, gives every job's AWS token the same audience, and on GitLab and Forgejo an apply job's token that audience with `/apply` added. A map names each stage's audience, and an apply job's token carries the `apply` one as written:
 
 ```yaml
 identity:
@@ -279,12 +281,12 @@ identity:
 | Key | Jobs whose AWS token carries it |
 |---|---|
 | `plan` | `plan`, `replan`, and with `apply.when: pull-request` each `apply-wave-<k>-plan` |
-| `apply` | the apply waves and their share and group jobs (an environment's `oidc.audience` replaces it for its group's jobs), `confirm`, `ephemeral`, `ephemeral-down` and the ephemeral sweep. `ephemeral-plan` carries the plan audience, and so does the deciding job of a wave split into a job per identity. A wave split into a job per identity decides in a job that carries the plan audience |
+| `apply` | the apply waves and their share and group jobs (an environment's `oidc.audience` replaces it for its group's jobs), and `confirm`. On GitHub `ephemeral`, `ephemeral-down` and the ephemeral sweep carry it too; on GitLab and Forgejo they carry it with `/review` added. `ephemeral-plan` carries the plan audience, and so does the deciding job of a wave split into a job per identity. A wave split into a job per identity decides in a job that carries the plan audience |
 | `drift` | `drift` |
 
 A stage the map leaves out keeps `sts.amazonaws.com`. `config check` refuses any other key and an empty audience.
 
-Each role's trust condition on `aud` lists the audiences of the jobs that assume it. The apply role lists the apply audience alone. The plan role lists the plan audience, the drift audience when `drift` is set, and the apply audience when `apply.when: pull-request` is set: `confirm` is an apply job that plans with the plan role. GCP and Azure tokens keep their audiences.
+Each role's trust condition on `aud` lists the audiences of the jobs that assume it. The apply role lists the apply audience alone. The plan role lists the plan audience, the drift audience when `drift` is set, and the apply audience when `apply.when: pull-request` is set: `confirm` is an apply job that plans with the plan role. The map names AWS audiences; GCP and Azure tokens take their cloud's.
 
 On GitHub and Forgejo, a step that takes the job's cloud identity logs in first with chant's login, then starts again without `ACTIONS_ID_TOKEN_REQUEST_URL` and `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, map or not, so nothing the step runs can ask for another audience. On Forgejo `ACTIONS_ID_TOKEN_REQUEST_TOKEN` is the same token as the run's `ACTIONS_RUNTIME_TOKEN`, which the forge accepts as the run's token. On GitLab, each job's `id_tokens` declares its stage's audience alone, and the login unsets them once each is in its file ([Token audiences per stage](/terragucci/reference/threat-model/#token-audiences-per-stage)).
 
@@ -313,11 +315,11 @@ A role's trust tells one environment's apply job from another's on the default b
 | GitLab | the environment's `oidc.audience` in the role's `aud` condition, with `sub` limited to the default branch's ref; AWS cannot read GitLab's environment claims | an attribute condition on `assertion.environment`, `assertion.environment_protected` and `assertion.ref_protected` | a federated credential that matches on the same claims with a claims expression |
 | Forgejo | one ref's jobs carry the same subject, so a role cannot tell environments apart: keep them apart with a repo per environment, or a protected branch per environment | the same | the same |
 
-On GitHub the environment's subject no longer names the ref, so set the environment's deployment branch rule to the default branch alone; it is what keeps another branch's job out. A job in no environment (the wave's deciding job, and the `default` group's job) keeps the ref's subject, so the plan roles and the top-level apply role keep trusting it. On GitLab, protect the environment so that only those who may deploy to it can run its jobs. With an environment's `audience`, every group's job and the deciding job on GitHub and Forgejo fetch their tokens first and drop the token-request variables, as with the audience map.
+On GitHub the environment's subject no longer names the ref, so set the environment's deployment branch rule to the default branch alone; that rule keeps another branch's job out. The wave's deciding job runs in no environment and keeps the ref's subject, which the plan roles trust. The `default` group's job runs in `terragucci-apply`, which the top-level apply role trusts. On GitLab, protect the environment so that only those who may deploy to it can run its jobs. With an environment's `audience`, every group's job and the deciding job on GitHub and Forgejo fetch their tokens first and drop the token-request variables, as with the audience map.
 
 ### The apply job's own check
 
-Each environment's apply job starts with `terragucci check-job`, before it fetches or trades any token. It compares what the forge tells the job with the environment's settings and stops the job, naming the expected and the found value, when one differs:
+Each environment's apply job starts with `terragucci check-job`, before it fetches or trades any token. It compares the values the forge gives the job with the environment's settings and stops the job, naming the expected and the found value, when one differs:
 
 | Forge | Forge environment | Ref | Runner |
 |---|---|---|---|
@@ -327,7 +329,7 @@ Each environment's apply job starts with `terragucci check-job`, before it fetch
 
 The expected values are written into the job when `init` renders it, so the check does not read `terragucci.yml` from the commit the job runs. Jobs outside an environment (the deciding job, the `default` group's) run no check, and a repo without `environments` renders none.
 
-The check catches a mistake: a hand edit to the workflow, a renamed job, a dropped `environment:` or a mistyped runner label. It does not stop someone who can edit the workflow, since they can delete the check too. What keeps such a job out is the forge's settings (the environment's protection rules and deployment branches, protected runners and runner groups) and each role's trust (above).
+The check catches a mistake: a hand edit to the workflow, a renamed job, a dropped `environment:` or a mistyped runner label. It does not stop someone who can edit the workflow, since they can delete the check too. The forge's settings (the environment's protection rules and deployment branches, protected runners and runner groups) and each role's trust (above) keep such a job out.
 
 ## Agent integrations
 
@@ -378,7 +380,7 @@ The [observability reference](/terragucci/reference/observability/#turning-it-on
 | `TERRAGUCCI_SCHEDULE` | | GitLab, on a pipeline schedule: `comments` makes the schedule's pipelines run the `comments` job alone, `plan-notes` the `plan-note` job alone; a schedule without it runs drift |
 | `CHANT_PLAN_NOTES` | | GitLab, on the plan notes schedule: `1` makes its pipelines run chant's `plan-note` job, which posts each open merge request's plan note and `terragucci/plan`, and no other job |
 | `TERRAGUCCI_CONTROL_DIR` | | a checkout of the [control repo](/terragucci/concepts/control-repo/) with its `chant/lifecycle`, that a plan reads its estate ownership entries from, in place of cloning one |
-| `CHANT_CONTROL_DIR` | | the control repo's `chant/lifecycle`, fetched by chant's read step in the plan job ([chant#4619](https://github.com/INTENTIUS/chant/issues/4619)); a plan reads its estate ownership entries there when `TERRAGUCCI_CONTROL_DIR` names no checkout |
+| `CHANT_CONTROL_DIR` | | the control repo's `chant/lifecycle`, fetched by chant's read step in the plan job; a plan reads its estate ownership entries there when `TERRAGUCCI_CONTROL_DIR` names no checkout |
 | `TERRAGUCCI_CONTROL_READ_TOKEN` | | a token that can read the control repo, so a plan clones it to resolve which project owns an estate another project reads |
 | `TG_OIDC_SUBJECT` | | the OIDC subject the change's actor records as `actor.signals.oidcSubject`, in place of GitHub's default subject for the event ([Policy](/terragucci/reference/policy/)) |
 | `TERRAGUCCI_TERRAGRUNT` | | the `terragrunt` executable to run; `terragrunt` on the path by default |

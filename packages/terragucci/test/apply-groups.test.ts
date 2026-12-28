@@ -190,7 +190,8 @@ describe("apply groups: the pipeline", () => {
     expect(p).toContain('"audience":"sts.amazonaws.com/prod"');
     expect(p).toContain("unset ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL");
     expect(jobs["apply-wave-1-dev"].environment).toEqual({ name: "development" });
-    expect(jobs["apply-wave-1-default"].environment).toBeUndefined();
+    // Roots outside every environment apply in chant's apply environment, which the apply role's trust names.
+    expect(jobs["apply-wave-1-default"].environment).toEqual({ name: "terragucci-apply" });
     expect(whole(jobs["apply-wave-1-default"])).toContain(TOP.apply_role);
     // The next wave needs every group's job of this one; the last status comes after the last wave's jobs.
     expect(jobs["apply-wave-2"].needs).toEqual(["apply-wave-1-prod", "apply-wave-1-dev", "apply-wave-1-default"]);
@@ -203,21 +204,24 @@ describe("apply groups: the pipeline", () => {
   it("gitlab: each group's job declares its own audience and runs in its environment", () => {
     const jobs = jobsOf(renderPipeline(input("gitlab")).content);
     expect(jobs["apply-wave-1"].id_tokens).toEqual({ CHANT_ID_TOKEN_AWS: { aud: "sts.amazonaws.com" } });
-    expect(jobs["apply-wave-1"].environment).toBeUndefined();
+    // The deciding job reads the project's forge token, so it names the environment the token is scoped to.
+    expect(jobs["apply-wave-1"].environment).toEqual({ name: "terragucci-forge", action: "access" });
+    // An audience the config names for prod's apply alone is asked for as it is; one the plan shares gets the apply's suffix.
     expect(jobs["apply-wave-1-prod"].id_tokens).toEqual({ CHANT_ID_TOKEN_AWS: { aud: "sts.amazonaws.com/prod" } });
     expect(jobs["apply-wave-1-prod"].environment).toEqual({ name: "prod" });
     expect(jobs["apply-wave-1-prod"].tags).toEqual(["self-hosted", "prod"]);
     expect(jobs["apply-wave-1-dev"].environment).toEqual({ name: "development" });
-    expect(jobs["apply-wave-1-dev"].id_tokens).toEqual({ CHANT_ID_TOKEN_AWS: { aud: "sts.amazonaws.com" } });
+    expect(jobs["apply-wave-1-dev"].id_tokens).toEqual({ CHANT_ID_TOKEN_AWS: { aud: "sts.amazonaws.com/apply" } });
     expect(jobs["apply-wave-1-prod"].needs).toEqual(["apply-wave-1"]);
   });
 
-  it.each(["github", "gitlab"] as const)("%s: only an environment's apply jobs run in a forge environment; plan jobs carry none", (forge) => {
+  it.each(["github", "gitlab"] as const)("%s: only the apply jobs run in a forge environment, on GitHub each of them; plan jobs carry none", (forge) => {
     const jobs = jobsOf(renderPipeline(input(forge)).content);
     expect(jobs.plan).toBeDefined();
     expect(jobs.plan.environment).toBeUndefined();
-    const named = Object.entries(jobs).filter(([, j]) => (j as any).environment !== undefined).map(([n]) => n).sort();
-    expect(named).toEqual(["apply-wave-1-dev", "apply-wave-1-prod", "apply-wave-2-dev", "apply-wave-2-prod"]);
+    // On GitLab a job that only reads a variable scoped to an environment names it with `action: access`.
+    const named = Object.entries(jobs).filter(([, j]) => (j as any).environment !== undefined && (j as any).environment.action !== "access").map(([n]) => n).sort();
+    expect(named).toEqual([...(forge === "github" ? ["apply-wave-1-default"] : []), "apply-wave-1-dev", "apply-wave-1-prod", "apply-wave-2-dev", "apply-wave-2-prod"]);
   });
 
   it("forgejo: no environment on any job", () => {
@@ -353,7 +357,7 @@ describe("apply groups: the shared-subject tip", () => {
     expect(r.code).toBe(0);
     const results = JSON.parse(r.out).results;
     expect(results.tips).toEqual([{ rule: SHARED_SUBJECT_TIP, message: expect.stringContaining("the groups envs-dev, envs-prod and default") }]);
-    expect(JSON.stringify(results.warnings ?? [])).not.toContain("subject");
+    expect(JSON.stringify(results.warnings ?? [])).not.toContain("carry the same OIDC token subject");
     const forgejo = await check(write(tmp(), { ...roots, "terragucci.yml": "forge: forgejo\nenvironments:\n  prod: { roots: [\"envs/prod/**\"] }\n  dev: { roots: [\"envs/dev/**\"] }\n" }));
     expect(forgejo.code).toBe(0);
     expect(JSON.parse(forgejo.out).results.tips).toEqual([{ rule: SHARED_SUBJECT_TIP, message: expect.stringContaining("Forgejo has no deployment environments") }]);

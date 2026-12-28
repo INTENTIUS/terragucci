@@ -47,6 +47,38 @@
               "audience": "terragucci-plan",
               "trusts": [
                 "plan",
+                "replan",
+                "decide",
+                "drift"
+              ],
+              "assume_role_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::222222222222:oidc-provider/token.actions.githubusercontent.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"token.actions.githubusercontent.com:aud\":\"terragucci-plan\",\"token.actions.githubusercontent.com:sub\":\"repo:acme/infra:pull_request\"}}},{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::222222222222:oidc-provider/token.actions.githubusercontent.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"token.actions.githubusercontent.com:aud\":\"terragucci-plan\",\"token.actions.githubusercontent.com:sub\":\"repo:acme/infra:ref:refs/heads/main\"}}},{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::222222222222:oidc-provider/token.actions.githubusercontent.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"token.actions.githubusercontent.com:aud\":\"sts.amazonaws.com\",\"token.actions.githubusercontent.com:sub\":\"repo:acme/infra:ref:refs/heads/main\"}}}]}"
+            },
+            "gcp": null,
+            "azure": null,
+            "pod": null
+          },
+          "replan": {
+            "runner": {
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "group": null
+            },
+            "forge_environment": null,
+            "token": {
+              "issuer": "https://token.actions.githubusercontent.com",
+              "subject": "repo:acme/infra:ref:refs/heads/main",
+              "subject_pattern": false,
+              "claims": {},
+              "placeholders": []
+            },
+            "aws": {
+              "role": "arn:aws:iam::222222222222:role/prod-plan",
+              "root_roles": {},
+              "audience": "terragucci-plan",
+              "trusts": [
+                "plan",
+                "replan",
                 "decide",
                 "drift"
               ],
@@ -78,6 +110,7 @@
               "audience": "terragucci-plan",
               "trusts": [
                 "plan",
+                "replan",
                 "decide",
                 "drift"
               ],
@@ -101,7 +134,9 @@
               "issuer": "https://token.actions.githubusercontent.com",
               "subject": "repo:acme/infra:environment:production",
               "subject_pattern": false,
-              "claims": {},
+              "claims": {
+                "ref": "refs/heads/main"
+              },
               "placeholders": []
             },
             "aws": {
@@ -111,7 +146,7 @@
               "trusts": [
                 "apply"
               ],
-              "assume_role_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::222222222222:oidc-provider/token.actions.githubusercontent.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"token.actions.githubusercontent.com:aud\":\"terragucci-prod-apply\",\"token.actions.githubusercontent.com:sub\":\"repo:acme/infra:environment:production\"}}}]}"
+              "assume_role_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::222222222222:oidc-provider/token.actions.githubusercontent.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"token.actions.githubusercontent.com:aud\":\"terragucci-prod-apply\",\"token.actions.githubusercontent.com:sub\":\"repo:acme/infra:environment:production\",\"token.actions.githubusercontent.com:ref\":\"refs/heads/main\"}}}]}"
             },
             "gcp": null,
             "azure": null,
@@ -138,6 +173,7 @@
               "audience": "sts.amazonaws.com",
               "trusts": [
                 "plan",
+                "replan",
                 "decide",
                 "drift"
               ],
@@ -146,7 +182,10 @@
             "gcp": null,
             "azure": null,
             "pod": null
-          }
+          },
+          "ephemeral-plan": null,
+          "ephemeral": null,
+          "ephemeral-sweep": null
         }
       },
       {
@@ -180,6 +219,38 @@
               "audience": "terragucci-plan",
               "trusts": [
                 "plan",
+                "replan",
+                "decide",
+                "drift"
+              ],
+              "assume_role_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::333333333333:oidc-provider/token.actions.githubusercontent.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"token.actions.githubusercontent.com:aud\":\"terragucci-plan\",\"token.actions.githubusercontent.com:sub\":\"repo:acme/infra:pull_request\"}}},{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::333333333333:oidc-provider/token.actions.githubusercontent.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"token.actions.githubusercontent.com:aud\":\"terragucci-plan\",\"token.actions.githubusercontent.com:sub\":\"repo:acme/infra:ref:refs/heads/main\"}}},{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::333333333333:oidc-provider/token.actions.githubusercontent.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"token.actions.githubusercontent.com:aud\":\"sts.amazonaws.com\",\"token.actions.githubusercontent.com:sub\":\"repo:acme/infra:ref:refs/heads/main\"}}}]}"
+            },
+            "gcp": null,
+            "azure": null,
+            "pod": null
+          },
+          "replan": {
+            "runner": {
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "group": null
+            },
+            "forge_environment": null,
+            "token": {
+              "issuer": "https://token.actions.githubusercontent.com",
+              "subject": "repo:acme/infra:ref:refs/heads/main",
+              "subject_pattern": false,
+              "claims": {},
+              "placeholders": []
+            },
+            "aws": {
+              "role": "arn:aws:iam::333333333333:role/dev-plan",
+              "root_roles": {},
+              "audience": "terragucci-plan",
+              "trusts": [
+                "plan",
+                "replan",
                 "decide",
                 "drift"
               ],
@@ -211,6 +282,7 @@
               "audience": "terragucci-plan",
               "trusts": [
                 "plan",
+                "replan",
                 "decide",
                 "drift"
               ],
@@ -234,7 +306,9 @@
               "issuer": "https://token.actions.githubusercontent.com",
               "subject": "repo:acme/infra:environment:dev",
               "subject_pattern": false,
-              "claims": {},
+              "claims": {
+                "ref": "refs/heads/main"
+              },
               "placeholders": []
             },
             "aws": {
@@ -244,7 +318,7 @@
               "trusts": [
                 "apply"
               ],
-              "assume_role_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::333333333333:oidc-provider/token.actions.githubusercontent.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"token.actions.githubusercontent.com:aud\":\"terragucci-apply\",\"token.actions.githubusercontent.com:sub\":\"repo:acme/infra:environment:dev\"}}}]}"
+              "assume_role_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::333333333333:oidc-provider/token.actions.githubusercontent.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"token.actions.githubusercontent.com:aud\":\"terragucci-apply\",\"token.actions.githubusercontent.com:sub\":\"repo:acme/infra:environment:dev\",\"token.actions.githubusercontent.com:ref\":\"refs/heads/main\"}}}]}"
             },
             "gcp": null,
             "azure": null,
@@ -271,6 +345,7 @@
               "audience": "sts.amazonaws.com",
               "trusts": [
                 "plan",
+                "replan",
                 "decide",
                 "drift"
               ],
@@ -279,7 +354,10 @@
             "gcp": null,
             "azure": null,
             "pod": null
-          }
+          },
+          "ephemeral-plan": null,
+          "ephemeral": null,
+          "ephemeral-sweep": null
         }
       },
       {
@@ -311,6 +389,38 @@
               "audience": "terragucci-plan",
               "trusts": [
                 "plan",
+                "replan",
+                "decide",
+                "drift"
+              ],
+              "assume_role_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::111111111111:oidc-provider/token.actions.githubusercontent.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"token.actions.githubusercontent.com:aud\":\"terragucci-plan\",\"token.actions.githubusercontent.com:sub\":\"repo:acme/infra:pull_request\"}}},{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::111111111111:oidc-provider/token.actions.githubusercontent.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"token.actions.githubusercontent.com:aud\":\"terragucci-plan\",\"token.actions.githubusercontent.com:sub\":\"repo:acme/infra:ref:refs/heads/main\"}}},{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::111111111111:oidc-provider/token.actions.githubusercontent.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"token.actions.githubusercontent.com:aud\":\"sts.amazonaws.com\",\"token.actions.githubusercontent.com:sub\":\"repo:acme/infra:ref:refs/heads/main\"}}}]}"
+            },
+            "gcp": null,
+            "azure": null,
+            "pod": null
+          },
+          "replan": {
+            "runner": {
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "group": null
+            },
+            "forge_environment": null,
+            "token": {
+              "issuer": "https://token.actions.githubusercontent.com",
+              "subject": "repo:acme/infra:ref:refs/heads/main",
+              "subject_pattern": false,
+              "claims": {},
+              "placeholders": []
+            },
+            "aws": {
+              "role": "arn:aws:iam::111111111111:role/shared-plan",
+              "root_roles": {},
+              "audience": "terragucci-plan",
+              "trusts": [
+                "plan",
+                "replan",
                 "decide",
                 "drift"
               ],
@@ -342,6 +452,7 @@
               "audience": "terragucci-plan",
               "trusts": [
                 "plan",
+                "replan",
                 "decide",
                 "drift"
               ],
@@ -360,12 +471,14 @@
               ],
               "group": "deployers"
             },
-            "forge_environment": null,
+            "forge_environment": "terragucci-apply",
             "token": {
               "issuer": "https://token.actions.githubusercontent.com",
-              "subject": "repo:acme/infra:ref:refs/heads/main",
+              "subject": "repo:acme/infra:environment:terragucci-apply",
               "subject_pattern": false,
-              "claims": {},
+              "claims": {
+                "ref": "refs/heads/main"
+              },
               "placeholders": []
             },
             "aws": {
@@ -375,7 +488,7 @@
               "trusts": [
                 "apply"
               ],
-              "assume_role_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::111111111111:oidc-provider/token.actions.githubusercontent.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"token.actions.githubusercontent.com:aud\":\"terragucci-apply\",\"token.actions.githubusercontent.com:sub\":\"repo:acme/infra:ref:refs/heads/main\"}}}]}"
+              "assume_role_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::111111111111:oidc-provider/token.actions.githubusercontent.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"token.actions.githubusercontent.com:aud\":\"terragucci-apply\",\"token.actions.githubusercontent.com:sub\":\"repo:acme/infra:environment:terragucci-apply\",\"token.actions.githubusercontent.com:ref\":\"refs/heads/main\"}}}]}"
             },
             "gcp": null,
             "azure": null,
@@ -402,6 +515,7 @@
               "audience": "sts.amazonaws.com",
               "trusts": [
                 "plan",
+                "replan",
                 "decide",
                 "drift"
               ],
@@ -410,9 +524,71 @@
             "gcp": null,
             "azure": null,
             "pod": null
-          }
+          },
+          "ephemeral-plan": null,
+          "ephemeral": null,
+          "ephemeral-sweep": null
         }
       }
-    ]
+    ],
+    "trust": {
+      "aws": [
+        {
+          "role": "arn:aws:iam::222222222222:role/prod-plan",
+          "jobs": [
+            "prod plan",
+            "prod replan",
+            "prod decide",
+            "prod drift"
+          ],
+          "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::222222222222:oidc-provider/token.actions.githubusercontent.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"token.actions.githubusercontent.com:aud\":\"terragucci-plan\",\"token.actions.githubusercontent.com:sub\":\"repo:acme/infra:pull_request\"}}},{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::222222222222:oidc-provider/token.actions.githubusercontent.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"token.actions.githubusercontent.com:aud\":\"terragucci-plan\",\"token.actions.githubusercontent.com:sub\":\"repo:acme/infra:ref:refs/heads/main\"}}},{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::222222222222:oidc-provider/token.actions.githubusercontent.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"token.actions.githubusercontent.com:aud\":\"sts.amazonaws.com\",\"token.actions.githubusercontent.com:sub\":\"repo:acme/infra:ref:refs/heads/main\"}}}]}"
+        },
+        {
+          "role": "arn:aws:iam::222222222222:role/prod-apply",
+          "jobs": [
+            "prod apply"
+          ],
+          "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::222222222222:oidc-provider/token.actions.githubusercontent.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"token.actions.githubusercontent.com:aud\":\"terragucci-prod-apply\",\"token.actions.githubusercontent.com:sub\":\"repo:acme/infra:environment:production\",\"token.actions.githubusercontent.com:ref\":\"refs/heads/main\"}}}]}"
+        },
+        {
+          "role": "arn:aws:iam::333333333333:role/dev-plan",
+          "jobs": [
+            "dev plan",
+            "dev replan",
+            "dev decide",
+            "dev drift"
+          ],
+          "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::333333333333:oidc-provider/token.actions.githubusercontent.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"token.actions.githubusercontent.com:aud\":\"terragucci-plan\",\"token.actions.githubusercontent.com:sub\":\"repo:acme/infra:pull_request\"}}},{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::333333333333:oidc-provider/token.actions.githubusercontent.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"token.actions.githubusercontent.com:aud\":\"terragucci-plan\",\"token.actions.githubusercontent.com:sub\":\"repo:acme/infra:ref:refs/heads/main\"}}},{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::333333333333:oidc-provider/token.actions.githubusercontent.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"token.actions.githubusercontent.com:aud\":\"sts.amazonaws.com\",\"token.actions.githubusercontent.com:sub\":\"repo:acme/infra:ref:refs/heads/main\"}}}]}"
+        },
+        {
+          "role": "arn:aws:iam::333333333333:role/dev-apply",
+          "jobs": [
+            "dev apply"
+          ],
+          "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::333333333333:oidc-provider/token.actions.githubusercontent.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"token.actions.githubusercontent.com:aud\":\"terragucci-apply\",\"token.actions.githubusercontent.com:sub\":\"repo:acme/infra:environment:dev\",\"token.actions.githubusercontent.com:ref\":\"refs/heads/main\"}}}]}"
+        },
+        {
+          "role": "arn:aws:iam::111111111111:role/shared-plan",
+          "jobs": [
+            "default plan",
+            "default replan",
+            "default decide",
+            "default drift"
+          ],
+          "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::111111111111:oidc-provider/token.actions.githubusercontent.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"token.actions.githubusercontent.com:aud\":\"terragucci-plan\",\"token.actions.githubusercontent.com:sub\":\"repo:acme/infra:pull_request\"}}},{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::111111111111:oidc-provider/token.actions.githubusercontent.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"token.actions.githubusercontent.com:aud\":\"terragucci-plan\",\"token.actions.githubusercontent.com:sub\":\"repo:acme/infra:ref:refs/heads/main\"}}},{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::111111111111:oidc-provider/token.actions.githubusercontent.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"token.actions.githubusercontent.com:aud\":\"sts.amazonaws.com\",\"token.actions.githubusercontent.com:sub\":\"repo:acme/infra:ref:refs/heads/main\"}}}]}"
+        },
+        {
+          "role": "arn:aws:iam::111111111111:role/shared-apply",
+          "jobs": [
+            "default apply"
+          ],
+          "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::111111111111:oidc-provider/token.actions.githubusercontent.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"token.actions.githubusercontent.com:aud\":\"terragucci-apply\",\"token.actions.githubusercontent.com:sub\":\"repo:acme/infra:environment:terragucci-apply\",\"token.actions.githubusercontent.com:ref\":\"refs/heads/main\"}}}]}"
+        }
+      ],
+      "gcp": [],
+      "azure": [],
+      "pulumi": [],
+      "placeholders": []
+    }
   }
 }

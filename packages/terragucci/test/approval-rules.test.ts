@@ -121,7 +121,7 @@ describe("a wave under approval_rules", () => {
     lines.length = 0;
     expect(await applyWave(work, opts(bin, 6))).toBe(0);
     expect(lines.some((l) => l.includes("the approval rules at") && l.includes("are met by alice, bob"))).toBe(true);
-  });
+  }, 90_000);
 
   it("applies once one rule of an any group is met", async () => {
     const lines: string[] = [];

@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { main } from "../src/cli";
 import type { ProjectSettings } from "../src/config";
-import { awsTrustPolicy, gcpCondition, identities, tokenOf, type Identities, type Repository } from "../src/identities";
+import { awsTrustPolicy, gcpCondition } from "@intentius/chant/product/trust-policy";
+import { identities, tokenOf, type Identities, type Repository } from "../src/identities";
 import { tmp } from "./helpers";
 
 // chant#4553: on chant's exit-code table a usage error is 1; terragucci's own table made it 2.
@@ -99,16 +100,16 @@ describe("config identities --json", () => {
     expect(prod!.stages.decide!.runner).toEqual({ labels: ["self-hosted", "linux"], group: "deployers" });
     expect(prod!.stages.plan!.runner).toEqual({ labels: ["ubuntu-latest"], group: null });
     const key = "token.actions.githubusercontent.com";
-    const statement = (aud: string, sub: string, account = "222222222222") => ({
+    const statement = (aud: string, sub: string, claims: Record<string, string> = {}, account = "222222222222") => ({
       Effect: "Allow",
       Principal: { Federated: `arn:aws:iam::${account}:oidc-provider/${key}` },
       Action: "sts:AssumeRoleWithWebIdentity",
-      Condition: { StringEquals: { [`${key}:aud`]: aud, [`${key}:sub`]: sub } },
+      Condition: { StringEquals: { [`${key}:aud`]: aud, [`${key}:sub`]: sub, ...claims } },
     });
-    expect(JSON.parse(prod!.stages.apply!.aws!.assume_role_policy)).toEqual({ Version: "2012-10-17", Statement: [statement("terragucci-prod-apply", "repo:acme/infra:environment:production")] });
+    expect(JSON.parse(prod!.stages.apply!.aws!.assume_role_policy)).toEqual({ Version: "2012-10-17", Statement: [statement("terragucci-prod-apply", "repo:acme/infra:environment:production", { [`${key}:ref`]: "refs/heads/main" })] });
     expect(prod!.stages.apply!.aws!.trusts).toEqual(["apply"]);
-    // The plan role serves the pull request's plan job, each wave's deciding job and drift: its trust names each.
-    expect(prod!.stages.plan!.aws!.trusts).toEqual(["plan", "decide", "drift"]);
+    // The plan role serves the pull request's plan and re-plan jobs, each wave's deciding job and drift: its trust names each.
+    expect(prod!.stages.plan!.aws!.trusts).toEqual(["plan", "replan", "decide", "drift"]);
     expect(JSON.parse(prod!.stages.plan!.aws!.assume_role_policy).Statement).toEqual([
       statement("terragucci-plan", "repo:acme/infra:pull_request"),
       statement("terragucci-plan", "repo:acme/infra:ref:refs/heads/main"),
@@ -116,8 +117,8 @@ describe("config identities --json", () => {
     ]);
     expect(prod!.stages.drift!.aws!.assume_role_policy).toBe(prod!.stages.plan!.aws!.assume_role_policy);
     expect(rest!.environment).toBe(false);
-    expect(rest!.stages.apply!.forge_environment).toBeNull();
-    expect(rest!.stages.apply!.token.subject).toBe("repo:acme/infra:ref:refs/heads/main");
+    expect(rest!.stages.apply!.forge_environment).toBe("terragucci-apply");
+    expect(rest!.stages.apply!.token.subject).toBe("repo:acme/infra:environment:terragucci-apply");
     expect(rest!.stages.apply!.aws!.role).toBe("arn:aws:iam::111111111111:role/shared-apply");
   });
 
@@ -132,7 +133,7 @@ describe("config identities --json", () => {
     expect(prod.stages.apply!.token.claims).toEqual({ environment: "production", environment_protected: "true", ref_protected: "true" });
     expect(prod.stages.apply!.gcp!.attribute_condition).toBe(`assertion.sub == '${main}' && assertion.environment == 'production' && assertion.environment_protected == 'true' && assertion.ref_protected == 'true'`);
     expect(prod.stages.apply!.gcp!.service_account).toBe("prod-apply@infra.iam.gserviceaccount.com");
-    expect(prod.stages.apply!.gcp!.audience).toBe("https://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/terragucci/providers/gitlab");
+    expect(prod.stages.apply!.gcp!.audience).toBe("https://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/terragucci/providers/gitlab/apply");
     expect(prod.stages.apply!.runner).toEqual({ labels: ["docker", "prod"], group: null });
     expect(c.environments.find((e) => e.name === "staging")!.stages.apply!.runner).toEqual({ labels: ["docker", "linux"], group: null });
     expect(c.environments.map((e) => e.name)).toEqual(["prod", "staging"]);
@@ -194,7 +195,7 @@ describe("config identities --json", () => {
     const d = c.environments[0]!;
     expect(d).toMatchObject({ name: "default", environment: false, root_globs: null, roots: ["app", "network"] });
     expect(d.stages.apply!.aws!.root_roles).toEqual({ network: "arn:aws:iam::555555555555:role/network-apply" });
-    expect(d.stages.apply!.token.subject).toBe("repo:acme/infra:ref:refs/heads/main");
+    expect(d.stages.apply!.token.subject).toBe("repo:acme/infra:environment:terragucci-apply");
   });
 
   it("reads a control repo's project, its roots unread, and names the projects when none is given", async () => {
@@ -225,6 +226,11 @@ describe("config identities --json", () => {
     expect(code).toBe(0);
     expect(out).toContain("environment prod: envs/prod/app, envs/prod/net");
     expect(out).toContain("apply: sub repo:acme/infra:environment:production");
+    expect(out).toContain("trust policy of aws role arn:aws:iam::222222222222:role/prod-apply:");
+    expect(out).toContain('"token.actions.githubusercontent.com:sub": "repo:acme/infra:environment:production"');
+    const gcp = await run(fixture("gitlab-gcp"), "config", "identities", "--repo", "acme/platform/infra");
+    expect(gcp.out).toMatch(/attribute mapping: attribute\.chant_stage = .*gitlab\/apply'/);
+    expect(gcp.out).toMatch(/prod-apply@infra\.iam\.gserviceaccount\.com: roles\/iam\.workloadIdentityUser for principalSet:.*chant_stage\/apply$/m);
   });
 });
 
@@ -259,28 +265,28 @@ describe("identities", () => {
     expect(dev!.stages.apply!.aws!.role).toBe("arn:aws:iam::111111111111:role/apply");
   });
 
-  it("in a Terragrunt repo, whose waves apply in one job, gives no forge environment, deciding job or environment's runner and audience", () => {
+  it("in a Terragrunt repo, whose waves apply in one job, gives chant's apply environment, no deciding job, and neither the environment's runner nor its audience", () => {
     const settings = {
       forge: "github",
       oidc: { plan_role: "arn:aws:iam::111111111111:role/plan", apply_role: "arn:aws:iam::111111111111:role/apply" },
       environments: { prod: { roots: ["live/prod/**"], runner: "prod-runner", oidc: { audience: "prod-aud" } } },
     } as unknown as ProjectSettings;
     const [prod] = identities(settings, ["live/prod/app"], { file: "terragucci.yml", repo: repo.path, terragrunt: true }).environments;
-    expect(prod!.stages.apply!.forge_environment).toBeNull();
-    expect(prod!.stages.apply!.token.subject).toBe("repo:acme/infra:ref:refs/heads/main");
+    expect(prod!.stages.apply!.forge_environment).toBe("terragucci-apply");
+    expect(prod!.stages.apply!.token.subject).toBe("repo:acme/infra:environment:terragucci-apply");
     expect(prod!.stages.apply!.runner).toBeNull();
     expect(prod!.stages.apply!.aws!.audience).toBe("sts.amazonaws.com");
     expect(prod!.stages.decide).toBeNull();
   });
 
-  it("with roles by glob that split the roots and no environments, has a deciding job and no forge environment", () => {
+  it("with roles by glob that split the roots and no environments, has a deciding job, and applies in chant's apply environment", () => {
     const settings = {
       forge: "github",
       oidc: { plan_role: "arn:aws:iam::1:role/plan", apply_role: "arn:aws:iam::1:role/apply", roles: { network: { plan: "arn:aws:iam::1:role/np", apply: "arn:aws:iam::1:role/na" } } },
     } as unknown as ProjectSettings;
     const [d] = identities(settings, ["app", "network"], { file: "terragucci.yml", repo: repo.path }).environments;
     expect(d!.stages.decide!.token.subject).toBe("repo:acme/infra:ref:refs/heads/main");
-    expect(d!.stages.apply!.forge_environment).toBeNull();
+    expect(d!.stages.apply!.forge_environment).toBe("terragucci-apply");
   });
 
   it("with apply.when: pull-request, has a confirm job that takes the plan identities on the apply audience, which the plan role's trust admits", async () => {
@@ -293,7 +299,7 @@ describe("identities", () => {
     // Each wave's plan job runs on the default branch too, with the plan identities on the plan audience.
     expect(d!.stages.decide!.token.subject).toBe("repo:acme/infra:ref:refs/heads/main");
     expect(d!.stages.decide!.aws!).toMatchObject({ role: "arn:aws:iam::121212121212:role/plan", audience: "terragucci-plan" });
-    expect(d!.stages.plan!.aws!.trusts).toEqual(["plan", "decide", "confirm"]);
+    expect(d!.stages.plan!.aws!.trusts).toEqual(["plan", "replan", "decide", "confirm"]);
     expect(d!.stages.apply!.aws!.trusts).toEqual(["apply"]);
     const key = "token.actions.githubusercontent.com";
     expect(JSON.parse(d!.stages.plan!.aws!.assume_role_policy).Statement.map((x: { Condition: { StringEquals: Record<string, string> } }) => x.Condition.StringEquals)).toEqual([
@@ -308,7 +314,8 @@ describe("identities", () => {
 
   it("writes a StringLike subject for a pattern, and a placeholder account when no role names one", () => {
     const token = tokenOf("gitlab", { host: "gitlab.com", path: "g/p", default_branch: "main" }, "plan", null);
-    expect(JSON.parse(awsTrustPolicy([{ token, audience: "aud" }], null))).toEqual({
+    const trust = { ...token, pattern: token.subject_pattern };
+    expect(JSON.parse(awsTrustPolicy([{ token: trust, audience: "aud" }], null))).toEqual({
       Version: "2012-10-17",
       Statement: [{
         Effect: "Allow",
@@ -317,12 +324,12 @@ describe("identities", () => {
         Condition: { StringEquals: { "gitlab.com:aud": "aud" }, StringLike: { "gitlab.com:sub": "project_path:g/p:ref_type:branch:ref:*" } },
       }],
     });
-    expect(JSON.parse(awsTrustPolicy([{ token, audience: "aud" }, { token, audience: "aud" }], "arn:aws-us-gov:iam::123456789012:role/x")).Statement).toHaveLength(1);
-    expect(JSON.parse(awsTrustPolicy([{ token, audience: "aud" }], "arn:aws-us-gov:iam::123456789012:role/x")).Statement[0].Principal.Federated).toBe("arn:aws-us-gov:iam::123456789012:oidc-provider/gitlab.com");
+    expect(JSON.parse(awsTrustPolicy([{ token: trust, audience: "aud" }, { token: trust, audience: "aud" }], "arn:aws-us-gov:iam::123456789012:role/x")).Statement).toHaveLength(1);
+    expect(JSON.parse(awsTrustPolicy([{ token: trust, audience: "aud" }], "arn:aws-us-gov:iam::123456789012:role/x")).Statement[0].Principal.Federated).toBe("arn:aws-us-gov:iam::123456789012:oidc-provider/gitlab.com");
   });
 
   it("quotes CEL strings", () => {
-    expect(gcpCondition([{ issuer: "i", subject: "a'b", subject_pattern: false, claims: {}, placeholders: [] }])).toBe("assertion.sub == 'a\\'b'");
+    expect(gcpCondition([{ issuer: "i", subject: "a'b", pattern: false, claims: {} }])).toBe("assertion.sub == 'a\\'b'");
   });
 
   it("uses GitHub Enterprise Server's own issuer", () => {

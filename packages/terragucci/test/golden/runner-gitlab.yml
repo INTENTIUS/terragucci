@@ -31,6 +31,16 @@ check:
     - if: '$CI_PIPELINE_SOURCE != "schedule" && $CHANT_PLAN_NOTES == null'
   script:
     - |-
+      if [ "${CI_COMMIT_REF_PROTECTED:-}" = true ] && [ "${CI_COMMIT_BRANCH:-}" != "$CI_DEFAULT_BRANCH" ]; then
+      chant_held="${CHANT_FORGE_TOKEN:+ CHANT_FORGE_TOKEN}${CHANT_GITHUB_TOKEN:+ CHANT_GITHUB_TOKEN}${CHANT_FORGEJO_TOKEN:+ CHANT_FORGEJO_TOKEN}${CHANT_GITLAB_TOKEN:+ CHANT_GITLAB_TOKEN}${CHANT_CHECKOUT_TOKEN:+ CHANT_CHECKOUT_TOKEN}${GITHUB_TOKEN:+ GITHUB_TOKEN}${GH_TOKEN:+ GH_TOKEN}${FORGEJO_TOKEN:+ FORGEJO_TOKEN}${GITEA_TOKEN:+ GITEA_TOKEN}${GITLAB_TOKEN:+ GITLAB_TOKEN}${ACTIONS_RUNTIME_TOKEN:+ ACTIONS_RUNTIME_TOKEN}"; chant_held_models=""
+      if [ -n "$chant_held$chant_held_models" ]; then
+        echo "terragucci: this job works on a merge request's code, and these CI/CD variables reach it:$chant_held$chant_held_models" >&2
+        if [ -n "$chant_held" ]; then echo "terragucci: under Settings > CI/CD > Variables, scope each to the environment terragucci-forge, protected and masked:$chant_held" >&2; fi
+        if [ -n "$chant_held_models" ]; then echo "terragucci: under Settings > CI/CD > Variables, scope each to the environment terragucci-model, protected and masked:$chant_held_models" >&2; fi
+        exit 9
+      fi
+      fi
+    - |-
       unset TG_TOKEN TG_MERGE_TOKEN CHANT_FORGE_TOKEN CHANT_GITHUB_TOKEN CHANT_FORGEJO_TOKEN CHANT_GITLAB_TOKEN CHANT_CHECKOUT_TOKEN GITHUB_TOKEN GH_TOKEN FORGEJO_TOKEN GITEA_TOKEN GITLAB_TOKEN CI_JOB_TOKEN ACTIONS_RUNTIME_TOKEN
       mkdir -p .chant/commit
       set +e
@@ -108,6 +118,16 @@ fmt:
     - job: check
       artifacts: true
   script:
+    - |-
+      if [ "${CI_COMMIT_REF_PROTECTED:-}" = true ] && [ "${CI_COMMIT_BRANCH:-}" != "$CI_DEFAULT_BRANCH" ]; then
+      chant_held="${CHANT_FORGE_TOKEN:+ CHANT_FORGE_TOKEN}${CHANT_GITHUB_TOKEN:+ CHANT_GITHUB_TOKEN}${CHANT_FORGEJO_TOKEN:+ CHANT_FORGEJO_TOKEN}${CHANT_GITLAB_TOKEN:+ CHANT_GITLAB_TOKEN}${CHANT_CHECKOUT_TOKEN:+ CHANT_CHECKOUT_TOKEN}${GITHUB_TOKEN:+ GITHUB_TOKEN}${GH_TOKEN:+ GH_TOKEN}${FORGEJO_TOKEN:+ FORGEJO_TOKEN}${GITEA_TOKEN:+ GITEA_TOKEN}${GITLAB_TOKEN:+ GITLAB_TOKEN}${ACTIONS_RUNTIME_TOKEN:+ ACTIONS_RUNTIME_TOKEN}"; chant_held_models=""
+      if [ -n "$chant_held$chant_held_models" ]; then
+        echo "terragucci: this job works on a merge request's code, and these CI/CD variables reach it:$chant_held$chant_held_models" >&2
+        if [ -n "$chant_held" ]; then echo "terragucci: under Settings > CI/CD > Variables, scope each to the environment terragucci-forge, protected and masked:$chant_held" >&2; fi
+        if [ -n "$chant_held_models" ]; then echo "terragucci: under Settings > CI/CD > Variables, scope each to the environment terragucci-model, protected and masked:$chant_held_models" >&2; fi
+        exit 9
+      fi
+      fi
     - if [ "${CHANT_COMMIT_FINDING:-0}" != "1" ]; then echo "the check found nothing, so terragucci-fmt does not run"; exit 0; fi
     - |-
       case "$CI_COMMIT_SHA" in *[!0-9a-f]*|'') echo "no pushed commit" >&2; exit 1 ;; esac
@@ -130,6 +150,9 @@ fmt-push:
   image:
     name: img:1
   resource_group: fmt-push
+  environment:
+    name: terragucci-forge
+    action: access
   variables:
     CHANT_COMMIT_NAME: terragucci-fmt
     CHANT_COMMIT_ON: check
@@ -210,6 +233,9 @@ plan-note:
     CHANT_PLAN_WATCHES: '[{"op":"tf-drift","cron":"0 6 * * *","files":[".gitlab/terragucci-drift.yml",".gitlab/terragucci.yml"],"schedule":{"variable":"TERRAGUCCI_SCHEDULE","not":["comments","resume","rollouts","ephemeral","plan-notes"]}}]'
   script:
     - npx --no-install terragucci components pr-post --open --env default --output terragucci-report --forge gitlab --context terragucci/plan
+  environment:
+    name: terragucci-forge
+    action: access
   tags:
     - docker
 
@@ -243,6 +269,9 @@ apply-wave-1:
       - .chant/op-waves/tf-apply/outcomes/
       - terragucci-report/
     expire_in: '30 days'
+  environment:
+    name: terragucci-forge
+    action: access
 
 apply-wave-2:
   stage: apply
@@ -276,6 +305,9 @@ apply-wave-2:
       - .chant/op-waves/tf-apply/outcomes/
       - terragucci-report/
     expire_in: '30 days'
+  environment:
+    name: terragucci-forge
+    action: access
 
 apply-wave-1-status:
   stage: apply
@@ -293,6 +325,9 @@ apply-wave-1-status:
   script:
     - terragucci run wave --op tf-apply --wave 1 --of 2 --apply-status terragucci/apply --at "$CI_COMMIT_SHA" --forge gitlab
   allow_failure: true
+  environment:
+    name: terragucci-forge
+    action: access
 
 apply-done:
   stage: apply
@@ -310,6 +345,9 @@ apply-done:
   script:
     - terragucci run wave --op tf-apply --wave 2 --of 2 --apply-status terragucci/apply --at "$CI_COMMIT_SHA" --forge gitlab
   allow_failure: true
+  environment:
+    name: terragucci-forge
+    action: access
 
 stale-notes:
   stage: apply
@@ -324,6 +362,9 @@ stale-notes:
   script:
     - npx --no-install terragucci components pr-post --stale --tip "$TIP_SHA" --env default --forge gitlab --context terragucci/plan
   allow_failure: true
+  environment:
+    name: terragucci-forge
+    action: access
 
 resume:
   stage: resume
@@ -336,6 +377,9 @@ resume:
   resource_group: terragucci-resume
   script:
     - rc=0; terragucci run resume --op tf-apply || rc=$?; terragucci run resume --op tf-migrate || rc=$?; exit $rc
+  environment:
+    name: terragucci-forge
+    action: access
 
 tips:
   stage: tips
@@ -353,6 +397,9 @@ tips:
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push" && $CHANT_PLAN_NOTES == null'
   resource_group: terragucci-tips
+  environment:
+    name: terragucci-forge
+    action: access
   script:
     - |-
       bash <<'TIPS' || exit $?
@@ -380,6 +427,9 @@ publish:
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push" && $CHANT_PLAN_NOTES == null'
   resource_group: terragucci-publish
+  environment:
+    name: terragucci-forge
+    action: access
   script:
     - |-
       bash <<'PUBLISH' || exit $?
@@ -401,6 +451,9 @@ comments:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "schedule" && $TERRAGUCCI_SCHEDULE == "comments"'
   resource_group: terragucci-comments
+  environment:
+    name: terragucci-forge
+    action: access
   script:
     - |-
       bash <<'COMMENTS' || exit $?
@@ -427,8 +480,7 @@ ephemeral-plan:
     - |-
       bash <<'PREPARE' || exit $?
       set -eu
-      export TG_TOKEN="$GITLAB_TOKEN"
-      git remote set-url origin "${CI_SERVER_PROTOCOL}://oauth2:${TG_TOKEN}@${CI_SERVER_FQDN}/${CI_PROJECT_PATH}.git"
+      git remote set-url origin "${CI_SERVER_PROTOCOL}://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_FQDN}/${CI_PROJECT_PATH}.git"
       git fetch -q origin "+refs/heads/${CI_DEFAULT_BRANCH}:refs/remotes/origin/${CI_DEFAULT_BRANCH}"
       terragucci ephemeral prepare --out .terragucci-ephemeral-prepared.json --pr "$CI_MERGE_REQUEST_IID" --head "${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}" --base "origin/${CI_DEFAULT_BRANCH}"
       git remote set-url origin "${CI_SERVER_PROTOCOL}://${CI_SERVER_FQDN}/${CI_PROJECT_PATH}.git"
@@ -459,6 +511,9 @@ ephemeral-check:
     GIT_DEPTH: '0'
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_PROJECT_PATH == $CI_PROJECT_PATH'
+  environment:
+    name: terragucci-forge
+    action: access
   needs:
     - ephemeral-plan
   script:
@@ -498,8 +553,7 @@ ephemeral:
     - |-
       bash <<'PREPARE' || exit $?
       set -eu
-      export TG_TOKEN="$GITLAB_TOKEN"
-      git remote set-url origin "${CI_SERVER_PROTOCOL}://oauth2:${TG_TOKEN}@${CI_SERVER_FQDN}/${CI_PROJECT_PATH}.git"
+      git remote set-url origin "${CI_SERVER_PROTOCOL}://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_FQDN}/${CI_PROJECT_PATH}.git"
       git fetch -q origin "+refs/heads/${CI_DEFAULT_BRANCH}:refs/remotes/origin/${CI_DEFAULT_BRANCH}"
       terragucci ephemeral prepare --out .terragucci-ephemeral-prepared.json --pr "$CI_MERGE_REQUEST_IID" --head "${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}" --base "origin/${CI_DEFAULT_BRANCH}"
       git remote set-url origin "${CI_SERVER_PROTOCOL}://${CI_SERVER_FQDN}/${CI_PROJECT_PATH}.git"
@@ -531,6 +585,9 @@ ephemeral-record:
     GIT_DEPTH: '0'
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_PROJECT_PATH == $CI_PROJECT_PATH'
+  environment:
+    name: terragucci-forge
+    action: access
   needs:
     - ephemeral-check
     - ephemeral
@@ -542,6 +599,35 @@ ephemeral-record:
       git fetch -q origin "+refs/heads/${CI_DEFAULT_BRANCH}:refs/remotes/origin/${CI_DEFAULT_BRANCH}"
       terragucci ephemeral record --outcome .terragucci-ephemeral/outcome.json --pr "$CI_MERGE_REQUEST_IID" --head "${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}" --base "origin/${CI_DEFAULT_BRANCH}"
       RECORD
+  tags:
+    - docker
+
+ephemeral-sweep-prepare:
+  stage: apply
+  image:
+    name: img:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule" && $TERRAGUCCI_SCHEDULE == "ephemeral"'
+  environment:
+    name: terragucci-forge
+    action: access
+  variables:
+    TF_IN_AUTOMATION: '1'
+    TF_INPUT: '0'
+    TG_TOKEN: '$GITLAB_TOKEN'
+    TG_SHA: '$CI_COMMIT_SHA'
+    TG_BRANCH: '$CI_DEFAULT_BRANCH'
+    GIT_DEPTH: '0'
+  script:
+    - |-
+      bash <<'PREPARE' || exit $?
+      git remote set-url origin "${CI_SERVER_PROTOCOL}://oauth2:${TG_TOKEN}@${CI_SERVER_FQDN}/${CI_PROJECT_PATH}.git"
+      terragucci ephemeral prepare --out .terragucci-ephemeral-prepared.json
+      PREPARE
+  artifacts:
+    paths:
+      - .terragucci-ephemeral-prepared.json
+    expire_in: '1 day'
   tags:
     - docker
 
@@ -557,17 +643,26 @@ ephemeral-sweep:
     TG_SHA: '$CI_COMMIT_SHA'
     TG_BRANCH: '$CI_DEFAULT_BRANCH'
     GIT_DEPTH: '0'
+  needs:
+    - ephemeral-sweep-prepare
   resource_group: terragucci-ephemeral-sweep
   allow_failure:
     exit_codes:
       - 10
   script:
     - |-
+      chant_held="${CHANT_FORGE_TOKEN:+ CHANT_FORGE_TOKEN}${CHANT_GITHUB_TOKEN:+ CHANT_GITHUB_TOKEN}${CHANT_FORGEJO_TOKEN:+ CHANT_FORGEJO_TOKEN}${CHANT_GITLAB_TOKEN:+ CHANT_GITLAB_TOKEN}${CHANT_CHECKOUT_TOKEN:+ CHANT_CHECKOUT_TOKEN}${GITHUB_TOKEN:+ GITHUB_TOKEN}${GH_TOKEN:+ GH_TOKEN}${FORGEJO_TOKEN:+ FORGEJO_TOKEN}${GITEA_TOKEN:+ GITEA_TOKEN}${GITLAB_TOKEN:+ GITLAB_TOKEN}${ACTIONS_RUNTIME_TOKEN:+ ACTIONS_RUNTIME_TOKEN}"; chant_held_models=""
+      if [ -n "$chant_held$chant_held_models" ]; then
+        echo "terragucci: this job works on a merge request's code, and these CI/CD variables reach it:$chant_held$chant_held_models" >&2
+        if [ -n "$chant_held" ]; then echo "terragucci: under Settings > CI/CD > Variables, scope each to the environment terragucci-forge, protected and masked:$chant_held" >&2; fi
+        if [ -n "$chant_held_models" ]; then echo "terragucci: under Settings > CI/CD > Variables, scope each to the environment terragucci-model, protected and masked:$chant_held_models" >&2; fi
+        exit 9
+      fi
+    - |-
       bash <<'PREPARE' || exit $?
       set -eu
-      export TG_TOKEN="$GITLAB_TOKEN"
-      git remote set-url origin "${CI_SERVER_PROTOCOL}://oauth2:${TG_TOKEN}@${CI_SERVER_FQDN}/${CI_PROJECT_PATH}.git"
-      terragucci ephemeral prepare --out .terragucci-ephemeral-prepared.json
+      git remote set-url origin "${CI_SERVER_PROTOCOL}://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_FQDN}/${CI_PROJECT_PATH}.git"
+      terragucci ephemeral prepare --out .terragucci-ephemeral-prepared.json --prepared .terragucci-ephemeral-prepared.json
       git remote set-url origin "${CI_SERVER_PROTOCOL}://${CI_SERVER_FQDN}/${CI_PROJECT_PATH}.git"
       PREPARE
     - unset CHANT_FORGE_TOKEN CHANT_GITHUB_TOKEN CHANT_FORGEJO_TOKEN CHANT_GITLAB_TOKEN CHANT_CHECKOUT_TOKEN GITHUB_TOKEN GH_TOKEN FORGEJO_TOKEN GITEA_TOKEN GITLAB_TOKEN CI_JOB_TOKEN ACTIONS_RUNTIME_TOKEN TG_TOKEN TG_MERGE_TOKEN CI_REPOSITORY_URL CI_REGISTRY_PASSWORD CI_DEPENDENCY_PROXY_PASSWORD
@@ -589,6 +684,9 @@ ephemeral-sweep-record:
     name: img:1
   rules:
     - if: '$CI_PIPELINE_SOURCE == "schedule" && $TERRAGUCCI_SCHEDULE == "ephemeral"'
+  environment:
+    name: terragucci-forge
+    action: access
   variables:
     TF_IN_AUTOMATION: '1'
     TF_INPUT: '0'

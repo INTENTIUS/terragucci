@@ -24,7 +24,7 @@ An open change that applies from its head in the same waves and gates as a merge
 | On GitLab, [`comments:`](/terragucci/guides/re-plan-from-a-comment/) and its pipeline schedule | a merge request note starts no pipeline; the `comments` job reads `/terragucci apply` |
 | Branch protection on the default branch that requires a review | the review is the guard: once the head is approved and its wave passes the gate, the change's code runs with the apply role |
 | A plan identity beside each apply identity, such as `identity.plan.aws` | each wave is planned with it, before the gate; `config check` names the key to set |
-| The [trade](/terragucci/reference/config/#apply-before-merge) accepted | [what the pull request's code can reach](/terragucci/reference/pipeline/#pull-request-code-access) with the apply role |
+| The [trade](/terragucci/reference/config/#apply-before-merge) accepted | [the reach of the pull request's code](/terragucci/reference/pipeline/#pull-request-code-access) with the apply role |
 
 ## Steps
 
@@ -55,7 +55,9 @@ An open change that applies from its head in the same waves and gates as a merge
    | Key | the name `merge_token_env` gives, such as `TERRAGUCCI_MERGE_TOKEN` |
    | Value | a project access token with the `api` scope and a role the default branch's protection allows to merge |
    | Protected, Masked | on: only default-branch pipelines read it |
-   | Environment scope | `terragucci-merge`: only `comments` and `pr-merge` name that environment, and neither runs the change's code |
+   | Environment scope | `terragucci-forge`: the jobs that name it run none of the change's code |
+
+   Scope `GITLAB_TOKEN` to `terragucci-forge` too. Scope the review's and the agent's model key to `terragucci-model`, and the refused-wave summary's to `terragucci-forge`; a key they share is added once for each scope. `apply-wave-<k>` runs the change's code in a pipeline of the default branch, so it ends with exit 9 when one of these variables reaches it, and names the variable. With `environments`, the jobs of a promote or a wave after a merge run in your own environments: add `GITLAB_TOKEN` once more for each of those scopes.
 
    Under Settings, CI/CD, Variables, the minimum role allowed to use pipeline variables must include that token's role: the apply pipeline is started with variables naming the merge request.
    </TabItem>
@@ -129,13 +131,15 @@ The machine plans the head again and applies each root whose plan is the one the
 | GitLab and Forgejo, with `fly` or `k8s` | create one that reads the repository, store it under that name and add it to `apply.runtime.secrets` |
 | `aws` | name it in the profile's `secrets` |
 
-On GitLab, protect and mask the start secret, and scope it to the applying jobs' environment.
+Keep the start secret in the environment `terragucci-apply` on GitHub and GitLab, which the applying jobs run in. On GitLab, protect and mask the variable too. On Forgejo it is a repository secret the applying jobs alone name, and a person who can push a workflow branch can read it.
+
+`apply-wave-<k>-gate` records its decision on `chant/lifecycle`, so it must be able to push that branch. The machine first checks the recorded decision and its approval with the default branch's code, and exits 3 or 4 when they do not hold. It installs dependencies twice, the default branch's and then the change's, before it holds any credential. [The machine's own check](/terragucci/guides/choose-where-applies-run/#the-machines-own-check) has the details.
 
 ## On GitLab
 
 GitLab builds a merge request's pipeline from its own `.gitlab-ci.yml`, so nothing applies there; the apply runs in a default-branch pipeline.
 
-| Step | Job | What happens |
+| Step | Job | Work |
 |---|---|---|
 | 1 | `comments`, on its schedule | reads a Developer's `/terragucci apply` note on an open merge request and hands it to chant's decision, which checks `apply.requires`, `terragucci/plan` and the pipeline files at the head, and refuses by name |
 | 2 | `comments` | takes the locks, records the decision on [`chant/lifecycle`](/terragucci/concepts/glossary/#chantlifecycle), and starts the waves' pipeline on the default branch with the merge token and `CHANT_BEFORE_MERGE_PR`, `CHANT_BEFORE_MERGE_HEAD` and `CHANT_BEFORE_MERGE_DIGEST` |

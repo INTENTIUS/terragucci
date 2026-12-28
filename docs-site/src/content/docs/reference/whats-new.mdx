@@ -10,6 +10,73 @@ Release `0.4.67` is on npm as `@intentius/terragucci@0.4.67`, and its [GitHub re
 | Each repo | `npx @intentius/terragucci@0.4.67 init`, then merge the pipeline it writes, with `chant.config.ts` in a repo of plain roots |
 | Each approver | `terragucci approve` where you ran [`chant approve`](/terragucci/concepts/glossary/#chant); installing terragucci is enough ([approve](/terragucci/reference/cli/#approve)) |
 
+## In 0.4.68
+
+**Before you merge the new pipeline.** These changes need a step from you. [Upgrade terragucci](/terragucci/guides/upgrade-terragucci/#settings-to-change-with-the-pipeline) has them in order.
+
+- **Cloud trust.** An apply job presents a token of its own, and the apply identity's trust accepts that token alone. Update the trust and the pipeline together. An apply that runs between the two fails to log in and applies nothing. `init`, `ci` and `config check` print the trust, and `forge check` fails, until `identity.apply_trust: separate` is set ([Update the trust](/terragucci/reference/threat-model/#update-the-trust-after-an-upgrade)).
+- **GitHub environments.** Jobs that take the apply identity run in the environment `terragucci-apply`, or in the environment's own. Jobs of an ephemeral environment run in `terragucci-review`. Create both and limit their deployment branches to the default branch.
+- **GitLab variables.** Scope `GITLAB_TOKEN`, the merge token and the refused-wave summary's model key to the environment `terragucci-forge`. Scope the review's and the agent's model key to `terragucci-model`. A job that runs a merge request's code in a pipeline of the default branch exits 9 when another job's secret reaches it, and names the variable. `check` and `fmt` do the same on a protected branch other than the default.
+- **Approvers.** An approval by review counts from an account with write access that neither wrote nor pushed the change. While the forge ties a commit to no account and cannot say who pushed it, no review counts ([Eligible approvers](/terragucci/guides/approve-a-wave/#eligible-approvers)).
+- **Delivery by release.** With `promotion` and no `apply.when`, a merge cuts a release and a person promotes it. `apply: { when: merge }` keeps the earlier way ([Choose when to apply](/terragucci/guides/choose-when-to-apply/)).
+- **Other defaults.** `approval_rules` with no `approval` reads pull request reviews. A rule asks for an approver other than the author. Drift opens an issue for each root. [Defaults that moved](/terragucci/guides/upgrade-terragucci/#defaults-that-moved) has the setting that keeps each earlier one.
+- **Plan identity before a merge.** With `apply.when: pull-request`, each wave plans with the plan identity, and `identity.plan` is required beside an apply identity.
+- **Ephemeral environments.** `identity.ephemeral` names the identity a pull request's copy applies with. Without it the copy takes the apply identity, and `forge check` fails.
+
+**Commands and exit codes.**
+
+- A flag a command does not take is a usage error. The command exits 1, does nothing and names the flags it takes.
+- `fmt` formats the folder you run it in. A directory argument starts from that folder too.
+- A command finds `terragucci.yml` from the folder you are in, up to the repository's root.
+- `terragucci drift` exits 2 when it finds drift. The generated drift job reports it and stays green.
+- A wrapper of the agent guard exits 1 when it refuses a command. It exited 3 before.
+- Several commands have new names, such as `control reconcile`, `release publish`, `state unlock` and `audit record`. The earlier names still run and print the new one. The [CLI reference](/terragucci/reference/cli/) lists them.
+
+**Settings `config check` refuses.** `init` applies the same rules.
+
+- `apply.when: release` without `promotion`
+- `agent.drift`, `agent.alert`, `agent.apply-failed`, `agent.verify-failed` and `agent.schedule` on GitLab
+- `apply.merge: auto` on Forgejo with `apply.when: pull-request` and no `apply.merge_token_env`
+- an `identity.ephemeral` that a plan or an apply also takes
+
+It warns about `promote.approval` without `apply.when: release`, and about an apply identity that `apply.runtime` leaves unused.
+
+**New jobs in the pipeline.** Work that needs a forge token or a cloud trade runs apart from a pull request's code. `init` writes these jobs:
+
+| Forge | Jobs |
+|---|---|
+| GitHub and Forgejo | `plan-start` and `replan-start`, which post the pending status and read the comment |
+| Forgejo | `<job>-identity`, which trades for the credentials of the job after it |
+| GitLab | `review-prepare`, `terragucci-agent-prepare`, `terragucci-commit-run`, `apply-wave-<k>-plan-run` and `ephemeral-sweep-prepare` |
+| every forge, with `ephemeral` | `ephemeral-plan`, `ephemeral-check`, `ephemeral` and `ephemeral-record` |
+
+On GitLab, `terragucci-commit` and `apply-wave-<k>-plan` start a pipeline of the merge request. `GITLAB_TOKEN` needs the `api` scope and a user who may do that. A branch opened before the upgrade needs a rebase first.
+
+**Applies on a machine of your own.** `apply.runtime` starts a Fly Machine, a Kubernetes Job or a CodeBuild build for each apply ([Choose where applies run](/terragucci/guides/choose-where-applies-run/)).
+
+- `apply.runtime.environments` limits the machines to the environments it lists. The others apply on the forge's runner.
+- Keep the start secret in the environment `terragucci-apply`, or in the environment's own. On GitLab, add `GITLAB_TOKEN` for that scope when waves apply after a merge.
+- A GitLab promote starts its machine from `<environment>-apply`. The start secret and `GITLAB_TOKEN` need that scope too. The deciding job of a merge's wave runs in `terragucci-forge`, and the variables it plans with need that scope. Every job that starts no machine exits 9 when the start secret reaches it.
+- Forgejo has no environment secrets, so a person who can push a workflow branch can read the start credential.
+- The machine checks the recorded decision and its approval before it plans, in every delivery. A missing one is exit 3, and a decision that differs is exit 4. When the default branch, or a promoted release, has an earlier terragucci, the machine exits 125.
+- With `apply.when: pull-request`, the job `apply-wave-<k>-gate` must be able to push `chant/lifecycle`, where it records the decision.
+- The machine installs dependencies before it holds any credential. Before a merge it installs twice, the default branch's and then the change's. Put the variables an install script needs in the profile's `env`.
+- `preamble` in a profile runs after the install. Git access for the clone goes in `beforeClone`.
+
+**Also new.**
+
+- `apply.approval: pull-request` lets one approval of a pull request's plans cover every wave of its merge.
+- `runner.apply.require: ephemeral` stops a job that applies unless its runner was started for it.
+- `labels` limits a pull request's plan to the roots a label names.
+- `risk.questions` asks the review agent questions whose answers count in a wave's change risk.
+- `respond.commit` answers `/terragucci fmt` with a commit.
+- `rollouts.repositories` moves pins in other repositories on the forge.
+- `cost.format` and `cost.currency` set how the note prints a cost.
+- `config identities` prints each plan and apply identity's trust in full, and `--env` narrows it to one environment.
+- On GitLab, `init` commits the waves' spec, which the wave jobs of a merge read.
+
+This release is on chant `0.127.0`, with the Terraform lexicon at `0.125.2`.
+
 ## In 0.4.67
 
 The package and the images now run chant `0.124.129` and its Terraform lexicon `0.124.106`. Both are now runtime dependencies of the package, as is `esbuild`. Each image grows by about 15 MB.

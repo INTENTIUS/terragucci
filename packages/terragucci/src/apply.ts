@@ -174,6 +174,7 @@ import { sourceChecker, waveSourcesBase, type SourceChecker } from "./sources";
 import { UNIT_REFUSED, uncheckedUnit, unitSourcesExec } from "./sources-terragrunt";
 import { hookCount, hooksUsed, readHooks, runHooks, runUnitHooks, type HookMoment, type StageHooks } from "./hooks";
 import { applyScope, type Liveness } from "./apply-rows";
+import { waveOnRuntime } from "./apply-runtime";
 import type { ReportApprovalRule, ReportStep } from "./report/schema";
 import { readLiveSetup } from "./live-setup";
 import { resolvedEstate } from "@intentius/chant-lexicon-terraform/live-roots";
@@ -1828,8 +1829,8 @@ async function runStepWave(
   // apply.runtime: the wave applies on a machine that checks out a commit of the repository, and this stage's spec may stand on a
   // commit only this checkout has. Its jobs run `terragucci run wave`, whose applying job starts the machine (./run-wave.ts).
   const runtime = settings.apply?.runtime;
-  if (runtime) {
-    console.log(`wave ${options.wave}: apply.runtime is ${runtime.on}, so this repo's waves apply through the pipeline's jobs (terragucci run wave --share <n> --on ${runtime.on}), and nothing in it was applied here`);
+  if (runtime && (typeof at.specWaves === "number" || waveOnRuntime(settings, at.specWaves[options.wave - 1] ?? []))) {
+    console.log(`wave ${options.wave}: apply.runtime is ${runtime.on}, so ${runtime.environments ? "this wave applies" : "this repo's waves apply"} through the pipeline's jobs (terragucci run wave --share <n> --on ${runtime.on}), and nothing in it was applied here`);
     return { code: EXIT.failed };
   }
   // A Terragrunt wave finds its units when it plans (chant#4848). A composed wave lists the run's roots, which chant plans together.

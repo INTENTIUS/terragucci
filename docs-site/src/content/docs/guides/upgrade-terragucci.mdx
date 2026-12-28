@@ -34,11 +34,13 @@ Nothing requires an upgrade on a schedule. The pipeline is a static file that ru
    npx terragucci init
    ```
 
-   `init` writes the pipeline with the new release's image, by tag and digest. [Changes in each release](/terragucci/reference/whats-new/) lists what moved.
+   `init` writes the pipeline with the new release's image, by tag and digest. [Changes in each release](/terragucci/reference/whats-new/) lists every change.
+
+   In a repo with a committed pipeline, `init` first prints a line on stderr for each default that changed since, with the setting that keeps the earlier behavior where there is one. [Defaults that moved](#defaults-that-moved) has examples. Add that setting to `terragucci.yml` and run `init` again to keep it.
 
 3. Open a pull request with `package.json`, `package-lock.json` and the files `init` wrote. The pipeline's diff shows the image moving and anything else the release changed in the jobs.
 
-4. Merge it. The jobs run the new release from the next push. Approvers update the terragucci they run `terragucci approve` with the same way.
+4. Make the [changes outside the repository](#settings-to-change-with-the-pipeline) that the new pipeline needs, then merge. The jobs run the new release from the next push. Approvers update the terragucci they run `terragucci approve` with the same way.
 
 </Steps>
 
@@ -48,7 +50,61 @@ With [`ephemeral`](/terragucci/guides/ephemeral-environments/) set, a pipeline a
 
 A repo that sets [`apply.when: pull-request`](/terragucci/guides/apply-before-merge/#identities) plans each wave with the plan identity. Run `init` again to write those jobs. The plan role may need a permission your apply role had: grant it to the role `identity.plan` names, or name another role there. `config check` prints a notice of this.
 
-In a [control repo](/terragucci/concepts/control-repo/), upgrade the control repo's own install and run `terragucci control reconcile --apply`: each project gets a pull request with its new pipeline.
+In a [control repo](/terragucci/concepts/control-repo/), upgrade the control repo's own install and run `terragucci control reconcile --apply`: each project gets a pull request with its new pipeline. The preview, its `--json` output and the pull request's text list the defaults that moved for that project. To keep merge delivery in one project, set `apply: { when: merge }` under it in the control repo.
+
+## Settings to change with the pipeline
+
+A pipeline written by 0.4.67 or earlier needs these changes in your forge and clouds. Make them while no wave waits for an approval:
+
+| Where | Change |
+|---|---|
+| Each cloud | give the apply identity the trust `npx terragucci config identities` prints as you merge the pipeline, then set `identity.apply_trust: separate` ([the steps](/terragucci/reference/threat-model/#update-the-trust-after-an-upgrade)) |
+| GitHub | create the environment `terragucci-apply`, and `terragucci-review` with `ephemeral`. Limit each one's deployment branches to the default branch |
+| GitLab | scope `GITLAB_TOKEN`, the merge token and the refused-wave summary's model key to `terragucci-forge`, and the review's and the agent's model key to `terragucci-model`. Add `GITLAB_TOKEN` once more for each environment of your own |
+| Approvers | under `pr-review`, have someone with write access who neither wrote nor pushed the change approve it |
+| `ephemeral` | name an identity for the copies in `identity.ephemeral` |
+| `apply.runtime` | move the start secret as [below](#applies-on-a-machine). In a profile, move git access for the clone from `preamble` to `beforeClone` |
+
+On GitLab, a job that runs a merge request's code ends with exit 9 when another job's secret reaches it. Its log names the variable and the environment to scope it to.
+
+### Applies on a machine
+
+With `apply.runtime`, make these changes too:
+
+| Forge | Change |
+|---|---|
+| every forge, with `apply.when: pull-request` | let the job `apply-wave-<k>-gate` push [`chant/lifecycle`](/terragucci/concepts/glossary/#chantlifecycle), where it records the decision the machine checks |
+| GitHub | keep the start secret in the environment `terragucci-apply`, or in the environment's own, and delete the repository secret |
+| GitLab, waves of a merge | scope the start secret to `terragucci-apply`, or to the environment's own, and add `GITLAB_TOKEN` there. The deciding job `apply-wave-<k>` runs in `terragucci-forge`: scope the variables it plans with to that environment |
+| GitLab, promotes | scope the start secret and `GITLAB_TOKEN` to `<environment>-apply`, such as `prod-apply`, where the job that starts the machine runs |
+| Forgejo | give push access to the people you trust with the apply role. Forgejo has no environment secrets, so a person who can push a workflow branch can read the start credential |
+
+On GitLab, every job that starts no machine ends with exit 9 when the start secret reaches it.
+
+The machine checks the decision with the terragucci and [chant](/terragucci/concepts/glossary/#chant) of the default branch, and in a promote with the release's. Merge the new `package.json` and `package-lock.json` before the first apply, and cut a new release before the first promote. With an earlier version there, the machine exits 125 and applies nothing.
+
+`init`, `ci` and `config check` print where the start secret goes until `identity.apply_trust: separate` is set. A repo whose machines hold the only cloud identity sets that key alone.
+
+A wave can also exit 3 or 4 before it plans: the machine found no recorded decision or approval, or one that differs. [The machine's own check](/terragucci/guides/choose-where-applies-run/#the-machines-own-check) explains each code.
+
+### Your own scripts
+
+Scripts of your own may need a change too. A flag a command does not take now exits 1. `fmt` and a directory argument start from the folder the script runs in.
+
+## Defaults that moved
+
+`init`, `ci` and `control reconcile` print these before they write, and `config check` prints them at any time.
+
+| A config with | Now | To keep the earlier behavior |
+|---|---|---|
+| `promotion`, and no `apply.when` | a merge cuts a release, and a person promotes it | `apply: { when: merge }` |
+| `approval_rules`, and no `approval` | approvals are pull request reviews | `approval: ledger` |
+| `approval_rules` | a rule counts an approver other than the change's author | `not_author: false` on the rule; a review by the author still never counts |
+| `drift` | the drift job opens an issue for each root that drifted | `respond: { drift: pull-request }`, which opens a pull request |
+
+`terragucci drift` now exits 2 when it finds drift. The generated drift job stays green, and a script of your own sees the code.
+
+A change of delivery also lists the steps to take first, such as letting the running waves finish.
 
 ## Next
 

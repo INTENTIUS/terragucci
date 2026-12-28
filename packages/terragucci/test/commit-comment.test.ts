@@ -8,7 +8,7 @@ import { validateConfig, type ForgeName } from "../src/config";
 import { init } from "../src/init";
 import { COMMIT_PATHS, COMMIT_SPEC_FILE, COMMIT_TOKEN } from "../src/render-commit";
 import type { Fetch } from "../src/forge";
-import { tmp } from "./helpers";
+import { git, tmp, write } from "./helpers";
 
 const FORGES = ["github", "forgejo", "gitlab"] as const;
 const ROOT = 'terraform {\n  backend "s3" {\n    bucket = "state"\n    key    = "a.tfstate"\n  }\n}\n';
@@ -62,7 +62,7 @@ describe("respond.commit's runner", () => {
   it("is runner.default's", async () => {
     const runner = { default: "house", apply: "apply-only" };
     expect((await written("github", { respond: { commit: true }, runner }))[COMMIT_PATHS.github]!.match(/runs-on: .*/g)).toEqual(["runs-on: house", "runs-on: house"]);
-    expect((await written("gitlab", { respond: { commit: true }, runner }))[COMMIT_PATHS.gitlab]!.match(/tags:\n +- .*/g)).toHaveLength(2);
+    expect((await written("gitlab", { respond: { commit: true }, runner }))[COMMIT_PATHS.gitlab]!.match(/tags:\n +- .*/g)).toHaveLength(3);
   });
 });
 
@@ -75,6 +75,15 @@ describe("respond.commit's permissions", () => {
   it("the re-plan job leaves the comment to it", async () => {
     const pipeline = (await written("github", { respond: { commit: true } }))[".github/workflows/terragucci.yml"]!;
     expect(pipeline).toContain("/terragucci fmt");
+  });
+});
+
+describe("respond.commit on GitLab", () => {
+  it("init says which token starts the merge request's pipeline, and the scope it needs", async () => {
+    const dir = write(tmp(), { "terragucci.yml": 'forge: gitlab\ncomments: "*/5 * * * *"\ntoken_env: INFRA_TOKEN\nrespond: { commit: true }\n', "app/main.tf": ROOT });
+    git(dir, "init", "-q", "-b", "main");
+    const { notes } = await init(dir, { bucketCheck: false, dryRun: true });
+    expect(notes.find((n) => n.includes("terragucci-commit-run"))).toMatch(/starts with INFRA_TOKEN; give that token the api scope .*; with gitlab: \{ token: protected \}/);
   });
 });
 

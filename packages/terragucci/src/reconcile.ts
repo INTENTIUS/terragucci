@@ -15,6 +15,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { reconcileProjects } from "@intentius/chant/ci-control";
+import { forgejoForge, githubForge, gitlabForge, type PrForge } from "@intentius/chant/pr-forge";
 import { TERRAGUCCI_WORDS } from "./ci-words";
 import { ConfigError, forgeFromHost, parseProjectKey, resolveProject, type ResolvedSettings, type TerragucciConfig } from "./config";
 import { DEFAULT_TOKEN_ENV, defaultBranch, openPullRequest, type Fetch } from "./forge";
@@ -34,6 +35,8 @@ export interface ReconcileOptions {
   project?: string;
   fetch?: Fetch;
   env?: Record<string, string | undefined>;
+  /** Called before a project's files are written, with the defaults and the delivery that change for it. */
+  announce?: (key: string, lines: string[]) => void;
 }
 
 export interface ProjectOutcome {
@@ -44,6 +47,10 @@ export interface ProjectOutcome {
   error?: string;
   /** Advice on the project's setup. Present on a dry run with tips on. */
   tips?: ReportTip[];
+  /** The defaults that moved for a project whose pipeline changes, and the change of delivery (./moved-defaults.ts). */
+  movedDefaults?: string[];
+  /** Set when the new pipeline delivers another way than the committed one: `keep` is the setting that keeps the committed way. */
+  delivery?: { from: string; to: string; keep: string };
 }
 
 /** The git identity terragucci commits as, with commit signing off. */
@@ -81,6 +88,29 @@ async function tipsOf(dir: string, settings: ResolvedSettings): Promise<ReportTi
   } catch {
     return [];
   }
+}
+
+/** The section of a project's pull request that says what else changes once it merges: a list item for each notice, with the lines that go on from it under it. */
+function movedSection(lines: readonly string[]): string {
+  // The trust to give the clouds is a text of several paragraphs, so it has a section of its own.
+  const [texts, items] = [lines.filter((l) => l.includes("\n")), lines.filter((l) => !l.includes("\n"))];
+  const changes = ["### Changes once this merges", "", ...items.map((l) => (l.startsWith("  ") ? `  - ${l.trim()}` : `- ${l.replace(/^terragucci: /, "")}`))].join("\n");
+  return [...(items.length > 0 ? [changes] : []), ...texts.map((t) => `### Update the clouds before this merges\n\n\`\`\`text\n${t}\n\`\`\``)].join("\n\n");
+}
+
+type ForgeTarget = Parameters<NonNullable<Parameters<typeof reconcileProjects>[1]["forgeFor"]>>[0];
+
+/** chant's client for a project, whose pull request also says what `lines` hold. */
+function forgeSaying(p: ForgeTarget, lines: readonly string[] | undefined, fetch: Fetch | undefined): PrForge {
+  const o = { apiBase: p.apiBase, token: p.token, host: p.host, ...(fetch ? { fetch } : {}) };
+  const client: PrForge = p.forge === "gitlab" ? gitlabForge({ ...o, project: p.path }) : p.forge === "forgejo" ? forgejoForge({ ...o, repo: p.path }) : githubForge({ ...o, repo: p.path });
+  if (!lines?.length) return client;
+  const full = (body: string): string => `${body}\n\n${movedSection(lines)}`;
+  return {
+    ...client,
+    openPullRequest: (pr) => client.openPullRequest({ ...pr, body: full(pr.body) }),
+    editPullRequest: (n, pr) => client.editPullRequest(n, { ...pr, ...(pr.body !== undefined ? { body: full(pr.body) } : {}) }),
+  };
 }
 
 /** The project's generated files, written into its clone; a file at a generated path that terragucci did not write fails the project. */
@@ -127,11 +157,24 @@ async function reconcileWithChant(config: TerragucciConfig, options: ReconcileOp
   const tips = new Map<string, ReportTip[]>();
   // What the generator wrote for each project, contents included.
   const written = new Map<string, PlannedFile[]>();
+  const moved = new Map<string, string[]>();
+  const delivery = new Map<string, NonNullable<ProjectOutcome["delivery"]>>();
   const generate = async (dir: string, target: { key: string; name: string; dryRun: boolean }) => {
     const settings = resolved.get(target.key)!;
     // generate: each root's backend, provider and version files, written into the clone first, so init finds the roots they make.
     const generated = settings.generate ? writeGenerated(dir, settings) : [];
-    const result = await init(dir, { settings, name: target.name, dryRun: target.dryRun });
+    const result = await init(dir, {
+      settings,
+      name: target.name,
+      dryRun: target.dryRun,
+      announce: (lines, files) => {
+        // A project already in line gets no pull request, so nothing changes for it here.
+        if (files.every((f) => f.status === "unchanged")) return;
+        moved.set(target.key, lines);
+        options.announce?.(target.key, lines);
+      },
+    });
+    if (result.delivery && moved.has(target.key)) delivery.set(target.key, { from: result.delivery.from, to: result.delivery.to, keep: result.delivery.keep });
     if (target.dryRun && settings.tips) tips.set(target.key, await tipsOf(dir, settings));
     const changes = [...generated, ...result.files].map((f) => ({ ...f, path: relative(dir, f.path) }));
     written.set(target.key, changes);
@@ -142,6 +185,7 @@ async function reconcileWithChant(config: TerragucciConfig, options: ReconcileOp
         mode: options.mode,
         words: TERRAGUCCI_WORDS,
         generate,
+        forgeFor: (p) => forgeSaying(p, moved.get(p.key), options.fetch),
         env: options.env ?? process.env,
         ...(options.fetch ? { fetch: options.fetch } : {}),
       })
@@ -152,7 +196,7 @@ async function reconcileWithChant(config: TerragucciConfig, options: ReconcileOp
     if (why !== undefined) return { key, status: "failed", changes: [], error: why };
     const o = byKey.get(key)!;
     const t = tips.get(key);
-    return { key, status: o.status, changes: o.status === "failed" ? [] : (written.get(key) ?? []), ...(o.pullRequest ? { pullRequest: o.pullRequest } : {}), ...(o.error ? { error: o.error } : {}), ...(t ? { tips: t } : {}) };
+    return { key, status: o.status, changes: o.status === "failed" ? [] : (written.get(key) ?? []), ...(o.pullRequest ? { pullRequest: o.pullRequest } : {}), ...(o.error ? { error: o.error } : {}), ...(t ? { tips: t } : {}), ...(o.status !== "failed" && moved.has(key) ? { movedDefaults: moved.get(key) } : {}), ...(o.status !== "failed" && delivery.has(key) ? { delivery: delivery.get(key) } : {}) };
   });
 }
 
@@ -164,6 +208,7 @@ export function describeReconcile(outcomes: ProjectOutcome[], mode: "dry-run" | 
     else if (o.status === "would-change") lines.push(`${o.key}: would write ${files.join(", ")}`);
     else if (o.status === "pull-request") lines.push(`${o.key}: ${files.join(", ")} -> ${o.pullRequest}`);
     else lines.push(`${o.key}: FAILED ${o.error}`);
+    if (o.delivery) lines.push(`  its pipeline moves from ${o.delivery.from} to ${o.delivery.to} delivery; ${o.delivery.keep} for this project keeps ${o.delivery.from}`);
     for (const line of describeTips(o.tips ?? [])) lines.push(`  ${line}`);
   }
   const failed = outcomes.filter((o) => o.status === "failed").length;

@@ -8,6 +8,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { TRADE_SPEC_ENV } from "@intentius/chant/ci-identity";
 import { LOGIN_RESTART_MARKER, LOGIN_SPEC_ENV } from "@intentius/chant/ci-login";
 import { parseYAML } from "@intentius/chant/yaml";
 import { ConfigError, validateConfig } from "../src/config";
@@ -37,9 +38,9 @@ const rendered = (forge: PipelineInput["forge"], oidc: PipelineInput["oidc"], ex
   return { ...docs[0], jobs: Object.assign({}, ...docs.map((d) => d.jobs ?? {})) };
 };
 
-/** The AWS audiences and roles chant's login specs in `text` name. */
+/** The AWS audiences and roles the specs of chant's logins and trades in `text` name. A pull request's copy trades its token. */
 function logins(text: string): { audience?: string; role?: string }[] {
-  return [...text.matchAll(new RegExp(`export ${LOGIN_SPEC_ENV}='([^']*)'`, "g"))].map((m) => (JSON.parse(m[1]!) as { aws?: { audience?: string; role?: string } }).aws ?? {});
+  return [...text.matchAll(new RegExp(`export (?:${LOGIN_SPEC_ENV}|${TRADE_SPEC_ENV})='([^']*)'`, "g"))].map((m) => (JSON.parse(m[1]!) as { aws?: { audience?: string; role?: string } }).aws ?? {});
 }
 
 /** Every problem config.ts finds in `oidc`, or none. */
@@ -86,7 +87,9 @@ describe("oidc.audience as a map: GitLab", () => {
     const doc = rendered("gitlab", MAP, { ephemeral: { roots: ["app"] } as never });
     const aud = (job: string): unknown => doc[job].id_tokens;
     expect(aud("plan")).toEqual({ CHANT_ID_TOKEN_AWS: { aud: AUD.plan } });
-    for (const j of ["apply-wave-1", "apply-wave-2", "ephemeral", "ephemeral-sweep"]) expect(aud(j), j).toEqual({ CHANT_ID_TOKEN_AWS: { aud: AUD.apply } });
+    for (const j of ["apply-wave-1", "apply-wave-2"]) expect(aud(j), j).toEqual({ CHANT_ID_TOKEN_AWS: { aud: AUD.apply } });
+    // A pull request's copy runs its code, so its token is one the apply identity's trust refuses.
+    for (const j of ["ephemeral", "ephemeral-sweep"]) expect(aud(j), j).toEqual({ CHANT_ID_TOKEN_AWS: { aud: `${AUD.apply}/review` } });
     // The drift job is chant's Op (terragucci#1305), with the drift stage's id_token (chant issue 4753).
     expect(aud("terragucci-drift")).toEqual({ CHANT_ID_TOKEN_AWS: { aud: AUD.drift } });
     expect(doc.check.id_tokens).toBeUndefined();
@@ -132,13 +135,16 @@ describe.each(["github", "forgejo", "gitlab"] as const)("the plan job of an appl
 
 describe.each(["github", "forgejo"] as const)("oidc.audience as a map: %s", (forge) => {
   type Step = { name?: string; run?: string; uses?: string };
-  const runs = (doc: Record<string, any>, job: string): string[] => (doc.jobs[job].steps as Step[]).map((s) => s.run ?? "").filter((r) => r.includes(LOGIN_SPEC_ENV));
+  const runs = (doc: Record<string, any>, job: string): string[] => (doc.jobs[job].steps as Step[]).map((s) => s.run ?? "").filter((r) => logins(r).length > 0);
+  // A pull request's copy runs in the review environment on GitHub, and asks for the review audience on Forgejo.
+  const review = forge === "github" ? AUD.apply : `${AUD.apply}/review`;
 
   it("each job's step logs in for its stage's audience, and restarts without the token-request variables", () => {
     const doc = rendered(forge, MAP, { ephemeral: { roots: ["app"] } as never });
     // The plan and re-plan jobs are chant's product plan, which trades the plan audience's token before the checkout (terragucci issue 1411).
+    // On Forgejo a job of its own trades for the re-plan, whose job may ask for no token.
     for (const job of ["plan", "replan"]) {
-      const trade = (doc.jobs[job].steps as (Step & { env?: Record<string, string> })[]).find((s) => s.name === "Trade the job's OIDC token for the plan identities")!;
+      const trade = (doc.jobs[forge === "forgejo" && job === "replan" ? "replan-identity" : job].steps as (Step & { env?: Record<string, string> })[]).find((s) => s.env?.CHANT_CLOUD_TRADE)!;
       expect(JSON.parse(trade.env!.CHANT_CLOUD_TRADE!).aws.audience, job).toBe(AUD.plan);
       expect(runs(doc, job), job).toEqual([]);
     }
@@ -153,7 +159,13 @@ describe.each(["github", "forgejo"] as const)("oidc.audience as a map: %s", (for
     }
     expect(doc.jobs["apply-comment"].permissions?.["id-token"]).toBeUndefined();
     expect(doc.jobs["apply-comment"]["enable-openid-connect"]).toBeUndefined();
-    const want: Record<string, string> = { ephemeral: AUD.apply, drift: AUD.drift };
+    const want: Record<string, string> = { ...(forge === "github" ? { ephemeral: review } : {}), drift: AUD.drift };
+    if (forge === "forgejo") {
+      const trade = (doc.jobs["ephemeral-identity"].steps as (Step & { env?: Record<string, string> })[]).find((s) => s.env?.CHANT_CLOUD_TRADE)!;
+      expect(JSON.parse(trade.env!.CHANT_CLOUD_TRADE!).aws.audience).toBe(review);
+      expect(runs(doc, "ephemeral")).toEqual([]);
+      expect(doc.jobs.ephemeral["enable-openid-connect"]).toBeUndefined();
+    }
     // The drift job is chant's Op (terragucci#1305): its login is in the script the Op's step runs.
     const driftScript = renderPipeline(input(forge, MAP, { ephemeral: { roots: ["app"] } as never })).extra!.find((e) => e.path === ".chant/ops/terragucci-drift.sh")!.content;
     for (const [job, aud] of Object.entries(want)) {
@@ -172,14 +184,19 @@ describe.each(["github", "forgejo"] as const)("oidc.audience as a map: %s", (for
     expect(JSON.stringify(doc.jobs.plan)).not.toContain(APPLY);
   });
 
-  it("confirm, the resume and the sweep take the apply audience", () => {
+  it("confirm takes the apply audience with the plan role, and the sweep the review audience", () => {
     const pr = rendered(forge, MAP, { applyWhen: "pull-request", applyMerge: "manual" } as never);
     expect(logins(runs(pr, "confirm").join("\n")).map((l) => [l.audience, l.role])).toEqual([[AUD.apply, PLAN]]);
     const r = renderPipeline(input(forge, MAP, { resume: 15, ephemeral: { roots: ["app"] } as never }));
     // The resume and the sweep workflows; the drift Op's files, which take the drift audience, are tested above.
     const extra = (r.extra ?? []).filter((e) => !e.path.includes("terragucci-drift")).map((e) => e.content).join("\n");
-    expect(logins(extra).length).toBeGreaterThan(0);
-    expect(logins(extra).every((l) => l.audience === AUD.apply)).toBe(true);
+    if (forge === "forgejo") {
+      const trades = [...extra.matchAll(/CHANT_CLOUD_TRADE: '(\{.*\})'/g)].map((m) => JSON.parse(m[1]!) as { aws: { audience: string } });
+      expect([...new Set(trades.map((t) => t.aws.audience))]).toEqual([review]);
+      expect(logins(extra)).toEqual([]);
+      return;
+    }
+    expect([...new Set(logins(extra).map((l) => l.audience))].sort()).toEqual([review]);
     expect(extra).toContain(`${LOGIN_RESTART_MARKER}=1`);
   });
 
@@ -226,11 +243,11 @@ describe.each(["github", "forgejo"] as const)("oidc.audience as a map: %s", (for
 });
 
 describe.each(["github", "gitlab", "forgejo"] as const)("one audience: %s", (forge) => {
-  it("a string or no audience logs in with one audience everywhere", () => {
+  it("a string or no audience logs in with it everywhere, and the applying jobs off GitHub with its apply form", () => {
     for (const oidc of [{ plan_role: PLAN, apply_role: APPLY }, { plan_role: PLAN, apply_role: APPLY, audience: "custom.example" }]) {
       const text = render(forge, oidc);
       const aud = oidc.audience ?? "sts.amazonaws.com";
-      if (forge === "gitlab") expect([...text.matchAll(/^\s+aud: (.*)$/gm)].map((m) => m[1]).every((a) => a === aud)).toBe(true);
+      if (forge === "gitlab") expect([...new Set([...text.matchAll(/^\s+aud: (.*)$/gm)].map((m) => m[1]))].sort()).toEqual([aud, `${aud}/apply`]);
       const asked = logins(text).map((l) => l.audience);
       expect(asked.length).toBeGreaterThan(0);
       expect(asked.every((a) => a === aud)).toBe(true);

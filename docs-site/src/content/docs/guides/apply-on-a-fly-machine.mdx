@@ -1,7 +1,6 @@
 ---
 title: Apply on a Fly Machine
 description: Start a Fly Machine for each apply, with a cloud role the machine takes with its own token.
-draft: true
 prompt: |
   Read https://intentius.io/terragucci/guides/apply-on-a-fly-machine/.
   Add `apply.runtime` with `on: fly` to terragucci.yml, write the fly profile in chant.config.ts, run `npx terragucci config check --json` and `npx terragucci init`, and open a pull request with the result.
@@ -10,6 +9,12 @@ prompt: |
 ---
 
 import { Steps } from '@astrojs/starlight/components';
+
+| Place | Apply identity stays off the forge's runner | A stolen start credential allows | Clean machine each run | The cloud's trust can name the applying job | Runs in your account | Measured start-up |
+|---|---|---|---|---|---|---|
+| Fly Machine (`fly`) | yes | any command in the app, with any cloud role its machines can take, and reading each machine's config | yes | yes: each applying job's machine has a name of its own | your Fly organization | 56 to 64 s |
+
+A stolen Fly token can run any command with the apply role, so guard the token as you guard the role. The applying jobs alone hold it. Through chant's own script it gets [no unapproved plan applied](/terragucci/guides/choose-where-applies-run/#the-machines-own-check). [Security by place](/terragucci/guides/choose-where-applies-run/#security-by-place) compares every choice.
 
 ## Result
 
@@ -32,10 +37,10 @@ A merge plans each wave and settles its gate in the forge. Each applying job the
 
    ```bash
    fly apps create acme-apply
-   fly tokens create deploy -a acme-apply
+   fly tokens create deploy -a acme-apply --expiry 720h
    ```
 
-   Store the token as `FLY_API_TOKEN` in the protected environment of the apply jobs. Whoever holds it can start a machine that takes the apply role.
+   The token expires after 30 days, so replace it before then. Store it as `FLY_API_TOKEN` in the applying jobs' environment, `terragucci-apply` or the environment's own, and `<environment>-apply` for a GitLab promote. [Identities and the start access](/terragucci/guides/choose-where-applies-run/#identities-and-the-start-access) has the settings on each forge. Its holder can run any image and command in the app and take every cloud role the app's machines can take.
 
 2. Build the image and push it:
 
@@ -101,6 +106,24 @@ A merge plans each wave and settles its gate in the forge. Each applying job the
 7. Merge a small change. The deciding job, `apply-wave-1`, plans the wave. The applying job starts the machine and shows its log.
 
 </Steps>
+
+## Output and timing
+
+One wave of two shares, run on 2026-12-28 through chant, the engine terragucci applies with. Two timed shell steps per share stood in for roots. The first column is the seconds since the command started, and account and app names are replaced:
+
+```text
+$ chant run wave --spec waves.json --wave 1 --on fly --profile wave --share 1
+   3.7 wave 1: wave-1-share-1 applies on the fly runtime, run a6c7d0ba-8a42-45c1-a640-1f4bc9262975, under jcs1-sha256:c1d185aa...
+  52.7 added 21 packages in 7s
+  56.1 blue: start 16:08:41 as arn:aws:sts::<account-id>:assumed-role/<app>-fly/<app>@891d659b4e2958
+  71.1 blue: wrote out/blue.txt at 16:08:56
+  72.7 gold: start 16:08:57 as arn:aws:sts::<account-id>:assumed-role/<app>-fly/<app>@891d659b4e2958
+  87.6 gold: wrote out/gold.txt at 16:09:12
+```
+
+The `as` part is the role each step ran under: the machine's own, taken with its own token.
+
+Four runs on machines with 1 CPU and 2 GB reached their first step 56, 57, 59 and 64 seconds after the command. This is one measurement in one region, with a plain Node.js image, and leaves out the machine's check of the approval. Add the time to pull your image and download your providers.
 
 ## After an upgrade
 

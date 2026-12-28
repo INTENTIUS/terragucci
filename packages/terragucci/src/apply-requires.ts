@@ -33,10 +33,11 @@ export async function checkApplyRequires(forge: PrForge, pr: number, head: strin
   const who = o.approvers;
   const view: PrForge = !who || !approved ? forge : {
     ...forge,
-    prApproved: async (n, h) => {
+    // chant asks with its own filter (approvedByOthers): the forge's rule, and whoever wrote or pushed the change left out.
+    prApproved: async (n, h, theirs) => {
       const f = await who();
       // An answer given without asking the forge counted nobody and left nobody out.
-      return "passed" in f ? { ...f, approvers: [], excluded: [] } : approved(n, h, f);
+      return "passed" in f ? { ...f, approvers: [], excluded: [] } : approved(n, h, { ...theirs, ...f, exclude: [...(f.exclude ?? []), ...(theirs?.exclude ?? [])] });
     },
     prMergeable: forge.prMergeable?.bind(forge),
     prUndiverged: forge.prUndiverged?.bind(forge),

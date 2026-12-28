@@ -110,9 +110,10 @@
  * `--json` on init, control, plan, drift, rollout, config check, config identities, forge check, guard check, query, audit, modules, templates and request prints one envelope
  * (see envelope.ts) instead of text.
  *
- * Exit codes: 0 done; 1 one or more projects or roots failed; 2 a usage or
- * config error; 3 waiting on an approval; 4 a wave's plans changed after
- * its approval, so it applied nothing.
+ * Exit codes, from chant's table (envelope.ts EXIT_HELP): 0 done; 1 one or
+ * more projects or roots failed, or a usage or config error; 2 drift found;
+ * 3 waiting on an approval; 4 a wave's plans changed after its approval, so
+ * it applied nothing; 5 to 9 as the help lists them.
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -135,7 +136,8 @@ import { SHARED_SUBJECT_TIP, sharedSubjectTip } from "./environment-tips";
 import { runCheckJob, type JobExpectation } from "./check-job";
 import { checkRunner } from "./check-runner";
 import { environmentTips, planApplyRunnerTip } from "./environment-tips";
-import { agentLoginWarning, configWarnings, APPLY_REQUIRES, APPLY_WHEN, APPROVALS, BINARIES, checkMode, ConfigError, FORGES, findConfig, forgeFromHost, GATES, gitlabPrApplyProblems, imageBase, imageMirror, loadConfig, normalizeGate, parseProjectKey, resolveProject, resolveRepo, responseTo, type ApplyRequire, type ApplyWhen, type Approval, type Binary, type ForgeName, type Gate, type GateName, type ProjectSettings, type TerragucciConfig } from "./config";
+import { agentLoginWarning, applyWhenOf, configWarnings, APPLY_REQUIRES, APPLY_WHEN, APPROVALS, BINARIES, checkMode, ConfigError, FORGES, findConfig, forgeFromHost, GATES, imageBase, imageMirror, loadConfig, normalizeGate, parseProjectKey, resolveProject, resolveRepo, responseTo, type ApplyRequire, type ApplyWhen, type Approval, type Binary, type ForgeName, type Gate, type GateName, type ProjectSettings, type TerragucciConfig } from "./config";
+import { ownedByChant, parseLine as parse, unknownFlags } from "./command-line";
 import { configDirectory } from "./config-lookup";
 import { configSchemaProblems } from "./config-schema";
 import { checkoutApproval, type ApprovalMode } from "./approval";
@@ -159,7 +161,8 @@ import { decidePlanLock, reached } from "./comment-apply";
 import { pushAgentChange, writePrompt } from "./agent-comment";
 import { checkCostLimit, recordOutcome, recordPushOutcome, AGENT_FEATURES, type AgentFeature, type AgentRunRecord } from "./agent-record";
 import { detectForge as detectPrForge } from "@intentius/chant/pr-forge";
-import { movedDefaults } from "./moved-defaults";
+import { applyTrustText, applyTrustWarnings } from "./apply-trust";
+import { movedDefaults, movedNotices, printMoved } from "./moved-defaults";
 import { artifactBytes, defaultBranchQuestions, fetchPlanReport, postReview, reviewSubject, writeReviewPrompt, REVIEW_INSTRUCTIONS } from "./review-agent";
 import { addressWarnings, detectForge, findRoots, modulesLeftOut, type WavesAfter } from "./detect";
 import { rootConfigOf, rootsInputProblems } from "./root-config";
@@ -186,7 +189,8 @@ import { describeEstate, estate } from "./estate";
 import { registrySources } from "./rollout/releases";
 import { audit, describeAudit } from "./audit";
 import { RenderError } from "./render";
-import { applyWave, branchRootProblems, parseBranches, parseGroups } from "./apply";
+import { applyWave, applyWaves, branchRootProblems, parseBranches, parseGroups } from "./apply";
+import { mixedWaveProblems } from "./apply-runtime";
 import { checkPolicyTests, checkRoot, checkSourcesResult, checkUnitPins, emitCheck } from "./check";
 import { ciBaseRef } from "@intentius/chant/ci-base";
 import { checkMirror, describeRecipe, planRecipe } from "./image-recipe";
@@ -207,8 +211,8 @@ import { configIdentities, describeForgeCheck, describeIdentities, forgeCheck, f
 import type { Fetch } from "./forge";
 import { renderText } from "./report/views";
 import { parseLayers, runStage } from "./report/stage";
-import { migrationFiles, migrationPipelineProblems, runMigrations, writeRevert } from "./migrate";
-import { applyRuntimeRepoProblems } from "./apply-runtime";
+import { migrationPipelineProblems, runMigrations, writeRevert } from "./migrate";
+import { settingsProblems, unreadSettings } from "./settings-check";
 import { exportState } from "./export";
 import { StoreError } from "@intentius/chant/object-store";
 import { StateSourceError } from "@intentius/chant-lexicon-terraform/state";
@@ -227,7 +231,7 @@ import { unlockState } from "./unlock";
 import { ephemeralCheck, ephemeralDown, ephemeralPrepare, ephemeralRecord, ephemeralSweep, ephemeralUp } from "./ephemeral";
 import { publishTarget, repoRoot, view, viewProject, viewReports, viewSource } from "./view";
 
-const USAGE = `usage:
+export const USAGE = `usage:
   terragucci init [--forge github|gitlab|forgejo] [--binary tofu|terraform|choudoufu] [--gate never|on-destructive|always] [--approval ledger|pr-review|sealed] [--signer <principal>] [--no-bucket-check] [--force] [--dry-run]
   terragucci import atlantis|digger|spacelift|env0 [<file>] [--forge github|gitlab|forgejo] [--apply-when merge|pull-request] [--force] [--dry-run]
   terragucci import terragrunt-scale [<dir>] [--force] [--dry-run]
@@ -383,27 +387,6 @@ function wholeFlag(name: string, v: string): number {
   return n;
 }
 
-function parse(argv: string[]): { cmd: string; flags: Record<string, string | true>; args: string[]; repeated: Record<string, string[]> } {
-  const [cmd = "", ...rest] = argv;
-  const flags: Record<string, string | true> = {};
-  const args: string[] = [];
-  // Every value of a flag given more than once (--where), in order; flags keeps the last.
-  const repeated: Record<string, string[]> = {};
-  for (let i = 0; i < rest.length; i++) {
-    const a = rest[i];
-    if (a.startsWith("--")) {
-      const eq = a.indexOf("=");
-      const k = eq < 0 ? a.slice(2) : a.slice(2, eq);
-      const v = eq < 0 ? undefined : a.slice(eq + 1);
-      if (v !== undefined) flags[k] = v;
-      else if (rest[i + 1] !== undefined && !rest[i + 1].startsWith("--") && !["force", "dry-run", "json", "terragrunt", "rest", "again", "poll", "no-cost", "check", "approval-status", "review", "commit", "stand-down", "publish", "no-open", "propose", "no-hook", "units", "self-hosted", "no-roots", "require-clouds", "pre-commit", "decide", "resume", "allow-skip", "checkout-release", "urgent", "apply", "plan-only"].includes(k)) flags[k] = rest[++i];
-      else flags[k] = true;
-      if (typeof flags[k] === "string") (repeated[k] ??= []).push(flags[k] as string);
-    } else args.push(a);
-  }
-  return { cmd, flags, args, repeated };
-}
-
 function onHeldFlag(v: string): "wait" | "refuse" {
   if (v !== "wait" && v !== "refuse") throw new ConfigError("--on-held must be wait or refuse");
   return v;
@@ -470,7 +453,7 @@ async function controlReconcile(cwd: string, flags: Record<string, string | true
   const config = await controlConfig(cwd, str(flags, "config"));
   if (!config) throw new ConfigError("control reconcile needs --config <file>");
   const mode = flags.apply === true ? "apply" : checkMode(str(flags, "mode") ?? "dry-run");
-  const outcomes = await reconcile(config, { mode, project: str(flags, "project") });
+  const outcomes = await reconcile(config, { mode, project: str(flags, "project"), announce: (key, lines) => printMoved(lines, `terragucci: ${key}`) });
   const code = outcomes.some((o) => o.status === "failed") ? 1 : 0;
   if (json) return emit(envelope("control reconcile", code, { mode, projects: outcomes }));
   console.log(describeReconcile(outcomes, mode));
@@ -592,6 +575,17 @@ export async function main(typed: string[]): Promise<number> {
 }
 
 async function run(argv: string[]): Promise<number> {
+  try {
+    return await runLine(argv);
+  } catch (e) {
+    // chant's parser refuses a flag no command of chant's takes, on a line it reads whole.
+    if (!(e instanceof Error && e.message.startsWith("Unknown flag: ") && ownedByChant(parse(argv)))) throw e;
+    console.error(`terragucci: ${argv[0]} does not take ${e.message.split("\n", 1)[0]!.slice("Unknown flag: ".length)}`);
+    return USAGE_EXIT;
+  }
+}
+
+async function runLine(argv: string[]): Promise<number> {
   const { cmd, flags, args, repeated } = parse(argv);
   const cwd = process.cwd();
   const json = flags.json === true;
@@ -628,6 +622,12 @@ async function run(argv: string[]): Promise<number> {
     // `release` and `pipeline` are chant's too: the release cut compiles each environment as `<release.bin> release compile --json` (chant#5474).
     const chantJson = ["action", "run", "promote", "rollback", "release", "pipeline"];
     if (json && !ENVELOPE_COMMANDS.includes(cmd) && !chantJson.includes(cmd)) throw new ConfigError(`--json is not available on ${cmd || "help"}`);
+    if (flags.help === true && !ownedByChant({ cmd, args })) {
+      console.log(USAGE);
+      return 0;
+    }
+    const unknown = unknownFlags({ cmd, args, flags });
+    if (unknown !== undefined) throw new ConfigError(unknown);
     switch (cmd) {
       case "init": {
         const forge = str(flags, "forge");
@@ -637,7 +637,7 @@ async function run(argv: string[]): Promise<number> {
         const approval = approvalFlag(str(flags, "approval"));
         const gate = gateFlag(str(flags, "gate"));
         const signer = str(flags, "signer");
-        const result = await init(cwd, { forge: forge as ForgeName, binary: binary as Binary, ...(gate ? { gate } : {}), ...(approval ? { approval } : {}), ...(signer ? { signer } : {}), ...(flags["no-bucket-check"] === true ? { bucketCheck: false } : {}), force: flags.force === true, dryRun: flags["dry-run"] === true });
+        const result = await init(cwd, { forge: forge as ForgeName, binary: binary as Binary, ...(gate ? { gate } : {}), ...(approval ? { approval } : {}), ...(signer ? { signer } : {}), ...(flags["no-bucket-check"] === true ? { bucketCheck: false } : {}), force: flags.force === true, dryRun: flags["dry-run"] === true, announce: (lines) => printMoved(lines) });
         if (json) return emit(envelope("init", 0, initJson(cwd, result, flags["dry-run"] === true)));
         console.log(describeInit(cwd, result, flags["dry-run"] === true));
         if (flags["dry-run"] === true) console.log("dry run: nothing was written");
@@ -1615,21 +1615,26 @@ async function run(argv: string[]): Promise<number> {
       case "ci": {
         const rest = argv.slice(argv.indexOf("ci") + 1);
         // evidence (terragucci issue 1413): the signing lines chant's plan note, plan-evidence and wave evidence jobs run.
-        if (args[0] === "evidence") return runChantInProcess(["ci", ...rest], TERRAGUCCI_WORDS);
+        // merge-request-job: GitLab's jobs of the default branch start the merge request's own pipeline, whose jobs run its code.
+        if (args[0] === "evidence" || args[0] === "merge-request-job") return runChantInProcess(["ci", ...rest], TERRAGUCCI_WORDS);
         // The CI files init writes, and `.chant/pipeline.ts` with them (./pipeline.ts), which `--check` compares.
         if (args.length === 0) {
           const path = str(flags, "config") ?? findConfig(cwd);
           if (!path) throw new ConfigError("terragucci ci writes the CI files from terragucci.yml, and there is none here; run terragucci init first");
-          const settings = resolveRepo(await loadConfig(resolve(path)));
-          const delivered = delivery(cwd, settings, pipelineRoots(cwd));
+          const own = await loadConfig(resolve(path));
+          const delivered = delivery(cwd, resolveRepo(own), pipelineRoots(cwd));
           if (delivered.problems.length) throw new ConfigError(delivered.problems.join("; "), delivered.problems);
-          // How the committed workflows deliver changes with these settings, or what keeps them on merge: said before the file is written or checked.
-          for (const l of [...delivered.kept, ...(deliveryChange(cwd, delivered.settings)?.lines ?? [])]) console.log(`terragucci ci: ${l}`);
+          // What keeps the repo on merge, and what changes with these settings: said before a file is written or checked. A check changes no default.
+          for (const l of delivered.kept) console.log(`terragucci ci: ${l}`);
+          const forge = delivered.settings.forge ?? detectForge(cwd)?.value;
+          const trust = flags.check === true || !forge ? undefined : applyTrustText(delivered.settings, pipelineRoots(cwd) ?? null, { file: relative(cwd, resolve(path)) || path, repoDir: cwd, forge });
+          const moved = movedNotices(cwd, own, delivered.settings, trust !== undefined ? { trust } : {});
+          printMoved(flags.check === true ? (moved.delivery?.lines ?? []) : moved.lines, "terragucci ci");
           const code = pipelineCommand(cwd, delivered.settings, { check: flags.check === true });
           if (flags.check === true || code !== 0) return code;
           // init reads the repository's own config, so a file --config names elsewhere writes the declaration alone.
-          const own = findConfig(cwd);
-          if (own === undefined || resolve(own) !== resolve(path)) {
+          const found = findConfig(cwd);
+          if (found === undefined || resolve(found) !== resolve(path)) {
             console.log(`terragucci ci: the workflows come from the repository's own terragucci.yml, so --config ${path} wrote none`);
             return 0;
           }
@@ -1818,6 +1823,8 @@ async function run(argv: string[]): Promise<number> {
         if (!path) throw new ConfigError("no terragucci config here; pass --config <file>");
         let problems: string[] = [];
         let warnings: string[] = [];
+        // `apply` of a repo something keeps on merge, with apply.when: merge set (./delivery.ts).
+        let keptApply: ProjectSettings["apply"];
         const tips: { rule: string; message: string }[] = [];
         let access: StateAccess | undefined;
         let approval: ApprovalMode | undefined;
@@ -1831,13 +1838,15 @@ async function run(argv: string[]): Promise<number> {
           // The shape detection finds in the repo refuses what init would: the same table, worded for that shape.
           const shape = config.projects ? undefined : detectShape(repoDir, resolveRepo(config));
           if (shape) problems.push(...shape.problems("config"));
-          // apply.runtime: the machine applies the roots the repository holds, and no state migration waits for a job with the plan identities.
-          if (shape) problems.push(...applyRuntimeRepoProblems(config, { kind: shape.kind, migrations: migrationFiles(repoDir).length > 0 }, "config").filter((p) => !problems.includes(p)));
+          // The check init makes before it writes, with the forge it would write for (./settings-check.ts).
+          if (shape) problems.push(...settingsProblems(config, { forge: config.forge ?? detectForge(repoDir)?.value, repo: { dir: repoDir, kind: shape.kind } }).filter((p) => !problems.includes(p)));
           // A root in two environments, or given identities by its environment and by a glob-keyed setting both, read from the roots found.
           // A control repo's environments are whole once each project's are merged over the defaults': check each project merged.
           for (const key of Object.keys(config.projects ?? {})) {
             try {
-              resolveProject(config, key);
+              const settings = resolveProject(config, key);
+              warnings.push(...unreadSettings(settings).map((l) => `projects["${key}"]: ${l}`));
+              problems.push(...settingsProblems(settings, { forge: settings.forge ?? forgeFromHost(parseProjectKey(key).host), where: `projects["${key}"]` }));
             } catch (e) {
               if (!(e instanceof ConfigError)) throw e;
               problems.push(...(e.problems ?? [e.message]));
@@ -1849,6 +1858,10 @@ async function run(argv: string[]): Promise<number> {
                 : shape.kind === "atmos" ? atmosInstances(await describeStacks(repoDir)).map((i) => i.path)
                   : findRoots(repoDir, config.roots);
             problems.push(...environmentRootProblems(found, config));
+          }
+          // apply.runtime.environments: a merge's wave applies on a machine or in the forge's jobs as a whole.
+          if (shape && problems.length === 0 && config.apply?.runtime?.environments && applyWhenOf(config) !== "release" && shape.kind === "roots") {
+            problems.push(...mixedWaveProblems(config, applyWaves((await shape.discover()).layers, config.waves?.canary), "config"));
           }
           // A root two secrets entries give the same variable, read from the roots found (a Terragrunt repo refuses secrets).
           if (shape && problems.length === 0 && config.secrets && shape.kind !== "terragrunt") {
@@ -1913,8 +1926,6 @@ async function run(argv: string[]): Promise<number> {
           }
           // Each earlier spelling of a key in chant's vocabulary, named with its key.
           for (const w of configWarnings(config)) if (!warnings.includes(w)) warnings.push(w);
-          // Each default that moved for this repository's config, with the setting that keeps the one before.
-          for (const n of movedDefaults(repoDir, config)) if (!warnings.includes(n)) warnings.push(n);
           // agent.token_env without agent.login: the agent's account can approve a change (./involved.ts).
           for (const agent of [config.agent, ...Object.values(config.projects ?? {}).map((p) => (p as { agent?: typeof config.agent }).agent)]) {
             const w = agentLoginWarning(agent);
@@ -1925,17 +1936,18 @@ async function run(argv: string[]): Promise<number> {
             const plain = shape && problems.length === 0 && shape.kind !== "terragrunt" && shape.kind !== "atmos";
             const delivered = delivery(repoDir, resolveRepo(config), plain ? findRoots(repoDir, config.roots) : undefined);
             problems.push(...delivered.problems);
+            if (delivered.kept.length > 0) keptApply = delivered.settings.apply;
             const change = deliveryChange(repoDir, delivered.settings);
-            warnings.push(...[...delivered.kept, ...(change?.lines ?? [])].map((l) => l.trim()));
+            warnings.push(...[...delivered.kept, ...(change?.lines ?? [])].map((l) => l.trim()), ...unreadSettings(delivered.settings));
           }
+          // Each default that moved for this repository's config, with the setting that keeps the one before. A repo kept on merge is read as one that says so.
+          for (const n of movedDefaults(repoDir, { ...config, ...(keptApply ? { apply: keptApply } : {}) })) if (!warnings.includes(n)) warnings.push(n);
+          // The trust each apply identity needs, until identity.apply_trust confirms it.
+          if (problems.length === 0) warnings.push(...applyTrustWarnings(config, repoDir, relative(cwd, resolve(path)) || path, shape && shape.engine === "per-root" && shape.kind !== "atmos" && shape.kind !== "terragrunt" ? findRoots(repoDir, config.roots) : null, shape?.kind === "terragrunt"));
           // The approval mode this checkout holds, and where it comes from; a wave reads it at base.
           approval = checkoutApproval(dirname(resolve(path)), config);
-          // A repo's forge, when the config does not name it, is the one init would detect.
           // Migrations need a generated pipeline whose apply jobs may write chant/lifecycle.
           problems.push(...migrationPipelineProblems(dirname(resolve(path))));
-          if (!config.forge && (config.apply?.when === "pull-request" || config.agent?.comment || config.review?.agent) && detectForge(dirname(resolve(path)))?.value === "gitlab") {
-            problems.push(...gitlabPrApplyProblems(config as Record<string, unknown>, "config"));
-          }
         } catch (e) {
           if (!(e instanceof ConfigError)) throw e;
           problems = e.problems ?? [e.message];

@@ -1,7 +1,6 @@
 ---
 title: Apply on AWS CodeBuild
 description: Start a CodeBuild build in your AWS account for each apply, under the project's service role.
-draft: true
 prompt: |
   Read https://intentius.io/terragucci/guides/apply-on-aws-codebuild/.
   Add `apply.runtime` with `on: aws` to terragucci.yml, write the aws profile in chant.config.ts, run `npx terragucci config check --json` and `npx terragucci init`, and open a pull request with the result.
@@ -10,6 +9,12 @@ prompt: |
 ---
 
 import { Steps } from '@astrojs/starlight/components';
+
+| Place | Apply identity stays off the forge's runner | A stolen start credential allows | Clean machine each run | The cloud's trust can name the applying job | Runs in your account | Measured start-up |
+|---|---|---|---|---|---|---|
+| AWS CodeBuild (`aws`) | yes | any command as the project's service role; the credential is a short-lived role over OIDC | yes | the project, shared by every job that uses it | your AWS account | 45 and 71 s |
+
+A stolen start role can run any command as the project's service role, so guard it as you guard the service role. The applying jobs alone take it. Through chant's own script it gets [no unapproved plan applied](/terragucci/guides/choose-where-applies-run/#the-machines-own-check). [Security by place](/terragucci/guides/choose-where-applies-run/#security-by-place) compares every choice.
 
 ## Result
 
@@ -48,7 +53,7 @@ A merge plans each wave and settles its gate in the forge. Each applying job the
    | `codebuild:StartBuild`, `codebuild:StopBuild`, `codebuild:BatchGetBuilds`, `codebuild:ListBuildsForProject` | the project |
    | `logs:GetLogEvents` | the project's log group |
 
-   Anyone who may start a build in the project can run commands as its service role, so guard the start role as you guard the service role.
+   Anyone who takes the start role can run any command as the project's service role. [The policy on chant's page](https://intentius.io/chant/lexicons/aws/runtime/#start-builds-from-ci) keeps it to the project, its role and its image.
 
 3. Keep a git token in Secrets Manager. The build clones the repository and pushes its record to [`chant/lifecycle`](/terragucci/concepts/glossary/#chantlifecycle) with it:
 
@@ -103,6 +108,25 @@ A merge plans each wave and settles its gate in the forge. Each applying job the
 8. Commit `terragucci.yml`, `chant.config.ts` and the files `init` wrote, and merge them. Then merge a small change. The deciding job, `apply-wave-1`, plans the wave. The applying job starts the build and follows its log.
 
 </Steps>
+
+## Output and timing
+
+One share of a wave, run on 2026-12-28 through chant, the engine terragucci applies with. Two timed shell steps stood in for roots. The first column is the seconds since the command started, `[Container]` lines are left out, and account and project names are replaced:
+
+```text
+$ chant run wave --spec waves-aws.json --wave 1 --on aws --profile wave --share 1
+   5.6 wave 1: wave-1-share-1 applies on the aws runtime, run abe29749-6fb0-4ee8-b709-02d7ac9b242e, under jcs1-sha256:c1d185aa...
+   5.8 aws: build <project>:73686ffe-... is PROVISIONING
+  42.8 added 21 packages in 11s
+  44.8 blue: start 16:10:19 as arn:aws:sts::<account-id>:assumed-role/<project>-build/AWSCodeBuild-73686ffe-...
+  60.4 blue: wrote out/blue.txt at 16:10:34
+  60.4 gold: start 16:10:35 as arn:aws:sts::<account-id>:assumed-role/<project>-build/AWSCodeBuild-73686ffe-...
+  74.5 gold: wrote out/gold.txt at 16:10:50
+```
+
+The `as` part is the role each step ran under: the project's service role.
+
+The wave's two builds, on CodeBuild's small size, reached their first step 45 and 71 seconds after the command. This is one measurement in one region, and leaves out the build's check of the approval. Add the time to pull your image and download your providers.
 
 ## Related
 

@@ -15,14 +15,14 @@ Every terragucci stage is a job in your CI, so the controls you already run deci
 | Need | Comes from |
 |---|---|
 | SSO | the forge's sign-in: SAML or OIDC on GitHub, SAML on GitLab, LDAP or OAuth2 on Forgejo; Slack's or Teams' own sign-in for chat approvals |
-| RBAC | forge permissions and branch protection for the code, the `approval` mode for gated waves, and cloud IAM for what each job's role reaches |
+| RBAC | forge permissions and branch protection for the code, the `approval` mode for gated waves, and cloud IAM for the reach of each job's role |
 | Audit | the [audit trail](/terragucci/reference/audit-trail/): each approval with its approver, digest and time, and the apply that used it |
 
 The signers file and `policy.override` are the only lists of people terragucci reads; both live in the repo. Offboarding someone takes them off the forge and chat workspace and out of both lists.
 
 ## Actions
 
-Each row names who may take the action, what enforces it, and the key that changes it. A key marked "at base" is read from the applied commit's first parent, so a pull request that edits it is decided by the default branch's value.
+Each row names who may take the action, the control that enforces it, and the key that changes it. A key marked "at base" is read from the applied commit's first parent, so a pull request that edits it is decided by the default branch's value.
 
 | Action | Who may | Enforced by | Set by |
 |---|---|---|---|
@@ -37,15 +37,15 @@ Each row names who may take the action, what enforces it, and the key that chang
 | Answer a decision point, with `apply.point` | the point's deciders, to its quorum; a relayed click counts as the clicker, and an agent counts for nobody | chant's points | `apply.point` and the workspace's points file, at base |
 | Approve from Slack or Teams | the chat platform's sign-in, the user's line in the signers file, and a relay token that can only approve; under `sealed` the relay records nothing ([relay checks](/terragucci/reference/threat-model/#the-chat-relay)) | the relay, in your cloud | `notify.relay` |
 | Approve a state migration | `terragucci approve <name>` from a checkout, signed under `sealed`; a pull request review and a chat click never count | wave 1's job | `approval`, at base |
-| Approve a pull request's ephemeral environment | `terragucci approve ephemeral <n>`, signed under `sealed` | the `ephemeral-check` job, before the job with the apply identity starts | `ephemeral` and `approval`, at base |
+| Approve a pull request's ephemeral environment | `terragucci approve ephemeral <n>`, signed under `sealed` | the `ephemeral-check` job, before the job that applies starts. That job takes `identity.ephemeral`, an identity for these environments alone | `ephemeral`, `identity.ephemeral` and `approval`, at base |
 | Override a policy denial | the people `policy.override` lists, or an entry for the root and the rules that denied it; a role in an entry counts only under `sealed` ([scoped overriders](/terragucci/reference/policy/#scoped-overriders)) | the wave's job | `policy.override`, at base |
-| Change what the policy holds, releases or denies | whoever merges the change: a pull request's own policy edits take effect once it merges | branch protection | `policy` and the policy directory, at base |
-| Apply | the apply role, whose trust names the default branch alone; with `environments` or `oidc.roles`, a role per environment ([Scoping by environment](#scoping-by-environment)) | the cloud's trust | `oidc` |
+| Change the policy's holds, releases and denials | whoever merges the change: a pull request's own policy edits take effect once it merges | branch protection | `policy` and the policy directory, at base |
+| Apply | the apply role, whose trust accepts an apply job's own token and refuses a plan job's ([The apply job's token](/terragucci/reference/threat-model/#the-apply-jobs-token)); with `environments` or `oidc.roles`, a role per environment ([Scoping by environment](#scoping-by-environment)) | the cloud's trust | `oidc` |
 | Read or write a state | cloud IAM on each role's state keys; `config check` warns when one role reaches two environments | the cloud | the roles' policies |
 | Release a state lock a killed job left | anyone whose own cloud identity can reach the lock, once an approval the mode counts names its ID | `state unlock`, which first checks that no run older than the lock is alive | `approval` |
 | Export a state version | anyone whose own cloud identity can read the state, once someone other than the requester approved the request ([export](/terragucci/guides/export-a-state-version/)) | `state export` | `approval` |
 | Agents and MCP | write access to start an agent from a comment; no forge token and no cloud role in the agent's step, and its change comes back as a commit that plans like any other. `terragucci mcp` reads with its own environment's credentials and refuses approve ([agents](/terragucci/guides/agent-read-over-mcp/)) | the forge and the agent's push job | `agent` |
-| Propose a change over MCP, `terragucci mcp --propose` | an agent connected to it, with the forge token the server starts with: push a branch other than the default branch, `chant/lifecycle` and the `apply.branches` branches, open a pull request from it, and comment `/terragucci plan`. No tool approves, applies, overrides or merges, and the pull request plans and waits at the gate like any other ([propose over MCP](/terragucci/guides/agent-propose-over-mcp/)) | the server's tools, and what the server's token may do on the forge | the token in the server's environment |
+| Propose a change over MCP, `terragucci mcp --propose` | an agent connected to it, with the forge token the server starts with: push a branch other than the default branch, `chant/lifecycle` and the `apply.branches` branches, open a pull request from it, and comment `/terragucci plan`. No tool approves, applies, overrides or merges, and the pull request plans and waits at the gate like any other ([propose over MCP](/terragucci/guides/agent-propose-over-mcp/)) | the server's tools, and the rights of the server's token on the forge | the token in the server's environment |
 | Apply from a coding agent's own shell | whatever cloud credentials that shell holds. The agent guard refuses the binaries' apply, destroy, import, state edits and `-auto-approve` in a pipeline root, and a hook refuses them in Claude Code's Bash tool; it does not stop a binary run by another path, from a script, or once the agent edits the hook or `PATH` ([guard refusals](/terragucci/guides/agent-propose-over-mcp/#guard-refusals)) | the credentials: a plan role that cannot write, state roles per environment, and approvals bound to the plan digest | `terragucci guard install`, committed with the repo |
 
 ## Approval modes
@@ -59,17 +59,17 @@ Under `approval: ledger`, the default, an approval line names whoever git says w
 | Mode | Counts | Setup | Proves |
 |---|---|---|---|
 | `ledger` (default) | any approval of the digest on [`chant/lifecycle`](/terragucci/concepts/glossary/#chantlifecycle), signed or not | none | that the approved plan is the plan that applied |
-| `pr-review` | as under `ledger`, or the merged pull request's approval of its head by a writer who had no hand in the change (on GitLab, a Developer or above, after the merge request's latest push), when the wave plans what the review saw | none; optionally require `terragucci/approval` in branch protection on GitHub and Forgejo, or an approval rule on GitLab | as `ledger`, plus a forge review by someone other than the author, under their forge identity and so under your SSO |
+| `pr-review` | as under `ledger`, or the merged pull request's approval of its head by a writer who had no hand in the change (on GitLab, a Developer or above, after the merge request's latest push), when the wave's plans are the reviewed ones | none; optionally require `terragucci/approval` in branch protection on GitHub and Forgejo, or an approval rule on GitLab | as `ledger`, plus a forge review by someone other than the author, under their forge identity and so under your SSO |
 | `sealed` | only an approval sealed with `terragucci approve --sign` by a key the [signers file](/terragucci/guides/approve-a-wave/#set-up-the-signers-file) at base lists for its approver | a signers file; `init` lists each wave under [`identity.gates`](/terragucci/concepts/glossary/#identitygates) | as `ledger`, plus an ssh signature by a key the signers file lists for that approver |
 
-The mode is read at base, as are the signers file and [`chant.workspace.json`](/terragucci/concepts/glossary/#chantworkspacejson). `approval: { mode: ledger, require_signed: true }` refuses every unsigned approval on the ledger. [Approve a waiting wave](/terragucci/guides/approve-a-wave/#approval-modes) says which mode is in force when the key is unset, the [approvals runbook](/terragucci/guides/approvals-runbook/) covers day-to-day use, and the [threat model](/terragucci/reference/threat-model/#approval-modes) what each mode stops.
+The mode is read at base, as are the signers file and [`chant.workspace.json`](/terragucci/concepts/glossary/#chantworkspacejson). `approval: { mode: ledger, require_signed: true }` refuses every unsigned approval on the ledger. [Approve a waiting wave](/terragucci/guides/approve-a-wave/#approval-modes) says which mode is in force when the key is unset, the [approvals runbook](/terragucci/guides/approvals-runbook/) covers day-to-day use, and the [threat model](/terragucci/reference/threat-model/#approval-modes) the attacks each mode stops.
 
 ## Secrets and who holds them
 
 | Secret | Held by | Never held by |
 |---|---|---|
-| the forge token `token_env` names | the rollout job and `respond --mode apply` on GitHub and Forgejo, whose other jobs use the run's own token; on GitLab, every generated job, as `TG_TOKEN`, and the wave jobs as `CHANT_FORGE_TOKEN` | the steps that run a pull request's code ([forge tokens](/terragucci/reference/environment/#forge-tokens)) |
-| the merge token, `apply.merge_token_env` | the `pr-merge` job; on GitLab also the comments job, in the `terragucci-merge` environment | every job that runs a pull request's code |
+| the forge token `token_env` names | the rollout job and `respond --mode apply` on GitHub and Forgejo, whose other jobs use the run's own token; on GitLab, scoped to the environment `terragucci-forge`, the jobs that name it, as `TG_TOKEN`, and the wave jobs as `CHANT_FORGE_TOKEN` | the steps that run a pull request's code ([forge tokens](/terragucci/reference/environment/#forge-tokens)) |
+| the merge token, `apply.merge_token_env` | the `pr-merge` job; on GitLab also the comments job, and any other job in the environment `terragucci-forge` | every job that runs a pull request's code |
 | `agent.token_env` | the agent's push jobs | the agent's own step |
 | the relay token | the relay, in your cloud, which refuses one that administers the repo, may push to the default branch or, on GitLab, has the `api` scope | every generated job |
 | an approver's signing key | the approver's own machine | every job and the relay |
@@ -86,12 +86,24 @@ The mode is read at base, as are the signers file and [`chant.workspace.json`](/
 | `environments` on GitHub, each apply role trusting its environment's subject | kept apart: the job's token names its forge environment, whose deployment branch rule keeps other branches out |
 | `environments` on GitLab | kept apart on AWS by each environment's `oidc.audience`, and on GCP and Azure by the token's environment claims |
 | `environments` on Forgejo | not kept apart: every job of one ref carries the same subject; use a repo or a protected branch per environment |
-| `oidc.roles` without `environments`, on any forge | not kept apart: the groups' jobs run in no forge environment and carry the default branch's subject. A role per environment keeps a root from using another environment's identity by accident; it does not stop code in one group's job from assuming another group's role. `config check` names the groups ([`terragucci-shared-subject`](/terragucci/reference/tips/#terragucci-shared-subject)) |
+| `oidc.roles` without `environments`, on any forge | not kept apart: the groups' jobs carry the same token: on GitHub the environment `terragucci-apply`, on GitLab and Forgejo the default branch's subject and the apply audience. A role per environment keeps a root from using another environment's identity by accident; it does not stop code in one group's job from assuming another group's role. `config check` names the groups ([`terragucci-shared-subject`](/terragucci/reference/tips/#terragucci-shared-subject)) |
 | a Terragrunt repo | one job per wave, holding every unit's roles |
 
 The wave's deciding job holds every environment's plan identities and no apply identity. [Separate environments](/terragucci/guides/separate-environments/) has the forge and cloud settings for each row, and `terragucci forge check` reads them back.
 
+## Cloud trust
+
+Each cloud decides which jobs may take an identity, by the claims of the job's OIDC token:
+
+| Identity | Its trust accepts |
+|---|---|
+| plan | the pull request's plan job, and on the default branch the re-plan, deciding, `confirm` and drift jobs |
+| apply | an apply job's own token: on GitHub the environment `terragucci-apply` or the one `environments` names, on GitLab and Forgejo the apply audience |
+| `identity.ephemeral` | the jobs that apply and destroy a pull request's copy: on GitHub the environment `terragucci-review`, on GitLab and Forgejo the review audience |
+
+`terragucci config identities` prints each trust in full, and `terragucci forge check` compares it with your cloud's. A pull request's code never starts with a token the apply trust accepts. The [threat model](/terragucci/reference/threat-model/#pull-request-code) says how each forge holds that, with its limits on GitLab and Forgejo. After an upgrade, [write the pipeline and update the trust together](/terragucci/reference/threat-model/#update-the-trust-after-an-upgrade).
+
 ## Next
 
-- [Threat model](/terragucci/reference/threat-model/): what each job can reach and what each mode stops.
+- [Threat model](/terragucci/reference/threat-model/): the reach of each job and the attacks each mode stops.
 - [Feature checklist](/terragucci/standards/tacos-guru/): where this answers the RBAC & SSO criterion.

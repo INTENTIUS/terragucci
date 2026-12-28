@@ -478,16 +478,16 @@ OUT
 
   pr-apply)
     # main applies merge requests before they merge, with the merge token in a
-    # variable that only the terragucci-merge environment's jobs read.
+    # variable that only the terragucci-forge environment's jobs read.
     clone_main "$WORK/tree"
     printf 'apply:\n  when: pull-request\n  merge: auto\n  merge_token_env: TERRAGUCCI_MERGE_TOKEN\n' >> "$WORK/tree/terragucci.yml"
     (cd "$WORK/tree" && "$TERRAGUCCI" init >/dev/null 2>&1) || fail "terragucci init failed with apply.when: pull-request"
     grep -q '^mr-apply:$' "$WORK/tree/.gitlab/terragucci.yml" || fail "the pipeline init wrote has no mr-apply job"
     sha="$(gl_push "$WORK/tree" main "Apply merge requests before they merge")"
     wait_pipeline "$sha" push
-    api -o /dev/null -X DELETE "$P/variables/TERRAGUCCI_MERGE_TOKEN?filter%5Benvironment_scope%5D=terragucci-merge" 2>/dev/null || true
+    api -o /dev/null -X DELETE "$P/variables/TERRAGUCCI_MERGE_TOKEN?filter%5Benvironment_scope%5D=terragucci-forge" 2>/dev/null || true
     api -o /dev/null -X POST "$P/variables" --data-urlencode "key=TERRAGUCCI_MERGE_TOKEN" --data-urlencode "value=$TOKEN" \
-      --data-urlencode "environment_scope=terragucci-merge" --data-urlencode "protected=false" --data-urlencode "masked=true" \
+      --data-urlencode "environment_scope=terragucci-forge" --data-urlencode "protected=false" --data-urlencode "masked=true" \
       || fail "could not set TERRAGUCCI_MERGE_TOKEN"
     # A reviewer other than the merge request's author approves its head.
     uid="$(api "$URL/api/v4/users?username=reviewer" | jq -r '.[0].id // empty')"

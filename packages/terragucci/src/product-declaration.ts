@@ -17,6 +17,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileS
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { planIdentityJobName } from "@intentius/chant/ci-identity-handover";
 import { jobBlocks } from "@intentius/chant/ci-own-jobs";
 import { productStatusContext, resolveProductWords, type CiProductStage } from "@intentius/chant/ci-product";
 import { supported, type JobIdentity, type ProductCliResult, type ProductDeclaration, type ProductScenario, type RenderedProduct, type Support } from "@intentius/chant/product/contract";
@@ -197,8 +198,11 @@ async function render(forge: ForgeName, scenario: ProductScenario): Promise<Rend
   const words = resolveProductWords(WORDS);
   const all = [...jobs.values()].join("\n");
   const held = (name: RegExp): JobIdentity | undefined => {
-    const block = [...jobs].find(([job]) => name.test(job))?.[1];
-    return block === undefined ? undefined : identityOf(block);
+    const found = [...jobs].find(([job]) => name.test(job));
+    if (found === undefined) return undefined;
+    // On Forgejo a job that runs a pull request's code holds the identity its `<job>-identity` job traded for (./cloud-login.ts splitIdentity).
+    const traded = forge === "forgejo" ? jobs.get(planIdentityJobName(found[0])) : undefined;
+    return identityOf([found[1], traded ?? ""].join("\n"));
   };
   const credentials = { plan: held(/^plan$/), "before-merge-plan": held(/^apply-wave-1-plan$/), "plan-note": held(/^plan-note$/), apply: held(!scenario.host ? /^apply-wave-1$/ : scenario.applyMode === "release" ? /^promote-.*-share-1$/ : /^apply-wave-1-share-1$/), drift: held(/drift/), ephemeral: ephemeralHeld(held) };
   return {
