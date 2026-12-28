@@ -73,6 +73,8 @@ projects:
 
 `--apply` never writes a default branch and runs no `terraform apply`. One project failing does not stop the others; the command names it and exits 1. A later run opens a pull request only where something changed.
 
+When a project's new pipeline delivers another way than its committed one, such as from a release where it applied on merge, the preview, the `--json` output and the pull request all say so. They name the setting that keeps the committed way: `apply: { when: merge }` under the project.
+
 The pull request carries:
 
 | File | Holds |

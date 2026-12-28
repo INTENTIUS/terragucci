@@ -7,7 +7,7 @@ prompt: |
   Read only. Never apply, approve (a pull request review or `terragucci approve`), override a policy denial (`terragucci override`), use `--mode apply`, or merge; never touch `.chant/allowed_signers` or `chant/lifecycle`.
 ---
 
-Run `npx terragucci <command>` anywhere in a repo ([config lookup](/terragucci/reference/config/#config-lookup)); a generated pipeline calls the same commands.
+Run `npx terragucci <command>` anywhere in a repo ([config lookup](/terragucci/reference/config/#config-lookup)); a generated pipeline calls the same commands. A flag the command does not take is a usage error: the command does nothing, names the flags it takes and exits 1. `--help` prints the command list.
 
 | Command | Does |
 |---|---|
@@ -88,6 +88,8 @@ terragucci init [--forge github|gitlab|forgejo] [--binary tofu|terraform|choudou
 | `--force` | overwrite a pipeline file or `terragucci.components.json` terragucci did not write; on GitLab that is `.gitlab/terragucci.yml`, never your `.gitlab-ci.yml`. With `--gate`, replace a different `gate:` in the config |
 
 A flag detection would not reach goes into a new `terragucci.yml`. For `--forge`, `--binary` and `--approval`, an existing config file is never edited: `init` exits 1 and names the line to add, such as `binary: terraform`. A key already set there wins.
+
+In a repo with a committed pipeline, `init` prints each [default that moved](/terragucci/guides/upgrade-terragucci/#defaults-that-moved) on stderr before it writes, `--dry-run` included.
 
 `--gate` is written even when it names the default, and it is the one flag `init` writes into an existing config:
 
@@ -216,6 +218,8 @@ terragucci control reconcile [--config <file>] [--apply] [--project <host/path>]
 ```
 
 `--config` defaults to [the nearest config file](/terragucci/reference/config/#config-lookup). The command prints each project's change. `--apply` opens a pull request per changed project and never runs `terraform apply` ([glossary](/terragucci/concepts/glossary/#words-that-mean-something-else-in-terraform)). Accepted as well: `terragucci reconcile`, and `--mode apply` for `--apply`. `--project` limits the run to one project.
+
+A project whose files change also gets a line on stderr for each [default that moved](/terragucci/guides/upgrade-terragucci/#defaults-that-moved). A pull request that changes how the project delivers says so in its text, with the setting that keeps the committed way.
 
 ## generate
 
@@ -460,7 +464,7 @@ Both jobs run from the default branch and take no cloud identity. Only the step 
 terragucci fmt [--binary <b>] [--terragrunt]
 ```
 
-Formats the working tree and commits nothing: the binary's `fmt -recursive .`, and with `--terragrunt` also `terragrunt hcl fmt`. The pipeline's `fmt` job is chant's commit job, which runs this after a check finds formatting, then commits and pushes the change ([`respond.fmt`](/terragucci/reference/responses/)). The job's steps run as `terragucci commit prepare|run|land`, which chant answers.
+Formats the directory you run it in, with every directory below it, and commits nothing: the binary's `fmt -recursive .`, and with `--terragrunt` also `terragrunt hcl fmt`. The pipeline's `fmt` job is chant's commit job, which runs this after a check finds formatting, then commits and pushes the change ([`respond.fmt`](/terragucci/reference/responses/)). The job's steps run as `terragucci commit prepare|run|land`, which chant answers.
 
 ## respond
 
@@ -607,7 +611,7 @@ chant's `components` commands in terragucci's words. chant's `plan-note` job run
 terragucci ci [--force] [--check] [--config <file>]
 ```
 
-Writes the CI files again from `terragucci.yml`: the workflows, the waves spec and the other files they read. `init` writes the same files when it sets a repository up. `--force` replaces a workflow terragucci did not write.
+Writes the CI files again from `terragucci.yml`: the workflows, the waves spec and the other files they read. `init` writes the same files when it sets a repository up. `--force` replaces a workflow terragucci did not write. Like `init`, it first prints each [default that moved](/terragucci/guides/upgrade-terragucci/#defaults-that-moved) on stderr.
 
 With `promotion`, `.chant/pipeline.ts` is one of them, with one stage per environment ([Stages](/terragucci/reference/config/#stages)). Each stage's waves are the committed waves spec's, cut to the environment's roots, so run `terragucci init` first. `--check` compares that file alone, writes nothing, and exits 1 with the lines that differ. The environments' `config`, `secrets` and `imports`, and `config_sets`, go to `ci.environmentSets` in `chant.workspace.json` the same way.
 
@@ -896,7 +900,7 @@ The [drift agent](/terragucci/guides/agent-fix-drift/)'s jobs are chant's `terra
 terragucci config check [--config <file>]
 ```
 
-Lists every problem. [The config keys](/terragucci/reference/config/) names the files it reads. A repo with [migration files](/terragucci/reference/migration-files/) is also a problem when its generated GitHub pipeline has an apply job that may not write `chant/lifecycle`; the message names the jobs and `terragucci init`, which writes the pipeline again.
+Lists every problem, with the same rules `init` applies to the settings. The forge is the config's `forge`, or the one the remote names. [The config keys](/terragucci/reference/config/) names the files it reads. A repo with [migration files](/terragucci/reference/migration-files/) is also a problem when its generated GitHub pipeline has an apply job that may not write `chant/lifecycle`; the message names the jobs and `terragucci init`, which writes the pipeline again.
 
 ```text
 terragucci.yml: ok
@@ -910,6 +914,13 @@ With [`oidc.roles`](/terragucci/reference/pipeline/#credentials) in a repo of pl
 | a role is the role of two environments | the same role ARN in two globs, or a glob and the pair; it reaches the state of each |
 | a root reads the state of another environment's root | its `terraform_remote_state` names that root's state key, so its roles must reach that state |
 | a root matches no glob and `oidc` names no pair | the root plans and applies with no AWS role |
+
+It also warns about two settings that no job reads, and `init` prints the same as notes:
+
+| Setting | Read when |
+|---|---|
+| `promote.approval` | `apply.when` is `release` |
+| an AWS or GCP apply identity | `apply.runtime` is unset; with it, the machine applies with the identity of its profile |
 
 Under `terragrunt.credentials` it warns when one role serves two unit globs.
 
@@ -1237,6 +1248,8 @@ terragucci check-sources <dir>|--units [--config <file>] [--base <ref>]
 | `check-pins` | the same pin check on each Terragrunt unit's `terraform { source }`; prints nothing without `modules.require: attested` |
 | `check-policy` | runs the policy's tests when `policy` is set |
 | `check-sources` | checks a root's module sources and providers against [`sources`](/terragucci/guides/write-a-policy/#allow-only-listed-sources), read at `--base`, before its `init`; `--units` checks every Terragrunt unit instead; prints nothing without the key |
+
+`<dir>` is a path from the directory you run the command in, so `check-root .` checks the root you are in.
 
 Each appends to `terragucci-check/report.md`, and the generated `tf-check` job runs them, `check-sources` only when `sources` is set. See [Stages](/terragucci/reference/stages/#check).
 

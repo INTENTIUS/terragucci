@@ -22,7 +22,7 @@ $ terragucci plan
 terragucci: using ../../terragucci.yml; before, a run here used no config
 ```
 
-The plan, the state locks, the names on the ledger and the files written by default are the same as from the config's directory. On the command line, a root or a glob is spelled as `terragucci.yml` spells it. A path given to a file flag, such as `--out`, starts from the directory you are in. `guard` and `install` run where you are.
+The plan, the state locks, the names on the ledger and the files written by default are the same as from the config's directory. On the command line, a root or a glob is spelled as `terragucci.yml` spells it. A root spelled as a path, such as `.` or `../prod`, starts from the directory you are in. So does a path given to a file flag, such as `--out`, and the directory given to `check-root`, `check-sources` or `modules adopt`. `fmt`, `guard` and `install` run where you are.
 
 ## Schema
 
@@ -356,7 +356,7 @@ apply:
 
 | Setting | Does | Allowed on |
 |---|---|---|
-| `when: release` | a merge applies nothing and cuts a release; each environment of `promotion`, the first one included, applies it when a person promotes it there. The default with `promotion`, which it needs; see [Apply from a release](#apply-from-a-release) | every forge, plain roots |
+| `when: release` | a merge applies nothing and cuts a release; each environment of `promotion`, the first one included, applies it when a person promotes it there. The default with `promotion`; without `promotion`, `config check`, `init` and `ci` refuse it. See [Apply from a release](#apply-from-a-release) | every forge, plain roots |
 | `when: merge` | the default without `promotion`: only merged code applies, and the apply role never meets a pull request's code | every forge |
 | `when: pull-request` | a writer's `/terragucci apply [wave-<n>]` on the open pull request applies its head, and its roots stay [locked](/terragucci/guides/apply-before-merge/#locks) until merge or close; after the merge, `terragucci/apply` fails if any root still plans a change | every forge, plain roots and Terragrunt repos, not with `waves.jobs`; each apply identity needs a plan identity beside it, which plans the waves; on GitLab it needs `comments` and `merge_token_env` ([GitLab](#apply-before-merge-on-gitlab)) |
 | `merge: manual` | a person merges | `when: pull-request` only; `config check` refuses `merge` without it |
@@ -446,7 +446,7 @@ apply:
     issuer: https://oidc.fly.io/acme
 ```
 
-With `apply.runtime`, each applying job of a merge, of a [pull request before its merge](#apply-before-merge) or of a [promote](#apply-from-a-release) starts a machine in your own account, and the machine applies with the identity of its profile. No job of the forge takes an apply identity. Unset, the waves apply in the forge's jobs. [Choose where applies run](/terragucci/guides/choose-where-applies-run/) compares the places and has the steps.
+With `apply.runtime`, each applying job of a merge, of a [pull request before its merge](#apply-before-merge) or of a [promote](#apply-from-a-release) starts a machine in your own account, and the machine applies with the identity of its profile. No job of the forge takes an apply identity, and `config check` and `init` warn about an AWS or GCP one that is set. Unset, the waves apply in the forge's jobs. [Choose where applies run](/terragucci/guides/choose-where-applies-run/) compares the places and has the steps.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -670,6 +670,8 @@ Every promote plans again in the environment it applies to. A wave nobody approv
 | `promotion` | the plans of every wave in the environment | the promote stops before anything applies, exit 4 |
 
 `promotion` plans every wave before the first one applies. Where a root reads the state of a root in an earlier wave, that state has to exist, so roll the first release out with another value.
+
+`promote.approval` is read with `apply.when: release` alone. With another value, `config check` and `init` print a warning.
 
 A component keeps one name in every environment, such as `envs-network` for `envs/dev/network` and `envs/prod/network`. When two roots of one environment make the same name, name the root the component applies there:
 

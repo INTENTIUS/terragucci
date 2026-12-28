@@ -36,6 +36,8 @@ Nothing requires an upgrade on a schedule. The pipeline is a static file that ru
 
    `init` writes the pipeline with the new release's image, by tag and digest. [Changes in each release](/terragucci/reference/whats-new/) lists what moved.
 
+   In a repo with a committed pipeline, `init` first prints a line on stderr for each default that changed since, with the setting that keeps the earlier behavior where there is one. [Defaults that moved](#defaults-that-moved) has examples. Add that setting to `terragucci.yml` and run `init` again to keep it.
+
 3. Open a pull request with `package.json`, `package-lock.json` and the files `init` wrote. The pipeline's diff shows the image moving and anything else the release changed in the jobs.
 
 4. Merge it. The jobs run the new release from the next push. Approvers update the terragucci they run `terragucci approve` with the same way.
@@ -48,7 +50,22 @@ With [`ephemeral`](/terragucci/guides/ephemeral-environments/) set, a pipeline a
 
 A repo that sets [`apply.when: pull-request`](/terragucci/guides/apply-before-merge/#identities) plans each wave with the plan identity. Run `init` again to write those jobs. The plan role may need a permission your apply role had: grant it to the role `identity.plan` names, or name another role there. `config check` prints a notice of this.
 
-In a [control repo](/terragucci/concepts/control-repo/), upgrade the control repo's own install and run `terragucci control reconcile --apply`: each project gets a pull request with its new pipeline.
+In a [control repo](/terragucci/concepts/control-repo/), upgrade the control repo's own install and run `terragucci control reconcile --apply`: each project gets a pull request with its new pipeline. The preview, its `--json` output and the pull request's text list the defaults that moved for that project. To keep merge delivery in one project, set `apply: { when: merge }` under it in the control repo.
+
+## Defaults that moved
+
+`init`, `ci` and `control reconcile` print these before they write, and `config check` prints them at any time.
+
+| A config with | Now | To keep the earlier behavior |
+|---|---|---|
+| `promotion`, and no `apply.when` | a merge cuts a release, and a person promotes it | `apply: { when: merge }` |
+| `approval_rules`, and no `approval` | approvals are pull request reviews | `approval: ledger` |
+| `approval_rules` | a rule counts an approver other than the change's author | `not_author: false` on the rule |
+| `drift` | the drift job opens an issue for each root that drifted | `respond: { drift: pull-request }`, which opens a pull request |
+
+`terragucci drift` now exits 2 when it finds drift. The generated drift job stays green, and a script of your own sees the code.
+
+A change of delivery also lists the steps to take first, such as letting the running waves finish.
 
 ## Next
 

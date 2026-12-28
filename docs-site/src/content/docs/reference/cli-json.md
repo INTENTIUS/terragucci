@@ -49,6 +49,8 @@ With `--json`, these commands print only one JSON object on stdout.
 | `image` | The CI image the pipeline runs in. |
 | `files` | Each file as `path`, `status` (`created`, `updated` or `unchanged`) and `content`. |
 | `notes` | Settings the pipeline does not act on, and flags the config overrides. |
+| `movedDefaults` | Present when there are some: each default that changed since the committed pipeline was written, as text, with the setting that keeps the earlier one. |
+| `delivery` | Present when the new pipeline delivers another way than the committed one: `from`, `to` and `keep`, the setting that keeps the committed way. |
 | `configNote` | Whether a `terragucci.yml` was used or written. |
 
 ## control
@@ -71,6 +73,7 @@ With `--json`, these commands print only one JSON object on stdout.
 | `changes` | The files, as in `init`'s `files`. |
 | `pullRequest` | The pull request's URL, when one was opened. |
 | `error` | Why the project failed. |
+| `movedDefaults`, `delivery` | As in [`init`](#init), for a project whose files change. |
 | `tips` | On a dry run with `tips` on, advice on the project's setup, as `rule`, `root`, `message` and `url`. |
 
 The exit code is 1 when any project failed.
