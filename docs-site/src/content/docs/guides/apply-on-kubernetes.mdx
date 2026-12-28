@@ -11,6 +11,12 @@ prompt: |
 
 import { Steps } from '@astrojs/starlight/components';
 
+| Place | Apply identity stays off the forge's runner | A stolen start credential allows | Clean machine each run | The cloud's trust can name the applying job | Runs in your account | Measured start-up |
+|---|---|---|---|---|---|---|
+| Kubernetes Job (`k8s`) | yes | commands as any service account in the namespace | yes | the service account, shared by every job that uses it | your cluster | not measured |
+
+The job that creates the Kubernetes Job holds access that can run commands as the apply role, so guard its runner as you guard the role. [Security by place](/terragucci/guides/choose-where-applies-run/#security-by-place) compares every choice.
+
 ## Result
 
 A merge plans each wave and settles its gate in the forge. Each applying job then creates a Kubernetes Job in your cluster, whose pod applies the wave as a service account your cloud trusts. [Choose where applies run](/terragucci/guides/choose-where-applies-run/) has the parts every runtime shares.

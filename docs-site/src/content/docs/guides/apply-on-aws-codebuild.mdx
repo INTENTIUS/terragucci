@@ -1,7 +1,6 @@
 ---
 title: Apply on AWS CodeBuild
 description: Start a CodeBuild build in your AWS account for each apply, under the project's service role.
-draft: true
 prompt: |
   Read https://intentius.io/terragucci/guides/apply-on-aws-codebuild/.
   Add `apply.runtime` with `on: aws` to terragucci.yml, write the aws profile in chant.config.ts, run `npx terragucci config check --json` and `npx terragucci init`, and open a pull request with the result.
@@ -10,6 +9,12 @@ prompt: |
 ---
 
 import { Steps } from '@astrojs/starlight/components';
+
+| Place | Apply identity stays off the forge's runner | A stolen start credential allows | Clean machine each run | The cloud's trust can name the applying job | Runs in your account | Measured start-up |
+|---|---|---|---|---|---|---|
+| AWS CodeBuild (`aws`) | yes | commands as the project's service role; the credential can be a short-lived role over OIDC | yes | the project, shared by every job that uses it | your AWS account | 45 and 71 s |
+
+The job that starts the build holds a role that can run commands as the service role, so guard the start role as you guard the service role. [Security by place](/terragucci/guides/choose-where-applies-run/#security-by-place) compares every choice.
 
 ## Result
 
@@ -103,6 +108,25 @@ A merge plans each wave and settles its gate in the forge. Each applying job the
 8. Commit `terragucci.yml`, `chant.config.ts` and the files `init` wrote, and merge them. Then merge a small change. The deciding job, `apply-wave-1`, plans the wave. The applying job starts the build and follows its log.
 
 </Steps>
+
+## Output and timing
+
+One share of a wave, run on 2026-12-28 through chant, the engine terragucci applies with. Two timed shell steps stood in for roots. The first column is the seconds since the command started, `[Container]` lines are left out, and account and project names are replaced:
+
+```text
+$ chant run wave --spec waves-aws.json --wave 1 --on aws --profile wave --share 1
+   5.6 wave 1: wave-1-share-1 applies on the aws runtime, run abe29749-6fb0-4ee8-b709-02d7ac9b242e, under jcs1-sha256:c1d185aa...
+   5.8 aws: build <project>:73686ffe-... is PROVISIONING
+  42.8 added 21 packages in 11s
+  44.8 blue: start 16:10:19 as arn:aws:sts::<account-id>:assumed-role/<project>-build/AWSCodeBuild-73686ffe-...
+  60.4 blue: wrote out/blue.txt at 16:10:34
+  60.4 gold: start 16:10:35 as arn:aws:sts::<account-id>:assumed-role/<project>-build/AWSCodeBuild-73686ffe-...
+  74.5 gold: wrote out/gold.txt at 16:10:50
+```
+
+The `as` part is the role each step ran under: the project's service role.
+
+The wave's two builds, on CodeBuild's small size, reached their first step 45 and 71 seconds after the command. This is one measurement in one region. Add the time to pull your image and download your providers.
 
 ## Related
 

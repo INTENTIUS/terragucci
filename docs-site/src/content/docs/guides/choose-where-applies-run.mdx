@@ -10,19 +10,48 @@ prompt: |
 
 import { Steps } from '@astrojs/starlight/components';
 
-terragucci applies on your CI's runners by default. `apply.runtime` moves each one to a machine started for it in your own account. The machine takes the cloud role you already govern, so your organization's ABAC policies decide its reach. The machine and its image are yours, and the profile that names them is in your repository.
+terragucci applies on your CI's runners by default. `apply.runtime` moves applies to a machine started for each one in your own account. The machine takes the cloud role you already govern, so your organization's ABAC policies decide its reach.
+
+## Security by place
+
+| Place | Apply identity stays off the forge's runner | A stolen start credential allows | Clean machine each run | The cloud's trust can name the applying job | Runs in your account | Measured start-up |
+|---|---|---|---|---|---|---|
+| Forge's hosted runner | no: the job holds it | there is none; the job holds the apply identity itself | yes, by the forge | by forge environment on GitHub, by audience on GitLab and Forgejo | no | not measured |
+| Self-hosted runner | no: the job holds it, on your host | there is none; the job holds the apply identity itself | depends on how the runner is registered | as on a hosted runner | yes | not measured |
+| [Fly Machine](/terragucci/guides/apply-on-a-fly-machine/) (`fly`) | yes | commands as the apply role, and reading a machine's config | yes | yes: each applying job's machine has a name of its own | your Fly organization | 56 to 64 s |
+| [AWS CodeBuild](/terragucci/guides/apply-on-aws-codebuild/) (`aws`) | yes | commands as the project's service role; the credential can be a short-lived role over OIDC | yes | the project, shared by every job that uses it | your AWS account | 45 and 71 s |
+| Kubernetes Job (`k8s`) | yes | commands as any service account in the namespace | yes | the service account, shared by every job that uses it | your cluster | not measured |
+
+**The job that starts a machine holds a credential that can run commands as the apply role, so guard that credential as you guard the role.** [Guard the start access](#identities-and-the-start-access) has the settings.
+
+The start-up times are one measurement, made on 2026-12-28 with small machines: the seconds from the command to the first step's output. Yours depend on the region, the machine size and the image.
+
+## Setup by place
+
+| Place | Good for | Cloud identity | You run | Start access |
+|---|---|---|---|---|
+| Your CI's runner | most repositories; every setting works | the job's OIDC role | nothing extra, or your own runners | none |
+| Fly Machine (`fly`) | a clean machine for each apply, for AWS or Google Cloud | the machine's own OIDC token | a Fly app and an image | an app-scoped Fly token |
+| Kubernetes (`k8s`) | teams with a cluster and workload identity | the pod's service account | a namespace, a service account and an image | a runner inside the cluster that may create Jobs in the namespace |
+| AWS CodeBuild (`aws`) | teams on AWS | the project's service role | a CodeBuild project and an image | a role from the forge's OIDC token |
+
+## Production on a machine, the rest on the runner
+
+`environments` lists the environments the runtime covers, by name or glob. This repository applies `prod` on a Fly Machine and `dev` on the forge's runner:
 
 ```yaml
+environments:
+  dev: { roots: ["envs/dev/*"] }
+  prod: { roots: ["envs/prod/*"] }
 apply:
-  runtime: { on: fly, profile: prod }
+  runtime:
+    on: fly
+    environments: [prod]
+    profile: prod
+    secrets: [FLY_API_TOKEN]
 ```
 
-| Place | Good for | Cloud identity | Disk | You run | Start access |
-|---|---|---|---|---|---|
-| Your CI's runner | most repositories; every setting works | the job's OIDC role | the runner's | nothing extra, or your own runners | none |
-| Fly Machine (`fly`) | a clean machine for each apply, for AWS or Google Cloud | the machine's own OIDC token | new each run | a Fly app and an image | an app-scoped Fly token |
-| Kubernetes (`k8s`) | teams with a cluster and workload identity | the pod's service account | new each run | a namespace, a service account and an image | a runner inside the cluster that may create Jobs in the namespace |
-| AWS CodeBuild (`aws`) | teams on AWS | the project's service role | new each run | a CodeBuild project and an image | a role from the forge's OIDC token |
+The job that applies `dev` takes `dev`'s apply identity from the forge. No job of the forge takes `prod`'s. Without `environments`, every apply runs on a machine.
 
 ## A runner you keep, or a machine per apply
 
@@ -54,7 +83,7 @@ The change's code is planned with the plan identity, and takes the apply identit
 
 ## Identities and the start access
 
-Whoever holds the start access can start a machine that takes the apply role, so guard it as you guard the role. Give each environment a [forge environment](/terragucci/guides/separate-environments/) on GitHub and GitLab and keep the start secret in it. On Forgejo, protect the default branch. `config check` refuses a start secret that `pass.secrets` also hands to the plan jobs.
+Whoever holds the start access can start a machine that takes the apply role, so guard it as you guard the role. Give each environment a [forge environment](/terragucci/guides/separate-environments/) on GitHub and GitLab and keep the start secret in it. Forgejo has no environments, so the start secret is a repository secret there: give push access to the people you trust with the apply role. `config check` refuses a start secret that `pass.secrets` also hands to the plan jobs.
 
 | Runtime | The cloud trusts | Issuer |
 |---|---|---|
@@ -111,4 +140,6 @@ A lost machine may leave an apply partly done. The job then fails and reports ev
 
 - [Separate environments](/terragucci/guides/separate-environments/)
 - [A runner started for the job](/terragucci/reference/config/#a-runner-started-for-the-job)
+- [Apply on a Fly Machine](/terragucci/guides/apply-on-a-fly-machine/)
+- [Apply on AWS CodeBuild](/terragucci/guides/apply-on-aws-codebuild/)
 - [The threat model](/terragucci/reference/threat-model/#runners)
