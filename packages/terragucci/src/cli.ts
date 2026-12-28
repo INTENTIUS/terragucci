@@ -110,9 +110,10 @@
  * `--json` on init, control, plan, drift, rollout, config check, config identities, forge check, guard check, query, audit, modules, templates and request prints one envelope
  * (see envelope.ts) instead of text.
  *
- * Exit codes: 0 done; 1 one or more projects or roots failed; 2 a usage or
- * config error; 3 waiting on an approval; 4 a wave's plans changed after
- * its approval, so it applied nothing.
+ * Exit codes, from chant's table (envelope.ts EXIT_HELP): 0 done; 1 one or
+ * more projects or roots failed, or a usage or config error; 2 drift found;
+ * 3 waiting on an approval; 4 a wave's plans changed after its approval, so
+ * it applied nothing; 5 to 9 as the help lists them.
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -136,7 +137,7 @@ import { runCheckJob, type JobExpectation } from "./check-job";
 import { checkRunner } from "./check-runner";
 import { environmentTips, planApplyRunnerTip } from "./environment-tips";
 import { agentLoginWarning, configWarnings, APPLY_REQUIRES, APPLY_WHEN, APPROVALS, BINARIES, checkMode, ConfigError, FORGES, findConfig, forgeFromHost, GATES, imageBase, imageMirror, loadConfig, normalizeGate, parseProjectKey, resolveProject, resolveRepo, responseTo, type ApplyRequire, type ApplyWhen, type Approval, type Binary, type ForgeName, type Gate, type GateName, type ProjectSettings, type TerragucciConfig } from "./config";
-import { parseLine as parse } from "./command-line";
+import { ownedByChant, parseLine as parse, unknownFlags } from "./command-line";
 import { configDirectory } from "./config-lookup";
 import { configSchemaProblems } from "./config-schema";
 import { checkoutApproval, type ApprovalMode } from "./approval";
@@ -228,7 +229,7 @@ import { unlockState } from "./unlock";
 import { ephemeralCheck, ephemeralDown, ephemeralPrepare, ephemeralRecord, ephemeralSweep, ephemeralUp } from "./ephemeral";
 import { publishTarget, repoRoot, view, viewProject, viewReports, viewSource } from "./view";
 
-const USAGE = `usage:
+export const USAGE = `usage:
   terragucci init [--forge github|gitlab|forgejo] [--binary tofu|terraform|choudoufu] [--gate never|on-destructive|always] [--approval ledger|pr-review|sealed] [--signer <principal>] [--no-bucket-check] [--force] [--dry-run]
   terragucci import atlantis|digger|spacelift|env0 [<file>] [--forge github|gitlab|forgejo] [--apply-when merge|pull-request] [--force] [--dry-run]
   terragucci import terragrunt-scale [<dir>] [--force] [--dry-run]
@@ -572,6 +573,17 @@ export async function main(typed: string[]): Promise<number> {
 }
 
 async function run(argv: string[]): Promise<number> {
+  try {
+    return await runLine(argv);
+  } catch (e) {
+    // chant's parser refuses a flag no command of chant's takes, on a line it reads whole.
+    if (!(e instanceof Error && e.message.startsWith("Unknown flag: ") && ownedByChant(parse(argv)))) throw e;
+    console.error(`terragucci: ${argv[0]} does not take ${e.message.split("\n", 1)[0]!.slice("Unknown flag: ".length)}`);
+    return USAGE_EXIT;
+  }
+}
+
+async function runLine(argv: string[]): Promise<number> {
   const { cmd, flags, args, repeated } = parse(argv);
   const cwd = process.cwd();
   const json = flags.json === true;
@@ -608,6 +620,12 @@ async function run(argv: string[]): Promise<number> {
     // `release` and `pipeline` are chant's too: the release cut compiles each environment as `<release.bin> release compile --json` (chant#5474).
     const chantJson = ["action", "run", "promote", "rollback", "release", "pipeline"];
     if (json && !ENVELOPE_COMMANDS.includes(cmd) && !chantJson.includes(cmd)) throw new ConfigError(`--json is not available on ${cmd || "help"}`);
+    if (flags.help === true && !ownedByChant({ cmd, args })) {
+      console.log(USAGE);
+      return 0;
+    }
+    const unknown = unknownFlags({ cmd, args, flags });
+    if (unknown !== undefined) throw new ConfigError(unknown);
     switch (cmd) {
       case "init": {
         const forge = str(flags, "forge");
