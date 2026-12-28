@@ -136,6 +136,7 @@ import { runCheckJob, type JobExpectation } from "./check-job";
 import { checkRunner } from "./check-runner";
 import { environmentTips, planApplyRunnerTip } from "./environment-tips";
 import { agentLoginWarning, configWarnings, APPLY_REQUIRES, APPLY_WHEN, APPROVALS, BINARIES, checkMode, ConfigError, FORGES, findConfig, forgeFromHost, GATES, imageBase, imageMirror, loadConfig, normalizeGate, parseProjectKey, resolveProject, resolveRepo, responseTo, type ApplyRequire, type ApplyWhen, type Approval, type Binary, type ForgeName, type Gate, type GateName, type ProjectSettings, type TerragucciConfig } from "./config";
+import { parseLine as parse } from "./command-line";
 import { configDirectory } from "./config-lookup";
 import { configSchemaProblems } from "./config-schema";
 import { checkoutApproval, type ApprovalMode } from "./approval";
@@ -381,27 +382,6 @@ function wholeFlag(name: string, v: string): number {
   const n = Number(v);
   if (!Number.isInteger(n) || n < 1) throw new ConfigError(`--${name} is ${JSON.stringify(v)}; use a whole number of 1 or more`);
   return n;
-}
-
-function parse(argv: string[]): { cmd: string; flags: Record<string, string | true>; args: string[]; repeated: Record<string, string[]> } {
-  const [cmd = "", ...rest] = argv;
-  const flags: Record<string, string | true> = {};
-  const args: string[] = [];
-  // Every value of a flag given more than once (--where), in order; flags keeps the last.
-  const repeated: Record<string, string[]> = {};
-  for (let i = 0; i < rest.length; i++) {
-    const a = rest[i];
-    if (a.startsWith("--")) {
-      const eq = a.indexOf("=");
-      const k = eq < 0 ? a.slice(2) : a.slice(2, eq);
-      const v = eq < 0 ? undefined : a.slice(eq + 1);
-      if (v !== undefined) flags[k] = v;
-      else if (rest[i + 1] !== undefined && !rest[i + 1].startsWith("--") && !["force", "dry-run", "json", "terragrunt", "rest", "again", "poll", "no-cost", "check", "approval-status", "review", "commit", "stand-down", "publish", "no-open", "propose", "no-hook", "units", "self-hosted", "no-roots", "require-clouds", "pre-commit", "decide", "resume", "allow-skip", "checkout-release", "urgent", "apply", "plan-only"].includes(k)) flags[k] = rest[++i];
-      else flags[k] = true;
-      if (typeof flags[k] === "string") (repeated[k] ??= []).push(flags[k] as string);
-    } else args.push(a);
-  }
-  return { cmd, flags, args, repeated };
 }
 
 function onHeldFlag(v: string): "wait" | "refuse" {

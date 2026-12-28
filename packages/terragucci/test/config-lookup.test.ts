@@ -1,5 +1,5 @@
 /** A command run in a folder is the run in the config's directory: the same plan, the same names on the ledger and the same files. */
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { main } from "../src/cli";
@@ -166,7 +166,62 @@ describe("configDirectory", () => {
     expect(line("approve", "wave-1", "--sign", "--dry-run")).toEqual(["approve", "wave-1", "--sign", "--dry-run"]);
     expect(line("import", "atlantis", "atlantis.yaml", "--dry-run")).toEqual(["import", "atlantis", "infra/dev/atlantis.yaml", "--dry-run"]);
     expect(line("import", "atlantis", "--dry-run")).toEqual(["import", "atlantis", "--dry-run"]);
+    expect(line("import", "terragrunt-scale", ".")).toEqual(["import", "terragrunt-scale", "infra/dev"]);
     expect(line("import", "hcp", "--organization", "acme")).toEqual(["import", "hcp", "--organization", "acme"]);
+  });
+});
+
+describe("a directory on the line", () => {
+  const line = (...argv: string[]) => {
+    const dir = write(realpathSync(tmp()), { "terragucci.yml": "", "infra/dev/x": "" });
+    mkdirSync(join(dir, ".git"));
+    return configDirectory(argv, join(dir, "infra/dev"))?.argv;
+  };
+
+  it.each([
+    [["check-root", "."], ["check-root", "infra/dev"]],
+    [["check-root", "--binary", "tofu", "../prod"], ["check-root", "--binary", "tofu", "infra/prod"]],
+    [["check-root", "app", "--binary=tofu"], ["check-root", "infra/dev/app", "--binary=tofu"]],
+    [["check-sources", "."], ["check-sources", "infra/dev"]],
+    [["check-sources", "--units"], ["check-sources", "--units"]],
+    [["modules", "adopt", "../../modules/vpc", "--root", ".", "--dry-run"], ["modules", "adopt", "modules/vpc", "--root", "infra/dev", "--dry-run"]],
+    [["pin", "modules", "--root", "app"], ["pin", "modules", "--root", "infra/dev/app"]],
+  ])("is a path from the shell's directory: %j", (typed, runs) => expect(line(...typed)).toEqual(runs));
+
+  it.each([
+    [["binary", "."], ["binary", "infra/dev"]],
+    [["state", "unlock", "."], ["state", "unlock", "infra/dev"]],
+    [["state", "export", "./app"], ["state", "export", "infra/dev/app"]],
+    [["approve", "unlock", "../prod", "--plan", "x"], ["approve", "unlock", "infra/prod", "--plan", "x"]],
+    [["override", ".", "--rule", "main.x"], ["override", "infra/dev", "--rule", "main.x"]],
+    [["action", ".", "action.x.y"], ["action", "infra/dev", "action.x.y"]],
+    [["plan", "--root", "."], ["plan", "--root", "infra/dev"]],
+    // A name stays the root's, as terragucci.yml spells it.
+    [["binary", "infra/prod"], ["binary", "infra/prod"]],
+    [["approve", "wave-1"], ["approve", "wave-1"]],
+    [["modules", "show", "."], ["modules", "show", "."]],
+  ])("is the root there when a root is spelled as a path: %j", (typed, runs) => expect(line(...typed)).toEqual(runs));
+
+  const BIN = '#!/bin/sh\nfor a in "$@"; do case "$a" in -chdir=*) cd "${a#-chdir=}" || exit 9 ;; esac; done\ncase "$*" in\n*validate*) if [ -f bad.tf ]; then echo \'{"valid":false,"error_count":1,"diagnostics":[{"severity":"error","summary":"broken"}]}\'; exit 1; fi; echo \'{"valid":true,"error_count":0,"diagnostics":[]}\' ;;\n*fmt*) pwd ;;\nesac\n';
+  const repo = () => {
+    const dir = write(realpathSync(twoRootRepo()), { "terragucci.yml": "binary: tofu\n", "app/bad.tf": "resource {\n", "bin/tofu": BIN });
+    chmodSync(join(dir, "bin/tofu"), 0o755);
+    git(dir, "init", "-q");
+    return { dir, bin: join(dir, "bin/tofu") };
+  };
+
+  it("check-root . fails on the broken HCL of the folder it runs in", async () => {
+    const { dir, bin } = repo();
+    const here = await run(join(dir, "app"), "check-root", ".", "--binary", bin);
+    expect(here.code).toBe(1);
+    expect(here.out).toContain("FAILED app: validate found 1 error(s)");
+    expect((await run(join(dir, "network"), "check-root", ".", "--binary", bin)).code).toBe(0);
+  });
+
+  it("fmt formats the folder it runs in", async () => {
+    const { dir, bin } = repo();
+    const r = await run(join(dir, "app"), "fmt", "--binary", bin);
+    expect(r).toMatchObject({ code: 0, err: [], out: `terragucci fmt: ${bin} formatted ${join(dir, "app")}` });
   });
 });
 
