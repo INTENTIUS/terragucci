@@ -3660,7 +3660,7 @@ export function stageKeyProblems(s: Record<string, unknown>): string[] {
 /** Why the agents that a job's fact or schedule starts are refused on GitLab. */
 export const notOnGitlab = (key: string): string => `runs on GitHub and Forgejo; leave agent.${key} unset on GitLab`;
 /** Why `apply.merge: auto` on Forgejo is refused with no token of its own. */
-export const FORGEJO_AUTO_MERGE_TOKEN = "auto on Forgejo needs apply.merge_token_env: Forgejo refuses a merge made with the job's own token, so name the secret holding the token of a user who may push to the default branch";
+export const AUTO_MERGE_NEEDS_TOKEN = "auto on Forgejo needs apply.merge_token_env: Forgejo refuses a merge made with the job's own token, so name the secret holding the token of a user who may push to the default branch";
 
 /** What a repo's settings cannot ask of its forge, read once the settings are whole. */
 function forgeNeeds(s: ProjectSettings, where: string): string[] {
@@ -3669,7 +3669,7 @@ function forgeNeeds(s: ProjectSettings, where: string): string[] {
     const agent = s.agent as Record<string, unknown>;
     for (const key of ["drift", "alert", "apply-failed", "verify-failed", "schedule"]) if (agent[key] !== undefined && agent[key] !== false) out.push(`${where}.agent.${key} ${notOnGitlab(key)}`);
   }
-  if (s.forge === "forgejo" && s.apply?.when === "pull-request" && s.apply.merge === "auto" && !s.apply.merge_token_env) out.push(`${where}.apply.merge: ${FORGEJO_AUTO_MERGE_TOKEN}`);
+  if (s.forge === "forgejo" && s.apply?.when === "pull-request" && s.apply.merge === "auto" && !s.apply.merge_token_env) out.push(`${where}.apply.merge: ${AUTO_MERGE_NEEDS_TOKEN}`);
   return out;
 }
 
