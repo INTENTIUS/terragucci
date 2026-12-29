@@ -5,6 +5,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { ciImageBase } from "@intentius/chant/ci-image";
+import { CHAINGUARD_NODE, CHANT_CHAINGUARD_NODE } from "../images/stages";
 
 const root = join(__dirname, "..");
 const pkg = JSON.parse(readFileSync(join(root, "packages/terragucci/package.json"), "utf8"));
@@ -25,6 +27,18 @@ describe.each(["tofu", "terraform", "terragrunt", "choudoufu"])("images/Dockerfi
 
   it("takes the wave runtime from the same chant release", () => {
     expect(dockerfile).toMatch(new RegExp(`npm pack --silent .*@intentius/chant@${chant.replace(/\./g, "\\.")}(;| )`));
+  });
+});
+
+describe("the Chainguard set's node base (CVE-2026-143945)", () => {
+  it.each(["tofu", "terraform", "terragrunt", "choudoufu"])("builds the %s image on this repository's node digest", (name) => {
+    expect(readFileSync(join(root, "images", `Dockerfile.${name}Chainguard`), "utf8")).toContain(`\nFROM ${CHAINGUARD_NODE}\n`);
+  });
+
+  it("stands in for the digest the pinned chant still carries", () => {
+    // When this fails, chant's pin has moved: if it carries nodejs-26 26.15.1-r0 or later, pass `base` to
+    // productImageStages as given in images/stages.ts again and delete CHAINGUARD_NODE and CHANT_CHAINGUARD_NODE.
+    expect(ciImageBase("chainguard").node).toBe(`cgr.dev/chainguard/node:latest-dev@${CHANT_CHAINGUARD_NODE}`);
   });
 });
 

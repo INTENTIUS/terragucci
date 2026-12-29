@@ -2,7 +2,7 @@
  * What the two sets of CI images share: the engines and the stages of one image on a base. images/images.ts declares the
  * Debian set and images/chainguard.ts the Chainguard set, so neither file passes chant's limit on declarations in one file.
  */
-import { productImageStages, type CiImageTool } from "@intentius/chant/ci-image";
+import { ciImageBase, productImageStages, type CiImageTool } from "@intentius/chant/ci-image";
 import pkg from "../packages/terragucci/package.json" with { type: "json" };
 import { TOOL_VERSIONS, type ImageBase } from "../packages/terragucci/src/images";
 
@@ -16,6 +16,16 @@ export const ENGINES = {
   terragrunt: { tool: "terragrunt", version: TOOL_VERSIONS.terragrunt },
   choudoufu: { tool: "choudoufu", version: TOOL_VERSIONS.choudoufu },
 } satisfies Record<string, CiImageTool>;
+
+/**
+ * The Chainguard set's node base: `latest-dev` as of 2026-12-28, with nodejs-26 26.15.1-r0. The pinned chant's own
+ * digest ({@link CHANT_CHAINGUARD_NODE}) carries 26.13.1-r1, which has CVE-2026-143945. `chant release images --repin`
+ * on this file moves it.
+ */
+export const CHAINGUARD_NODE = "cgr.dev/chainguard/node:latest-dev@sha256:84f502242917f1a3615f39a11a276eac001d4086aa2ba67bcda867c8d0d9e860";
+
+/** The digest {@link CHAINGUARD_NODE} stands in for. When chant's pin leaves it, go back to `base` as given (test/ci-images.test.ts says so). */
+export const CHANT_CHAINGUARD_NODE = "sha256:8e8d45dd674724ccc71aed270223c3e2efc74edde6c841158d618d2baaaf5527";
 
 /**
  * The stages of one CI image. Each image binds them to a constant before its
@@ -50,6 +60,7 @@ export const ciStages = (name: string, description: string, tools: CiImageTool[]
     // The Debian set's Node image ships npm 10, which bundles cross-spawn 7.0.6 (GHSA-ghv9-86vm-4v8m, fixed in
     // 7.1.0). npm 11 does not carry cross-spawn, so the image moves its npm to it. The Chainguard set's npm is past it.
     steps: base === "debian" ? [{ run: `npm install -g --no-audit --no-fund npm@${IMAGE_NPM} && npm cache clean --force && rm -rf /tmp/.npm` }] : [],
-    base,
+    // Chainguard's public registry with this repository's node digest; the fetch stage's wolfi-base stays chant's.
+    base: base === "chainguard" ? { registry: "cgr.dev/chainguard", node: CHAINGUARD_NODE, wolfiBase: ciImageBase("chainguard").fetch } : base,
   });
 };
