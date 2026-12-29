@@ -2,7 +2,7 @@
 #
 # The GitHub sandbox: a plan-only copy of the example on github.com
 # (INTENTIUS/terragucci-sandbox), run by the pipeline `npx terragucci init`
-# writes, on the published images. The docs' GitHub views come from it.
+# writes, on the published images. The github.com claims run on it.
 # It needs no stack, no cloud account and no secret in the repo.
 #
 #   stack/sandbox-github.sh up [--fresh]   push the plan-only example as the
@@ -34,9 +34,9 @@
 #   stack/sandbox-github.sh drift          delete a file a root keeps outside
 #                                     the code, run the drift job and wait for
 #                                     its issue
-#   stack/sandbox-github.sh capture        from a reset sandbox: every scenario
-#                                     the docs show, recorded as text into
-#                                     docs-site as step `github`, then reset
+#   stack/sandbox-github.sh capture        from a reset sandbox: the output of
+#                                     change one-root, recorded into docs-site
+#                                     as step `github`, then reset
 #   stack/sandbox-github.sh prove [merge|pull-request|modules|reports|audience|groups|check-job|trust-policy|forge-check] [--break] [--record FILE]
 #                                     from a reset sandbox, each phase (the
 #                                     first four when none is named; audience,
@@ -66,9 +66,9 @@
 # time. It is handed to gh and git through the environment of this process
 # only: never written to a file, a git config or a log.
 #
-# Scratch files (the signer key, the recorded views, job logs) go
-# in TERRAGUCCI_SANDBOX_DIR, default $TMPDIR/terragucci-sandbox. The signer key
-# is made for one run and its private half never leaves that directory.
+# Scratch files (the signer key, job logs) go in TERRAGUCCI_SANDBOX_DIR,
+# default $TMPDIR/terragucci-sandbox. The signer key is made for one run and
+# its private half never leaves that directory.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -98,7 +98,7 @@ case "$CMD" in up|change|merge|approve|plan-comment|pr-apply|drift|capture|prove
 
 command -v gh >/dev/null 2>&1 || fail "gh is not installed"
 command -v jq >/dev/null 2>&1 || fail "jq is not installed"
-mkdir -p "$DIR/views" "$DIR/logs"
+mkdir -p "$DIR/logs"
 chmod 700 "$DIR"
 
 TOKEN="${TERRAGUCCI_SANDBOX_TOKEN:-}"
@@ -240,7 +240,7 @@ readme() { # dir
   cat > "$1/README.md" <<EOF
 # terragucci sandbox
 
-A plan-only copy of the [terragucci example](https://github.com/INTENTIUS/terragucci/tree/main/example), run by \`stack/sandbox-github.sh\` in [INTENTIUS/terragucci](https://github.com/INTENTIUS/terragucci). The GitHub views in terragucci's docs are recorded here.
+A plan-only copy of the [terragucci example](https://github.com/INTENTIUS/terragucci/tree/main/example), run by \`stack/sandbox-github.sh\` in [INTENTIUS/terragucci](https://github.com/INTENTIUS/terragucci). terragucci's github.com claims run here.
 
 | What | How |
 |---|---|
@@ -374,24 +374,6 @@ wait_run() { # event, since, [sha]
   read -r RUN_CONCLUSION RUN_URL < <(gh run view "$RUN_ID" -R "$REPO" --json conclusion,url -q '"\(.conclusion) \(.url)"')
   log "run $RUN_ID: $RUN_CONCLUSION"
   echo "$RUN_ID" > "$DIR/last-run"
-}
-
-# A view is what a step leaves for the docs in place of a page: a note, a
-# reply or an issue, as its Markdown from the API and GitHub's own rendering of
-# it, in $DIR/views/<name>.json, which capture puts in the step's JSON. A view
-# with nothing to record is left empty, so capture finds it missing.
-md_view() { # name, markdown source
-  local html=""
-  if [ -n "$2" ]; then
-    html="$(jq -n --arg t "$2" --arg c "$REPO" '{text: $t, mode: "gfm", context: $c}' | gh api markdown --input - 2>/dev/null)" || html=""
-  fi
-  if [ -z "$html" ]; then
-    : > "$DIR/views/$1.json"
-    log "view $1: nothing recorded"
-    return 0
-  fi
-  jq -n --arg s "$2" --arg h "$html" '{kind: "markdown", source: $s, html: $h}' > "$DIR/views/$1.json"
-  log "view $1: $DIR/views/$1.json"
 }
 
 # A job's log, as text.
@@ -2987,7 +2969,6 @@ case "$CMD" in
       IFS=$'\t' read -r job _ < <(stopped_job "$RUN_ID")
       [ -z "${job:-}" ] || save_job_log "$job" check
     fi
-    md_view note "$(note_of "$pr")"
     printf '\n  Pull request  %s/pull/%s (the plan note is in its conversation)\n  Plan          %s (%s)\n  Check         %s (%s)\n' \
       "$WEB" "$pr" "$plan_url" "$plan_status" "$RUN_URL" "$RUN_CONCLUSION"
     ;;
@@ -3072,8 +3053,6 @@ case "$CMD" in
     gh pr comment "$pr" -R "$REPO" --body "/terragucci plan" >/dev/null
     log "commented /terragucci plan on pull request $pr"
     wait_run issue_comment "$since"
-    # The re-plan edits the note in place; the reply view is the note as edited.
-    md_view reply "$(note_of "$pr")"
     printf '\n  Pull request  %s/pull/%s (the reply is in its conversation)\n  Re-plan       %s (%s)\n' "$WEB" "$pr" "$RUN_URL" "$RUN_CONCLUSION"
     ;;
 
@@ -3082,7 +3061,6 @@ case "$CMD" in
     pr="$(bot_pr apply envs/dev/orders 600 "Keep dev orders' jobs ten minutes")"
     at="$(head_of "$pr")"
     reply="$(say "$pr" "/terragucci apply")"
-    md_view pr-apply "$(gh api "repos/$REPO/issues/$pr/comments?per_page=100" -q '[.[] | select(.body | test("and merged pull request"))] | first | .body // empty')"
     state="$(gh pr view "$pr" -R "$REPO" --json state -q .state)"
     printf '\n  Pull request  %s/pull/%s at %s (%s)\n  Reply         %s\n' "$WEB" "$pr" "${at:0:8}" "$state" "${reply:-none}"
     [ "$state" = MERGED ] || fail "pull request $pr was not merged after /terragucci apply"
@@ -3116,13 +3094,12 @@ EOF
     wait_run workflow_dispatch "$since"
     issue="$(gh issue list -R "$REPO" --state open -L 1 --json number -q '.[0].number // empty')"
     [ -n "$issue" ] || fail "the drift run ($RUN_CONCLUSION) opened no issue: $RUN_URL"
-    md_view drift "$(gh api "repos/$REPO/issues/$issue" -q '.body // empty')"
     printf '\n  Drift run  %s (%s)\n  Issue      %s/issues/%s\n' "$RUN_URL" "$RUN_CONCLUSION" "$WEB" "$issue"
     ;;
 
   capture)
-    # Each step runs as its own command, so what it prints is what a reader of
-    # the docs would see, and its view is taken right after it.
+    # The step runs as its own command, so what it prints is what a reader's
+    # terminal shows.
     ROOT="$(cd "$HERE/.." && pwd)"
     DATA="$ROOT/docs-site/src/data/tutorial"
     if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then fail "capture needs Docker, for the roots' state"; fi
@@ -3130,33 +3107,17 @@ EOF
     "$0" reset
     ensure_ruleset
     : > "$WORK/commands"
-    mkdir -p "$WORK/views"
     step() { # command words...
       local out rc=0
       out="$("$0" "$@")" || rc=$?
       [ "$rc" = 0 ] || return "$rc"
       jq -n --arg cmd "just sandbox $*" --arg output "$(sed '/^$/d; s/^  //' <<<"$out")" '{cmd: $cmd, output: $output, exit: 0}' >> "$WORK/commands"
     }
-    # A view the last step recorded, kept under the name the docs give it
-    # before a later step records it again.
-    take() { # view, name in the docs
-      [ -s "$DIR/views/$1.json" ] || fail "the $1 view was not recorded"
-      cp "$DIR/views/$1.json" "$WORK/views/$2.json"
-    }
-    # The tutorial shows one GitHub view, the plan note of a one-root change.
-    names="note"
     step change one-root || fail "change one-root failed"
-    take note note
-    # The files the docs use: step `github`, beside the Forgejo steps.
-    # The example's hash, computed the way tutorial-check computes it.
+    # The step `github`, beside the Forgejo steps, with the example's hash
+    # computed the way tutorial-check computes it.
     hash="$(cd "$ROOT" && node scripts/tutorial-check.mjs --hash)"
-    views='{}'
-    for name in $names; do
-      views="$(jq -c --arg k "$name" --slurpfile v "$WORK/views/$name.json" '. + {($k): $v[0]}' <<<"$views")"
-    done
-    printf '%s\n' "$views" > "$WORK/views.json"
-    jq -s --arg h "$hash" --slurpfile views "$WORK/views.json" '{step: "github", source_hash: $h, commands: ., views: $views[0]}' \
-      "$WORK/commands" > "$DATA/github.json"
+    jq -s --arg h "$hash" '{step: "github", source_hash: $h, commands: .}' "$WORK/commands" > "$DATA/github.json"
     "$0" reset
     printf '\n  Wrote  docs-site/src/data/tutorial/github.json\n  Took   %s minutes\n' \
       "$(( ($(date +%s) - started + 59) / 60 ))"

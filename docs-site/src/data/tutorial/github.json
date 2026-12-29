@@ -47,17 +47,5 @@
       "output": "Pull request  https://github.com/INTENTIUS/terragucci-sandbox/pull/106 at 2ab9d3a3 (MERGED)\nReply         terragucci: applied wave 1, 2, 3, 4 of pull request 106 at 2ab9d3a3, and merged pull request 106 at 2ab9d3a3 and released its locks on envs/dev/orders. https://github.com/INTENTIUS/terragucci-sandbox/actions/runs/38039325471",
       "exit": 0
     }
-  ],
-  "shots": {
-    "required-light": "fd39152c90da2aec",
-    "required-dark": "88a57f2334c68b2c",
-    "note-light": "889a40de843ddd73",
-    "note-dark": "20e04f1c12346854",
-    "reply-light": "1378ff6cb1b6135d",
-    "reply-dark": "090b68720f5cdc07",
-    "drift-light": "441e4fa8b27ed26e",
-    "drift-dark": "e865ccaaf65ed8de",
-    "apply-light": "e38c91edd1d2bf37",
-    "apply-dark": "66c92f6c6cccea53"
-  }
+  ]
 }

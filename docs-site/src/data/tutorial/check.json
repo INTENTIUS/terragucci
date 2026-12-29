@@ -12,11 +12,5 @@
       "output": "envs/dev/orders/locals.tf\n--- old/envs/dev/orders/locals.tf\n+++ new/envs/dev/orders/locals.tf\n@@ -1,4 +1,4 @@\n locals {\n-    team   = \"orders\"\n+  team  = \"orders\"\n   owner = \"shop\"\n }",
       "exit": 0
     }
-  ],
-  "shots": {
-    "pull-light": "53b94becb5b230d3",
-    "pull-dark": "8d4ba65f3cefcc09",
-    "log-light": "165c5fddf1a7d4fd",
-    "log-dark": "da65dc7e58c90754"
-  }
+  ]
 }

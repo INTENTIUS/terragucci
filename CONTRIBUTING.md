@@ -200,51 +200,37 @@ The picked claims run plain and under `BREAK=1`, six at a time with the locks `C
 
 ```bash
 just tutorial-capture              # every step whose smoke claims pass, from a fresh example
-just capture --list                # each step: what it needs, the files it writes, what they show
+just capture --list                # each step: its needs, its claims, its file and the commands it records
 just capture check                 # one step; several names capture several
 just capture --reuse wave-refused  # one step on the example as it is running now
 ```
 
-A capture runs on the capture stack (`TG_STACK=capture`, `stack/instance.sh`): its own Forgejo, runner and floci on host ports 100 above the shared stack's, with a lock directory of its own, so the smoke claims never wait for a capture. It holds that stack alone (`stack!`), so two captures take turns. `TG_STACK=shared just capture <step>` captures on the shared stack instead, holding the claims' `stack!` lock as an exclusive claim does. `just capture-stack-down` removes the capture stack. A capture never tears its stack down: its boot makes the example's repo afresh and wipes floci (`just example up --fresh`), and the Forgejo every worktree's token works against stays up. Before the first step it checks that the CI image the example's pipeline pins has every `terragucci` command the pipeline runs; a pipeline ahead of its published image fails its plan-note job on every pull request, and every recorded note would be missing.
+A capture runs on the capture stack (`TG_STACK=capture`, `stack/instance.sh`): its own Forgejo, runner and floci on host ports 100 above the shared stack's, with a lock directory of its own, so the smoke claims never wait for a capture. It holds that stack alone (`stack!`), so two captures take turns. `TG_STACK=shared just capture <step>` captures on the shared stack instead, holding the claims' `stack!` lock as an exclusive claim does. `just capture-stack-down` removes the capture stack. A capture never tears its stack down: its boot makes the example's repo afresh and wipes floci (`just example up --fresh`), and the Forgejo every worktree's token works against stays up. Before the first step it checks that the CI image the example's pipeline pins has every `terragucci` command the pipeline runs; a pipeline ahead of its published image fails its plan-note job on every pull request, and the recorded output would show failed runs.
 
 The steps run in a fixed order (`STEPS` in `stack/tutorial-capture.sh`), each starting where the one before it left the example, so pull request and run numbers are the same on every capture. A step needs one of three things:
 
 | Needs | Steps | Captured alone, the script |
 |---|---|---|
 | `fresh` | boot | makes the example afresh, as the step itself does |
-| `chain` | first-pr, check, one-note, wave-waiting, wave-refused, approved (records nothing; it leaves the example where pin starts), pin | boots the example fresh and replays every step before it without recording anything, so its numbers match a full capture |
+| `chain` | first-pr, check, one-note, wave-waiting, wave-refused, approved (it leaves the example where pin starts), pin | boots the example fresh and replays every step before it without recording anything, so its numbers match a full capture |
 | `booted` | drift, see-runs, tips | resets a running example to its committed state, or boots one |
 
 `--reuse` skips all of that. Use it when the example is already where the step expects it, and expect its pull request and run numbers to differ from a full capture's. A step whose claims do not pass in `smoke.json` is not captured; named alone, the command fails and says so.
 
-A step writes nothing when it recorded fewer views than its `STEPS` row lists (a note or a job it could not find): its files stay as committed, the step is named, and the capture fails at the end.
+A capture records commands and their output, as text. The pages describe the plan notes, logs, issues, reports and dashboards in words.
 
-Each view is recorded as text through the forge's API, never from a browser:
-
-| Kind | Views | Recorded from |
-|---|---|---|
-| `markdown` | plan notes, replies, issues, pull request descriptions | the comment's or the description's Markdown, and the forge's own rendering of it (Forgejo `POST /api/v1/markdown`), so the page shows what the forge shows |
-| `log` | job logs, `plan.txt` | the job's raw log, cut to the lines the page is about |
-| `diff` | a pull request's or a commit's files | the forge's `.diff` |
-| `html` | the report and the report index | the page floci serves, shown in a sandboxed frame |
-| `table` | commit statuses, a run's jobs, tags, the repo's files | the forge's API, in the columns the forge shows |
-
-Notes and jobs are found from the forge, never from a fixed number: a job by the run on its branch's head commit (`run_on`, `job_page`), a note by its `<!-- terragucci:plan` marker (`note_page`), a pull request by the number the command printed. The check step is the exception: after the example's check job fails, its fmt job pushes `tofu fmt`'s fix to the branch, so the failed job is found from the push run on the commit the scenario pushed (`push_run`). A step checks what it records before it records it: a plan note needs its pull request's plan-note job to have passed and the note to be there (`note_ready`), and a pull request's run has to have ended as the page says; a step that fails its check writes nothing, and the capture fails at the end.
-
-The tips step plans the float scenario with `reports.bucket` naming the floci bucket `terragucci-reports` and records that run's `report.html` at its Tips section, as floci's S3 endpoint serves it. The drift step deletes the queue, dispatches the pipeline's drift job through the Forgejo API and records the issue it keeps, then resets the example. The see-runs step records command output only: Grafana's panels have no text form, so the page describes them.
+A step checks its output before it writes it (`expect` and `expect_plan` in the script): a pull request's plan run has to have succeeded, the destroy's merge has to print the approve command, and the refused wave has to name the roots that moved. A step that fails its check writes nothing: its file stays as committed, the step is named, and the capture fails at the end.
 
 The site's only pictures of a forge are the GitHub and GitLab settings that make `terragucci/plan` required (`docs-site/src/assets/forge/`, shown by `ForgePicture`). A person takes those by hand when the forge's page changes; no capture writes them.
 
 ### What makes a capture stale
 
-Each step writes only its own file, `docs-site/src/data/tutorial/<step>.json`. It holds the commands and their normalized output, `source_hash` (a hash of every file under `example/`, with the image references in its pipeline left out, since a release moves them and no capture shows them) and `views`, each view the step recorded. A step is rewritten when anything in it differs from what is committed. Otherwise its file is kept.
+Each step writes only its own file, `docs-site/src/data/tutorial/<step>.json`. It holds the commands with their normalized output and exit codes, and `source_hash`, a hash of every file under `example/`. The hash leaves out the image references in the example's pipeline, since a release moves them and no capture shows them. A step is rewritten when anything in it differs from what is committed. Otherwise its file is kept.
 
 `just tutorial-check` holds the pages to these rules:
 
-- only a tutorial page holds a `<Captured>` or a `<Recorded>`; any other page fails the check;
-
-- a `<Captured>` step is stale when its `source_hash` is not the hash of `example/` as it is now;
-- a `<Recorded>` view is stale when its step is, and missing when its step's JSON has no such view.
+- only a tutorial page holds a `<Captured>`; any other page fails the check;
+- a `<Captured>` step is stale when its `source_hash` is not the hash of `example/` as it is now.
 
 Every capture on a tutorial page is `optional`: until it is taken the page renders without it. An optional capture never taken and a stale one do not fail the check; it prints one line naming the steps of each and passes. A capture without `optional` must exist. `just tutorial-check --strict` fails on each one not taken or stale, page by page; run it before and after a capture.
 
@@ -253,7 +239,7 @@ Recapturing one step makes that step current and leaves every other step as it w
 
 ### The example on GitLab
 
-`just example-gitlab` runs the same 15 roots on the stack's GitLab CE profile, applied to floci by GitLab CI, for the docs' GitLab views. It is `stack/example-gitlab.sh`, which shares `stack/lib.sh` with the Forgejo example (`LIB_FORGE=gitlab`) and takes its merge request helpers from `stack/forge-gitlab.sh`.
+`just example-gitlab` runs the same 15 roots on the stack's GitLab CE profile, applied to floci by GitLab CI. It is `stack/example-gitlab.sh`, which shares `stack/lib.sh` with the Forgejo example (`LIB_FORGE=gitlab`) and takes its merge request helpers from `stack/forge-gitlab.sh`.
 
 ```bash
 just example-gitlab up                  # boot the gitlab profile, push the example, apply every root
@@ -269,7 +255,7 @@ just example-gitlab plan-comment        # note /terragucci plan on change/one-ro
 just example-gitlab pr-apply            # apply before merge: a reviewer approves, /terragucci apply applies and merges
 ```
 
-The GitLab views the docs place in their GitLab tabs (the plan note, the note after `/terragucci plan`, the failed check, the waiting wave's log, the drift issue and the reply of an apply before merge) come from `just example-gitlab capture`, which records them as text in `docs-site/src/data/tutorial/gitlab.json`. On the GitLab lab it is `TGLAB=1 just example-gitlab up`, then `TGLAB=1 just example-gitlab capture`, about 15 minutes; there the jobs run this tree's bundle in the lab's own image, as the GitLab claims do.
+`just example-gitlab capture` records the output of `change one-root` as the step `gitlab` (`docs-site/src/data/tutorial/gitlab.json`). No page shows that step. On the GitLab lab it is `TGLAB=1 just example-gitlab up`, then `TGLAB=1 just example-gitlab capture`, about 15 minutes; there the jobs run this tree's bundle in the lab's own image, as the GitLab claims do.
 
 | Step | Took on an Apple silicon Mac, GitLab under emulation |
 |---|---|
@@ -294,9 +280,7 @@ What differs from the Forgejo example:
 
 The generated jobs push to `${CI_SERVER_PROTOCOL}://oauth2:...@${CI_SERVER_FQDN}/<project>.git`, the server's own protocol, host and port. The stack's GitLab serves plain http on `gitlab:8929`, which those variables carry, so the jobs need no address rewrite. A waiting wave fails its job with exit code 3 and fails `terragucci/apply`, so the pipeline ends.
 
-#### GitLab views
-
-`just example-gitlab capture` records the one GitLab view the tutorial shows, the plan note of a one-root merge request, and writes it as the tutorial step `gitlab` (`docs-site/src/data/tutorial/gitlab.json`), the way `just sandbox capture` writes `github`. The note is its Markdown and GitLab's rendering of it (`POST /api/v4/markdown`). A page uses it as `<Recorded step="gitlab" view="note" ... optional />`. `TGLAB=1` runs any of these commands on the GitLab lab instead of the gitlab profile.
+`TGLAB=1` runs any of these commands on the GitLab lab instead of the gitlab profile.
 
 The "Pipelines must succeed" setting the docs show is a picture taken by hand (`docs-site/src/assets/forge/gitlab-required-*.png`); `capture` turns the setting on while it runs, as on a reader's project.
 
@@ -379,7 +363,7 @@ Wipes and checks use the aws CLI and match only prefixed names. boot's wipe dele
 
 ### The GitHub sandbox
 
-The docs' GitHub views come from [INTENTIUS/terragucci-sandbox](https://github.com/INTENTIUS/terragucci-sandbox), a public repo on github.com run by `stack/sandbox-github.sh`. It needs no stack, no cloud account and no secret in the repo. It needs `gh`, `jq`, Python 3, Docker (for the roots' state) and `npm ci` (for chant).
+The github.com claims run on [INTENTIUS/terragucci-sandbox](https://github.com/INTENTIUS/terragucci-sandbox), a public repo on github.com run by `stack/sandbox-github.sh`. It needs no stack, no cloud account and no secret in the repo. It needs `gh`, `jq`, Python 3, Docker (for the roots' state) and `npm ci` (for chant).
 
 ```bash
 just sandbox up                    # push the first commit if the repo is empty; --fresh replaces it
@@ -394,7 +378,7 @@ just sandbox drift                 # delete a file staging orders keeps, run the
 just sandbox pr-apply              # apply before merge: /terragucci apply applies and merges a pull request
 just sandbox reset                 # close the pull requests and issues, delete the branches, tags, secrets and the environments prod and dev, main back to its first commit
 just sandbox minutes 2026-10-07T00:00:00Z   # Actions run time since then
-just sandbox capture               # all of the docs' GitHub views, from reset to reset
+just sandbox capture               # the output of change one-root as the step github, from reset to reset
 just sandbox prove                 # the github.com claims, from reset to reset; a phase name runs one; --record FILE writes their rows
 just sandbox prove --break         # the locking and report claims, each with its property broken; --record FILE writes their breaks
 ```
@@ -466,9 +450,7 @@ No token is traded with AWS: the sandbox has no cloud account (the Forgejo claim
 
 `just sandbox prove` runs on the newest published release, a phase at a time; a person runs it, and no workflow does. Each phase keeps `prove.json` and the logs; prove rewrites `prove.json` after every verdict, so a run stopped part way keeps the verdicts it reached. It needs `TERRAGUCCI_SANDBOX_TOKEN` (or `gh auth token`): a token from an admin of the sandbox, fine-grained on INTENTIUS/terragucci-sandbox with Administration, Contents, Workflows, Pull requests, Issues, Actions and Secrets read and write and Commit statuses read, or classic with `repo` and `workflow`.
 
-`just sandbox capture` resets the sandbox, runs `change one-root`, records the plan note it posts, writes it as the step `github`, and resets the sandbox again. The note is its Markdown and GitHub's rendering of it (`gh api markdown`, gfm, in the sandbox's context). A page uses it as it uses a Forgejo step's: `<Recorded step="github" view="note" alt="..." optional />`.
-
-The file is `docs-site/src/data/tutorial/github.json`, so `just tutorial-check` holds a page that shows them to the same rules as the Forgejo steps.
+`just sandbox capture` resets the sandbox, runs `change one-root`, writes its output as the step `github` (`docs-site/src/data/tutorial/github.json`), and resets the sandbox again. No page shows that step.
 
 | Piece | How |
 |---|---|
@@ -480,7 +462,7 @@ The file is `docs-site/src/data/tutorial/github.json`, so `just tutorial-check` 
 | Signer | an ed25519 key made by `up` and `reset` in the scratch directory, listed as `sandbox-signer` in `.chant/allowed_signers` on main by the first `merge`. Its private half never leaves the scratch directory. |
 | Token | `TERRAGUCCI_SANDBOX_TOKEN`, else `gh auth token`, read at run time and handed to `gh` (`GH_TOKEN`) and to git (a credential helper in `GIT_CONFIG_*` that reads the variable) in the script's own environment. It is never written to a file, a git config or a log. |
 
-Scratch files go in `TERRAGUCCI_SANDBOX_DIR` (default `$TMPDIR/terragucci-sandbox`): `signer`, `views/` (one JSON file per recorded view) and `logs/`.
+Scratch files go in `TERRAGUCCI_SANDBOX_DIR` (default `$TMPDIR/terragucci-sandbox`): `signer` and `logs/`.
 
 GitHub shows a job's log only to a signed-in reader, so `prove` keeps the logs it reads in `logs/`.
 

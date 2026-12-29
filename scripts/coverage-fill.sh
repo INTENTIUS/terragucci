@@ -73,13 +73,13 @@ for step in "${STEPS[@]}"; do
       booted=""
       if ! docker ps --format '{{.Names}}' | grep -q '^tglab-gitlab$'; then log "gitlab: booting the lab"; just gitlab-lab up; booted=1; fi
       if [ -n "$gitlab_claims" ]; then log "gitlab: just gitlab-claims $gitlab_claims"; just gitlab-claims "$gitlab_claims"; fi
-      if [ -n "$(stale_for gitlab)" ]; then log "gitlab: recapturing the GitLab views"; stack/example-gitlab.sh capture; fi
+      if [ -n "$(stale_for gitlab)" ]; then log "gitlab: recapturing the gitlab step"; stack/example-gitlab.sh capture; fi
       if [ -n "$booted" ]; then log "gitlab: taking the lab down"; just gitlab-lab down; fi
       ;;
     github)
       log "github: just sandbox prove --record"; just sandbox prove --record stack/evidence/validation.json
       log "github: just sandbox prove --break --record"; just sandbox prove --break --record stack/evidence/validation.json
-      if [ -n "$(stale_for github)" ]; then log "github: recapturing the GitHub views"; just sandbox capture; fi
+      if [ -n "$(stale_for github)" ]; then log "github: recapturing the github step"; just sandbox capture; fi
       ;;
     validation)
       [ -n "$EXCLUSIVE" ] || { echo "coverage-fill: validation takes the whole stack down before and after; run it with --exclusive when nothing else uses the stack" >&2; exit 2; }

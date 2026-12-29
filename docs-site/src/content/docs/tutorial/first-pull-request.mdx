@@ -14,7 +14,6 @@ prompt: |
 ---
 
 import Captured from '../../../components/Captured.astro';
-import Recorded from '../../../components/Recorded.astro';
 import { Steps } from '@astrojs/starlight/components';
 
 :::note[Where the example stands]
@@ -31,13 +30,17 @@ Orders in dev should keep unpicked jobs for seven days instead of four: one line
 
    <Captured step="first-pr" optional />
 
-2. Open the pull request link in Forgejo:
+2. Open the pull request link in Forgejo. Its files tab shows the change to `envs/dev/orders/main.tf`:
 
-   <Recorded step="first-pr" view="files" alt="The pull request's files tab, adding job_retention_seconds = 604800 to dev orders" optional />
+   ```diff
+   +
+   +  # Orders in dev keeps unclaimed jobs for seven days instead of four.
+   +  job_retention_seconds = 604800
+   ```
 
-3. Look at the push's run, the second link printed. `tf-check` runs on the branch push, and on a pull request only from a fork: a format check, then `validate` for every root. Both steps pass. The plan note is a comment in the conversation:
+3. Look at the push's run, the second link printed. `tf-check` runs on the branch push, and on a pull request only from a fork: a format check, then `validate` for every root. Both pass.
 
-   <Recorded step="first-pr" view="note" alt="The plan note on a Forgejo pull request for a change to one root: one instance in one group, no destroys, wave 2 with its set digest, and the change to the jobs queue, which keeps messages for seven days" optional />
+4. Read the plan note, a comment in the pull request's conversation. It counts one instance in one group and no destroys. Its wave table puts the change in wave 2, with a digest. The group's diff shows `message_retention_seconds` on the queue `module.service.aws_sqs_queue.jobs` going from 345600 to 604800.
 
 </Steps>
 
@@ -58,9 +61,7 @@ Orders in dev should keep unpicked jobs for seven days instead of four: one line
 
    <Captured step="check" optional />
 
-3. In Forgejo the failed step is "Format check and validate, every root":
-
-   <Recorded step="check" view="log" alt="The failed check job in Forgejo, its format step open on the diff tofu fmt -check printed for envs/dev/orders/locals.tf" optional />
+3. In Forgejo the failed step is "Format check and validate, every root". It exits with code 3, and its log holds the same diff of `envs/dev/orders/locals.tf`.
 
 4. Run `tofu fmt -recursive` in your own repo and the check goes green again.
 

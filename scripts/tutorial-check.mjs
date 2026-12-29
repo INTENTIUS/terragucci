@@ -1,7 +1,6 @@
 // Keeps the tutorial and the guides honest. For every tutorial page and every
 // guide that is not a draft:
-//   - captures (<Captured step="…"> and <Recorded step="…" view="…">) appear on
-//     tutorial pages only;
+//   - captures (<Captured step="…">) appear on tutorial pages only;
 //   - a capture a tutorial page embeds without `optional` exists.
 // Captures are taken by hand, when a page needs one, never as part of a change
 // or a release. So an optional capture that was never taken, and a capture made
@@ -52,21 +51,25 @@ const capture = (step) => {
   const file = join(data, `${step}.json`);
   return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : undefined;
 };
-// The github step is recorded on the sandbox on github.com, not on the stack.
-const fix = (step) => (step === "github" ? "run just sandbox capture" : `run just capture ${step}`);
+// The github and gitlab steps are recorded on the sandbox on github.com and on GitLab, not on the capture stack.
+const RECORDED_BY = { github: "just sandbox capture", gitlab: "just example-gitlab capture" };
+const fix = (step) => `run ${RECORDED_BY[step] ?? `just capture ${step}`}`;
 
-// The <Captured> and <Recorded> on one page. Only a tutorial page may hold them.
+// The <Captured> on one page. Only a tutorial page may hold them.
 const pending = [];
 function checkCaptures(label, text, tutorial) {
-  const tags = [...text.matchAll(/<(Captured|Recorded)\s+step="([^"]+)"(?:\s+view="([^"]+)")?[^>]*>/g)];
+  const tags = [...text.matchAll(/<Captured\s+step="([^"]+)"[^>]*>/g)];
   if (tags.length && !tutorial) { problems.push(`${label}: holds ${tags.length} capture(s); captures belong on tutorial pages only`); return; }
-  for (const [tag, kind, step, view] of tags) {
-    const what = kind === "Recorded" ? `view ${step} ${view}` : `capture ${step}`;
+  for (const [tag, step] of tags) {
     const optional = /\soptional(\s|\/|>)/.test(tag);
     const c = capture(step);
-    const missing = !c ? `no capture for step ${step}` : kind === "Recorded" && !c.views?.[view] ? `capture ${step} recorded no view ${view}` : "";
-    if (missing) { (optional ? pending : problems).push(optional ? [step, `${label}: ${missing}; ${fix(step)}`] : `${label}: ${missing}; ${fix(step)}`); continue; }
-    if (c.source_hash !== exampleHash) stale.push([step, `${label}: ${what} was recorded from example ${c.source_hash}, but example/ is now ${exampleHash}; ${fix(step)}`]);
+    if (!c) {
+      const missing = `${label}: no capture for step ${step}; ${fix(step)}`;
+      if (optional) pending.push([step, missing]);
+      else problems.push(missing);
+      continue;
+    }
+    if (c.source_hash !== exampleHash) stale.push([step, `${label}: capture ${step} was recorded from example ${c.source_hash}, but example/ is now ${exampleHash}; ${fix(step)}`]);
   }
 }
 
@@ -94,7 +97,7 @@ checkDir(pages, "page");
 checkDir(guides, "guide");
 checkDir(concepts, "concept");
 checkDir(standards, "standards page");
-// Every other page that embeds a capture or a recorded view.
+// Every other page that embeds a capture.
 const docs = join(root, "docs-site/src/content/docs");
 for (const file of files(docs).filter((p) => p.endsWith(".mdx") && !p.startsWith(pages + "/") && !p.startsWith(guides + "/") && !p.startsWith(concepts + "/") && !p.startsWith(standards + "/")).sort()) {
   checkCaptures(relative(docs, file), readFileSync(file, "utf8"), false);
