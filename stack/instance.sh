@@ -15,7 +15,7 @@
 #                     holds the claims' stack lock.
 #
 # Inside either instance the forge is http://forgejo:3000 and floci
-# http://floci:4566, so the pages a capture screenshots read the same. A
+# http://floci:4566, so the output a capture records reads the same. A
 # TERRAGUCCI_*_PORT already set wins over the capture defaults.
 #
 # Sets and exports TG_STACK, TG_PROJECT (the compose project, the prefix of

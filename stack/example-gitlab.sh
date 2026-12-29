@@ -45,8 +45,8 @@
 #   stack/example-gitlab.sh logs      the last failed pipeline's failing lines
 #   stack/example-gitlab.sh reset     close every merge request, put main back to
 #                                     the example as committed, and apply it again
-#   stack/example-gitlab.sh capture   reset, then the docs' GitLab views, recorded
-#                                     as text, as the tutorial step gitlab:
+#   stack/example-gitlab.sh capture   reset, then the output of change one-root,
+#                                     recorded as the tutorial step gitlab:
 #                                     docs-site/src/data/tutorial/gitlab.json
 #   stack/example-gitlab.sh down      remove the stack
 #
@@ -558,54 +558,29 @@ OUT
     ;;
 
   capture)
-    # The tutorial shows one GitLab view, the plan note of a one-root change.
-    # The step runs as its own command, so what it prints is what a reader of
-    # the docs would see.
+    # The step runs as its own command, so what it prints is what a reader's
+    # terminal shows.
     ROOT="$(cd "$HERE/.." && pwd)"
     DATA="$ROOT/docs-site/src/data/tutorial"
     started="$(date +%s)"
     "$0" reset >&2 || fail "reset failed; run 'just example-gitlab up' first"
-    VIEWS="$WORK/views"
-    mkdir -p "$VIEWS"
     : > "$WORK/commands"
     step() { # command words...
       local out
       out="$("$0" "$@")" || return 1
       jq -n --arg cmd "just example-gitlab $*" --arg output "$(sed '/^$/d; s/^  //' <<<"$out")" '{cmd: $cmd, output: $output, exit: 0}' >> "$WORK/commands"
     }
-    # A note, a reply or an issue as the docs show it: its Markdown from the
-    # API and GitLab's own rendering of it.
-    md_view() { # view, markdown source
-      local html
-      [ -n "$2" ] || fail "nothing to record for the $1 view"
-      html="$(jq -n --arg t "$2" --arg p "$REPO" '{text: $t, gfm: true, project: $p}' \
-        | api -X POST -H 'Content-Type: application/json' --data-binary @- "$URL/api/v4/markdown" | jq -r '.html // empty')" \
-        || fail "GitLab did not render the $1 view"
-      [ -n "$html" ] || fail "GitLab rendered the $1 view empty"
-      jq -n --arg s "$2" --arg h "$html" '{kind: "markdown", source: $s, html: $h}' > "$VIEWS/$1.json"
-    }
-    plan_note() { # merge request iid -> the plan note's body
-      api "$P/merge_requests/$1/notes?sort=asc&per_page=100" | jq -r '[.[] | select(.body | startswith("<!-- terragucci:plan"))] | last | .body // empty'
-    }
     # The setting the add-to page asks a GitLab reader to turn on, on while the
     # steps run, as on the reader's project.
     api -o /dev/null -X PUT "$P" --data-urlencode "only_allow_merge_if_pipeline_succeeds=true"
 
     step change one-root || fail "change one-root failed"
-    iid="$(forge_open_pr example change/one-root)"
-    md_view note "$(plan_note "$iid")"
 
     # The hash tutorial-check computes, as every capture records it.
     hash="$(cd "$ROOT" && node scripts/tutorial-check.mjs --hash)"
-    [ -f "$VIEWS/note.json" ] || fail "no note view"
-    views="$(jq '{note: .}' "$VIEWS/note.json")"
-    # GitLab's address depends on the stack it ran on; the docs show the path.
-    # The views also hold the in-network address jobs build links from.
+    # GitLab's address depends on the stack it ran on; the record keeps the path.
     U="$URL" perl -pi -e 's#\Q$ENV{U}\E##g' "$WORK/commands"
-    printf '%s\n' "$views" > "$WORK/views.json"
-    U="$URL" perl -pi -e 's#\Q$ENV{U}\E##g; s#http://gitlab:8929##g' "$WORK/views.json"
-    jq -s --arg h "$hash" --slurpfile views "$WORK/views.json" '{step: "gitlab", source_hash: $h, commands: ., views: $views[0]}' \
-      "$WORK/commands" > "$DATA/gitlab.json"
+    jq -s --arg h "$hash" '{step: "gitlab", source_hash: $h, commands: .}' "$WORK/commands" > "$DATA/gitlab.json"
     api -o /dev/null -X PUT "$P" --data-urlencode "only_allow_merge_if_pipeline_succeeds=false"
     "$0" reset >&2
     printf '\n  Wrote  docs-site/src/data/tutorial/gitlab.json\n  Took   %s minutes\n' \

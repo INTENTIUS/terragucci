@@ -16,7 +16,6 @@ prompt: |
 ---
 
 import Captured from '../../../components/Captured.astro';
-import Recorded from '../../../components/Recorded.astro';
 import { Steps } from '@astrojs/starlight/components';
 
 :::note[Where the example stands]
@@ -37,11 +36,7 @@ When roots pin a published version, a module change reaches no root until a pin 
 
    <Captured step="pin" optional />
 
-2. Read the canary wave's pull request, for the four dev services. The rollout took the newest version and moved each of their pins:
-
-   <Recorded step="pin" view="pull" alt="The description of the rollout's wave 1 pull request: modules/service 1.0.0 to 1.1.0 for the four dev service roots, and wave 2 opening once they have merged and applied" optional />
-
-   <Recorded step="pin" view="files" alt="The pull request's files: each dev service main.tf moves its ref from modules/service/v1.0.0 to v1.1.0" optional />
+2. Read the canary wave's pull request, for the four dev services. The rollout took the newest version. The description names the module, both versions and the four roots, and says that wave 2 opens once they have merged and applied. The pull request changes the `ref` in each root's `main.tf` and nothing else:
 
    | Version | Git tag, the roots' `ref` | Roots pinned to it |
    |---|---|---|

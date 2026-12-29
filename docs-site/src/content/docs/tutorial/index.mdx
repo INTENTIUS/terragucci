@@ -15,7 +15,6 @@ prompt: |
 ---
 
 import Captured from '../../../components/Captured.astro';
-import Recorded from '../../../components/Recorded.astro';
 
 You need no cloud account to run terragucci against a small shop's estate on your machine.
 
@@ -65,9 +64,7 @@ The last line is the boot time. Later boots skip the image pulls and builds.
 
 Open the Forgejo link, at `localhost:3300` unless you changed the port. The repo is the shop's whole estate:
 
-<Recorded step="boot" view="repo" alt="The example repo on the local Forgejo, showing envs, modules, changes and terragucci.yml" optional />
-
-| Path | What |
+| Path | Holds |
 |---|---|
 | `modules/service/` | one service: a bucket, a jobs queue, a records table |
 | `envs/dev/platform` | each environment's logs bucket |
@@ -79,9 +76,7 @@ Three environments of five roots make fifteen. A change to `modules/service` rea
 
 The platform roots hold the logs bucket, so terragucci applies them before the services.
 
-The pipeline run shows every root applied:
-
-<Recorded step="boot" view="run" alt="The pipeline run in Forgejo, with the check and apply jobs both green" optional />
+The Pipeline link opens the run that applied every root. Its check and apply jobs are green, and the boot output confirms it with `success` on the run's line and `all 40 resources are in floci`.
 
 `terragucci.yml` is four lines. Dev is the canary wave, and drift is checked every morning at six:
 

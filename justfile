@@ -316,7 +316,7 @@ job-cache-prune:
     docker volume rm terragucci-job-cache
     echo "  ✓ terragucci-job-cache removed"
 
-[doc("Run the tutorial's steps against the example on the capture stack and record their output, notes, logs and diffs as text.")]
+[doc("Run the tutorial's steps against the example on the capture stack and record each command with its output.")]
 tutorial-capture:
     TG_STACK="${TG_STACK:-capture}" stack/tutorial-capture.sh
 

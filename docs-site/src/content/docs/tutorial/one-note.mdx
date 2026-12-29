@@ -14,8 +14,6 @@ prompt: |
 ---
 
 import Captured from '../../../components/Captured.astro';
-import Recorded from '../../../components/Recorded.astro';
-import { Tabs, TabItem } from '@astrojs/starlight/components';
 
 :::note[Where the example stands]
 Booted with `just example up`. `just example reset` gets you back to that from any step.
@@ -29,22 +27,17 @@ Open the pull request link it printed, on Forgejo at `localhost:3300`; the plan 
 
 terragucci plans only the twelve service roots the change reaches ([Roots a change plans](/terragucci/reference/report/#roots-a-change-plans)) and posts one note. Eleven roots take the identical change and appear as one group. Prod payments sits apart, because its dead-letter queue changes too.
 
-<Recorded step="one-note" view="note" alt="The plan note on the module change's pull request: 12 roots in 2 groups, the waves table, eleven roots in one group with one diff, and prod payments on its own with its dead-letter queue" optional />
+From top to bottom, the note holds:
 
-GitHub and GitLab get the same single comment, here for a change to one root:
+| Part | On this pull request |
+|---|---|
+| the counts | 12 roots in 2 groups, with no destroys |
+| the wave table | the waves the change applies in, each with its digest |
+| the first group | eleven roots, with one diff for all of them: `visibility_timeout_seconds` goes from 30 to 60 on the jobs queue |
+| the second group | `envs/prod/payments`, where the dead-letter queue changes the same way |
+| each root's plan | the whole plan, folded |
 
-<Tabs syncKey="forge">
-<TabItem label="GitHub">
-
-<Recorded step="github" view="note" alt="The plan note on a GitHub pull request for a change to one root: one group, its waves table with the set digest, and the change to the jobs queue" optional />
-
-</TabItem>
-<TabItem label="GitLab">
-
-<Recorded step="gitlab" view="note" alt="terragucci's plan note on a GitLab merge request: one instance in one group, no destroys, wave 2 with its set digest, and the change to module.service.aws_sqs_queue.jobs, which keeps messages for seven days" optional />
-
-</TabItem>
-</Tabs>
+GitHub and GitLab get the same single comment.
 
 The note links to the full report. Its links start with `http://forgejo:3000`, which your browser cannot reach; open them at `http://localhost:3300` instead. The report opens on what differs and folds the eleven identical plans into one.
 

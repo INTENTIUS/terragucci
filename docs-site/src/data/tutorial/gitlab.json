@@ -47,21 +47,5 @@
       "output": "Merge request  /root/example/-/merge_requests/4 (merged)\nApply          /root/example/-/pipelines/385 (success)\nterragucci: started pipeline http://gitlab:8929/root/example/-/pipelines/385 on main to apply !4's head ef5a5af7 for root; its job reads !4 again before it applies\nterragucci: applied wave 1, 2, 3, 4 of !4 at ef5a5af7; pr-merge merges it next. http://gitlab:8929/root/example/-/jobs/796 \nterragucci: merged !4 at ef5a5af7 and released its locks on envs/dev/orders. http://gitlab:8929/root/example/-/pipelines/385",
       "exit": 0
     }
-  ],
-  "shots": {
-    "required-light": "3258877ba5abd164",
-    "required-dark": "f78d50e6f452a35a",
-    "note-light": "14ee203ed3e9f70d",
-    "note-dark": "730bb03afc39ff4d",
-    "replan-light": "e25adafd73929c01",
-    "replan-dark": "4e8ef2bcaf5ac6aa",
-    "check-light": "3eecfec229e9e100",
-    "check-dark": "9ef001ff53087a9e",
-    "waiting-light": "92c747a40b20580d",
-    "waiting-dark": "a745de2f7d21305f",
-    "drift-light": "2a55cc33b28ca368",
-    "drift-dark": "c9bf82a693089c19",
-    "apply-light": "b026846d9a4361d9",
-    "apply-dark": "f814c9c67be53c3e"
-  }
+  ]
 }

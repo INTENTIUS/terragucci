@@ -16,9 +16,8 @@
 # one with changes, which waits for an approval (wave 1, the dev platform,
 # has nothing the bump changes; wave 2, the dev services, waits). The waves'
 # ledger goes to a scratch repo, so the example on Forgejo is left as it is.
-# Then it waits until Grafana shows the runs on the panels the tutorial's
-# screenshots take, over the last hour. Needs the example booted
-# (`just example up`).
+# Then it waits until Grafana shows the runs on the panels the tutorial
+# describes, over the last hour. Needs the example booted (`just example up`).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -109,7 +108,7 @@ panel_values() { # uid, panel title
     | jq '[.results[]?.frames[]?.data.values // [] | .[1:][]? | map(select(. != null)) | length] | add // 0' 2>/dev/null || echo 0
 }
 
-# The panels the tutorial's screenshots show, each with the runs in it once
+# The panels the tutorial describes, each with the runs in it once
 # the collector has flushed the span metrics, Prometheus has scraped them and
 # a graph's points (15 seconds apart over an hour) are past the runs: a graph
 # waits for three points per line, so it draws a line rather than a lone dot.

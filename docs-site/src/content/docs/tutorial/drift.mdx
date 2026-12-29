@@ -14,7 +14,6 @@ prompt: |
 ---
 
 import Captured from '../../../components/Captured.astro';
-import Recorded from '../../../components/Recorded.astro';
 import { Steps } from '@astrojs/starlight/components';
 
 :::note[Where the example stands]
@@ -35,9 +34,7 @@ Someone deletes a queue in the console.
    floci does not keep tags, so unlike AWS it shows tags as drifted on every root. Look for the entry marked deleted outside Terraform.
    :::
 
-3. Open the issue the job opened, `terragucci: drift found`. It names `envs/staging/orders` and the queue `shop-staging-orders-jobs`. A second run updates it.
-
-   <Recorded step="drift" view="issue" alt="The drift issue in Forgejo, naming envs/staging/orders and its deleted queue shop-staging-orders-jobs" optional />
+3. Open the issue the job opened, `terragucci: drift found in envs/staging/orders`. It names the root and the queue `shop-staging-orders-jobs`. A second run updates it.
 
 </Steps>
 
