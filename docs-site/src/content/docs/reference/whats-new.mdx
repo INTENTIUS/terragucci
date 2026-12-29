@@ -1,13 +1,14 @@
 ---
-title: Changes in 0.4.67
-description: "terragucci 0.4.67, released 2026-12-18."
+title: Changes in 0.4.68
+description: "terragucci 0.4.68, released 2026-12-28."
 ---
 
-Release `0.4.67` is on npm as `@intentius/terragucci@0.4.67`, and its [GitHub release](https://github.com/INTENTIUS/terragucci/releases/tag/v0.4.67) lists every change.
+Release `0.4.68` is on npm as `@intentius/terragucci@0.4.68`, and its [GitHub release](https://github.com/INTENTIUS/terragucci/releases/tag/v0.4.68) lists every change.
 
 | To upgrade | Run |
 |---|---|
-| Each repo | `npx @intentius/terragucci@0.4.67 init`, then merge the pipeline it writes, with `chant.config.ts` in a repo of plain roots |
+| Each repo | `npx @intentius/terragucci@0.4.68 init`, then merge the pipeline it writes, with `chant.config.ts` in a repo of plain roots |
+| Each cloud role | Update the apply trust together with the new pipeline, then set `identity.apply_trust: separate` ([Upgrade terragucci](/terragucci/guides/upgrade-terragucci/#settings-to-change-with-the-pipeline)) |
 | Each approver | `terragucci approve` where you ran [`chant approve`](/terragucci/concepts/glossary/#chant); installing terragucci is enough ([approve](/terragucci/reference/cli/#approve)) |
 
 ## In 0.4.68
